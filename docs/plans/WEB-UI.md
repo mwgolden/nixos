@@ -16,6 +16,7 @@ This replaces an earlier plan for an Electron app. A web app needs no packaging,
 - **Step 5, template: done.** `scripts/build-iso`; `bootstrap.sh` with `--check` (lists every problem), `--iso-only`, the in-container mode, and the Nix store volume named after the `nix` stage, which `./ui.sh --docker` mounts too (and offers to remove older ones). The Template page shows VM 110's state, the VMs that may be linked clones, the ISOs in `build/` and the prerequisites, and builds or rebuilds the template by running `./bootstrap.sh` (2.5). Checked: `--check` on the host and in the container, and `--iso-only` in the container, which built the same ISO (same store hash) as the earlier Docker build. Not run: a template build against Proxmox; the app refuses one now, since 13 project VMs exist.
 - **Step 6, schema: done.** `networks/schema/<type>.json`, one JSON Schema per host type for its `settings:`, with types, defaults and descriptions from the roles' defaults. `network_config.py` checks settings against them with a small validator (no new library for Ansible), as **warnings**, not errors: every network file is checked together, so an error in one file would stop every network's deploys. Settings the checker already validates as errors are left to it. A test keeps the schemas in step with the roles' `*_settings_defaults`. On the current files it finds one thing: `settings.publiic_ssh_port` on agent-developer's gitea host, a typo gitea ignores (left for you to fix).
 - **Step 7, editor: done.** `ui/server/editor.py` makes changes (set, delete, append at a path) with ruamel.yaml in round-trip mode, and keeps every stretch of the original that ruamel only reformatted (trailing spaces, blank lines at the top, a flow-style list over several lines), so an unchanged file round-trips byte for byte and a change touches only its lines. `POST /api/networks/{name}/preview` returns the new text, its checks and its diff from the file on disk, writing nothing; `PUT /api/networks/{name}` saves, refused if the file changed on disk since it was opened, while a run holds the network, or if any file would have errors (every deploy checks them all). The editor page has a Form tab (the network's addresses, each host's common fields and its type's settings from the schema, add and remove host) and a YAML tab for the rest (DHCP, DMZ, VPN, security, `expose:`, `proxy:`, `reach:`, and settings that are mappings or lists of them), with the checks and the diff as you go. New network files are made by copying one, as before.
+- **Step 8, docs: done.** A Web UI section in the README, `ui/README.md` (running it locally and in Docker, access, runs), and the lock and template changes in the README's deploy and template sections.
 
 ## 1. What the app does
 
@@ -231,10 +232,12 @@ Each step ends usable.
 - The README's install commands add `fastapi`, `uvicorn` and `ruamel.yaml`.
 - `networks/schema/` and a check in `network_config.py` (step 6).
 
-## 6. Decisions to take
+## 6. Decisions
 
-1. **Commit from the app?** After saving a network file, offer to commit it. Recommended: no in the first version. Show the file as changed and leave git to you.
-2. **Versions.** Recommended: the current FastAPI, React and Vite releases when step 1 starts, and npm. Node 20.19 is installed here, which is enough for Vite. The image's `web` stage pins the same Node major.
-3. **Run history retention.** Recommended: keep the last 100 runs and delete older ones on startup.
-4. **What the container sees of `~/.ssh`.** Recommended: the whole directory, read-write, so certificates and `known_hosts` are shared with the CLI. The alternative is a dedicated volume, which keeps host settings out but means running `scripts/ssh-cert` inside the container and keeping two `known_hosts`.
-5. **Base image.** The image is on Debian 12 today. Recommended: move to Debian 13 with this change, to match the workstation, since the final stage's Python comes from it.
+How each was settled while building it:
+
+1. **Commit from the app?** No. A saved file shows as changed in git, and the editor says to commit it.
+2. **Versions.** FastAPI 0.165, React 19, Vite 8, TypeScript 7, React Flow 13 and npm (in a `node:22` container when npm isn't installed). The host's Node 20.19 is enough for Vite. Python libraries are pinned in `requirements.txt`.
+3. **Run history retention.** The newest 100 runs, older ones deleted when the server starts.
+4. **What the container sees of `~/.ssh`.** The whole directory, read-write, so certificates and `known_hosts` are shared with the CLI.
+5. **Base image.** Still open. The image stays on Debian 12, with Python 3.13 from uv for Ansible, so moving to Debian 13 isn't needed for this. It would match the workstation; it's a separate change.

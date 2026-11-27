@@ -72,6 +72,17 @@ You need a Proxmox host, and Docker and [uv](https://docs.astral.sh/uv/) on your
 
 To build your own network, start from [networks/README.md](networks/README.md), which describes every setting.
 
+## Web UI
+
+Everything above can also be done from a web page on your machine: see each network's topology and which hosts are running, edit network files with forms or as YAML, run validate, verify, deploy and destroy and watch them live, and build the template.
+
+```bash
+./ui.sh            # from .venv, after: uv pip install --python .venv/bin/python -r requirements.txt
+./ui.sh --docker   # or in the project's Docker image, with nothing else installed
+```
+
+It prints a URL with a token, for `127.0.0.1` only. It's a front end over this repository: the network files stay the source of truth, runs are the same `ansible-playbook` commands, and they share [the locks](#one-run-at-a-time) with runs from a terminal. Details are in [ui/README.md](ui/README.md).
+
 ## Repository layout
 
 | Path                         | Purpose                                                       |
