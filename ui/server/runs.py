@@ -49,9 +49,12 @@ def _flag(value):
     return "true" if value else "false"
 
 
-# action -> (playbook, what it needs, options, lock kind)
-#   needs:   "network", "host", "confirm" (the network's or host's name, typed)
-#   options: name -> extra var, for booleans the UI may set
+# action -> (playbook or script, what it needs, options, lock kind)
+#   needs:   "network", "host", "confirm" (the network's or host's name,
+#            typed), "confirm-force" (the template's name, typed, when the
+#            force option is set)
+#   options: name -> extra var (for a playbook) or flag (for a script), for
+#            booleans the UI may set
 ACTIONS = {
     "validate": ("playbooks/validate-network.yaml", (), {}, None),
     "diagram": ("playbooks/diagram-network.yaml", ("network?",), {}, None),
@@ -63,6 +66,9 @@ ACTIONS = {
     "destroy-host": ("playbooks/destroy-host.yaml", ("network", "host", "confirm"), {}, "network"),
     "destroy-network": ("playbooks/destroy-network.yaml", ("network", "confirm"),
                         {"remove_bridge": "remove_bridge"}, "network"),
+    # Builds the ISO, then runs proxmox/bootstrap.yaml, which takes the
+    # template lock itself.
+    "template-build": ("bootstrap.sh", ("confirm-force",), {"force": "--force"}, "template"),
 }
 
 
@@ -87,7 +93,7 @@ def load_env_file(path, base_env):
 
 class Runs:
     def __init__(self, root, networks, locks, ansible_playbook=None, actions=None, keep=KEEP_RUNS,
-                 env_file="proxmox/.env", grace=(GRACE_INT, GRACE_TERM)):
+                 env_file="proxmox/.env", grace=(GRACE_INT, GRACE_TERM), template_name="nixos-template"):
         self.root = pathlib.Path(root)
         self.dir = self.root / RUNS_DIR
         self.networks = networks
@@ -96,6 +102,7 @@ class Runs:
         self.ansible_playbook = ansible_playbook or str(pathlib.Path(sys.executable).parent / "ansible-playbook")
         self.env_file = self.root / env_file
         self.grace = grace
+        self.template_name = template_name
         self.mutex = threading.Lock()
         self.procs = {}  # run id -> Popen
         self.dir.mkdir(exist_ok=True)
@@ -168,17 +175,22 @@ class Runs:
             if confirm != target:
                 raise RunError(f"Type '{target}' to confirm.")
             extra["confirm_destroy"] = target
+        flags = []
         for name, value in (options or {}).items():
             if name not in allowed:
                 raise RunError(f"'{name}' isn't an option of {action}.")
             if not isinstance(value, bool):
                 raise RunError(f"'{name}' must be true or false.")
-            if value:
+            if value and allowed[name].startswith("--"):
+                flags.append(allowed[name])
+            elif value:
                 extra[allowed[name]] = _flag(value)
-        return playbook, extra
+        if "confirm-force" in needs and (options or {}).get("force") and confirm != self.template_name:
+            raise RunError(f"Type '{self.template_name}' to confirm.")
+        return playbook, extra, flags
 
     def start(self, action, network=None, host=None, confirm=None, options=None):
-        playbook, extra = self.check(action, network, host, confirm, options)
+        playbook, extra, flags = self.check(action, network, host, confirm, options)
         kind = self.actions[action][3]
         with self.mutex:
             if kind:
@@ -189,11 +201,16 @@ class Runs:
             run_id = f"{started:%Y%m%d-%H%M%S}-{action}-{secrets.token_hex(3)}"
             path = self.dir / run_id
             path.mkdir()
-            command = [self.ansible_playbook, playbook] + [a for k, v in extra.items() for a in ("-e", f"{k}={v}")]
+            if playbook.endswith(".sh"):
+                command = [str(self.root / playbook)] + flags
+                shown = [f"./{playbook}"] + flags
+            else:
+                command = [self.ansible_playbook, playbook] + [a for k, v in extra.items() for a in ("-e", f"{k}={v}")]
+                shown = ["ansible-playbook"] + command[1:]
             run = {
                 "id": run_id, "action": action, "playbook": playbook, "network": network, "host": host,
                 "options": {k: v for k, v in (options or {}).items() if v},
-                "command": ["ansible-playbook", playbook] + command[2:],
+                "command": shown,
                 "started": _now(started), "finished": None, "status": "running", "rc": None, "pid": None,
             }
             env = self._env(path)

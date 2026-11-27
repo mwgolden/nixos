@@ -1,6 +1,8 @@
-"""Reading Proxmox, for which hosts are deployed. Read-only: the only call
-is the node's VM list (GET /nodes/<node>/qemu). Nothing here changes
-anything in Proxmox.
+"""Reading Proxmox, for which hosts are deployed and what was cloned from
+the template. Read-only: the calls are the node's VM list (GET
+/nodes/<node>/qemu) and, for the template page, each VM's configuration
+(GET /nodes/<node>/qemu/<vmid>/config). Nothing here changes anything in
+Proxmox.
 
 The settings are the playbooks': proxmox/vars.yaml for the host, user,
 token ID and node, and PROXMOX_TOKEN_SECRET from the environment or, if
@@ -9,6 +11,7 @@ it isn't set there, from proxmox/.env.
 
 import os
 import pathlib
+import re
 import shlex
 import threading
 import time
@@ -103,3 +106,41 @@ class Proxmox:
         vms = [{"vmid": int(r["vmid"]), "name": r.get("name"), "status": r.get("status"),
                 "template": bool(r.get("template")), "tags": r.get("tags") or ""} for r in rows]
         return {"available": True, "vms": sorted(vms, key=lambda v: v["vmid"]), "error": None}
+
+    def linked_clones(self, template_id):
+        """{"known": bool, "error": str or None, "clones": [{"vmid", "name", "why"}]}:
+        the VMs that are, or may be, linked clones of the template, which
+        Proxmox won't let the template be deleted under. Always read fresh:
+        it guards a rebuild.
+
+        On storage such as ZFS or a directory, a linked clone's disk is named
+        after the template's (base-110-disk-0/vm-301-disk-0). On LVM-thin
+        (local-lvm) it's a thin snapshot named like any other disk, and the
+        API doesn't say what it was cloned from. So every VM this project
+        deployed (tagged nixlab) counts too, unless it's known to be
+        something else."""
+        state = self.vms(refresh=True)
+        if not state["available"]:
+            return {"known": False, "error": state["error"], "clones": []}
+        secret = token_secret(self.root)
+        base = re.compile(rf"(^|[:/])base-{int(template_id)}-disk-\d+/")
+        disk_key = re.compile(r"^(scsi|virtio|sata|ide|efidisk|tpmstate)\d+$")
+        clones = []
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                api = self.client(self.settings, secret)
+                node = api.nodes(self.settings["proxmox_node"])
+                for vm in state["vms"]:
+                    if vm["vmid"] == int(template_id) or vm["template"]:
+                        continue
+                    config = node.qemu(vm["vmid"]).config.get()
+                    if any(disk_key.match(k) and isinstance(v, str) and base.search(v) for k, v in config.items()):
+                        clones.append({"vmid": vm["vmid"], "name": vm["name"], "why": "its disk is on the template's"})
+                    elif "nixlab" in re.split(r"[;, ]+", vm.get("tags") or ""):
+                        clones.append({"vmid": vm["vmid"], "name": vm["name"],
+                                       "why": "deployed by this project, so possibly a linked clone"})
+        except Exception as err:  # noqa: BLE001
+            message = str(err).replace(secret, "…") or type(err).__name__
+            return {"known": False, "error": f"Couldn't read Proxmox: {message}", "clones": []}
+        return {"known": True, "error": None, "clones": clones}

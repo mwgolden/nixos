@@ -76,7 +76,7 @@ To build your own network, start from [networks/README.md](networks/README.md), 
 
 | Path                         | Purpose                                                       |
 | ---------------------------- | ------------------------------------------------------------- |
-| `bootstrap.sh`               | Builds the ISO and creates the template, end to end           |
+| `bootstrap.sh`, `scripts/build-iso` | Builds the ISO and creates the template, end to end     |
 | `flake.nix`                  | Nix definitions, including the installer ISO                  |
 | `installer/configuration.nix`| The installer ISO's NixOS configuration                       |
 | `modules/common.nix`         | Base configuration shared by the template and every VM        |
@@ -153,9 +153,9 @@ The key variables are file paths. The Proxmox host, node, VM ID, IPs, VM size an
 
 The script stops at the first failure. In order, it:
 
-1. Checks that Docker, Ansible, the Ansible collections, the variables above and the key files are all present.
-2. Builds the `nixos-lab` Docker image.
-3. Builds the installer ISO in the container and copies it to `build/nixos-installer-<hash>.iso`. The hash comes from the Nix build, so a changed configuration or key gives a new name.
+1. Checks that Docker, Ansible, the Ansible collections, the variables above and the key files are all present, and lists every one that's missing.
+2. Builds the `nix` stage of the project's Docker image.
+3. Builds the installer ISO in the container (`scripts/build-iso`) and copies it to `build/nixos-installer-<hash>.iso`. The hash comes from the Nix build, so a changed configuration or key gives a new name. The Nix store is kept in a Docker volume named after the `nix` stage's image, so later builds reuse it.
 4. Uploads the ISO to Proxmox. The upload is skipped if an ISO with that name is already there.
 5. Creates VM 110 with the ISO attached and boots it into the installer.
 6. Waits for the installer's SSH, then over SSH:
@@ -171,8 +171,14 @@ The script stops at the first failure. In order, it:
 
 ```bash
 ./bootstrap.sh --force     # destroy VM 110 first if it already exists
+./bootstrap.sh --check     # only check the prerequisites
+./bootstrap.sh --iso-only  # only build the ISO; prints its path last
 ./bootstrap.sh -- -vv      # pass extra arguments to ansible-playbook
 ```
+
+Inside the project's image (as with `./ui.sh --docker`, or a shell from `start_container.sh`), `NIXLAB_IN_CONTAINER=1` is set, and the script builds the ISO with Nix directly instead of starting another container, and uses the image's Ansible instead of `.venv`.
+
+While the template is being built, no network run can start, and the build won't start while one is going (see [One run at a time](#one-run-at-a-time)).
 
 Without `--force`, the script refuses to touch an existing VM 110. Proxmox will not delete a template that still has linked clones, such as the webserver, so remove those clones before using `--force`.
 

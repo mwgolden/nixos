@@ -147,6 +147,18 @@ export interface RunRequest {
   options?: Record<string, boolean>;
 }
 
+export interface TemplateStatus {
+  vm_id: number;
+  name: string;
+  proxmox: { available: boolean; error: string | null };
+  vm: { vmid: number; name: string; status: string; template: boolean } | null;
+  state: "missing" | "vm" | "template" | null;
+  clones: { known: boolean; error: string | null; clones: { vmid: number; name: string; why: string }[] };
+  isos: { name: string; size_mb: number; built: string }[];
+  prerequisites: { ok: boolean; items: { ok: boolean; text: string }[] };
+  busy: string | null;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details: string[] = []) {
     super(message);
@@ -175,6 +187,7 @@ export const api = {
   network: (name: string) => call<NetworkFile>(`/api/networks/${encodeURIComponent(name)}`),
   diagram: (name: string, refresh = false) =>
     call<Diagram>(`/api/networks/${encodeURIComponent(name)}/diagram${refresh ? "?refresh=true" : ""}`),
+  template: (refresh = false) => call<TemplateStatus>(`/api/template${refresh ? "?refresh=true" : ""}`),
   locks: () => call<LockStatus>("/api/locks"),
   runs: (network?: string) =>
     call<{ runs: Run[] }>(`/api/runs${network ? `?network=${encodeURIComponent(network)}` : ""}`),

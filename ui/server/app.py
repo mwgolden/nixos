@@ -17,6 +17,7 @@ from .locks import Locks
 from .networks import InvalidNetworks, Networks
 from .proxmox import Proxmox
 from .runs import RunError, Runs
+from .template import Template
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 # The built front end: ui/web/dist, or the image's copy in Docker.
@@ -36,14 +37,16 @@ class RunRequest(BaseModel):
     options: dict[str, bool] = {}
 
 
-def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None):
+def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None, template=None):
     networks = Networks(root)
+    settings = yaml.safe_load((pathlib.Path(root) / "proxmox" / "vars.yaml").read_text()) or {}
     if proxmox is None:
-        settings = yaml.safe_load((pathlib.Path(root) / "proxmox" / "vars.yaml").read_text()) or {}
         proxmox = Proxmox(root, settings)
     locks = Locks(root)
+    if template is None:
+        template = Template(root, settings, proxmox, locks)
     if runs is None:
-        runs = Runs(root, networks, locks)
+        runs = Runs(root, networks, locks, template_name=template.name)
 
     @contextlib.asynccontextmanager
     async def lifespan(_):
@@ -107,9 +110,19 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
     @api.post("/api/runs")
     def start_run(request: RunRequest):
         try:
+            if request.action == "template-build":
+                # Arguments first, so a wrong name doesn't read Proxmox.
+                runs.check(request.action, request.network, request.host, request.confirm, request.options)
+                problem = template.guard(bool(request.options.get("force")))
+                if problem:
+                    raise RunError(problem, 409)
             return runs.start(request.action, request.network, request.host, request.confirm, request.options)
         except RunError as err:
             return run_error(err)
+
+    @api.get("/api/template")
+    def template_status(refresh: bool = False):
+        return template.status(refresh)
 
     @api.get("/api/runs/{run_id}")
     def get_run(run_id: str):

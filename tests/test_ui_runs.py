@@ -192,11 +192,11 @@ class Arguments(RunsTestCase):
             self.assertIn(message, str(caught.exception))
 
     def test_confirmed_destroy(self):
-        _, extra = self.runs.check("destroy-host", network="lab", host="postgres", confirm="postgres")
+        _, extra, _ = self.runs.check("destroy-host", network="lab", host="postgres", confirm="postgres")
         self.assertEqual(extra, {"network": "lab", "host": "postgres", "confirm_destroy": "postgres"})
 
     def test_false_options_are_left_out(self):
-        _, extra = self.runs.check("quick", network="lab", options={"restart": False})
+        _, extra, _ = self.runs.check("quick", network="lab", options={"restart": False})
         self.assertEqual(extra, {"network": "lab"})
 
 

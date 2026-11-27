@@ -13,6 +13,7 @@ This replaces an earlier plan for an Electron app. A web app needs no packaging,
 - **Step 2, read-only network view: done.** `network_diagram_model()` in `plugins/filter/network_diagram.py` returns the groups, nodes and edges as data, and the Mermaid flowchart is now drawn from it (the Markdown output is unchanged). `GET /api/networks/{name}/diagram` returns the model and each host's state, and `GET /api/proxmox` whether Proxmox can be read; the server reads the node's VM list (one GET, kept for 15 seconds) with the playbooks' settings and `PROXMOX_TOKEN_SECRET` from the environment or `proxmox/.env`. The network page draws the topology with React Flow 13 in a fixed layout, colours hosts by state (running, stopped, not deployed), and lists hosts and connections.
 - **Step 3, runs and locks: done.** The lock callback (`plugins/callback/nixlab_lock.py`), `playbooks/tasks/lock.yml`, and `nixlab_lock` on the first play of every playbook in 2.4 and on a new first play of `proxmox/bootstrap.yaml`; terminal runs are locked from here on. The events callback (`plugins/callback/nixlab_events.py`) and the run manager (`ui/server/runs.py`) replace ansible-runner, which would have written the Proxmox token to disk (2.3). The app has an Actions panel per network and per host, typed confirmation for destroys, a run view with a live task grid, output, cancel and run again, and a history. Tested with throwaway playbooks; the only real playbook run from the app so far is `validate-network.yaml`.
 - **Step 4, Docker: done.** The multi-stage `Dockerfile` (`nix`, `web`, final), `requirements.txt` with the pinned libraries, `.dockerignore`, Nix's settings in `/etc/nix/nix.conf`, and `./ui.sh --docker` with the mounts in 3.2. Checked in the container: Proxmox reads, a validate run, files written as your user, and a lock held on the host stopping a run in the container. The Nix store volume comes with step 5.
+- **Step 5, template: done.** `scripts/build-iso`; `bootstrap.sh` with `--check` (lists every problem), `--iso-only`, the in-container mode, and the Nix store volume named after the `nix` stage, which `./ui.sh --docker` mounts too (and offers to remove older ones). The Template page shows VM 110's state, the VMs that may be linked clones, the ISOs in `build/` and the prerequisites, and builds or rebuilds the template by running `./bootstrap.sh` (2.5). Checked: `--check` on the host and in the container, and `--iso-only` in the container, which built the same ISO (same store hash) as the earlier Docker build. Not run: a template build against Proxmox; the app refuses one now, since 13 project VMs exist.
 
 ## 1. What the app does
 
@@ -124,11 +125,15 @@ Checking a lock from the app means taking it for a moment. A playbook starting i
 - `--check` runs only the prerequisite checks and exits. The Template page shows their result, so the checks live in one place.
 - `--iso-only` stops after building the ISO and prints its path on the last line.
 
-The app runs `bootstrap.sh --iso-only`, showing the build's output, then runs `proxmox/bootstrap.yaml` with that ISO, like any other playbook.
+The app runs `./bootstrap.sh` itself (with `--force` for a rebuild, after the template's name is typed), as a run like any other: its output is the run's output, and `proxmox/bootstrap.yaml`'s events reach the task grid through `NIXLAB_EVENTS_FILE`, which it inherits. That keeps one way of building the template. The Template page shows `--check`'s result. `--iso-only` is for building an ISO without touching Proxmox.
+
+Proxmox doesn't record which ISO built VM 110, and putting it in the template's notes would be copied into every clone's, which deploys read. So the page lists the ISOs in `build/` instead, newest first.
 
 How the ISO gets built depends on where the script runs; section 3.3 covers the container.
 
-**Linked clones.** `proxmox_vm_full_clone` defaults to `false`, so deployed VMs are linked clones of VM 110, and Proxmox won't delete a template whose disk they still use. Before a rebuild, the app lists the VMs cloned from 110. If there are any, it says the rebuild will fail until they are destroyed (or redeployed as full clones), and doesn't start.
+**Linked clones.** `proxmox_vm_full_clone` defaults to `false`, so deployed VMs are linked clones of VM 110, and Proxmox won't delete a template whose disk they still use. Before a rebuild, the app lists the VMs that are or may be cloned from 110, read fresh from Proxmox. If there are any, it says the rebuild will fail until they are destroyed (or redeployed as full clones), and doesn't start.
+
+On storage such as ZFS or a directory, a linked clone's disk is named after the template's (`base-110-disk-0/vm-301-disk-0`). On LVM-thin (`local-lvm`, as here) it's a thin snapshot named like any other disk, and neither the VM's configuration nor the storage listing says what it was cloned from. So every VM tagged `nixlab` counts as a possible linked clone. A rebuild from the app then needs every project VM gone; `./bootstrap.sh --force` in a terminal is still there for someone who knows theirs are full clones.
 
 ### 2.6 Topology view
 

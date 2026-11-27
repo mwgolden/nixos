@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
-# Build the NixOS installer ISO in Docker, upload it to Proxmox and turn
-# VM 110 into a NixOS template.
+# Build the NixOS installer ISO, upload it to Proxmox and turn VM 110 into
+# a NixOS template.
 #
-# Usage: ./bootstrap.sh [--force] [-- <extra ansible-playbook args>]
+# On a workstation the ISO is built in the project's Docker image. Inside
+# that image (NIXLAB_IN_CONTAINER=1, as with ./ui.sh --docker) it is built
+# with Nix directly.
+#
+# Usage: ./bootstrap.sh [--force] [--check | --iso-only] [-- <extra ansible-playbook args>]
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./bootstrap.sh [--force] [-- <extra ansible-playbook args>]
+Usage: ./bootstrap.sh [--force] [--check | --iso-only] [-- <extra ansible-playbook args>]
 
-  --force   Destroy VM 110 first if it already exists.
-  --        Pass the remaining arguments to ansible-playbook (e.g. -- -vv).
+  --force      Destroy VM 110 first if it already exists.
+  --check      Only check the prerequisites, then stop.
+  --iso-only   Only build the ISO; print its path on the last line.
+  --           Pass the remaining arguments to ansible-playbook (e.g. -- -vv).
 
 Settings are read from the environment, or from proxmox/.env if present.
 EOF
@@ -20,10 +26,13 @@ die() { echo "error: $*" >&2; exit 1; }
 step() { printf '\n==> %s\n' "$*"; }
 
 force=false
+mode=all
 ansible_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --force) force=true ;;
+    --check) mode=check ;;
+    --iso-only) mode=iso ;;
     -h|--help) usage; exit 0 ;;
     --) shift; ansible_args=("$@"); break ;;
     *) usage >&2; exit 2 ;;
@@ -34,78 +43,109 @@ done
 repo_root="$(cd "$(dirname "$0")" && pwd)"
 cd "$repo_root"
 
+in_container=false
+[ "${NIXLAB_IN_CONTAINER:-}" = 1 ] && in_container=true
+
 if [ -f proxmox/.env ]; then
   # shellcheck disable=SC1091
   source proxmox/.env
 fi
 
-# Prefer the project's Ansible install when there is one.
-if [ -x .venv/bin/ansible-playbook ]; then
+# Prefer the project's Ansible install when there is one. In the image,
+# its own (on PATH) is used: the checkout's .venv was built for the host.
+if ! $in_container && [ -x .venv/bin/ansible-playbook ]; then
   PATH="$repo_root/.venv/bin:$PATH"
 fi
 
+# Each check prints "ok: ..." or "missing: ...", and all of them run, so
+# --check lists every problem at once.
+problems=0
+ok() { echo "ok: $*"; }
+missing() { echo "missing: $*"; problems=$((problems + 1)); }
+
 step "Checking prerequisites"
-for cmd in docker ansible-playbook ansible-galaxy; do
-  command -v "$cmd" >/dev/null || die "'$cmd' not found"
+if $in_container; then
+  command -v nix >/dev/null && ok "nix" || missing "nix, which the project's image has"
+else
+  if command -v docker >/dev/null; then
+    ok "docker"
+    docker info >/dev/null 2>&1 && ok "the Docker daemon" || missing "the Docker daemon (cannot reach it)"
+  else
+    missing "docker"
+  fi
+fi
+
+if [ "$mode" != iso ]; then
+  for cmd in ansible-playbook ansible-galaxy; do
+    command -v "$cmd" >/dev/null && ok "$cmd" || missing "$cmd"
+  done
+fi
+
+required_vars=(NIXOS_INSTALLER_PUBLIC_KEY)
+[ "$mode" != iso ] && required_vars=(PROXMOX_TOKEN_SECRET NIXOS_INSTALLER_KEY NIXOS_INSTALLER_PUBLIC_KEY
+                                     NIXOS_DEPLOYMENT_PUBLIC_KEY NIXOS_DEPLOYMENT_PRIVATE_KEY)
+for var in "${required_vars[@]}"; do
+  if [ -z "${!var:-}" ]; then
+    missing "$var is not set (see README)"
+  elif [ "$var" != PROXMOX_TOKEN_SECRET ] && [ ! -r "${!var}" ]; then
+    missing "$var points to a missing file: ${!var}"
+  else
+    ok "$var"
+  fi
 done
-docker info >/dev/null 2>&1 || die "cannot reach the Docker daemon"
 
-for var in PROXMOX_TOKEN_SECRET NIXOS_INSTALLER_KEY NIXOS_INSTALLER_PUBLIC_KEY \
-           NIXOS_DEPLOYMENT_PUBLIC_KEY NIXOS_DEPLOYMENT_PRIVATE_KEY; do
-  [ -n "${!var:-}" ] || die "$var is not set (see README)"
-done
-for var in NIXOS_INSTALLER_KEY NIXOS_INSTALLER_PUBLIC_KEY \
-           NIXOS_DEPLOYMENT_PUBLIC_KEY NIXOS_DEPLOYMENT_PRIVATE_KEY; do
-  [ -r "${!var}" ] || die "$var points to a missing file: ${!var}"
-done
+if [ "$mode" != iso ] && command -v ansible-playbook >/dev/null; then
+  # Python libraries the Proxmox modules need. requests_toolbelt is only
+  # used for uploads over 256 MB, which includes the ISO.
+  ansible_python="$(head -n 1 "$(command -v ansible-playbook)" | sed 's/^#!//')"
+  for module in proxmoxer requests requests_toolbelt; do
+    $ansible_python -I -c "import $module" 2>/dev/null \
+      && ok "Python library $module" \
+      || missing "Python library $module for Ansible ($ansible_python)"
+  done
+  for collection in community.proxmox community.general ansible.posix; do
+    ansible-galaxy collection list "$collection" 2>/dev/null | grep -q "^$collection " \
+      && ok "Ansible collection $collection" \
+      || missing "Ansible collection $collection"
+  done
+fi
 
-# Python libraries the Proxmox modules need. requests_toolbelt is only used
-# for uploads over 256 MB, which includes the ISO.
-ansible_python="$(head -n 1 "$(command -v ansible-playbook)" | sed 's/^#!//')"
-for module in proxmoxer requests requests_toolbelt; do
-  $ansible_python -I -c "import $module" 2>/dev/null \
-    || die "Python library $module is missing for Ansible ($ansible_python)"
-done
+[ "$problems" -eq 0 ] || die "$problems prerequisite(s) missing"
+[ "$mode" = check ] && { echo "All prerequisites are present."; exit 0; }
 
-for collection in community.proxmox community.general ansible.posix; do
-  ansible-galaxy collection list "$collection" 2>/dev/null | grep -q "^$collection " \
-    || die "Ansible collection $collection is not installed"
-done
+installer_key="$(cat "$NIXOS_INSTALLER_PUBLIC_KEY")"
+if $in_container; then
+  step "Building the installer ISO"
+  iso_name="$(NIXOS_INSTALLER_AUTHORIZED_KEY="$installer_key" scripts/build-iso | tail -n 1)"
+else
+  step "Building the Nix container image"
+  # Only the nix stage: building the ISO needs nothing else.
+  docker build --target nix \
+    --build-arg UID="$(id -u)" \
+    --build-arg GID="$(id -g)" \
+    -t nixos-lab:nix .
 
-step "Building the Nix container image"
-docker build \
-  --build-arg UID="$(id -u)" \
-  --build-arg GID="$(id -g)" \
-  -t nixos-lab .
+  # Keep the Nix store in a volume so later builds reuse it. /nix also
+  # holds the Nix install, so the volume is tied to the nix stage's image
+  # ID; ./ui.sh --docker mounts the same one.
+  image_id="$(docker image inspect -f '{{.Id}}' nixos-lab:nix | cut -d: -f2 | cut -c1-12)"
+  nix_volume="nixos-lab-nix-$image_id"
 
-# Keep the Nix store in a volume so later builds reuse it. The volume is tied
-# to the image ID, because a rebuilt image has its own Nix install.
-image_id="$(docker image inspect -f '{{.Id}}' nixos-lab | cut -d: -f2 | cut -c1-12)"
-nix_volume="nixos-lab-nix-$image_id"
-
-step "Building the installer ISO"
-mkdir -p build
-iso_name="$(
-  docker run --rm \
-    -v "$repo_root:/workspace" \
-    -v "$nix_volume:/nix" \
-    -e NIXOS_INSTALLER_AUTHORIZED_KEY="$(cat "$NIXOS_INSTALLER_PUBLIC_KEY")" \
-    nixos-lab \
-    bash -euo pipefail -c '
-      out="$(nix build --impure --no-link --print-out-paths \
-        .#nixosConfigurations.installer.config.system.build.isoImage)"
-      iso="$(find "$out/iso" -name "*.iso" | head -n 1)"
-      [ -n "$iso" ] || { echo "no ISO found in $out/iso" >&2; exit 1; }
-      # Name the ISO after its store hash so each build gets a unique name.
-      name="nixos-installer-$(basename "$out" | cut -c1-12).iso"
-      if [ ! -f "build/$name" ]; then
-        cp "$iso" "build/$name"
-        chmod 0644 "build/$name"
-      fi
-      echo "$name"
-    '
-)"
+  step "Building the installer ISO"
+  iso_name="$(
+    docker run --rm \
+      -v "$repo_root:/workspace" \
+      -v "$nix_volume:/nix" \
+      -e NIXOS_INSTALLER_AUTHORIZED_KEY="$installer_key" \
+      nixos-lab:nix \
+      scripts/build-iso | tail -n 1
+  )"
+fi
 echo "Installer ISO: build/$iso_name"
+if [ "$mode" = iso ]; then
+  echo "$repo_root/build/$iso_name"
+  exit 0
+fi
 
 step "Uploading the ISO and building the Proxmox template"
 ansible-playbook proxmox/bootstrap.yaml \

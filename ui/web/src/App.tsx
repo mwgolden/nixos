@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
+import { TemplatePage } from "./Template";
 import { edgeLabel, Topology } from "./Topology";
 
 // Pages are picked from the URL hash: #/ for the list, #/networks/<name>,
@@ -43,6 +44,7 @@ export function App() {
         <a className="brand" href="#/">nixlab</a>
         <nav>
           <a href="#/" aria-current={route.length === 0 || route[0] === "networks" ? "page" : undefined}>Networks</a>
+          <a href="#/template" aria-current={route[0] === "template" ? "page" : undefined}>Template</a>
           <a href="#/runs" aria-current={route[0] === "runs" ? "page" : undefined}>Runs</a>
         </nav>
       </header>
@@ -53,6 +55,8 @@ export function App() {
           <RunPage id={route[1]} />
         ) : route[0] === "runs" ? (
           <RunsPage />
+        ) : route[0] === "template" ? (
+          <TemplatePage />
         ) : (
           <NetworksPage />
         )}

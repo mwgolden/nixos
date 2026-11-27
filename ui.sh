@@ -70,6 +70,25 @@ run_local() {
   exec "$python" -m ui.server --port "$port"
 }
 
+# Nix store volumes from older images can't be used again; offer to free
+# their space.
+offer_volume_cleanup() {
+  local keep="$1" old
+  old="$(docker volume ls -q --filter name=nixos-lab-nix- | grep -vx "$keep" || true)"
+  [ -n "$old" ] || return 0
+  echo "Nix store volumes from older images: $(echo "$old" | tr '\n' ' ')" >&2
+  if [ -t 0 ]; then
+    local answer
+    read -r -p "Remove them? [y/N] " answer
+    if [[ "$answer" =~ ^[Yy] ]]; then
+      # A volume still in use by a container is left, and docker says so.
+      echo "$old" | xargs docker volume rm >&2 || true
+    fi
+  else
+    echo "Remove them with: docker volume rm $(echo "$old" | tr '\n' ' ')" >&2
+  fi
+}
+
 # Docker: the same paths inside and out, so that proxmox/.env, run logs and
 # Ansible's output mean the same thing on both sides (docs/plans/WEB-UI.md,
 # "Same paths inside and out").
@@ -80,9 +99,19 @@ run_docker() {
 
   echo "==> Building the image (cached after the first time)" >&2
   docker build --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" -t nixos-lab . >&2
+  docker build --target nix --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" \
+    -t nixos-lab:nix . >/dev/null
+
+  # The Nix store, shared with bootstrap.sh: a volume named after the nix
+  # stage's image ID, since /nix also holds the Nix install.
+  local nix_id nix_volume
+  nix_id="$(docker image inspect -f '{{.Id}}' nixos-lab:nix | cut -d: -f2 | cut -c1-12)"
+  nix_volume="nixos-lab-nix-$nix_id"
+  offer_volume_cleanup "$nix_volume"
 
   local mounts=(
     -v "$repo_root:$repo_root"
+    -v "$nix_volume:/nix"
     # HOME is the workstation's path, on a scratch filesystem owned by
     # you, with your ~/.ssh in it: deploys update known_hosts, and SSH
     # certificates and config live there.

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Builds the NixOS installer ISO with Nix and copies it to build/, named
+# after its store hash, so each build gets its own name. Prints that name
+# on the last line.
+#
+# Run from the repository root, with Nix and NIXOS_INSTALLER_AUTHORIZED_KEY
+# (the installer's public key, as text) set. bootstrap.sh runs it: directly
+# in the project's image (NIXLAB_IN_CONTAINER=1), otherwise in a container
+# of that image.
+set -euo pipefail
+
+[ -n "${NIXOS_INSTALLER_AUTHORIZED_KEY:-}" ] \
+  || { echo "error: NIXOS_INSTALLER_AUTHORIZED_KEY is not set" >&2; exit 1; }
+
+mkdir -p build
+out="$(nix build --impure --no-link --print-out-paths \
+  .#nixosConfigurations.installer.config.system.build.isoImage)"
+iso="$(find "$out/iso" -name "*.iso" | head -n 1)"
+[ -n "$iso" ] || { echo "error: no ISO found in $out/iso" >&2; exit 1; }
+name="nixos-installer-$(basename "$out" | cut -c1-12).iso"
+if [ ! -f "build/$name" ]; then
+  cp "$iso" "build/$name"
+  chmod 0644 "build/$name"
+fi
+echo "$name"

@@ -11,9 +11,10 @@ export const ACTION_LABELS: Record<string, string> = {
   "deploy-host": "Deploy host",
   "destroy-host": "Destroy host",
   "destroy-network": "Destroy network",
+  "template-build": "Build template",
 };
 
-const DESTRUCTIVE = new Set(["destroy-host", "destroy-network"]);
+const DESTRUCTIVE = new Set(["destroy-host", "destroy-network", "template-build"]);
 
 export function runTitle(r: Pick<Run, "action" | "network" | "host">) {
   const what = ACTION_LABELS[r.action] ?? r.action;
