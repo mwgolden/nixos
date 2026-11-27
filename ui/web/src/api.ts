@@ -39,6 +39,37 @@ export interface Validation {
 export interface NetworkFile extends Validation {
   file: string;
   text: string;
+  hash: string;
+  data: any;
+}
+
+export interface Preview extends Validation {
+  text: string;
+  hash: string;
+  diff: string;
+  data: any;
+}
+
+export interface Change {
+  op: "set" | "delete" | "append";
+  path: (string | number)[];
+  value?: unknown;
+}
+
+export interface SchemaProp {
+  type: string | string[];
+  description?: string;
+  default?: unknown;
+  enum?: (string | number)[];
+  minimum?: number;
+  maximum?: number;
+  items?: SchemaProp;
+}
+
+export interface Schemas {
+  host_types: string[];
+  settings: Record<string, { description: string; properties: Record<string, SchemaProp> }>;
+  next_vm_id: number;
 }
 
 export interface DiagramNode {
@@ -187,6 +218,19 @@ export const api = {
   network: (name: string) => call<NetworkFile>(`/api/networks/${encodeURIComponent(name)}`),
   diagram: (name: string, refresh = false) =>
     call<Diagram>(`/api/networks/${encodeURIComponent(name)}/diagram${refresh ? "?refresh=true" : ""}`),
+  schema: () => call<Schemas>("/api/schema"),
+  preview: (name: string, body: { text?: string; changes?: Change[] }) =>
+    call<Preview>(`/api/networks/${encodeURIComponent(name)}/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  save: (name: string, baseHash: string, text: string) =>
+    call<{ name: string; hash: string; text: string }>(`/api/networks/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ base_hash: baseHash, text }),
+    }),
   template: (refresh = false) => call<TemplateStatus>(`/api/template${refresh ? "?refresh=true" : ""}`),
   locks: () => call<LockStatus>("/api/locks"),
   runs: (network?: string) =>

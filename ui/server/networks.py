@@ -51,6 +51,28 @@ class Networks:
             return None
         return path.read_text()
 
+    def write_text(self, name, text):
+        """Replaces networks/<name>.yaml in one step, keeping its mode."""
+        path = self.path(name)
+        tmp = path.with_name(f".{path.name}.tmp")
+        tmp.write_text(text)
+        if path.exists():
+            tmp.chmod(path.stat().st_mode & 0o777)
+        tmp.replace(path)
+
+    def next_vm_id(self):
+        """One more than the highest VM ID in any network file, for a new host."""
+        ids = [110]
+        for name in self.names():
+            try:
+                config = yaml.safe_load(self.read_text(name)) or {}
+            except yaml.YAMLError:
+                continue
+            for host in config.get("hosts") or [] if isinstance(config, dict) else []:
+                if isinstance(host, dict) and isinstance(host.get("vm_id"), int):
+                    ids.append(host["vm_id"])
+        return max(ids) + 1
+
     def host_names(self, name):
         """The host names in a network file as written, [] if it has none
         or doesn't parse."""

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
+import { EditorPage } from "./Editor";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { TemplatePage } from "./Template";
 import { edgeLabel, Topology } from "./Topology";
@@ -49,7 +50,9 @@ export function App() {
         </nav>
       </header>
       <main>
-        {route[0] === "networks" && route[1] ? (
+        {route[0] === "networks" && route[1] && route[2] === "edit" ? (
+          <EditorPage name={route[1]} />
+        ) : route[0] === "networks" && route[1] ? (
           <NetworkPage name={route[1]} />
         ) : route[0] === "runs" && route[1] ? (
           <RunPage id={route[1]} />
@@ -167,7 +170,10 @@ function NetworkPage({ name }: { name: string }) {
       <p className="crumbs"><a href="#/">Networks</a> / {name}</p>
       <div className="page-head">
         <h1>{name}</h1>
-        {file.data && <Badge valid={file.data.valid} warnings={file.data.warnings.length} />}
+        <div className="section-tools">
+          {file.data && <Badge valid={file.data.valid} warnings={file.data.warnings.length} />}
+          <a className="button-link" href={`#/networks/${name}/edit`}>Edit</a>
+        </div>
       </div>
       {file.error && <Failure error={file.error} />}
       {file.data && (

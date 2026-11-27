@@ -1,12 +1,13 @@
 # Web UI
 
-A web front end over this repository. It's being built in steps; the plan, and what each step adds, is in [docs/plans/WEB-UI.md](../docs/plans/WEB-UI.md).
+A web front end over this repository. The plan it was built from, step by step, is [docs/plans/WEB-UI.md](../docs/plans/WEB-UI.md).
 
-So far (steps 1 to 5) it:
+It:
 
-- lists the network files and checks them, with the same code as `playbooks/validate-network.yaml`;
-- shows each network's topology, with which hosts are deployed and running. Its own call to Proxmox only reads the node's VM list, with the playbooks' settings (`proxmox/vars.yaml`, and `PROXMOX_TOKEN_SECRET` from the environment or `proxmox/.env`);
+- lists the network files and checks them, with the same code as `playbooks/validate-network.yaml`.
+- shows each network's topology, with which hosts are deployed and running. Its own call to Proxmox only reads the node's VM list, with the playbooks' settings (`proxmox/vars.yaml`, and `PROXMOX_TOKEN_SECRET` from the environment or `proxmox/.env`).
 - runs the playbooks: validate, verify, deploy a network or a host, destroy a host or a network (you type the name to confirm), and redraw diagrams. Each run shows a live grid of tasks and hosts and the full output, and can be cancelled.
+- edits network files: forms for the network and each host (its type's settings come from [networks/schema/](../networks/schema/)), or the raw YAML, checked as you type, with the diff before saving. Comments and layout are kept, and only the edited lines change. A file with errors can't be saved, nor one changed on disk since you opened it, nor one whose network a run is using.
 - shows the template (VM 110), what may have been cloned from it, the installer ISOs and `bootstrap.sh --check`'s results, and builds or rebuilds it by running `./bootstrap.sh`. A rebuild is refused while any VM this project deployed exists: on LVM-thin storage Proxmox doesn't say which are linked clones, and it won't delete a template they use.
 
 ## Runs
@@ -59,7 +60,7 @@ The server will be able to run playbooks with the Proxmox token, so it only acce
 
 | Path | What |
 |---|---|
-| `server/` | Python: the FastAPI app (`app.py`), the access rules (`access.py`), the network files and their diagrams (`networks.py`, which imports `plugins/filter/network_config.py` and `network_diagram.py`), reading Proxmox (`proxmox.py`), runs (`runs.py`), lock status (`locks.py`) and the template page (`template.py`) |
+| `server/` | Python: the FastAPI app (`app.py`), the access rules (`access.py`), the network files and their diagrams (`networks.py`, which imports `plugins/filter/network_config.py` and `network_diagram.py`), reading Proxmox (`proxmox.py`), runs (`runs.py`), lock status (`locks.py`), the template page (`template.py`) and editing files (`editor.py`) |
 | `web/` | React and TypeScript, built with Vite into `web/dist/`. The topology view is `src/Topology.tsx`, drawn with React Flow from `network_diagram_model` |
 | `../ui.sh` | Builds the front end if needed and starts the server |
 | `../tests/test_ui_*.py`, `../tests/test_run_lock.py` | The server's and the locks' tests, run with the others: `.venv/bin/python -m unittest discover -s tests`. Runs are tested with throwaway playbooks on localhost |

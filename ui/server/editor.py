@@ -1,0 +1,169 @@
+"""Editing network files without losing their comments.
+
+Changes are made with ruamel.yaml in round-trip mode, which keeps
+comments, key order and formatting, and lines the change didn't touch are
+kept exactly as they were (ruamel drops trailing spaces, for one). So a
+save changes only the lines that were edited.
+
+Wherever ruamel reformats without changing anything (a flow-style list
+over several lines put on one, blank lines at the top dropped, trailing
+spaces), the original text is kept.
+
+A change is {"op": "set" | "delete" | "append", "path": [...], "value": ...}:
+path is the keys and list indexes from the top of the file, such as
+["hosts", 2, "settings", "port"]. "set" creates missing mappings on the
+way, "delete" removes a key or list item (and is a no-op if it's
+missing), and "append" adds value to the list at path.
+"""
+
+import difflib
+import hashlib
+import io
+import json
+
+from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.error import YAMLError
+
+
+class EditError(Exception):
+    pass
+
+
+def _yaml():
+    y = YAML()
+    y.preserve_quotes = True
+    y.width = 4096
+    # The project's style: lists indented under their key.
+    y.indent(mapping=2, sequence=4, offset=2)
+    return y
+
+
+def text_hash(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def load(text):
+    try:
+        return _yaml().load(text)
+    except YAMLError as err:
+        raise EditError(f"Not valid YAML: {err}") from err
+
+
+def dump(doc, original):
+    out = io.StringIO()
+    _yaml().dump(doc, out)
+    return keep_untouched(original, out.getvalue())
+
+
+def keep_untouched(original, new):
+    """new, with each stretch that differs from original only in
+    whitespace replaced by the original's text."""
+    old_lines = original.splitlines(keepends=True)
+    new_lines = new.splitlines(keepends=True)
+    matcher = difflib.SequenceMatcher(None, [l.rstrip() for l in old_lines], [l.rstrip() for l in new_lines],
+                                      autojunk=False)
+    result = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        old, new_part = old_lines[i1:i2], new_lines[j1:j2]
+        same = tag == "equal" or "".join("".join(old).split()) == "".join("".join(new_part).split())
+        result += old if same else new_part
+    text = "".join(result)
+    # Keep the original's ending: with or without a final newline.
+    if original and not original.endswith("\n") and text.endswith("\n"):
+        text = text[:-1]
+    return text
+
+
+def _plain(value):
+    """A JSON value for a form field: ruamel's types turned into plain ones."""
+    return json.loads(json.dumps(value, default=str))
+
+
+def _to_yaml(value):
+    if isinstance(value, dict):
+        m = CommentedMap()
+        for k, v in value.items():
+            m[k] = _to_yaml(v)
+        return m
+    if isinstance(value, list):
+        return CommentedSeq([_to_yaml(v) for v in value])
+    return value
+
+
+def _walk(doc, path, create):
+    node = doc
+    for i, key in enumerate(path):
+        if isinstance(node, list):
+            if not isinstance(key, int) or not -len(node) <= key < len(node):
+                raise EditError(f"No item {key} at {_where(path[:i])}.")
+            node = node[key]
+        elif isinstance(node, dict):
+            if key not in node or node[key] is None:
+                if not create:
+                    return None
+                node[key] = CommentedMap()
+            node = node[key]
+        else:
+            raise EditError(f"{_where(path[:i])} isn't a mapping or a list.")
+    return node
+
+
+def _where(path):
+    return ".".join(str(p) for p in path) or "the top of the file"
+
+
+def apply(text, changes):
+    """text with changes made, keeping everything else as it was."""
+    doc = load(text)
+    if doc is None:
+        doc = CommentedMap()
+    for change in changes:
+        op, path = change.get("op"), list(change.get("path") or [])
+        if op not in ("set", "delete", "append") or (not path and op != "append"):
+            raise EditError(f"Unknown change: {change}.")
+        if op == "append":
+            target = _walk(doc, path, create=True)
+            if isinstance(target, CommentedMap) and not target and path:
+                parent = _walk(doc, path[:-1], create=True)
+                parent[path[-1]] = target = CommentedSeq()
+            if not isinstance(target, list):
+                raise EditError(f"{_where(path)} isn't a list.")
+            target.append(_to_yaml(change.get("value")))
+            continue
+        parent = _walk(doc, path[:-1], create=(op == "set"))
+        key = path[-1]
+        if op == "set":
+            if isinstance(parent, list):
+                if not isinstance(key, int) or not -len(parent) <= key < len(parent):
+                    raise EditError(f"No item {key} at {_where(path[:-1])}.")
+            elif not isinstance(parent, dict):
+                raise EditError(f"{_where(path[:-1])} isn't a mapping.")
+            value = _to_yaml(change.get("value"))
+            if isinstance(parent, dict) and key not in parent and not isinstance(value, (dict, list)):
+                # A new plain value goes with its kind, before the first
+                # key holding a mapping or list, rather than after them.
+                nested = [i for i, k in enumerate(parent) if isinstance(parent[k], (dict, list))]
+                if nested:
+                    parent.insert(nested[0], key, value)
+                    continue
+            parent[key] = value
+        elif parent is not None:
+            if isinstance(parent, list) and isinstance(key, int) and -len(parent) <= key < len(parent):
+                del parent[key]
+            elif isinstance(parent, dict) and key in parent:
+                del parent[key]
+    return dump(doc, text)
+
+
+def data(text):
+    """The file as plain data, or None if it isn't valid YAML."""
+    try:
+        return _plain(load(text))
+    except EditError:
+        return None
+
+
+def diff(old, new, name):
+    return "".join(difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True),
+                                        fromfile=f"networks/{name}.yaml", tofile=f"networks/{name}.yaml (edited)"))

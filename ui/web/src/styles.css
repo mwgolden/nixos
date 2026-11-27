@@ -221,3 +221,36 @@ pre.output { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break
 .checks li.ok span { color: var(--ok); }
 .checks li.bad { color: var(--bad); }
 .notice .flush { margin: 0; }
+
+/* Editor */
+a.button-link {
+  display: inline-block; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); text-decoration: none;
+}
+.notice.ok-notice { background: var(--ok-bg); color: var(--ok); }
+.tabs { display: flex; gap: 4px; margin-top: 24px; border-bottom: 1px solid var(--border); }
+.tabs button:not(.react-flow__controls-button) { border-radius: 6px 6px 0 0; border-bottom: 0; background: transparent; color: var(--muted); }
+.tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); font-weight: 600; border-color: var(--border); }
+.field-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px 16px; margin: 10px 0; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field label { font-size: 0.82em; font-weight: 600; font-family: var(--mono); }
+.field small { color: var(--muted); font-size: 0.78em; line-height: 1.35; }
+.field input, .field select, .field textarea, .tabs + section select, .actions select {
+  font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg); color: var(--text); min-width: 0;
+}
+.field textarea { font-family: var(--mono); font-size: 0.88em; resize: vertical; }
+.host-card { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 10px 16px; margin-top: 10px; }
+.host-card.has-errors { border-color: var(--bad); }
+.host-card summary { cursor: pointer; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.host-card h4 { margin: 16px 0 0; font-family: var(--mono); font-size: 0.9em; }
+.inline-messages { margin: 10px 0 0; padding: 8px 12px 8px 28px; border-radius: 6px; font-size: 0.9em; }
+.inline-messages.error { background: var(--bad-bg); color: var(--bad); }
+.inline-messages.warn { background: var(--warn-bg); color: var(--warn); }
+textarea.yaml-editor {
+  width: 100%; font-family: var(--mono); font-size: 0.85em; line-height: 1.45; padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg); color: var(--text); resize: vertical;
+}
+pre.diff .add { color: var(--ok); background: var(--ok-bg); display: inline-block; width: 100%; }
+pre.diff .del { color: var(--bad); background: var(--bad-bg); display: inline-block; width: 100%; }
+pre.diff .hunk { color: var(--muted); }

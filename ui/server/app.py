@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from . import editor
 from .access import Access
 from .locks import Locks
 from .networks import InvalidNetworks, Networks
@@ -26,6 +27,16 @@ WEB_DIST = pathlib.Path(os.environ.get("NIXLAB_UI_WEB") or ROOT / "ui" / "web" /
 
 class ValidateRequest(BaseModel):
     name: str
+    text: str
+
+
+class PreviewRequest(BaseModel):
+    text: str | None = None
+    changes: list[dict] = []
+
+
+class SaveRequest(BaseModel):
+    base_hash: str
     text: str
 
 
@@ -71,8 +82,53 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
         text = networks.read_text(name)
         if text is None:
             raise HTTPException(404, f"There is no networks/{name}.yaml.")
-        return {"name": name, "file": f"networks/{name}.yaml", "text": text,
-                **networks.validate(name, text)}
+        return {"name": name, "file": f"networks/{name}.yaml", "text": text, "hash": editor.text_hash(text),
+                "data": editor.data(text), **networks.validate(name, text)}
+
+    @api.get("/api/schema")
+    def schema():
+        """Each host type's settings, for the editor's forms."""
+        return {"host_types": networks.nc.HOST_TYPES,
+                "settings": {kind: networks.nc.settings_schema(kind) for kind in networks.nc.HOST_TYPES},
+                "next_vm_id": networks.next_vm_id()}
+
+    @api.post("/api/networks/{name}/preview")
+    def preview(name: str, request: PreviewRequest):
+        """The file with changes made (to the given text, or to the file
+        as it is), its diff from the file on disk, and its checks. Nothing
+        is written."""
+        require_name(name)
+        disk = networks.read_text(name)
+        if disk is None:
+            raise HTTPException(404, f"There is no networks/{name}.yaml.")
+        text = disk if request.text is None else request.text
+        try:
+            if request.changes:
+                text = editor.apply(text, request.changes)
+        except editor.EditError as err:
+            raise HTTPException(400, str(err))
+        return {"name": name, "text": text, "data": editor.data(text), "hash": editor.text_hash(disk),
+                "diff": editor.diff(disk, text, name), **networks.validate(name, text)}
+
+    @api.put("/api/networks/{name}")
+    def save(name: str, request: SaveRequest):
+        require_name(name)
+        disk = networks.read_text(name)
+        if disk is None:
+            raise HTTPException(404, f"There is no networks/{name}.yaml.")
+        if editor.text_hash(disk) != request.base_hash:
+            return JSONResponse({"detail": f"networks/{name}.yaml changed on disk since you opened it. "
+                                           "Reload it, then make your changes again."}, status_code=409)
+        busy = locks.busy("network", name)
+        if busy:
+            return JSONResponse({"detail": f"Not saved while a run uses the network. {busy}"}, status_code=409)
+        checks = networks.validate(name, request.text)
+        if not checks["valid"]:
+            return JSONResponse({"detail": "Not saved: the file would have problems, and every deploy checks "
+                                           "all the network files.",
+                                 "errors": checks["errors"] + checks["other_errors"]}, status_code=422)
+        networks.write_text(name, request.text)
+        return {"name": name, "hash": editor.text_hash(request.text), "text": request.text}
 
     @api.get("/api/networks/{name}/diagram")
     def diagram(name: str, refresh: bool = False):
