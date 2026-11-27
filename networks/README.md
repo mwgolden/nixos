@@ -55,7 +55,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `data_disk` | postgres, gitea, garage, nats, openbao, monitoring; optional for gitea_runner | `size_gb` and `storage`. It can grow but never shrink. |
 | `expose` | no, isolated networks only | Ports forwarded to this host from its router's WAN address. Each entry has `port` (on the host), and optionally `wan_port` (on the router, defaults to `port`), `proto` (`tcp` or `udp`, defaults to `tcp`) and `name` (needed when a host has more than one). Redeploy the router after changing these. |
 | `proxy` | no | Web services on this host for the network's `proxy` host to serve over HTTPS. Each entry has `name`, one DNS label, served as `<name>.<domain>`, and `port`, the port on this host. `external: true` also publishes it through the router's TCP 443 and 80 (isolated networks only; off by default). Needs a host of type `proxy` on the same network. See [roles/proxy](../roles/proxy/README.md). |
-| `settings` | no | Settings for this host type. The defaults are in the host type's role. |
+| `settings` | no | Settings for this host type. The defaults are in the host type's role, and [schema/](schema/) lists each type's settings with their types. |
 
 ## CPU type, cores and memory
 
@@ -221,6 +221,10 @@ Checked in the files, by [plugins/filter/network_config.py](../plugins/filter/ne
 - Host names are unique within each network.
 - VM IDs, addresses (including routers' `wan_ip`) and bridges are unique across all networks.
 - Subnets don't overlap.
+
+Reported as warnings, which don't stop a deploy:
+
+- A host's `settings:` against its type's schema in [schema/](schema/) (`<type>.json`, JSON Schema): a setting the role doesn't know, which it would ignore (often a typo), or a value of the wrong type or outside its range. They're warnings because all the files are checked together, so an error in one would stop deploys of every network. Settings the checks above already validate, such as an `openbao` host's `tls` and `pki`, are reported there, as errors.
 
 Checked against Proxmox:
 

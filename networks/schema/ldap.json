@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/ldap",
+  "title": "settings: of a ldap host",
+  "description": "An LDAP directory (lldap). Defaults are in roles/ldap/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "base_dn": {
+      "type": "string",
+      "description": "Root of the directory. Empty means made from the network's domain.",
+      "default": ""
+    },
+    "ldap_port": {
+      "type": "integer",
+      "description": "LDAP for clients (plain, not LDAPS).",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 3890
+    },
+    "http_port": {
+      "type": "integer",
+      "description": "The web interface.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 17170
+    }
+  },
+  "additionalProperties": false
+}

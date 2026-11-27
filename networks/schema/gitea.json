@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/gitea",
+  "title": "settings: of a gitea host",
+  "description": "A Gitea server. Defaults are in roles/gitea/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "http_port": {
+      "type": "integer",
+      "description": "Port the web interface listens on. Git over SSH uses the VM's SSH on 22.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 3000
+    },
+    "public_host": {
+      "type": "string",
+      "description": "The address people use to reach Gitea, in links and clone URLs. Empty means worked out from proxy: and expose: entries.",
+      "default": ""
+    },
+    "public_http_port": {
+      "type": [
+        "integer",
+        "string"
+      ],
+      "description": "Web port in links. Empty means worked out.",
+      "default": ""
+    },
+    "public_ssh_port": {
+      "type": [
+        "integer",
+        "string"
+      ],
+      "description": "SSH port in clone URLs. Empty means worked out.",
+      "default": ""
+    },
+    "allow_registration": {
+      "type": "boolean",
+      "description": "Let anyone who can reach Gitea create an account. When false, only the admin can add users.",
+      "default": false
+    }
+  },
+  "additionalProperties": false
+}

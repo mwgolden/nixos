@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/proxy",
+  "title": "settings: of a proxy host",
+  "description": "The network's reverse proxy (Caddy). Its routes come from proxy: entries on other hosts; it takes no settings. Defaults are in roles/proxy/defaults/main.yml.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

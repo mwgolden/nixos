@@ -1,0 +1,113 @@
+"""Tests for networks/schema/ and the settings check in
+plugins/filter/network_config.py.
+
+    .venv/bin/python -m unittest discover -s tests
+"""
+
+import json
+import unittest
+
+import yaml
+
+from test_network_config import ROOT, TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+
+SCHEMA_DIR = ROOT / "networks" / "schema"
+
+
+def warnings(files):
+    return nc.network_config_warnings(files, TEMPLATE_VM_ID, TEMPLATE_IP)
+
+
+def errors(files):
+    return nc.network_config_errors(files, TEMPLATE_VM_ID, TEMPLATE_IP)
+
+
+def host(files, network, name):
+    config = next(f["config"] for f in files if f["file"] == network)
+    return next(h for h in config["hosts"] if h["name"] == name)
+
+
+class SchemaFiles(unittest.TestCase):
+    def test_one_per_host_type(self):
+        self.assertEqual(sorted(p.stem for p in SCHEMA_DIR.glob("*.json")), sorted(nc.HOST_TYPES))
+
+    def test_shape(self):
+        for kind in nc.HOST_TYPES:
+            schema = json.loads((SCHEMA_DIR / f"{kind}.json").read_text())
+            self.assertEqual(schema["type"], "object", kind)
+            self.assertIs(schema["additionalProperties"], False, kind)
+            for key, prop in schema["properties"].items():
+                self.assertIn("type", prop, f"{kind}.{key}")
+                self.assertIn("description", prop, f"{kind}.{key}")
+
+    def test_covers_every_role_default(self):
+        # A setting added to a role's defaults must be added to its schema.
+        for kind in nc.HOST_TYPES:
+            defaults = yaml.safe_load((ROOT / "roles" / kind / "defaults" / "main.yml").read_text()) or {}
+            keys = set(defaults.get(f"{kind}_settings_defaults") or {})
+            schema = nc.settings_schema(kind)
+            self.assertLessEqual(keys, set(schema["properties"]), kind)
+
+    def test_defaults_match_their_schema(self):
+        for kind in nc.HOST_TYPES:
+            defaults = yaml.safe_load((ROOT / "roles" / kind / "defaults" / "main.yml").read_text()) or {}
+            values = defaults.get(f"{kind}_settings_defaults") or {}
+            self.assertEqual(nc.schema_problems(nc.settings_schema(kind), values, "settings"), [], kind)
+
+
+class SettingsCheck(unittest.TestCase):
+    def setUp(self):
+        self.files = load_networks()
+
+    def test_fixtures_are_clean(self):
+        self.assertEqual([w for w in warnings(self.files) if "settings" in w], [])
+
+    def test_unknown_setting(self):
+        host(self.files, "lab", "postgres")["settings"]["prot"] = 5433
+        found = warnings(self.files)
+        self.assertIn("host postgres (network lab): settings.prot isn't a known setting, so it's ignored. "
+                      "Known: adventureworks, allowed_networks, port, schemas, users, users_database, version.", found)
+        self.assertEqual(errors(self.files), [])  # a warning: deploys still go ahead
+
+    def test_wrong_type_and_range(self):
+        settings = host(self.files, "lab", "postgres").setdefault("settings", {})
+        settings.update(port="5432", version=15)
+        found = [w for w in warnings(self.files) if "settings." in w]
+        self.assertTrue(any("settings.port should be a whole number, not '5432'" in w for w in found), found)
+        self.assertTrue(any("settings.version should be one of 16, 17, 18, not 15" in w for w in found), found)
+
+    def test_nested(self):
+        settings = host(self.files, "lab", "router")["settings"]
+        settings["vpn"] = {"cidr": "10.201.0.0/24", "peers": [{"name": "laptop", "ip": "10.201.0.2", "key": "x"}]}
+        # vpn is checked by the checker itself, as errors; not twice.
+        self.assertFalse(any("settings.vpn" in w for w in warnings(self.files)))
+        self.assertTrue(any("settings.vpn.peers" in e or "key" in e for e in errors(self.files)))
+
+    def test_no_settings_is_fine(self):
+        host(self.files, "lab", "postgres").pop("settings", None)
+        self.assertFalse(any("settings" in w for w in warnings(self.files)))
+
+
+class SchemaProblems(unittest.TestCase):
+    SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
+        "a": {"type": ["integer", "string"]},
+        "b": {"type": "array", "items": {"type": "string"}},
+        "c": {"type": "boolean"},
+        "d": {"type": "integer", "minimum": 1, "maximum": 9},
+    }}
+
+    def test_cases(self):
+        p = lambda v: nc.schema_problems(self.SCHEMA, v, "settings")
+        self.assertEqual(p({"a": 1, "b": ["x"], "c": True, "d": 5}), [])
+        self.assertEqual(p({"a": ""}), [])
+        self.assertEqual(p({"a": True}), ["settings.a should be a whole number or text, not True."])
+        self.assertEqual(p({"b": ["x", 2]}), ["settings.b[1] should be text, not 2."])
+        self.assertEqual(p({"c": "yes"}), ["settings.c should be true or false, not 'yes'."])
+        self.assertEqual(p({"d": 0}), ["settings.d should be at least 1, not 0."])
+        self.assertEqual(p({"d": 10}), ["settings.d should be at most 9, not 10."])
+        self.assertEqual(p({"x": 1}), ["settings.x isn't a known setting, so it's ignored. Known: a, b, c, d."])
+        self.assertEqual(nc.schema_problems(self.SCHEMA, {"c": "no"}, "settings", skip={"c"}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

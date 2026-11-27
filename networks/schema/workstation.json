@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/workstation",
+  "title": "settings: of a workstation host",
+  "description": "A development workstation with a non-root user. Defaults are in roles/workstation/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "user": {
+      "type": "string",
+      "description": "Login name of the workstation's user. Not root or admin.",
+      "default": "dev"
+    },
+    "ssh_key_files": {
+      "type": "array",
+      "description": "Paths to SSH public key files the user logs in with, on the machine running Ansible.",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "sudo": {
+      "type": "boolean",
+      "description": "Let the user run anything as root with sudo, without a password.",
+      "default": false
+    },
+    "packages": {
+      "type": "array",
+      "description": "Extra packages from nixpkgs, by attribute name.",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "environment": {
+      "type": "object",
+      "description": "Environment variables for the user's shells, as NAME: value. Not secret: secret ones go in the secrets file.",
+      "default": {}
+    },
+    "tools": {
+      "type": "array",
+      "description": "Tools installed in the user's home with npm, uv or curl. See roles/workstation/README.md.",
+      "items": {
+        "type": "object"
+      },
+      "default": []
+    }
+  },
+  "additionalProperties": false
+}

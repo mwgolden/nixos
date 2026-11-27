@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/router",
+  "title": "settings: of a router host",
+  "description": "The router of an isolated network: NAT, firewall, DHCP and DNS. Defaults are in roles/router/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "dns_servers": {
+      "type": "array",
+      "description": "Upstream DNS servers the router forwards LAN clients' queries to.",
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        "1.1.1.1",
+        "9.9.9.9"
+      ]
+    },
+    "blocked_networks": {
+      "type": "array",
+      "description": "Networks LAN clients can't reach, as subnets.",
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        "192.168.0.0/16",
+        "172.16.0.0/12",
+        "10.0.0.0/8"
+      ]
+    },
+    "vpn": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "A WireGuard VPN into this network, off when unset: cidr (the VPN's subnet; the router is .1), port (UDP on the WAN address, default 51820), endpoint (what clients connect to; default wan_ip) and peers ({name, ip, public_key}).",
+      "properties": {
+        "cidr": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "peers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "ip": {
+                "type": "string"
+              },
+              "public_key": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

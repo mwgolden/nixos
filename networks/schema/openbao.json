@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/openbao",
+  "title": "settings: of a openbao host",
+  "description": "OpenBao, for secrets, SSH certificates and TLS. Defaults are in roles/openbao/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "port": {
+      "type": "integer",
+      "description": "Port the API and web UI listen on.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 8200
+    },
+    "ui": {
+      "type": "boolean",
+      "description": "Serve the web UI at /ui.",
+      "default": true
+    },
+    "key_shares": {
+      "type": "integer",
+      "description": "How many unseal keys the first deploy makes.",
+      "minimum": 1,
+      "default": 1
+    },
+    "key_threshold": {
+      "type": "integer",
+      "description": "How many unseal keys it takes to unseal.",
+      "minimum": 1,
+      "default": 1
+    },
+    "kv_mounts": {
+      "type": "array",
+      "description": "KV version 2 secrets engines to mount, by path. Removing a name doesn't delete the mount.",
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        "secret"
+      ]
+    },
+    "tls": {
+      "type": "string",
+      "description": "HTTPS on the listener.",
+      "enum": [
+        "none",
+        "self-signed",
+        "pki"
+      ],
+      "default": "none"
+    },
+    "admin_sources": {
+      "type": "array",
+      "description": "Addresses or subnets allowed to reach the port. [] means anyone who can reach the VM.",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "ssh_user_ca": {
+      "type": "boolean",
+      "description": "Sign administrators' SSH certificates. Needs tls.",
+      "default": false
+    },
+    "ssh_cert_max_ttl": {
+      "type": "string",
+      "description": "Longest certificate it signs, such as 24h.",
+      "default": "24h"
+    },
+    "admins": {
+      "type": "array",
+      "description": "Administrators allowed to ask for certificates: {name, roles, mfa}.",
+      "items": {
+        "type": "object"
+      }
+    },
+    "admin_mfa": {
+      "type": "boolean",
+      "description": "Every admin needs a TOTP code as well as the password.",
+      "default": false
+    },
+    "ssh_host_ca": {
+      "type": "boolean",
+      "description": "Sign hosts' SSH host certificates. Needs tls.",
+      "default": false
+    },
+    "ssh_host_cert_ttl": {
+      "type": "string",
+      "description": "How long host certificates are valid, such as 8760h.",
+      "default": "8760h"
+    },
+    "pki": {
+      "type": [
+        "boolean",
+        "object"
+      ],
+      "description": "A TLS root CA with an intermediate per network whose security.pki names this host. Needs tls. true, or a mapping of permitted_domains, root_ttl, intermediate_ttl and cert_ttl.",
+      "default": false
+    }
+  },
+  "additionalProperties": false
+}

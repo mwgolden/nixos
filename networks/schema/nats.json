@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/nats",
+  "title": "settings: of a nats host",
+  "description": "A NATS server with JetStream. Defaults are in roles/nats/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "port": {
+      "type": "integer",
+      "description": "Port clients connect to.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 4222
+    },
+    "jetstream": {
+      "type": "object",
+      "description": "JetStream limits: max_memory (such as 256M) and max_file (such as 50G; empty means 90% of the data disk).",
+      "properties": {
+        "max_memory": {
+          "type": "string",
+          "default": "256M"
+        },
+        "max_file": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

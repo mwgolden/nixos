@@ -12,6 +12,8 @@ unique within their network: a host is identified as <network>.<host>.
 """
 
 import ipaddress
+import json
+import pathlib
 import re
 
 NETWORK_TYPES = ("home", "isolated")
@@ -120,6 +122,75 @@ PKI_SETTINGS_DEFAULTS = {
 OPENBAO_ADMIN_KEYS = {"name", "roles", "mfa"}
 ADMIN_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 TTL_RE = re.compile(r"^[1-9][0-9]*[smh]$")
+
+
+# Each host type's settings:, as JSON Schema: networks/schema/<type>.json.
+# The web UI's forms read the same files. A setting the schema doesn't
+# know, or of the wrong type, is a warning, not an error: every network
+# file is checked together, so an error would stop every deploy.
+SCHEMA_DIR = pathlib.Path(__file__).resolve().parents[2] / "networks" / "schema"
+# Settings the checks below already validate, as errors; the schema only
+# says they exist.
+SETTINGS_CHECKED_ELSEWHERE = {
+    "openbao": {"tls", "ssh_user_ca", "ssh_host_ca", "pki", "kv_mounts"},
+    "postgres": {"allowed_networks"},
+    "router": {"vpn"},
+}
+_SCHEMAS = {}
+
+
+def settings_schema(kind):
+    """The schema of a host type's settings:, or None if there's none."""
+    if kind not in _SCHEMAS:
+        path = SCHEMA_DIR / f"{kind}.json"
+        try:
+            _SCHEMAS[kind] = json.loads(path.read_text()) if path.is_file() else None
+        except (OSError, ValueError):
+            _SCHEMAS[kind] = None
+    return _SCHEMAS[kind]
+
+
+_JSON_TYPES = {
+    "string": (lambda v: isinstance(v, str), "text"),
+    "integer": (lambda v: isinstance(v, int) and not isinstance(v, bool), "a whole number"),
+    "number": (lambda v: isinstance(v, (int, float)) and not isinstance(v, bool), "a number"),
+    "boolean": (lambda v: isinstance(v, bool), "true or false"),
+    "array": (lambda v: isinstance(v, list), "a list"),
+    "object": (lambda v: isinstance(v, dict), "a mapping"),
+    "null": (lambda v: v is None, "empty"),
+}
+
+
+def schema_problems(schema, value, where, skip=()):
+    """What doesn't match schema in value, for the subset of JSON Schema
+    networks/schema/ uses: type, enum, minimum, maximum, properties,
+    additionalProperties: false and items."""
+    problems = []
+    kinds = schema.get("type")
+    kinds = [kinds] if isinstance(kinds, str) else kinds or []
+    if kinds and not any(_JSON_TYPES[k][0](value) for k in kinds):
+        wanted = " or ".join(_JSON_TYPES[k][1] for k in kinds)
+        return [f"{where} should be {wanted}, not {value!r}."]
+    if "enum" in schema and value not in schema["enum"]:
+        problems.append(f"{where} should be one of {', '.join(map(str, schema['enum']))}, not {value!r}.")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            problems.append(f"{where} should be at least {schema['minimum']}, not {value}.")
+        if "maximum" in schema and value > schema["maximum"]:
+            problems.append(f"{where} should be at most {schema['maximum']}, not {value}.")
+    if isinstance(value, dict):
+        props = schema.get("properties", {})
+        if schema.get("additionalProperties") is False:
+            for key in sorted(set(value) - set(props)):
+                known = ", ".join(sorted(props)) or "none"
+                problems.append(f"{where}.{key} isn't a known setting, so it's ignored. Known: {known}.")
+        for key, sub in props.items():
+            if key in value and key not in skip:
+                problems += schema_problems(sub, value[key], f"{where}.{key}")
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        for i, item in enumerate(value):
+            problems += schema_problems(schema["items"], item, f"{where}[{i}]")
+    return problems
 
 
 def pki_settings(settings):
@@ -489,10 +560,16 @@ class _Checker:
 
         if not isinstance(host.get("settings", {}), dict):
             self.error(where, "settings must be a mapping.")
-        elif kind == "postgres":
-            self.check_allowed_networks(where, host.get("settings") or {})
-        elif kind == "openbao":
-            self.check_openbao_authority(where, host.get("settings") or {})
+        else:
+            settings = host.get("settings") or {}
+            schema = settings_schema(kind)
+            if schema is not None:
+                for problem in schema_problems(schema, settings, "settings", SETTINGS_CHECKED_ELSEWHERE.get(kind, ())):
+                    self.warn(where, problem)
+            if kind == "postgres":
+                self.check_allowed_networks(where, settings)
+            elif kind == "openbao":
+                self.check_openbao_authority(where, settings)
 
         if "expose" in host:
             self.check_expose(net, where, host, kind)

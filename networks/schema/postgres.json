@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/postgres",
+  "title": "settings: of a postgres host",
+  "description": "A PostgreSQL server. Defaults are in roles/postgres/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "description": "PostgreSQL major version. Changing it on an existing server starts a new, empty data directory.",
+      "enum": [
+        16,
+        17,
+        18
+      ],
+      "default": 17
+    },
+    "port": {
+      "type": "integer",
+      "description": "Port PostgreSQL listens on.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 5432
+    },
+    "allowed_networks": {
+      "type": "array",
+      "description": "Networks allowed to connect with a password, as network names or subnets. Unset: the host's own network, its router's VPN, and the upstream network when the host has expose: entries.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "adventureworks": {
+      "type": "object",
+      "description": "The AdventureWorks sample database, loaded only if the database doesn't exist yet.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "database": {
+          "type": "string",
+          "default": "Adventureworks"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "users_database": {
+      "type": "string",
+      "description": "Database the users, schemas and access below apply to. See roles/postgres/USERS.md."
+    },
+    "schemas": {
+      "type": "array",
+      "description": "Schemas to create if missing: {name, owner}.",
+      "items": {
+        "type": "object"
+      }
+    },
+    "users": {
+      "type": "array",
+      "description": "Users and their access: {name, schemas: [{schema, access}], roles, state}. Passwords go in secrets/<network>/<host>-users.env.",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "additionalProperties": false
+}

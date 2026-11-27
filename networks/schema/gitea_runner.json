@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/gitea_runner",
+  "title": "settings: of a gitea_runner host",
+  "description": "A Gitea Actions runner. Defaults are in roles/gitea_runner/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "gitea": {
+      "type": "string",
+      "description": "The gitea host on this network to register with. Empty means the network's only gitea host.",
+      "default": ""
+    },
+    "capacity": {
+      "type": "integer",
+      "description": "How many jobs run at once.",
+      "minimum": 1,
+      "default": 1
+    },
+    "docker": {
+      "type": "boolean",
+      "description": "Run Docker, for jobs whose label points at a docker:// image.",
+      "default": true
+    },
+    "labels": {
+      "type": "array",
+      "description": "What workflows ask for in runs-on:, as <label>:docker://<image> or <label>:host.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "cache_port": {
+      "type": "integer",
+      "description": "Port of the runner's cache server, for actions/cache.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 8088
+    }
+  },
+  "additionalProperties": false
+}
