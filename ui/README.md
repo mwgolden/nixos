@@ -19,13 +19,31 @@ Cancel sends Ctrl-C (SIGINT) to the run, then stops it harder if it hasn't ended
 ## Running it
 
 ```bash
-uv pip install --python .venv/bin/python fastapi uvicorn httpx   # once
-./ui.sh                                                          # or ./ui.sh --port 8480
+uv pip install --python .venv/bin/python -r requirements.txt   # once
+./ui.sh                                                        # or ./ui.sh --port 8480
+```
+
+Or in Docker, with nothing installed but Docker, `proxmox/.env` and the SSH keys:
+
+```bash
+./ui.sh --docker
 ```
 
 It prints a URL such as `http://127.0.0.1:8470/?token=…`. Open that one: the token is swapped for a cookie, and without it every request is refused. A new token is made each time the server starts.
 
 `ui.sh` builds the front end first when `ui/web/dist/` is missing or older than its sources: with npm if it's installed, otherwise in a `node` container. The server runs from `.venv`, from the repository root.
+
+### In Docker
+
+`./ui.sh --docker` builds the project's image (the same one `bootstrap.sh` uses: Nix, Python 3.13 with the libraries in `requirements.txt`, and the built front end) and runs the server in it, in the foreground; Ctrl-C stops it and its runs. Paths are the same inside and out, so `proxmox/.env`, the run logs and Ansible's output read the same either way:
+
+- the repository is mounted at its own path, and the container runs as you, so what it writes is yours;
+- `HOME` is your home directory's path, with your `~/.ssh` mounted in it (deploys update `known_hosts`, and SSH certificates and config live there);
+- the key files named in `proxmox/.env` that aren't in `~/.ssh` are mounted read-only at their own paths;
+- your SSH agent's socket is passed through, if `SSH_AUTH_SOCK` is set;
+- the container uses the host's network, so it reaches Proxmox and the routers as your machine does, and the server's `127.0.0.1` is your machine's.
+
+Settings in `~/.ssh/config` that point at things only your machine has (an `IdentityAgent` socket, a `ProxyCommand` program) won't work in the container. Runs in the container and in a terminal on the host share the same locks.
 
 ## Access
 

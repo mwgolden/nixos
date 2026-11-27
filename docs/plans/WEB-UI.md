@@ -12,6 +12,7 @@ This replaces an earlier plan for an Electron app. A web app needs no packaging,
   - npm isn't installed on this workstation, so `ui.sh` builds the front end in a `node:22` container when it can't find npm.
 - **Step 2, read-only network view: done.** `network_diagram_model()` in `plugins/filter/network_diagram.py` returns the groups, nodes and edges as data, and the Mermaid flowchart is now drawn from it (the Markdown output is unchanged). `GET /api/networks/{name}/diagram` returns the model and each host's state, and `GET /api/proxmox` whether Proxmox can be read; the server reads the node's VM list (one GET, kept for 15 seconds) with the playbooks' settings and `PROXMOX_TOKEN_SECRET` from the environment or `proxmox/.env`. The network page draws the topology with React Flow 13 in a fixed layout, colours hosts by state (running, stopped, not deployed), and lists hosts and connections.
 - **Step 3, runs and locks: done.** The lock callback (`plugins/callback/nixlab_lock.py`), `playbooks/tasks/lock.yml`, and `nixlab_lock` on the first play of every playbook in 2.4 and on a new first play of `proxmox/bootstrap.yaml`; terminal runs are locked from here on. The events callback (`plugins/callback/nixlab_events.py`) and the run manager (`ui/server/runs.py`) replace ansible-runner, which would have written the Proxmox token to disk (2.3). The app has an Actions panel per network and per host, typed confirmation for destroys, a run view with a live task grid, output, cancel and run again, and a history. Tested with throwaway playbooks; the only real playbook run from the app so far is `validate-network.yaml`.
+- **Step 4, Docker: done.** The multi-stage `Dockerfile` (`nix`, `web`, final), `requirements.txt` with the pinned libraries, `.dockerignore`, Nix's settings in `/etc/nix/nix.conf`, and `./ui.sh --docker` with the mounts in 3.2. Checked in the container: Proxmox reads, a validate run, files written as your user, and a lock held on the host stopping a run in the container. The Nix store volume comes with step 5.
 
 ## 1. What the app does
 
@@ -171,15 +172,15 @@ This needs only Docker, `proxmox/.env` and the SSH keys on the workstation. `ui.
 |---|---|
 | `nix` | Debian, the build user, single-user Nix and `nixos-rebuild`, as today |
 | `web` | `node`, builds `ui/web/` into `dist/` |
-| final (from `nix`) | Python with Ansible, the collections, `proxmoxer`, `requests`, `requests_toolbelt`, `netaddr`, the server's libraries, `openssh-client`, and the built front end |
+| final (from `nix`) | Python 3.13 (from uv) with the pinned libraries in `requirements.txt` (Ansible, whose package includes the collections, the Proxmox modules' libraries and the server's), `openssh-client`, and the built front end |
 
-Python and its libraries live in `/opt/venv`, and the collections in `/usr/share/ansible/collections`, so nothing depends on the checkout's `.venv`, which was built for the host. The image sets `NIXLAB_IN_CONTAINER=1`; `bootstrap.sh` and the server use it to ignore the checkout's `.venv`, whose shebangs point at host paths.
+Python and its libraries live in `/opt/venv`, so nothing depends on the checkout's `.venv`, which was built for the host. Debian 12's Python 3.11 is older than ansible-core 2.21 supports, so uv installs 3.13 instead, which keeps the base image as it is. A `.dockerignore` sends only the files the build needs, so `secrets/`, keys and ISOs no longer go to the Docker daemon. The image sets `NIXLAB_IN_CONTAINER=1`; `bootstrap.sh` and the server use it to ignore the checkout's `.venv`, whose shebangs point at host paths.
 
 **Same paths inside and out.** `ui.sh` runs the container so that every path in `proxmox/.env`, in run logs and in Ansible's output means the same thing on both sides:
 
 - The repository is bind-mounted at its own path, read-write, and is the working directory. `networks/`, `secrets/`, `build/` and `ui-runs/` are the files on your disk, and git stays on the host.
 - The container runs as your UID and GID, so the files it writes are yours.
-- `HOME` is your home directory's path, and `~/.ssh` is mounted there read-write. Deploys update `known_hosts` from localhost tasks, and with OpenBao certificates SSH also needs `~/.ssh/nixlab/*-cert.pub` and the `~/.ssh/config` blocks from `scripts/ssh-cert`. Because `HOME` moves, Nix's settings go in `/etc/nix/nix.conf`, not the build user's `~/.config`.
+- `HOME` is your home directory's path, on a scratch filesystem (tmpfs) owned by you, and `~/.ssh` is mounted there read-write. Deploys update `known_hosts` from localhost tasks, and with OpenBao certificates SSH also needs `~/.ssh/nixlab/*-cert.pub` and the `~/.ssh/config` blocks from `scripts/ssh-cert`. Because `HOME` moves, Nix's settings go in `/etc/nix/nix.conf`, not the build user's `~/.config`.
 - Each of the four key files named in `proxmox/.env` that isn't under `~/.ssh` is mounted read-only at its own path. `proxmox/.env` comes with the repository.
 - If `SSH_AUTH_SOCK` is set, the agent's socket is mounted and passed through, for keys with a passphrase.
 

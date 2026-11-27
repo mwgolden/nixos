@@ -1,64 +1,135 @@
 #!/usr/bin/env bash
 # Start the web UI on http://127.0.0.1:8470/ and print its URL, with the
-# token it needs. See ui/README.md and docs/plans/WEB-UI.md.
+# token it needs: from .venv, or with --docker from the project's image.
+# See ui/README.md and docs/plans/WEB-UI.md.
 #
-# Usage: ./ui.sh [--port N]
+# Usage: ./ui.sh [--docker] [--port N]
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./ui.sh [--port N]
+Usage: ./ui.sh [--docker] [--port N]
 
+  --docker   Run the server in the project's Docker image, which has
+             Python, Ansible and Nix. Needs only Docker, proxmox/.env and
+             the SSH keys on this machine.
   --port N   Listen on 127.0.0.1:N instead of 8470.
 
-Runs the server from .venv. Builds the front end in ui/web/ first when it
-is missing or older than its sources, with npm if installed, otherwise in a
-Node container.
+Without --docker, runs the server from .venv, after building the front
+end in ui/web/ when it is missing or older than its sources (with npm if
+installed, otherwise in a Node container).
 EOF
 }
 
 die() { echo "error: $*" >&2; exit 1; }
 
 port="${NIXLAB_UI_PORT:-8470}"
+docker_mode=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) [ $# -ge 2 ] || die "--port needs a number"; port="$2"; shift ;;
-    --docker) die "running in Docker isn't implemented yet (step 4 of docs/plans/WEB-UI.md)" ;;
+    --docker) docker_mode=true ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
   shift
 done
+[[ "$port" =~ ^[0-9]+$ ]] || die "--port needs a number"
 
 repo_root="$(cd "$(dirname "$0")" && pwd)"
 cd "$repo_root"
 
-python=.venv/bin/python
-[ -x "$python" ] || die ".venv is missing; see the README's Quickstart"
-"$python" -I -c "import fastapi, uvicorn, yaml" 2>/dev/null \
-  || die "the UI's libraries are missing from .venv: uv pip install --python .venv/bin/python fastapi uvicorn"
-
-# The Node image used when npm isn't installed. Same major as the Dockerfile.
+# The Node image used when npm isn't installed. Same as the Dockerfile's.
 node_image="node:22.23.5-bookworm-slim"
 
-web=ui/web
-needs_build() {
-  [ -f "$web/dist/index.html" ] || return 0
-  [ -n "$(find "$web/src" "$web/index.html" "$web/package.json" "$web/package-lock.json" \
-            "$web/vite.config.ts" "$web/tsconfig.json" -newer "$web/dist/index.html" -print -quit)" ]
+run_local() {
+  local python=.venv/bin/python
+  [ -x "$python" ] || die ".venv is missing; see the README's Quickstart"
+  "$python" -I -c "import fastapi, uvicorn, yaml" 2>/dev/null \
+    || die "the UI's libraries are missing from .venv: uv pip install --python .venv/bin/python -r requirements.txt"
+
+  local web=ui/web
+  needs_build() {
+    [ -f "$web/dist/index.html" ] || return 0
+    [ -n "$(find "$web/src" "$web/index.html" "$web/package.json" "$web/package-lock.json" \
+              "$web/vite.config.ts" "$web/tsconfig.json" -newer "$web/dist/index.html" -print -quit)" ]
+  }
+  if needs_build; then
+    echo "==> Building the front end" >&2
+    if command -v npm >/dev/null; then
+      (cd "$web" && npm ci --ignore-scripts --no-fund --no-audit && npm run build)
+    elif command -v docker >/dev/null; then
+      docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
+        -v "$repo_root/$web:/web" -w /web "$node_image" \
+        sh -c 'npm ci --ignore-scripts --no-fund --no-audit && npm run build'
+    else
+      die "building the front end needs npm or Docker"
+    fi
+  fi
+
+  exec "$python" -m ui.server --port "$port"
 }
 
-if needs_build; then
-  echo "==> Building the front end" >&2
-  if command -v npm >/dev/null; then
-    (cd "$web" && npm ci --ignore-scripts --no-fund --no-audit && npm run build)
-  elif command -v docker >/dev/null; then
-    docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
-      -v "$repo_root/$web:/web" -w /web "$node_image" \
-      sh -c 'npm ci --ignore-scripts --no-fund --no-audit && npm run build'
-  else
-    die "building the front end needs npm or Docker"
-  fi
-fi
+# Docker: the same paths inside and out, so that proxmox/.env, run logs and
+# Ansible's output mean the same thing on both sides (docs/plans/WEB-UI.md,
+# "Same paths inside and out").
+run_docker() {
+  command -v docker >/dev/null || die "Docker is not installed"
+  docker info >/dev/null 2>&1 || die "cannot reach the Docker daemon"
+  [ -n "${HOME:-}" ] && [ -d "$HOME" ] || die "HOME is not set to a directory"
 
-exec "$python" -m ui.server --port "$port"
+  echo "==> Building the image (cached after the first time)" >&2
+  docker build --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" -t nixos-lab . >&2
+
+  local mounts=(
+    -v "$repo_root:$repo_root"
+    # HOME is the workstation's path, on a scratch filesystem owned by
+    # you, with your ~/.ssh in it: deploys update known_hosts, and SSH
+    # certificates and config live there.
+    --tmpfs "$HOME:rw,exec,uid=$(id -u),gid=$(id -g),mode=0755"
+  )
+  [ -d "$HOME/.ssh" ] && mounts+=(-v "$HOME/.ssh:$HOME/.ssh")
+
+  # Key files named in proxmox/.env that aren't under ~/.ssh, at their own
+  # paths, read-only. Read by sourcing the file, as the playbooks' users do.
+  if [ -f proxmox/.env ]; then
+    local path
+    while IFS= read -r path; do
+      [ -n "$path" ] || continue
+      case "$path" in "$HOME/.ssh/"*) continue ;; esac
+      [ -e "$path" ] && mounts+=(-v "$path:$path:ro")
+    done < <(
+      env -i HOME="$HOME" PATH="$PATH" bash -c '
+        set -a; source proxmox/.env >/dev/null
+        for key in NIXOS_INSTALLER_KEY NIXOS_INSTALLER_PUBLIC_KEY \
+                   NIXOS_DEPLOYMENT_PUBLIC_KEY NIXOS_DEPLOYMENT_PRIVATE_KEY; do
+          printf "%s\n" "${!key:-}"
+        done'
+    )
+  fi
+
+  local env_args=(-e "HOME=$HOME" -e "NIXLAB_UI_PORT=$port")
+  if [ -n "${SSH_AUTH_SOCK:-}" ] && [ -S "$SSH_AUTH_SOCK" ]; then
+    mounts+=(-v "$SSH_AUTH_SOCK:$SSH_AUTH_SOCK")
+    env_args+=(-e "SSH_AUTH_SOCK=$SSH_AUTH_SOCK")
+  fi
+
+  local tty=(-i)
+  [ -t 0 ] && [ -t 1 ] && tty=(-it)
+
+  echo "==> Starting the UI in Docker" >&2
+  exec docker run --rm "${tty[@]}" --init \
+    --name "nixlab-ui-$port" \
+    --network host \
+    --user "$(id -u):$(id -g)" \
+    "${mounts[@]}" "${env_args[@]}" \
+    -w "$repo_root" \
+    nixos-lab \
+    python -m ui.server --port "$port"
+}
+
+if $docker_mode; then
+  run_docker
+else
+  run_local
+fi

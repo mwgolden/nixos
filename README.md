@@ -93,7 +93,7 @@ To build your own network, start from [networks/README.md](networks/README.md), 
 | `scripts/ssh-cert`           | Gets SSH certificates from an OpenBao SSH user CA. See [roles/openbao/README.md](roles/openbao/README.md#ssh-certificates) |
 | `docs/`                      | [ARCHITECTURE.md](docs/ARCHITECTURE.md), the design and its decisions, and [plans/](docs/plans/) for changes to it |
 | `docs/network-diagrams/`     | One diagram per network, written by deploys. See [Network diagrams](#network-diagrams) |
-| `Dockerfile`, `start_container.sh` | Nix build container                                     |
+| `Dockerfile`, `start_container.sh` | The project's image: Nix for the ISO, plus Ansible and the web UI (`./ui.sh --docker`). `requirements.txt` pins its Python libraries |
 | `ui.sh`, `ui/`                | The web UI, in progress. See [ui/README.md](ui/README.md) and [docs/plans/WEB-UI.md](docs/plans/WEB-UI.md) |
 | `plugins/callback/`           | Run locks (`nixlab_lock.py`, see [One run at a time](#one-run-at-a-time)) and the web UI's run events (`nixlab_events.py`) |
 
@@ -119,11 +119,13 @@ On the workstation:
 
   Only the public keys go into the ISO and the installed systems. Never put a private key in the repository, the ISO or the Docker image.
 
-- **Optionally, for the web UI** ([ui/README.md](ui/README.md)), its libraries in the same `.venv`:
+- **Optionally, for the web UI** ([ui/README.md](ui/README.md)), its libraries in the same `.venv`. `requirements.txt` pins everything above and these, as the Docker image installs them:
 
   ```bash
-  uv pip install --python .venv/bin/python fastapi uvicorn httpx
+  uv pip install --python .venv/bin/python -r requirements.txt
   ```
+
+  Or run the UI with `./ui.sh --docker`, which needs none of this installed.
 
 On Proxmox:
 

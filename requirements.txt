@@ -1,0 +1,12 @@
+# Python libraries for running this project: Ansible (whose package
+# includes the collections the playbooks use), the Proxmox modules'
+# libraries, and the web UI's server. The Docker image installs exactly
+# these; the README's uv commands install the same.
+ansible==14.4.0
+proxmoxer==2.3.0
+requests==2.34.2
+requests-toolbelt==1.0.0
+netaddr==1.3.0
+fastapi==0.165.0
+uvicorn==0.54.0
+ruamel.yaml==0.19.1

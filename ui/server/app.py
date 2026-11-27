@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+import os
 import pathlib
 
 import yaml
@@ -18,7 +19,8 @@ from .proxmox import Proxmox
 from .runs import RunError, Runs
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-WEB_DIST = ROOT / "ui" / "web" / "dist"
+# The built front end: ui/web/dist, or the image's copy in Docker.
+WEB_DIST = pathlib.Path(os.environ.get("NIXLAB_UI_WEB") or ROOT / "ui" / "web" / "dist")
 
 
 class ValidateRequest(BaseModel):
