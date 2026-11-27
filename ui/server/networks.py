@@ -1,0 +1,173 @@
+"""Reading and validating the network files, with the project's own rules.
+
+Everything here calls plugins/filter/network_config.py, the same code the
+playbooks use, so the app and Ansible can't disagree about what's valid.
+Validation is read-only: nothing here writes a file or talks to Proxmox.
+"""
+
+import importlib.util
+import pathlib
+import re
+
+import yaml
+
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+
+
+def load_filter(root, name):
+    """Imports plugins/filter/<name>.py from the repository at root."""
+    path = pathlib.Path(root) / "plugins" / "filter" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"nixlab_{name}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Networks:
+    """The network files in <root>/networks, and the checks on them."""
+
+    def __init__(self, root):
+        self.root = pathlib.Path(root)
+        self.dir = self.root / "networks"
+        self.nc = load_filter(self.root, "network_config")
+        self.vars = yaml.safe_load((self.root / "proxmox" / "vars.yaml").read_text()) or {}
+
+    # Files
+
+    def names(self):
+        return sorted(p.stem for p in self.dir.glob("*.yaml"))
+
+    def path(self, name):
+        """The file for a network name, or None if the name isn't one a
+        network file could have (which also keeps paths inside networks/)."""
+        if not NAME_RE.match(name or ""):
+            return None
+        return self.dir / f"{name}.yaml"
+
+    def read_text(self, name):
+        path = self.path(name)
+        if path is None or not path.is_file():
+            return None
+        return path.read_text()
+
+    # Checks
+
+    def _parse(self, texts):
+        """texts: name -> YAML text. Returns (files for the checker, parse
+        errors by name). A file that doesn't parse is left out of the
+        checks, as an empty file would only add confusing errors."""
+        files, parse_errors = [], {}
+        for name, text in sorted(texts.items()):
+            try:
+                config = yaml.safe_load(text)
+            except yaml.YAMLError as err:
+                parse_errors[name] = f"networks/{name}.yaml is not valid YAML: {err}"
+                continue
+            files.append({"file": name, "config": config})
+        return files, parse_errors
+
+    def _check(self, texts):
+        files, parse_errors = self._parse(texts)
+        template_vm_id = self.vars.get("template_vm_id")
+        template_ip = self.vars.get("template_ip")
+        errors = self.nc.network_config_errors(files, template_vm_id, template_ip)
+        errors += self.nc.network_config_cpu_type_errors(self.vars.get("vm_cpu_type"))
+        # Warnings are only computed for valid files, as the playbooks do.
+        warnings = [] if errors or parse_errors else \
+            self.nc.network_config_warnings(files, template_vm_id, template_ip)
+        return files, parse_errors, errors, warnings
+
+    # How the checker names where a problem is (see _Checker in
+    # network_config.py). A network's name is its file's name once the
+    # first form has passed.
+    WHERE_RES = (
+        re.compile(r"^networks/([^/:]+)\.yaml\b"),
+        re.compile(r"^host [^:]*?\(network ([a-z][a-z0-9-]*)\)"),
+        re.compile(r"^network ([a-z][a-z0-9-]*)\b"),
+    )
+
+    @classmethod
+    def _split(cls, messages, names):
+        """Sorts messages by the network file they're about. Messages that
+        name no known file go under None."""
+        by_name = {name: [] for name in names}
+        by_name[None] = []
+        for message in messages:
+            key = None
+            for where in cls.WHERE_RES:
+                match = where.match(message)
+                if match:
+                    key = match.group(1) if match.group(1) in by_name else None
+                    break
+            by_name[key].append(message)
+        return by_name
+
+    def _summary(self, config):
+        """What a list of networks shows, from the file as written, so it
+        works for files with errors too. Never raises."""
+        net = config.get("network") if isinstance(config, dict) else None
+        net = net if isinstance(net, dict) else {}
+        hosts = config.get("hosts") if isinstance(config, dict) else None
+        hosts = hosts if isinstance(hosts, list) else []
+        out = []
+        for host in hosts:
+            if not isinstance(host, dict):
+                continue
+            out.append({key: host.get(key) for key in ("name", "type", "vm_id", "ip", "zone")
+                        if isinstance(host.get(key), (str, int)) and not isinstance(host.get(key), bool)})
+        return {
+            "type": net.get("type") if isinstance(net.get("type"), str) else None,
+            "cidr": net.get("cidr") if isinstance(net.get("cidr"), str) else None,
+            "upstream": net.get("upstream") if isinstance(net.get("upstream"), str) else None,
+            "hosts": out,
+        }
+
+    def overview(self):
+        """Every network file with its checks. Files are checked together,
+        as the playbooks do, since some rules span files (VM IDs, addresses,
+        upstreams)."""
+        names = self.names()
+        texts = {name: (self.dir / f"{name}.yaml").read_text() for name in names}
+        files, parse_errors, errors, warnings = self._check(texts)
+        configs = {f["file"]: f["config"] for f in files}
+        errors_by = self._split(errors, names)
+        warnings_by = self._split(warnings, names)
+        networks = []
+        for name in names:
+            file_errors = ([parse_errors[name]] if name in parse_errors else []) + errors_by[name]
+            networks.append({
+                "name": name,
+                "file": f"networks/{name}.yaml",
+                "valid": not file_errors,
+                "errors": file_errors,
+                "warnings": warnings_by[name],
+                **self._summary(configs.get(name)),
+            })
+        return {
+            "networks": networks,
+            "errors": errors_by[None],
+            "warnings": warnings_by[None],
+            "valid": not errors and not parse_errors,
+        }
+
+    def validate(self, name, text):
+        """Checks unsaved text for networks/<name>.yaml together with the
+        other files as they are on disk. Nothing is written."""
+        names = set(self.names()) | {name}
+        texts = {n: (self.dir / f"{n}.yaml").read_text() for n in names if n != name}
+        texts[name] = text
+        _, parse_errors, errors, warnings = self._check(texts)
+        errors_by = self._split(errors, names)
+        warnings_by = self._split(warnings, names)
+        file_errors = ([parse_errors[name]] if name in parse_errors else []) + errors_by[name]
+        # Problems this text causes in other files (a clashing VM ID is
+        # reported on both) are shown too, so a save can't break them.
+        others = sorted(m for n in names if n != name for m in errors_by[n] + (
+            [parse_errors[n]] if n in parse_errors else []))
+        return {
+            "name": name,
+            "valid": not file_errors and not others and not errors_by[None],
+            "errors": file_errors,
+            "warnings": warnings_by[name],
+            "other_errors": others + errors_by[None],
+        }

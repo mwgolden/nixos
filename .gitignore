@@ -3,6 +3,11 @@
 result
 
 
+# The web UI: its run history, the run locks, and Node's packages.
+ui-runs/
+.locks/
+ui/web/node_modules/
+
 # Credentials, except the README that explains them.
 secrets/*
 !secrets/README.md
