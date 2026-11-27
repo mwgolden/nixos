@@ -51,6 +51,17 @@ class Networks:
             return None
         return path.read_text()
 
+    def host_names(self, name):
+        """The host names in a network file as written, [] if it has none
+        or doesn't parse."""
+        text = self.read_text(name)
+        try:
+            config = yaml.safe_load(text) if text else None
+        except yaml.YAMLError:
+            return []
+        hosts = config.get("hosts") if isinstance(config, dict) else None
+        return [h["name"] for h in hosts or [] if isinstance(h, dict) and isinstance(h.get("name"), str)]
+
     # Checks
 
     def _parse(self, texts):

@@ -21,6 +21,8 @@
 - name: Destroy a host
   hosts: localhost
   gather_facts: false
+  vars:
+    nixlab_lock: network
   vars_files:
     - ../proxmox/vars.yaml
 
@@ -30,6 +32,9 @@
       private: false
 
   tasks:
+    # One run at a time per network: see tasks/lock.yml.
+    - ansible.builtin.import_tasks: tasks/lock.yml
+
     - name: Check the arguments
       ansible.builtin.assert:
         that:

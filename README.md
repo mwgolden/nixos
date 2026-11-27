@@ -95,6 +95,7 @@ To build your own network, start from [networks/README.md](networks/README.md), 
 | `docs/network-diagrams/`     | One diagram per network, written by deploys. See [Network diagrams](#network-diagrams) |
 | `Dockerfile`, `start_container.sh` | Nix build container                                     |
 | `ui.sh`, `ui/`                | The web UI, in progress. See [ui/README.md](ui/README.md) and [docs/plans/WEB-UI.md](docs/plans/WEB-UI.md) |
+| `plugins/callback/`           | Run locks (`nixlab_lock.py`, see [One run at a time](#one-run-at-a-time)) and the web UI's run events (`nixlab_events.py`) |
 
 ## Prerequisites
 
@@ -206,6 +207,12 @@ Once every host is deployed, it [checks the whole network](roles/network_verify/
 ```bash
 ansible-playbook playbooks/verify-network.yaml -e network=lab
 ```
+
+### One run at a time
+
+A run on a network locks it until the run ends: a second deploy, destroy or verify of the same network, from a terminal or the [web UI](ui/README.md), stops straight away and says what holds the network. Runs on different networks go ahead side by side. Building the template locks out every network run, and waits for none: it stops if any is going, because deploys clone VM 110.
+
+The locks are files in `.locks/`, held by `plugins/callback/nixlab_lock.py` inside `ansible-playbook`, so they go when the run ends, however it ends. Run playbooks from the repository root so `ansible.cfg` loads the plugin; without it, the playbooks refuse to start. If you're sure nothing else is running, `-e nixlab_lock=false` skips the locks.
 
 ### Which VMs are the project's
 

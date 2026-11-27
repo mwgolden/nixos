@@ -1,16 +1,21 @@
 """The web app: the API under /api and the built front end at /."""
 
+import asyncio
+import contextlib
+import json
 import pathlib
 
 import yaml
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .access import Access
+from .locks import Locks
 from .networks import InvalidNetworks, Networks
 from .proxmox import Proxmox
+from .runs import RunError, Runs
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WEB_DIST = ROOT / "ui" / "web" / "dist"
@@ -21,12 +26,30 @@ class ValidateRequest(BaseModel):
     text: str
 
 
-def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None):
-    api = FastAPI(title="nixlab", docs_url=None, redoc_url=None, openapi_url=None)
+class RunRequest(BaseModel):
+    action: str
+    network: str | None = None
+    host: str | None = None
+    confirm: str | None = None
+    options: dict[str, bool] = {}
+
+
+def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None):
     networks = Networks(root)
     if proxmox is None:
         settings = yaml.safe_load((pathlib.Path(root) / "proxmox" / "vars.yaml").read_text()) or {}
         proxmox = Proxmox(root, settings)
+    locks = Locks(root)
+    if runs is None:
+        runs = Runs(root, networks, locks)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_):
+        yield
+        # Runs end with the server, as they would with a terminal closed.
+        await asyncio.to_thread(runs.stop_all)
+
+    api = FastAPI(title="nixlab", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
     def require_name(name):
         if networks.path(name) is None:
@@ -66,6 +89,65 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None):
         list itself is only used for host state."""
         state = proxmox.vms(refresh=refresh)
         return {k: state[k] for k in ("available", "error", "age")} | {"vm_count": len(state["vms"])}
+
+    def run_error(err):
+        return JSONResponse({"detail": str(err)}, status_code=err.status)
+
+    @api.get("/api/locks")
+    def lock_status():
+        return locks.status(networks.names())
+
+    @api.get("/api/runs")
+    def list_runs(network: str | None = None):
+        items = runs.list()
+        return {"runs": [r for r in items if network is None or r.get("network") == network]}
+
+    @api.post("/api/runs")
+    def start_run(request: RunRequest):
+        try:
+            return runs.start(request.action, request.network, request.host, request.confirm, request.options)
+        except RunError as err:
+            return run_error(err)
+
+    @api.get("/api/runs/{run_id}")
+    def get_run(run_id: str):
+        run = runs.get(run_id)
+        if run is None:
+            raise HTTPException(404, "No such run.")
+        return run
+
+    @api.post("/api/runs/{run_id}/cancel")
+    def cancel_run(run_id: str):
+        try:
+            return runs.cancel(run_id)
+        except RunError as err:
+            return run_error(err)
+
+    @api.get("/api/runs/{run_id}/stream")
+    async def stream_run(run_id: str):
+        """Server-Sent Events: "update" with new output and events as the
+        run goes, then "end" once it has finished and everything is sent."""
+        if runs.path(run_id) is None:
+            raise HTTPException(404, "No such run.")
+
+        async def updates():
+            output_pos = events_pos = 0
+            while True:
+                data = await asyncio.to_thread(runs.read_from, run_id, output_pos, events_pos)
+                if data is None:
+                    return
+                finished = data["run"] and data["run"].get("finished")
+                moved = data["output_pos"] != output_pos or data["events_pos"] != events_pos
+                output_pos, events_pos = data["output_pos"], data["events_pos"]
+                if moved or finished:
+                    yield f"event: update\ndata: {json.dumps(data)}\n\n"
+                if finished and not moved:
+                    yield "event: end\ndata: {}\n\n"
+                    return
+                await asyncio.sleep(0.4)
+
+        return StreamingResponse(updates(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     @api.post("/api/validate")
     def validate(request: ValidateRequest):

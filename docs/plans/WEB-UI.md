@@ -11,6 +11,7 @@ This replaces an earlier plan for an Electron app. A web app needs no packaging,
 - **Step 1, skeleton: done.** `ui/server` (FastAPI) with `GET /api/networks`, `GET /api/networks/{name}` and `POST /api/validate`, and the access rules in 2.2; `ui/web` (Vite 8, React 19, TypeScript 7) listing the networks with their checks, and a page per network with its hosts and file; `./ui.sh` for running it locally; `tests/test_ui_server.py`. Validation messages are grouped by the network they name; mapping them to YAML paths for the editor waits for step 7.
   - npm isn't installed on this workstation, so `ui.sh` builds the front end in a `node:22` container when it can't find npm.
 - **Step 2, read-only network view: done.** `network_diagram_model()` in `plugins/filter/network_diagram.py` returns the groups, nodes and edges as data, and the Mermaid flowchart is now drawn from it (the Markdown output is unchanged). `GET /api/networks/{name}/diagram` returns the model and each host's state, and `GET /api/proxmox` whether Proxmox can be read; the server reads the node's VM list (one GET, kept for 15 seconds) with the playbooks' settings and `PROXMOX_TOKEN_SECRET` from the environment or `proxmox/.env`. The network page draws the topology with React Flow 13 in a fixed layout, colours hosts by state (running, stopped, not deployed), and lists hosts and connections.
+- **Step 3, runs and locks: done.** The lock callback (`plugins/callback/nixlab_lock.py`), `playbooks/tasks/lock.yml`, and `nixlab_lock` on the first play of every playbook in 2.4 and on a new first play of `proxmox/bootstrap.yaml`; terminal runs are locked from here on. The events callback (`plugins/callback/nixlab_events.py`) and the run manager (`ui/server/runs.py`) replace ansible-runner, which would have written the Proxmox token to disk (2.3). The app has an Actions panel per network and per host, typed confirmation for destroys, a run view with a live task grid, output, cancel and run again, and a history. Tested with throwaway playbooks; the only real playbook run from the app so far is `validate-network.yaml`.
 
 ## 1. What the app does
 
@@ -49,8 +50,9 @@ scripts/build-iso  the Nix build of the installer ISO, shared by bootstrap.sh
 | `GET /api/networks/{name}/diagram` | The model `network_diagram.py` draws from (nodes, zones, edges) |
 | `PUT /api/networks/{name}` | Save, from field changes or full text (2.7) |
 | `GET /api/template` | Prerequisites and the state of VM 110 |
-| `POST /api/runs`, `DELETE /api/runs/{id}` | Start a run, cancel it |
-| `GET /api/runs`, `GET /api/runs/{id}/events` | History, and a run's event stream |
+| `POST /api/runs`, `POST /api/runs/{id}/cancel` | Start a run, cancel it |
+| `GET /api/runs`, `GET /api/runs/{id}`, `GET /api/runs/{id}/stream` | History, one run, and its output and events as Server-Sent Events |
+| `GET /api/locks` | Which networks are busy, and with what |
 | `GET /api/settings` | What's present, never what's in it |
 
 Validation against Proxmox (VM IDs in use, bridges) is slower and needs the API, so it runs only when asked, or before a deploy.
@@ -65,11 +67,15 @@ The server holds the Proxmox token, which is close to root on Proxmox, so:
 
 ### 2.3 Running playbooks
 
-Playbooks run through **ansible-runner**'s Python API (`run_async`). Its event handler gets an event for each task and host (started, ok, changed, failed, skipped), which the server stores and streams; the run view draws them as a grid of hosts and tasks that updates live. The plain output is kept beside it.
+The server starts `ansible-playbook` itself, from the repository root, with `proxmox/.env` sourced into its environment the way the README's `source proxmox/.env` does. Only a fixed list of actions can be run (validate, redraw diagrams, verify, deploy a network or a host, destroy a host or a network), each with its arguments checked; destroys need the name typed, and the server checks it too.
 
-Each run is saved under `ui-runs/<timestamp>-<playbook>-<network>/`: the command, the events, the output and the exit status. It's gitignored. A run that has no exit status when the server starts was cut off by a server stop, and is shown as interrupted.
+A second callback plugin, `plugins/callback/nixlab_events.py`, writes one JSON line per play, task and host result (started, ok, changed, failed, skipped, unreachable) to the file named by `NIXLAB_EVENTS_FILE`, and does nothing when that isn't set, so terminal runs are unaffected. The server streams those lines and the output to the browser, and the run view draws them as a grid of tasks and hosts that updates live.
 
-Cancel goes through ansible-runner's `cancel_callback`, which stops the `ansible-playbook` process, with a forced stop if it hasn't ended after a grace period. Ansible can't promise where a cancelled run stops, so the run view says so, and offers to run the same deploy again, which converges.
+(The first version of this plan used ansible-runner. It writes the run's whole environment, Proxmox token included, to `artifacts/<id>/command`, against 2.8, so it was dropped for the callback above.)
+
+Each run is saved under `ui-runs/<timestamp>-<action>-<id>/`: `run.json` (what was run, its status and exit code), `output.log` and `events.jsonl`. Nothing secret is written there. It's gitignored, and the newest 100 runs are kept. A run still marked as running when the server starts was cut off by a server stop, and is shown as interrupted.
+
+Cancel sends SIGINT to the run's process group, as Ctrl-C does, then SIGTERM after 20 seconds and SIGKILL 10 seconds later. Ansible can't promise where a cancelled run stops, so the run view says so, and offers to run the same deploy again, which converges. Stopping the server stops its runs the same way.
 
 Only one run at a time per network, and none during a template build. The playbooks enforce that themselves (2.4), so it holds the same way for runs from the app and from a terminal. Before offering a run, the server checks the locks and shows what holds them.
 
@@ -102,7 +108,11 @@ The kernel drops a `flock` lock when its process ends, however it ends (Ctrl-C, 
 
 **Getting out of it.** `-e nixlab_lock=false` skips the locks, for when you're sure. The failure message names it.
 
-**Loading the plugin.** `ansible.cfg` gets `callback_plugins = plugins/callback`, and the plugin sets `CALLBACK_NEEDS_ENABLED = False`, so it loads without being listed in `callbacks_enabled`, next to whatever stdout callback is in use. ansible-runner sets `ANSIBLE_CALLBACK_PLUGINS` for its own event callback, which overrides `ansible.cfg`, so the server passes both directories in that variable when it starts a run. A test checks that the plugin is loaded under ansible-runner.
+**Loading the plugin.** `ansible.cfg` gets `callback_plugins = plugins/callback`, and the plugin sets `CALLBACK_NEEDS_ENABLED = False`, so it loads without being listed in `callbacks_enabled`, next to whatever stdout callback is in use. The server also names the folder in `ANSIBLE_CALLBACK_PLUGINS` when it starts a run, in case that variable is set in its environment and would override `ansible.cfg`.
+
+Only the first play of each playbook declares `nixlab_lock`, with `tasks/lock.yml` as its first task; the locks then last until the process ends. `proxmox/bootstrap.yaml` gets a first play of its own that takes the template lock. Each run also holds a lock on its own `run-<id>.json`, which tells a live run's file from one left by a crash: a file nobody holds is removed when found.
+
+Checking a lock from the app means taking it for a moment. A playbook starting in that same instant would be refused and could simply be run again; the app checks only when a page loads.
 
 **In the app.** Before enabling the run buttons, the server tries each lock without waiting (and releases it straight away), and shows the holder of any it can't get, whether that's a run in the app or a terminal. Starting a run doesn't take a lock in the server: the playbook takes it, so there's one mechanism and the server can't hold a lock after its run has gone.
 
@@ -113,7 +123,7 @@ The kernel drops a `flock` lock when its process ends, however it ends (Ctrl-C, 
 - `--check` runs only the prerequisite checks and exits. The Template page shows their result, so the checks live in one place.
 - `--iso-only` stops after building the ISO and prints its path on the last line.
 
-The app runs `bootstrap.sh --iso-only`, showing the build's output, then runs `proxmox/bootstrap.yaml` through ansible-runner with that ISO, like any other playbook.
+The app runs `bootstrap.sh --iso-only`, showing the build's output, then runs `proxmox/bootstrap.yaml` with that ISO, like any other playbook.
 
 How the ISO gets built depends on where the script runs; section 3.3 covers the container.
 
@@ -143,7 +153,7 @@ The forms need to know each host type's settings. Today those are only described
 ./ui.sh
 ```
 
-It needs, as the CLI does: `.venv` with Ansible and the collections, now also with `fastapi`, `uvicorn`, `ansible-runner` and `ruamel.yaml`; `proxmox/.env`; the SSH keys; and Docker, only for building the template. It also needs Node, only to build the front end: `ui.sh` runs `npm ci && npm run build` in `ui/web/` when `ui/web/dist/` is missing or older than its sources.
+It needs, as the CLI does: `.venv` with Ansible and the collections, now also with `fastapi`, `uvicorn` and `ruamel.yaml`; `proxmox/.env`; the SSH keys; and Docker, only for building the template. It also needs Node, only to build the front end: `ui.sh` runs `npm ci && npm run build` in `ui/web/` when `ui/web/dist/` is missing or older than its sources.
 
 The server and the checkout are always the same commit, so there's no version handshake.
 
@@ -195,7 +205,7 @@ Each step ends usable.
 
 1. **Skeleton.** `ui/server` with the networks and validate endpoints and the access rules in 2.2; `ui/web` with Vite, React and TypeScript; `./ui.sh` (local). Server tests in `tests/`. The app lists networks and shows their validation results.
 2. **Read-only network view.** The diagram endpoint, the topology view, the host table, deployed state from Proxmox.
-3. **Runs and locks.** The lock callback, `playbooks/tasks/lock.yml` and the `nixlab_lock` play variables (2.4), with tests, so CLI runs are locked from this step on. ansible-runner, the run view, cancel, history, the lock status in the app. Validate, verify, deploy, destroy (with typed confirmation), and redraw diagrams.
+3. **Runs and locks.** The lock callback, `playbooks/tasks/lock.yml` and the `nixlab_lock` play variables (2.4), with tests, so CLI runs are locked from this step on. The events callback, the run manager, the run view, cancel, history, the lock status in the app. Validate, verify, deploy, destroy (with typed confirmation), and redraw diagrams.
 4. **Docker.** The multi-stage `Dockerfile`, `/etc/nix/nix.conf`, `ui.sh --docker` with the mounts in 3.2. Steps 1 to 3 work in the container.
 5. **Template.** `scripts/build-iso`, `bootstrap.sh --check` and `--iso-only`, the in-container mode and the stage-keyed volume, the Template page, the linked-clone check, build and rebuild. Works locally and in the container.
 6. **Schema.** `networks/schema/` and the check in `network_config.py`.
@@ -210,7 +220,7 @@ Each step ends usable.
 - `bootstrap.sh`: `--check`, `--iso-only`, the in-container mode, and the volume named after the `nix` stage.
 - `Dockerfile`: the stages in 3.2, and Nix's settings in `/etc/nix/nix.conf`. `start_container.sh` keeps working with it.
 - `.gitignore`: `ui-runs/`, `.locks/` and `ui/web/node_modules/`. `ui/web/dist/` is already covered by the Python rule for `dist/`. The same rules ignore `lib/` and `build/` at any depth, which would hide `ui/web/src/lib/` if it existed: either avoid that name or add `!ui/web/src/lib/`.
-- The README's install commands add `fastapi`, `uvicorn`, `ansible-runner` and `ruamel.yaml`.
+- The README's install commands add `fastapi`, `uvicorn` and `ruamel.yaml`.
 - `networks/schema/` and a check in `network_config.py` (step 6).
 
 ## 6. Decisions to take

@@ -4,6 +4,16 @@
 #   installer_iso   local path of the ISO to upload
 #   force_recreate  true to destroy an existing VM 110 first
 
+# No network runs during a template build: deploys clone VM 110. The lock
+# lasts for the whole run; see ../playbooks/tasks/lock.yml.
+- name: Lock the template
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab_lock: template
+  tasks:
+    - ansible.builtin.import_tasks: ../playbooks/tasks/lock.yml
+
 - name: Upload installer ISO
   ansible.builtin.import_playbook: scripts/upload-iso.yaml
 

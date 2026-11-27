@@ -2,7 +2,19 @@
 
 A web front end over this repository. It's being built in steps; the plan, and what each step adds, is in [docs/plans/WEB-UI.md](../docs/plans/WEB-UI.md).
 
-So far (steps 1 and 2) it lists the network files and checks them, with the same code as `playbooks/validate-network.yaml`, and shows each network's topology with which hosts are deployed and running. It doesn't change any file or run any playbook. Its only call to Proxmox reads the node's VM list, with the same settings as the playbooks (`proxmox/vars.yaml`, and `PROXMOX_TOKEN_SECRET` from the environment or `proxmox/.env`).
+So far (steps 1 to 3) it:
+
+- lists the network files and checks them, with the same code as `playbooks/validate-network.yaml`;
+- shows each network's topology, with which hosts are deployed and running. Its own call to Proxmox only reads the node's VM list, with the playbooks' settings (`proxmox/vars.yaml`, and `PROXMOX_TOKEN_SECRET` from the environment or `proxmox/.env`);
+- runs the playbooks: validate, verify, deploy a network or a host, destroy a host or a network (you type the name to confirm), and redraw diagrams. Each run shows a live grid of tasks and hosts and the full output, and can be cancelled.
+
+## Runs
+
+The server starts `ansible-playbook` from the repository root with `proxmox/.env` sourced, exactly as you would in a terminal, and the result is the same. Each run is kept in `ui-runs/<time>-<action>-<id>/` (gitignored, newest 100): `run.json`, `output.log`, and `events.jsonl`, which `plugins/callback/nixlab_events.py` writes. Nothing secret is stored there.
+
+Runs take the same locks as runs from a terminal (`plugins/callback/nixlab_lock.py`): one run at a time per network, and none while the template is being built. A busy network says what holds it, whether that's a run here or in a terminal.
+
+Cancel sends Ctrl-C (SIGINT) to the run, then stops it harder if it hasn't ended after 20 seconds. Stopping `ui.sh` stops its runs the same way. A cancelled deploy may leave hosts half-changed; deploying again converges them.
 
 ## Running it
 
@@ -28,10 +40,10 @@ The server will be able to run playbooks with the Proxmox token, so it only acce
 
 | Path | What |
 |---|---|
-| `server/` | Python: the FastAPI app (`app.py`), the access rules (`access.py`), the network files and their diagrams (`networks.py`, which imports `plugins/filter/network_config.py` and `network_diagram.py`), and reading Proxmox (`proxmox.py`) |
+| `server/` | Python: the FastAPI app (`app.py`), the access rules (`access.py`), the network files and their diagrams (`networks.py`, which imports `plugins/filter/network_config.py` and `network_diagram.py`), reading Proxmox (`proxmox.py`), runs (`runs.py`) and lock status (`locks.py`) |
 | `web/` | React and TypeScript, built with Vite into `web/dist/`. The topology view is `src/Topology.tsx`, drawn with React Flow from `network_diagram_model` |
 | `../ui.sh` | Builds the front end if needed and starts the server |
-| `../tests/test_ui_server.py` | The server's tests, run with the others: `.venv/bin/python -m unittest discover -s tests` |
+| `../tests/test_ui_*.py`, `../tests/test_run_lock.py` | The server's and the locks' tests, run with the others: `.venv/bin/python -m unittest discover -s tests`. Runs are tested with throwaway playbooks on localhost |
 
 ## Working on the front end
 

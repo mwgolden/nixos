@@ -1,0 +1,311 @@
+"""Starting playbooks, watching them and keeping their history.
+
+A run is one ansible-playbook process, started from the repository root
+with proxmox/.env loaded, as the README's commands do. Only the actions
+in ACTIONS can be run, each with checked arguments. Each run gets a
+folder under ui-runs/:
+
+    run.json      what was run, by whom and how it ended
+    output.log    ansible-playbook's output, as a terminal shows it
+    events.jsonl  plays, tasks and results (plugins/callback/nixlab_events.py)
+
+Nothing secret is written there: the environment is passed to the
+process and never stored.
+
+The run locks are the playbooks' own (plugins/callback/nixlab_lock.py), so
+the app and terminal runs are held to the same rule; this module only
+checks them first to say what's busy.
+"""
+
+import datetime
+import json
+import os
+import pathlib
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+from .networks import NAME_RE
+
+RUNS_DIR = "ui-runs"
+KEEP_RUNS = 100
+# Cancel: SIGINT (as Ctrl-C), then SIGTERM, then SIGKILL.
+GRACE_INT = 20
+GRACE_TERM = 10
+
+
+class RunError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def _flag(value):
+    return "true" if value else "false"
+
+
+# action -> (playbook, what it needs, options, lock kind)
+#   needs:   "network", "host", "confirm" (the network's or host's name, typed)
+#   options: name -> extra var, for booleans the UI may set
+ACTIONS = {
+    "validate": ("playbooks/validate-network.yaml", (), {}, None),
+    "diagram": ("playbooks/diagram-network.yaml", ("network?",), {}, None),
+    "verify": ("playbooks/verify-network.yaml", ("network",), {}, "network"),
+    "deploy-network": ("playbooks/deploy-network.yaml", ("network",),
+                       {"restart": "proxmox_vm_restart"}, "network"),
+    "deploy-host": ("playbooks/deploy-host.yaml", ("network", "host"),
+                    {"restart": "proxmox_vm_restart"}, "network"),
+    "destroy-host": ("playbooks/destroy-host.yaml", ("network", "host", "confirm"), {}, "network"),
+    "destroy-network": ("playbooks/destroy-network.yaml", ("network", "confirm"),
+                        {"remove_bridge": "remove_bridge"}, "network"),
+}
+
+
+def load_env_file(path, base_env):
+    """The environment after sourcing a shell file such as proxmox/.env,
+    the way the README's 'source proxmox/.env' does. {} changes if the file
+    is missing."""
+    if not pathlib.Path(path).is_file():
+        return {}
+    result = subprocess.run(["bash", "-c", 'set -a; source "$1" >/dev/null; env -0', "bash", str(path)],
+                            env=base_env, capture_output=True, timeout=20, check=False)
+    if result.returncode != 0:
+        raise RunError(f"Sourcing {path} failed: {result.stderr.decode(errors='replace').strip()}", 500)
+    env = {}
+    for item in result.stdout.split(b"\0"):
+        name, sep, value = item.decode(errors="replace").partition("=")
+        if sep:
+            env[name] = value
+    shell = {"_", "SHLVL", "PWD", "OLDPWD"}
+    return {k: v for k, v in env.items() if base_env.get(k) != v and k not in shell}
+
+
+class Runs:
+    def __init__(self, root, networks, locks, ansible_playbook=None, actions=None, keep=KEEP_RUNS,
+                 env_file="proxmox/.env", grace=(GRACE_INT, GRACE_TERM)):
+        self.root = pathlib.Path(root)
+        self.dir = self.root / RUNS_DIR
+        self.networks = networks
+        self.locks = locks
+        self.actions = actions or ACTIONS
+        self.ansible_playbook = ansible_playbook or str(pathlib.Path(sys.executable).parent / "ansible-playbook")
+        self.env_file = self.root / env_file
+        self.grace = grace
+        self.mutex = threading.Lock()
+        self.procs = {}  # run id -> Popen
+        self.dir.mkdir(exist_ok=True)
+        self._tidy(keep)
+
+    # History
+
+    def _tidy(self, keep):
+        """Marks runs that were going when the server last stopped, and
+        keeps only the newest runs."""
+        folders = sorted((p for p in self.dir.iterdir() if (p / "run.json").is_file()), key=lambda p: p.name)
+        for path in folders:
+            run = self._read(path)
+            if run and run.get("status") in ("running", "cancelling"):
+                run.update(status="interrupted", finished=run.get("finished") or _now())
+                self._write(path, run)
+        for path in folders[:-keep] if keep else []:
+            shutil.rmtree(path, ignore_errors=True)
+
+    @staticmethod
+    def _read(path):
+        try:
+            return json.loads((path / "run.json").read_text())
+        except (OSError, ValueError):
+            return None
+
+    @staticmethod
+    def _write(path, run):
+        tmp = path / "run.json.tmp"
+        tmp.write_text(json.dumps(run, indent=2))
+        tmp.replace(path / "run.json")
+
+    def path(self, run_id):
+        if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-z0-9-]+-[0-9a-f]{6}", run_id or ""):
+            return None
+        path = self.dir / run_id
+        return path if (path / "run.json").is_file() else None
+
+    def list(self):
+        runs = []
+        for path in sorted(self.dir.iterdir(), reverse=True):
+            run = self._read(path) if path.is_dir() else None
+            if run:
+                runs.append(run)
+        return runs
+
+    def get(self, run_id):
+        path = self.path(run_id)
+        return self._read(path) if path else None
+
+    # Starting
+
+    def check(self, action, network=None, host=None, confirm=None, options=None):
+        """The extra vars for a run, after checking its arguments."""
+        if action not in self.actions:
+            raise RunError(f"Unknown action '{action}'.")
+        playbook, needs, allowed, _ = self.actions[action]
+        extra = {}
+        if network or "network" in needs:
+            if not network or not NAME_RE.match(network) or network not in self.networks.names():
+                raise RunError(f"There is no network '{network or ''}' in networks/.")
+            extra["network"] = network
+        if "host" in needs:
+            hosts = self.networks.host_names(network)
+            if host not in hosts:
+                raise RunError(f"There is no host '{host or ''}' in networks/{network}.yaml.")
+            extra["host"] = host
+        if "confirm" in needs:
+            target = host if "host" in needs else network
+            if confirm != target:
+                raise RunError(f"Type '{target}' to confirm.")
+            extra["confirm_destroy"] = target
+        for name, value in (options or {}).items():
+            if name not in allowed:
+                raise RunError(f"'{name}' isn't an option of {action}.")
+            if not isinstance(value, bool):
+                raise RunError(f"'{name}' must be true or false.")
+            if value:
+                extra[allowed[name]] = _flag(value)
+        return playbook, extra
+
+    def start(self, action, network=None, host=None, confirm=None, options=None):
+        playbook, extra = self.check(action, network, host, confirm, options)
+        kind = self.actions[action][3]
+        with self.mutex:
+            if kind:
+                busy = self.locks.busy(kind, network)
+                if busy:
+                    raise RunError(busy, 409)
+            started = datetime.datetime.now()
+            run_id = f"{started:%Y%m%d-%H%M%S}-{action}-{secrets.token_hex(3)}"
+            path = self.dir / run_id
+            path.mkdir()
+            command = [self.ansible_playbook, playbook] + [a for k, v in extra.items() for a in ("-e", f"{k}={v}")]
+            run = {
+                "id": run_id, "action": action, "playbook": playbook, "network": network, "host": host,
+                "options": {k: v for k, v in (options or {}).items() if v},
+                "command": ["ansible-playbook", playbook] + command[2:],
+                "started": _now(started), "finished": None, "status": "running", "rc": None, "pid": None,
+            }
+            env = self._env(path)
+            with open(path / "output.log", "wb") as log:
+                proc = subprocess.Popen(command, cwd=self.root, env=env, stdin=subprocess.DEVNULL,
+                                        stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            run["pid"] = proc.pid
+            self._write(path, run)
+            self.procs[run_id] = proc
+        threading.Thread(target=self._wait, args=(run_id, path, proc), daemon=True).start()
+        return run
+
+    def _env(self, path):
+        env = dict(os.environ)
+        env.update(load_env_file(self.env_file, env))
+        env.update({
+            "NIXLAB_EVENTS_FILE": str(path / "events.jsonl"),
+            "NIXLAB_RUN_SOURCE": "the app",
+            "ANSIBLE_FORCE_COLOR": "0",
+            "ANSIBLE_NOCOLOR": "1",
+            "PYTHONUNBUFFERED": "1",
+        })
+        # The playbooks' callbacks; ansible.cfg names the same folder.
+        env["ANSIBLE_CALLBACK_PLUGINS"] = os.pathsep.join(
+            p for p in (str(self.root / "plugins" / "callback"), os.environ.get("ANSIBLE_CALLBACK_PLUGINS")) if p)
+        return env
+
+    def _wait(self, run_id, path, proc):
+        rc = proc.wait()
+        with self.mutex:
+            self.procs.pop(run_id, None)
+            run = self._read(path) or {}
+            cancelled = run.get("status") == "cancelling"
+            run.update(rc=rc, finished=_now(),
+                       status="cancelled" if cancelled else ("succeeded" if rc == 0 else "failed"))
+            self._write(path, run)
+
+    # Stopping
+
+    def cancel(self, run_id):
+        with self.mutex:
+            proc = self.procs.get(run_id)
+            path = self.path(run_id)
+            if proc is None or path is None:
+                raise RunError("That run isn't going.", 409)
+            run = self._read(path)
+            if run.get("status") == "running":
+                run["status"] = "cancelling"
+                self._write(path, run)
+        _signal(proc, signal.SIGINT)
+        threading.Thread(target=self._escalate, args=(proc,), daemon=True).start()
+        return self.get(run_id)
+
+    def _escalate(self, proc):
+        for sig, wait in ((signal.SIGTERM, self.grace[0]), (signal.SIGKILL, self.grace[1])):
+            try:
+                proc.wait(timeout=wait)
+                return
+            except subprocess.TimeoutExpired:
+                _signal(proc, sig)
+
+    def stop_all(self, timeout=10):
+        """Stops every run, for when the server stops."""
+        procs = list(self.procs.values())
+        for proc in procs:
+            _signal(proc, signal.SIGINT)
+        deadline = time.monotonic() + timeout
+        for proc in procs:
+            try:
+                proc.wait(timeout=max(0.1, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                _signal(proc, signal.SIGKILL)
+
+    # Reading a run as it goes
+
+    def read_from(self, run_id, output_pos=0, events_pos=0):
+        """New output and events since the given byte offsets."""
+        path = self.path(run_id)
+        if path is None:
+            return None
+        output, output_pos = _read_from(path / "output.log", output_pos)
+        events_text, events_pos = _read_from(path / "events.jsonl", events_pos, whole_lines=True)
+        events = []
+        for line in events_text.splitlines():
+            try:
+                events.append(json.loads(line))
+            except ValueError:
+                continue
+        return {"output": output, "output_pos": output_pos, "events": events, "events_pos": events_pos,
+                "run": self._read(path)}
+
+
+def _read_from(path, pos, whole_lines=False):
+    try:
+        with open(path, "rb") as f:
+            f.seek(pos)
+            data = f.read(1 << 20)
+    except FileNotFoundError:
+        return "", pos
+    if whole_lines:
+        end = data.rfind(b"\n") + 1
+        data = data[:end]
+    return data.decode("utf-8", errors="replace"), pos + len(data)
+
+
+def _signal(proc, sig):
+    """Signals the run's whole process group, as Ctrl-C in a terminal does."""
+    try:
+        os.killpg(proc.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _now(when=None):
+    return (when or datetime.datetime.now()).astimezone().isoformat(timespec="seconds")

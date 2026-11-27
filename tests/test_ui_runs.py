@@ -1,0 +1,277 @@
+"""Tests for the web app's runs (ui/server/runs.py) and their API.
+
+    .venv/bin/python -m unittest discover -s tests
+
+The runs here are throwaway playbooks in a temporary copy of a
+repository, on localhost only. None of the project's playbooks is run.
+"""
+
+import fcntl
+import json
+import os
+import pathlib
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+import unittest.mock
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+ANSIBLE_PLAYBOOK = ROOT / ".venv" / "bin" / "ansible-playbook"
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+try:
+    from fastapi.testclient import TestClient
+    from test_ui_server import BASE, ORIGIN, PORT, TOKEN, FakeProxmox, make_repo
+    from ui.server.access import local_hosts
+    from ui.server.app import create_app
+    from ui.server.locks import Locks
+    from ui.server.networks import Networks
+    from ui.server.runs import RunError, Runs, load_env_file
+except ImportError as err:
+    raise unittest.SkipTest(f"UI server libraries missing: {err}")
+
+SECRET = "not-a-real-token-123"
+
+PLAYBOOKS = {
+    "quick.yaml": """
+- name: Quick
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab_lock: network
+  tasks:
+    - ansible.builtin.import_tasks: tasks/lock.yml
+    - name: Say hello
+      ansible.builtin.debug:
+        msg: "HELLO {{ network | default('none') }} {{ lookup('env', 'FAKE_SECRET') | length }}"
+    - name: Change something
+      ansible.builtin.command: "true"
+""",
+    "fails.yaml": """
+- name: Fails
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Break
+      ansible.builtin.fail:
+        msg: "it broke"
+""",
+    "slow.yaml": """
+- name: Slow
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Wait a long time
+      ansible.builtin.command: sleep 60
+""",
+}
+
+ACTIONS = {
+    "quick": ("playbooks/quick.yaml", ("network",), {"restart": "proxmox_vm_restart"}, "network"),
+    "fails": ("playbooks/fails.yaml", (), {}, None),
+    "slow": ("playbooks/slow.yaml", (), {}, None),
+    "destroy-host": ("playbooks/quick.yaml", ("network", "host", "confirm"), {}, "network"),
+}
+
+
+def make_run_repo():
+    repo = make_repo()
+    (repo / "playbooks").mkdir()
+    (repo / "playbooks" / "tasks").symlink_to(ROOT / "playbooks" / "tasks")
+    for name, text in PLAYBOOKS.items():
+        (repo / "playbooks" / name).write_text(text)
+    (repo / "ansible.cfg").write_text("[defaults]\nlocalhost_warning = false\n"
+                                      "interpreter_python = auto_silent\ncallback_plugins = plugins/callback\n")
+    (repo / "proxmox" / ".env").write_text(f"export FAKE_SECRET='{SECRET}'\nexport FROM_ENV_FILE=yes\n")
+    return repo
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class RunsTestCase(unittest.TestCase):
+    def setUp(self):
+        self.repo = make_run_repo()
+        self.addCleanup(shutil.rmtree, self.repo)
+        self.env = unittest.mock.patch.dict(os.environ, {"ANSIBLE_CONFIG": str(self.repo / "ansible.cfg")})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.runs = self.make_runs()
+        self.addCleanup(self.runs.stop_all, 2)
+
+    def make_runs(self, **kw):
+        networks = Networks(self.repo)
+        return Runs(self.repo, networks, Locks(self.repo), ansible_playbook=str(ANSIBLE_PLAYBOOK),
+                    actions=ACTIONS, grace=(3, 3), **kw)
+
+    def wait(self, run_id, timeout=60):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            run = self.runs.get(run_id)
+            if run["finished"]:
+                return run
+            time.sleep(0.2)
+        self.fail(f"run {run_id} didn't finish")
+
+    def events(self, run_id):
+        return self.runs.read_from(run_id)["events"]
+
+
+class Running(RunsTestCase):
+    def test_success(self):
+        run = self.runs.start("quick", network="lab", options={"restart": True})
+        self.assertEqual(run["status"], "running")
+        self.assertEqual(run["command"], ["ansible-playbook", "playbooks/quick.yaml",
+                                          "-e", "network=lab", "-e", "proxmox_vm_restart=true"])
+        run = self.wait(run["id"])
+        self.assertEqual((run["status"], run["rc"]), ("succeeded", 0))
+        data = self.runs.read_from(run["id"])
+        self.assertIn(f"HELLO lab {len(SECRET)}", data["output"])  # proxmox/.env was loaded
+        results = [e for e in data["events"] if e["type"] == "result"]
+        self.assertIn(("Say hello", "ok", False), [(e["task"], e["status"], e["changed"]) for e in results])
+        self.assertIn(("Change something", "ok", True), [(e["task"], e["status"], e["changed"]) for e in results])
+        self.assertEqual(data["events"][0]["type"], "playbook")
+        self.assertEqual(data["events"][-1]["type"], "stats")
+
+    def test_secrets_stay_off_disk(self):
+        run = self.wait(self.runs.start("quick", network="lab")["id"])
+        for path in (self.repo / "ui-runs" / run["id"]).iterdir():
+            self.assertNotIn(SECRET, path.read_text(), path.name)
+
+    def test_failure(self):
+        run = self.wait(self.runs.start("fails")["id"])
+        self.assertEqual(run["status"], "failed")
+        failed = [e for e in self.events(run["id"]) if e["type"] == "result" and e["status"] == "failed"]
+        self.assertEqual(failed[0]["msg"], "it broke")
+
+    def test_cancel(self):
+        run = self.runs.start("slow")
+        deadline = time.monotonic() + 30
+        while not any(e["type"] == "start" for e in self.events(run["id"])):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.2)
+        self.assertEqual(self.runs.cancel(run["id"])["status"], "cancelling")
+        run = self.wait(run["id"], timeout=20)
+        self.assertEqual(run["status"], "cancelled")
+        with self.assertRaises(RunError):
+            self.runs.cancel(run["id"])
+
+    def test_refused_while_the_network_is_locked(self):
+        (self.repo / ".locks").mkdir()
+        fd = os.open(self.repo / ".locks" / "lab.lock", os.O_RDWR | os.O_CREAT)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        with self.assertRaises(RunError) as caught:
+            self.runs.start("quick", network="lab")
+        self.assertEqual(caught.exception.status, 409)
+        self.assertIn("Network lab is busy", str(caught.exception))
+        self.assertEqual(self.runs.list(), [])
+
+    def test_history(self):
+        first = self.wait(self.runs.start("fails")["id"])
+        second = self.wait(self.runs.start("quick", network="home")["id"])
+        self.assertEqual([r["id"] for r in self.runs.list()], [second["id"], first["id"]])
+
+
+class Arguments(RunsTestCase):
+    def test_checks(self):
+        cases = [
+            (("nope",), {}, "Unknown action"),
+            (("quick",), {}, "no network ''"),
+            (("quick",), {"network": "../x"}, "no network"),
+            (("quick",), {"network": "missing"}, "no network 'missing'"),
+            (("destroy-host",), {"network": "lab", "host": "ghost", "confirm": "ghost"}, "no host 'ghost'"),
+            (("destroy-host",), {"network": "lab", "host": "postgres", "confirm": "lab"}, "Type 'postgres'"),
+            (("quick",), {"network": "lab", "options": {"rm": True}}, "isn't an option"),
+            (("quick",), {"network": "lab", "options": {"restart": "yes"}}, "true or false"),
+        ]
+        for args, kw, message in cases:
+            with self.assertRaises(RunError, msg=(args, kw)) as caught:
+                self.runs.check(*args, **kw)
+            self.assertIn(message, str(caught.exception))
+
+    def test_confirmed_destroy(self):
+        _, extra = self.runs.check("destroy-host", network="lab", host="postgres", confirm="postgres")
+        self.assertEqual(extra, {"network": "lab", "host": "postgres", "confirm_destroy": "postgres"})
+
+    def test_false_options_are_left_out(self):
+        _, extra = self.runs.check("quick", network="lab", options={"restart": False})
+        self.assertEqual(extra, {"network": "lab"})
+
+
+class Tidy(RunsTestCase):
+    def test_interrupted_and_kept(self):
+        for i in range(5):
+            path = self.repo / "ui-runs" / f"20260101-00000{i}-fails-abcdef"
+            path.mkdir(parents=True)
+            (path / "run.json").write_text(json.dumps({"id": path.name, "status": "running", "finished": None}))
+        runs = self.make_runs(keep=3)
+        listed = runs.list()
+        self.assertEqual(len(listed), 3)
+        self.assertEqual({r["status"] for r in listed}, {"interrupted"})
+
+    def test_bad_ids(self):
+        for run_id in ("..", "../ui-runs", "x", ""):
+            self.assertIsNone(self.runs.path(run_id))
+            self.assertIsNone(self.runs.get(run_id))
+
+
+class EnvFile(unittest.TestCase):
+    def test_sourced_like_the_readme(self):
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        (tmp / ".env").write_text('export A=1\nB="$HOME/x"\n# comment\nexport C=\'two words\'\n')
+        env = load_env_file(tmp / ".env", {"HOME": "/home/me", "PATH": os.environ["PATH"]})
+        self.assertEqual(env, {"A": "1", "B": "/home/me/x", "C": "two words"})
+        self.assertEqual(load_env_file(tmp / "missing", {}), {})
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class RunsApi(RunsTestCase):
+    def setUp(self):
+        super().setUp()
+        web = self.repo / "web"
+        web.mkdir()
+        (web / "index.html").write_text("<!doctype html>")
+        app = create_app(TOKEN, local_hosts(PORT), root=self.repo, web_dist=web, proxmox=FakeProxmox(),
+                         runs=self.runs)
+        self.client = TestClient(app, base_url=BASE)
+        self.client.get(f"/?token={TOKEN}", follow_redirects=False)
+
+    def test_start_and_stream(self):
+        body = {"action": "quick", "network": "lab"}
+        self.assertEqual(self.client.post("/api/runs", json=body).status_code, 403)  # no Origin
+        response = self.client.post("/api/runs", json=body, headers=ORIGIN)
+        self.assertEqual(response.status_code, 200, response.text)
+        run_id = response.json()["id"]
+        with self.client.stream("GET", f"/api/runs/{run_id}/stream") as stream:
+            text = "".join(stream.iter_text())
+        self.assertIn("event: update", text)
+        self.assertTrue(text.rstrip().endswith("data: {}"))
+        updates = [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: {\"output")]
+        self.assertIn("HELLO lab", "".join(u["output"] for u in updates))
+        self.assertEqual(updates[-1]["run"]["status"], "succeeded")
+        self.assertEqual(self.client.get(f"/api/runs/{run_id}").json()["status"], "succeeded")
+        self.assertEqual([r["id"] for r in self.client.get("/api/runs?network=lab").json()["runs"]], [run_id])
+        self.assertEqual(self.client.get("/api/runs?network=home").json()["runs"], [])
+
+    def test_bad_request(self):
+        response = self.client.post("/api/runs", json={"action": "quick", "network": "nope"}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("no network", response.json()["detail"])
+
+    def test_locks(self):
+        data = self.client.get("/api/locks").json()
+        self.assertEqual(data["networks"], {"home": None, "lab": None})
+        self.assertIsNone(data["template"])
+
+    def test_unknown_run(self):
+        self.assertEqual(self.client.get("/api/runs/20260101-000000-x-abcdef").status_code, 404)
+        self.assertEqual(self.client.get("/api/runs/20260101-000000-x-abcdef/stream").status_code, 404)
+        self.assertEqual(self.client.post("/api/runs/20260101-000000-x-abcdef/cancel",
+                                          headers=ORIGIN).status_code, 409)
+
+
+if __name__ == "__main__":
+    unittest.main()

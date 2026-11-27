@@ -10,10 +10,15 @@
 - name: Load the network files
   hosts: localhost
   gather_facts: false
+  vars:
+    nixlab_lock: network
   vars_files:
     - ../proxmox/vars.yaml
 
   tasks:
+    # One run at a time per network: see tasks/lock.yml.
+    - ansible.builtin.import_tasks: tasks/lock.yml
+
     - name: Check the arguments
       ansible.builtin.assert:
         that:

@@ -1,0 +1,32 @@
+# The run lock: include as the first task of a playbook's first play, which
+# sets nixlab_lock (network or template). The lock itself is taken by
+# plugins/callback/nixlab_lock.py, which runs inside ansible-playbook for
+# the whole run; these tasks stop the run if it couldn't be taken. See
+# docs/plans/WEB-UI.md, "Run locks".
+#
+# -e nixlab_lock=false skips it.
+
+- name: Check the run lock
+  when: nixlab_lock | default('') | string | lower not in ['false', 'no', 'off', '0', '']
+  block:
+    - name: Read the run lock's status
+      ansible.builtin.slurp:
+        src: "{{ lookup('ansible.builtin.env', 'NIXLAB_LOCK_STATUS') | default('', true) or '/nonexistent' }}"
+      register: nixlab_lock_slurp
+      failed_when: false
+      delegate_to: localhost
+      run_once: true
+
+    - name: Require the run lock
+      ansible.builtin.assert:
+        that:
+          - nixlab_lock_slurp.content is defined
+          - (nixlab_lock_slurp.content | b64decode | from_json).ok
+        fail_msg: >-
+          {{ (nixlab_lock_slurp.content | b64decode | from_json).message
+             if nixlab_lock_slurp.content is defined else
+             'The run lock plugin (plugins/callback/nixlab_lock.py) did not run, so this run is not locked. '
+             ~ 'Run ansible-playbook from the repository root, so ansible.cfg loads it, '
+             ~ 'or pass -e nixlab_lock=false if you are sure nothing else is running.' }}
+        quiet: true
+      run_once: true

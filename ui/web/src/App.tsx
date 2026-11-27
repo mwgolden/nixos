@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, type Diagram, type HostState, type NetworkFile, type NetworkSummary, type Overview } from "./api";
+import { api, ApiError, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
+import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { edgeLabel, Topology } from "./Topology";
 
-// Pages are picked from the URL hash: #/ for the list, #/networks/<name>.
+// Pages are picked from the URL hash: #/ for the list, #/networks/<name>,
+// #/runs and #/runs/<id>.
 function useRoute(): string[] {
   const read = () => window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   const [route, setRoute] = useState(read);
@@ -40,11 +42,20 @@ export function App() {
       <header className="top">
         <a className="brand" href="#/">nixlab</a>
         <nav>
-          <a href="#/" aria-current={route.length === 0 ? "page" : undefined}>Networks</a>
+          <a href="#/" aria-current={route.length === 0 || route[0] === "networks" ? "page" : undefined}>Networks</a>
+          <a href="#/runs" aria-current={route[0] === "runs" ? "page" : undefined}>Runs</a>
         </nav>
       </header>
       <main>
-        {route[0] === "networks" && route[1] ? <NetworkPage name={route[1]} /> : <NetworksPage />}
+        {route[0] === "networks" && route[1] ? (
+          <NetworkPage name={route[1]} />
+        ) : route[0] === "runs" && route[1] ? (
+          <RunPage id={route[1]} />
+        ) : route[0] === "runs" ? (
+          <RunsPage />
+        ) : (
+          <NetworksPage />
+        )}
       </main>
     </div>
   );
@@ -138,6 +149,14 @@ function NetworkPage({ name }: { name: string }) {
   const endName = (id: string) => nodeNames.get(id) ?? groupNames.get(id) ?? id;
   const flows = d?.model.edges.filter((e) => e.kind !== "link") ?? [];
   const deployedCount = d?.hosts.filter((h) => h.deployed).length ?? 0;
+  const locks = useLoad<LockStatus>(api.locks, [name]);
+  const history = useLoad<{ runs: Run[] }>(() => api.runs(name), [name]);
+  const busy = locks.data?.networks[name] ?? null;
+  const { start, error: startError, starting, clear } = useStartRun();
+  const [restart, setRestart] = useState(false);
+  const [confirm, setConfirm] = useState<null | { kind: "network" } | { kind: "host"; host: string }>(null);
+  const [removeBridge, setRemoveBridge] = useState(false);
+  const canRun = !busy && !starting && !!file.data?.valid;
 
   return (
     <>
@@ -153,6 +172,64 @@ function NetworkPage({ name }: { name: string }) {
           <Messages title="Problems in other files" items={file.data.other_errors} kind="error" />
           <Messages title="Warnings" items={file.data.warnings} kind="warn" />
         </>
+      )}
+
+      <section>
+        <h2>Actions</h2>
+        {busy && <div className="notice warn">{busy}</div>}
+        {startError && <div className="notice error" role="alert">{startError}</div>}
+        {file.data && !file.data.valid && <div className="notice warn">Fix the problems above before running anything.</div>}
+        <div className="actions">
+          <button onClick={() => start({ action: "deploy-network", network: name, options: { restart } })} disabled={!canRun}>
+            Deploy network
+          </button>
+          <button onClick={() => start({ action: "verify", network: name })} disabled={!canRun}>Verify</button>
+          <button onClick={() => start({ action: "diagram", network: name })} disabled={!canRun}>Redraw diagram</button>
+          <button className="danger" onClick={() => { clear(); setConfirm({ kind: "network" }); }} disabled={!canRun}>
+            Destroy network…
+          </button>
+          <label className="check small">
+            <input type="checkbox" checked={restart} onChange={(e) => setRestart(e.target.checked)} />
+            Restart VMs whose CPU or memory changed
+          </label>
+        </div>
+      </section>
+
+      {confirm?.kind === "network" && (
+        <ConfirmDialog
+          title={`Destroy network ${name}?`}
+          name={name}
+          action="Destroy network"
+          onClose={() => setConfirm(null)}
+          onConfirm={(typed) => {
+            setConfirm(null);
+            start({ action: "destroy-network", network: name, confirm: typed, options: { remove_bridge: removeBridge } });
+          }}
+        >
+          <p>This stops and permanently deletes every VM of {name}, with all their disks and data. The network file stays.</p>
+          <label className="check">
+            <input type="checkbox" checked={removeBridge} onChange={(e) => setRemoveBridge(e.target.checked)} />
+            Also remove the network's bridges from Proxmox
+          </label>
+        </ConfirmDialog>
+      )}
+      {confirm?.kind === "host" && (
+        <ConfirmDialog
+          title={`Destroy ${confirm.host}?`}
+          name={confirm.host}
+          action="Destroy host"
+          onClose={() => setConfirm(null)}
+          onConfirm={(typed) => {
+            const host = confirm.host;
+            setConfirm(null);
+            start({ action: "destroy-host", network: name, host, confirm: typed });
+          }}
+        >
+          <p>
+            This stops and permanently deletes the VM of {confirm.host} in {name}, with its data disk. Its entry stays in the
+            network file, so the next deploy creates it again.
+          </p>
+        </ConfirmDialog>
       )}
 
       <section>
@@ -202,7 +279,7 @@ function NetworkPage({ name }: { name: string }) {
           <h2>Hosts</h2>
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Name</th><th>Type</th><th>Zone</th><th>VM ID</th><th>Address</th><th>State</th></tr></thead>
+              <thead><tr><th>Name</th><th>Type</th><th>Zone</th><th>VM ID</th><th>Address</th><th>State</th><th></th></tr></thead>
               <tbody>
                 {d.hosts.map((h) => {
                   const [label, cls] = stateLabel(h, d.deployed_known);
@@ -212,6 +289,16 @@ function NetworkPage({ name }: { name: string }) {
                       <td>{h.name}</td><td>{h.type}</td><td>{h.zone}</td>
                       <td className="num">{h.vm_id}</td><td><code>{h.ip}</code></td>
                       <td><span className={`dot state-${cls}`} /> {label}</td>
+                      <td className="row-actions" onClick={(e) => e.stopPropagation()}>
+                        <button className="small-button" disabled={!canRun}
+                                onClick={() => start({ action: "deploy-host", network: name, host: h.name, options: { restart } })}>
+                          Deploy
+                        </button>
+                        <button className="small-button danger" disabled={!canRun || h.deployed === false}
+                                onClick={() => { clear(); setConfirm({ kind: "host", host: h.name }); }}>
+                          Destroy…
+                        </button>
+                      </td>
                     </tr>
                   );
                 })}
@@ -236,6 +323,13 @@ function NetworkPage({ name }: { name: string }) {
               </tbody>
             </table>
           </div>
+        </section>
+      )}
+
+      {history.data && history.data.runs.length > 0 && (
+        <section>
+          <h2>Recent runs</h2>
+          <RunTable runs={history.data.runs.slice(0, 10)} />
         </section>
       )}
 

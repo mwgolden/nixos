@@ -96,6 +96,57 @@ export interface Diagram {
   proxmox: ProxmoxState;
 }
 
+export interface Run {
+  id: string;
+  action: string;
+  playbook: string;
+  network: string | null;
+  host: string | null;
+  options: Record<string, boolean>;
+  command: string[];
+  started: string;
+  finished: string | null;
+  status: "running" | "cancelling" | "succeeded" | "failed" | "cancelled" | "interrupted";
+  rc: number | null;
+  pid: number | null;
+}
+
+export interface RunEvent {
+  seq: number;
+  time: number;
+  type: "playbook" | "play" | "task" | "start" | "result" | "stats";
+  task?: string;
+  task_id?: string;
+  host?: string;
+  play?: string;
+  status?: "ok" | "failed" | "skipped" | "unreachable";
+  changed?: boolean;
+  ignored?: boolean;
+  msg?: string | null;
+  handler?: boolean;
+  hosts?: Record<string, Record<string, number>>;
+}
+
+export interface RunUpdate {
+  output: string;
+  events: RunEvent[];
+  run: Run;
+}
+
+export interface LockStatus {
+  template: string | null;
+  networks: Record<string, string | null>;
+  runs: string[];
+}
+
+export interface RunRequest {
+  action: string;
+  network?: string;
+  host?: string;
+  confirm?: string;
+  options?: Record<string, boolean>;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details: string[] = []) {
     super(message);
@@ -124,6 +175,18 @@ export const api = {
   network: (name: string) => call<NetworkFile>(`/api/networks/${encodeURIComponent(name)}`),
   diagram: (name: string, refresh = false) =>
     call<Diagram>(`/api/networks/${encodeURIComponent(name)}/diagram${refresh ? "?refresh=true" : ""}`),
+  locks: () => call<LockStatus>("/api/locks"),
+  runs: (network?: string) =>
+    call<{ runs: Run[] }>(`/api/runs${network ? `?network=${encodeURIComponent(network)}` : ""}`),
+  run: (id: string) => call<Run>(`/api/runs/${encodeURIComponent(id)}`),
+  startRun: (request: RunRequest) =>
+    call<Run>("/api/runs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    }),
+  cancelRun: (id: string) => call<Run>(`/api/runs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  streamUrl: (id: string) => `/api/runs/${encodeURIComponent(id)}/stream`,
   validate: (name: string, text: string) =>
     call<Validation>("/api/validate", {
       method: "POST",
