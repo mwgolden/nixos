@@ -30,6 +30,7 @@ class Networks:
         self.root = pathlib.Path(root)
         self.dir = self.root / "networks"
         self.nc = load_filter(self.root, "network_config")
+        self.nd = load_filter(self.root, "network_diagram")
         self.vars = yaml.safe_load((self.root / "proxmox" / "vars.yaml").read_text()) or {}
 
     # Files
@@ -171,3 +172,46 @@ class Networks:
             "warnings": warnings_by[name],
             "other_errors": others + errors_by[None],
         }
+
+    # Topology
+
+    def diagram(self, name, vms=None):
+        """The diagram model of a network (network_diagram_model) and its
+        hosts with their state, or None if there's no such network.
+
+        vms: the node's VMs ({"vmid", "name", "status"}), or None when
+        Proxmox couldn't be read; then deployed is unknown (None) for
+        every host, and the model draws them all as deployed, as the
+        playbooks do with network_config_check_proxmox=false.
+
+        Raises InvalidNetworks if the files have errors, since the model
+        is built from the playbooks' inventory, which needs valid files."""
+        names = self.names()
+        if name not in names:
+            return None
+        texts = {n: (self.dir / f"{n}.yaml").read_text() for n in names}
+        files, parse_errors, errors, _ = self._check(texts)
+        if parse_errors or errors:
+            raise InvalidNetworks(list(parse_errors.values()) + errors)
+        inventory = self.nc.network_config_inventory({f["file"]: f["config"] for f in files})
+        known = vms is not None
+        deployed = self.nd.network_diagram_deployed(inventory, vms if known else None)
+        model = self.nd.network_diagram_model(inventory, name, deployed)
+        status = {(v["vmid"], v.get("name")): v.get("status") for v in vms or []}
+        hosts = []
+        for host in inventory["hosts"].values():
+            if host["network"]["name"] != name:
+                continue
+            hosts.append({
+                "id": host["id"], "name": host["name"], "type": host["type"], "vm_id": host["vm_id"],
+                "ip": host["ip"], "zone": "router" if host["type"] == "router" else host["zone"],
+                "deployed": (host["id"] in deployed) if known else None,
+                "status": status.get((host["vm_id"], host["name"])) if known else None,
+            })
+        return {"name": name, "deployed_known": known, "model": model, "hosts": hosts}
+
+
+class InvalidNetworks(Exception):
+    def __init__(self, errors):
+        super().__init__("The network files have problems.")
+        self.errors = errors

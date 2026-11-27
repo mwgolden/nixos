@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, type NetworkFile, type NetworkSummary, type Overview } from "./api";
+import { api, ApiError, type Diagram, type HostState, type NetworkFile, type NetworkSummary, type Overview } from "./api";
+import { edgeLabel, Topology } from "./Topology";
 
 // Pages are picked from the URL hash: #/ for the list, #/networks/<name>.
 function useRoute(): string[] {
@@ -119,11 +120,25 @@ function NetworkCard({ network: n }: { network: NetworkSummary }) {
   );
 }
 
+function stateLabel(h: HostState, known: boolean): [string, string] {
+  if (!known || h.deployed === null) return ["unknown", "unknown"];
+  if (!h.deployed) return ["not deployed", "missing"];
+  if (h.status && h.status !== "running") return [h.status, "stopped"];
+  return [h.status ?? "deployed", "running"];
+}
+
 function NetworkPage({ name }: { name: string }) {
-  const overview = useLoad<Overview>(api.networks, []);
   const file = useLoad<NetworkFile>(() => api.network(name), [name]);
-  const summary = overview.data?.networks.find((n) => n.name === name);
-  const error = file.error ?? overview.error;
+  const [refresh, setRefresh] = useState(0);
+  const diagram = useLoad<Diagram>(() => api.diagram(name, refresh > 0), [name, refresh]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const d = diagram.data;
+  const nodeNames = new Map(d?.model.nodes.map((n) => [n.id, n.lines[0]]) ?? []);
+  const groupNames = new Map(d?.model.groups.map((g) => [g.id, g.lines[0]]) ?? []);
+  const endName = (id: string) => nodeNames.get(id) ?? groupNames.get(id) ?? id;
+  const flows = d?.model.edges.filter((e) => e.kind !== "link") ?? [];
+  const deployedCount = d?.hosts.filter((h) => h.deployed).length ?? 0;
+
   return (
     <>
       <p className="crumbs"><a href="#/">Networks</a> / {name}</p>
@@ -131,7 +146,7 @@ function NetworkPage({ name }: { name: string }) {
         <h1>{name}</h1>
         {file.data && <Badge valid={file.data.valid} warnings={file.data.warnings.length} />}
       </div>
-      {error && <Failure error={error} />}
+      {file.error && <Failure error={file.error} />}
       {file.data && (
         <>
           <Messages title="Problems" items={file.data.errors} kind="error" />
@@ -139,17 +154,83 @@ function NetworkPage({ name }: { name: string }) {
           <Messages title="Warnings" items={file.data.warnings} kind="warn" />
         </>
       )}
-      {summary && (
+
+      <section>
+        <div className="section-head">
+          <h2>Topology</h2>
+          <div className="section-tools">
+            {d && (
+              <span className="muted small">
+                {d.deployed_known
+                  ? `${deployedCount} of ${d.hosts.length} hosts deployed · Proxmox read ${Math.round(d.proxmox.age)}s ago`
+                  : "Deployed state unknown"}
+              </span>
+            )}
+            <button onClick={() => setRefresh((r) => r + 1)} disabled={diagram.loading}>
+              {diagram.loading ? "Reading…" : "Read Proxmox again"}
+            </button>
+          </div>
+        </div>
+        {diagram.error && (
+          <div className="notice error" role="alert">
+            {diagram.error.message}
+            {diagram.error instanceof ApiError && diagram.error.details.length > 0 && (
+              <ul>{diagram.error.details.map((m, i) => <li key={i}>{m}</li>)}</ul>
+            )}
+          </div>
+        )}
+        {d && !d.proxmox.available && (
+          <div className="notice warn">{d.proxmox.error} Hosts are drawn without their state.</div>
+        )}
+        {d && (
+          <>
+            <Topology model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={setSelected} />
+            <ul className="legend">
+              <li><span className="dot state-running" /> running</li>
+              <li><span className="dot state-stopped" /> deployed, not running</li>
+              <li><span className="dot state-missing" /> not deployed</li>
+              <li><span className="line link" /> network connection</li>
+              <li><span className="line flow" /> allowed traffic (hover for details)</li>
+              <li><span className="line blocked" /> blocked</li>
+            </ul>
+          </>
+        )}
+      </section>
+
+      {d && (
         <section>
           <h2>Hosts</h2>
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Name</th><th>Type</th><th>VM ID</th><th>Address</th></tr></thead>
+              <thead><tr><th>Name</th><th>Type</th><th>Zone</th><th>VM ID</th><th>Address</th><th>State</th></tr></thead>
               <tbody>
-                {summary.hosts.map((h, i) => (
-                  <tr key={h.name ?? i}>
-                    <td>{h.name ?? "—"}</td><td>{h.type ?? "—"}</td>
-                    <td className="num">{h.vm_id ?? "—"}</td><td><code>{h.ip ?? "—"}</code></td>
+                {d.hosts.map((h) => {
+                  const [label, cls] = stateLabel(h, d.deployed_known);
+                  return (
+                    <tr key={h.id} className={h.id === selected ? "selected" : undefined}
+                        onClick={() => setSelected(h.id === selected ? null : h.id)}>
+                      <td>{h.name}</td><td>{h.type}</td><td>{h.zone}</td>
+                      <td className="num">{h.vm_id}</td><td><code>{h.ip}</code></td>
+                      <td><span className={`dot state-${cls}`} /> {label}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {flows.length > 0 && (
+        <section>
+          <h2>Connections</h2>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>From</th><th>To</th><th>What</th></tr></thead>
+              <tbody>
+                {flows.map((e, i) => (
+                  <tr key={i} className={e.kind === "blocked" ? "blocked" : undefined}>
+                    <td>{endName(e.from)}</td><td>{endName(e.to)}</td><td className="wrap">{edgeLabel(e)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -157,6 +238,7 @@ function NetworkPage({ name }: { name: string }) {
           </div>
         </section>
       )}
+
       {file.data && (
         <section>
           <h2><code>{file.data.file}</code></h2>

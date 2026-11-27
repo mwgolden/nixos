@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures" / "networks"
@@ -21,6 +22,7 @@ try:
     from ui.server.access import local_hosts
     from ui.server.app import create_app
     from ui.server.networks import Networks
+    from ui.server.proxmox import Proxmox, read_env_file, token_secret
 except ImportError as err:  # the UI's libraries aren't installed
     raise unittest.SkipTest(f"UI server libraries missing: {err}")
 
@@ -39,6 +41,25 @@ def make_repo():
     return tmp
 
 
+class FakeProxmox:
+    """Stands in for ui.server.proxmox.Proxmox, so no test reaches a real
+    Proxmox. Fixture VMs: home.webserver (111) and lab.router (113)."""
+
+    def __init__(self):
+        self.available = True
+        self.calls = []
+
+    def vms(self, refresh=False):
+        self.calls.append(refresh)
+        if not self.available:
+            return {"available": False, "error": "Couldn't read Proxmox: down", "age": 0, "vms": []}
+        return {"available": True, "error": None, "age": 0, "vms": [
+            {"vmid": 111, "name": "webserver", "status": "running"},
+            {"vmid": 113, "name": "router", "status": "stopped"},
+            {"vmid": 112, "name": "someone-else", "status": "running"},  # ID matches, name doesn't
+        ]}
+
+
 class UiTestCase(unittest.TestCase):
     def setUp(self):
         self.repo = make_repo()
@@ -46,7 +67,8 @@ class UiTestCase(unittest.TestCase):
         self.web = self.repo / "web"
         self.web.mkdir()
         (self.web / "index.html").write_text("<!doctype html><title>nixlab</title>")
-        app = create_app(TOKEN, local_hosts(PORT), root=self.repo, web_dist=self.web)
+        self.proxmox = FakeProxmox()
+        app = create_app(TOKEN, local_hosts(PORT), root=self.repo, web_dist=self.web, proxmox=self.proxmox)
         self.client = TestClient(app, base_url=BASE)
 
     def sign_in(self):
@@ -169,6 +191,153 @@ class NetworksApi(UiTestCase):
 
     def test_unknown_api_path(self):
         self.assertEqual(self.client.get("/api/nothing").status_code, 404)
+
+
+class DiagramApi(UiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.sign_in()
+
+    def test_hosts_with_state(self):
+        data = self.client.get("/api/networks/lab/diagram").json()
+        self.assertTrue(data["deployed_known"])
+        self.assertTrue(data["proxmox"]["available"])
+        hosts = {h["name"]: h for h in data["hosts"]}
+        self.assertEqual(hosts["router"]["deployed"], True)
+        self.assertEqual(hosts["router"]["status"], "stopped")
+        self.assertEqual(hosts["router"]["zone"], "router")
+        self.assertEqual(hosts["postgres"]["deployed"], False)
+        self.assertIsNone(hosts["postgres"]["status"])
+
+    def test_model(self):
+        model = self.client.get("/api/networks/lab/diagram").json()["model"]
+        self.assertEqual(model["type"], "isolated")
+        self.assertEqual([g["id"] for g in model["groups"]], ["lan"])
+        ids = {n["id"]: n for n in model["nodes"]}
+        self.assertEqual(ids["h_postgres"]["group"], "lan")
+        self.assertTrue(ids["h_postgres"]["pending"])
+        self.assertFalse(ids["h_router"]["pending"])
+        self.assertIn({"from": "h_router", "to": "lan", "kind": "link", "lines": ["ens19 LAN 10.1.0.1"]},
+                      model["edges"])
+
+    def test_proxmox_unavailable(self):
+        self.proxmox.available = False
+        data = self.client.get("/api/networks/lab/diagram").json()
+        self.assertFalse(data["deployed_known"])
+        self.assertEqual(data["proxmox"]["error"], "Couldn't read Proxmox: down")
+        self.assertTrue(all(h["deployed"] is None for h in data["hosts"]))
+        self.assertFalse(any(n["pending"] for n in data["model"]["nodes"]))
+
+    def test_refresh_is_passed_on(self):
+        self.client.get("/api/networks/lab/diagram?refresh=true")
+        self.assertEqual(self.proxmox.calls, [True])
+
+    def test_invalid_files(self):
+        path = self.repo / "networks" / "lab.yaml"
+        path.write_text(path.read_text().replace("name: lab", "name: wrong", 1))
+        response = self.client.get("/api/networks/home/diagram")
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(response.json()["errors"])
+
+    def test_missing_network(self):
+        self.assertEqual(self.client.get("/api/networks/nope/diagram").status_code, 404)
+
+    def test_proxmox_summary(self):
+        data = self.client.get("/api/proxmox").json()
+        self.assertEqual(data, {"available": True, "error": None, "age": 0, "vm_count": 3})
+
+
+class ProxmoxReader(unittest.TestCase):
+    SETTINGS = {"proxmox_api_host": "pve.example", "proxmox_api_user": "ansible@pve",
+                "proxmox_api_token_id": "automation", "proxmox_node": "com",
+                "proxmox_validate_certs": False}
+
+    def setUp(self):
+        self.repo = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.repo)
+        (self.repo / "proxmox").mkdir()
+        (self.repo / "proxmox" / ".env").write_text("export PROXMOX_TOKEN_SECRET='s3cret'\n")
+        self.now = 100.0
+        self.requests = []
+
+    def client(self, settings, secret):
+        test = self
+
+        class Node:
+            def __init__(self, node):
+                self.node = node
+
+            @property
+            def qemu(self):
+                return self
+
+            def get(self):
+                test.requests.append((settings["proxmox_api_host"], secret, self.node))
+                if getattr(test, "refuse", False):
+                    raise ConnectionError(f"refused for token {secret}")
+                return [{"vmid": "113", "name": "router", "status": "running", "tags": "nixlab;net-lab"},
+                        {"vmid": 110, "name": "nixos-template", "template": 1}]
+
+        class Api:
+            def nodes(self, node):
+                return Node(node)
+
+        return Api()
+
+    def reader(self, **kw):
+        return Proxmox(self.repo, self.SETTINGS, client=self.client, clock=lambda: self.now, **kw)
+
+    def test_reads_and_caches(self):
+        proxmox = self.reader(max_age=15)
+        with unittest.mock.patch.dict("os.environ", {}, clear=True):
+            first = proxmox.vms()
+            self.now += 10
+            proxmox.vms()
+            self.now += 10
+            proxmox.vms()
+        self.assertEqual(self.requests, [("pve.example", "s3cret", "com")] * 2)
+        self.assertTrue(first["available"])
+        self.assertEqual(first["vms"][0], {"vmid": 110, "name": "nixos-template", "status": None,
+                                           "template": True, "tags": ""})
+        self.assertEqual(first["vms"][1]["vmid"], 113)
+
+    def test_refresh(self):
+        proxmox = self.reader()
+        with unittest.mock.patch.dict("os.environ", {}, clear=True):
+            proxmox.vms()
+            proxmox.vms(refresh=True)
+        self.assertEqual(len(self.requests), 2)
+
+    def test_environment_wins_over_env_file(self):
+        with unittest.mock.patch.dict("os.environ", {"PROXMOX_TOKEN_SECRET": "from-env"}):
+            self.reader().vms()
+        self.assertEqual(self.requests[0][1], "from-env")
+
+    def test_no_secret(self):
+        (self.repo / "proxmox" / ".env").unlink()
+        with unittest.mock.patch.dict("os.environ", {}, clear=True):
+            state = self.reader().vms()
+        self.assertFalse(state["available"])
+        self.assertIn("PROXMOX_TOKEN_SECRET", state["error"])
+        self.assertEqual(self.requests, [])
+
+    def test_error_hides_the_secret(self):
+        self.refuse = True
+        with unittest.mock.patch.dict("os.environ", {}, clear=True):
+            state = self.reader().vms()
+        self.assertFalse(state["available"])
+        self.assertNotIn("s3cret", state["error"])
+
+    def test_read_env_file(self):
+        path = self.repo / "x.env"
+        path.write_text("# comment\nexport A=1\nB='two words'\nC=\"$HOME/x\" # note\n"
+                        "if true; then\nexport D\n=bad\n")
+        self.assertEqual(read_env_file(path), {"A": "1", "B": "two words", "C": "$HOME/x"})
+        self.assertEqual(read_env_file(self.repo / "missing"), {})
+
+    def test_token_secret(self):
+        self.assertEqual(token_secret(self.repo, environ={}), "s3cret")
+        self.assertEqual(token_secret(self.repo, environ={"PROXMOX_TOKEN_SECRET": "e"}), "e")
 
 
 class SplitMessages(unittest.TestCase):

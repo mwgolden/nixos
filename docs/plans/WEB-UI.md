@@ -10,6 +10,7 @@ This replaces an earlier plan for an Electron app. A web app needs no packaging,
 
 - **Step 1, skeleton: done.** `ui/server` (FastAPI) with `GET /api/networks`, `GET /api/networks/{name}` and `POST /api/validate`, and the access rules in 2.2; `ui/web` (Vite 8, React 19, TypeScript 7) listing the networks with their checks, and a page per network with its hosts and file; `./ui.sh` for running it locally; `tests/test_ui_server.py`. Validation messages are grouped by the network they name; mapping them to YAML paths for the editor waits for step 7.
   - npm isn't installed on this workstation, so `ui.sh` builds the front end in a `node:22` container when it can't find npm.
+- **Step 2, read-only network view: done.** `network_diagram_model()` in `plugins/filter/network_diagram.py` returns the groups, nodes and edges as data, and the Mermaid flowchart is now drawn from it (the Markdown output is unchanged). `GET /api/networks/{name}/diagram` returns the model and each host's state, and `GET /api/proxmox` whether Proxmox can be read; the server reads the node's VM list (one GET, kept for 15 seconds) with the playbooks' settings and `PROXMOX_TOKEN_SECRET` from the environment or `proxmox/.env`. The network page draws the topology with React Flow 13 in a fixed layout, colours hosts by state (running, stopped, not deployed), and lists hosts and connections.
 
 ## 1. What the app does
 

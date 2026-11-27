@@ -2,7 +2,7 @@
 
 A web front end over this repository. It's being built in steps; the plan, and what each step adds, is in [docs/plans/WEB-UI.md](../docs/plans/WEB-UI.md).
 
-So far (step 1) it lists the network files and checks them, with the same code as `playbooks/validate-network.yaml`. It doesn't change any file, run any playbook or talk to Proxmox.
+So far (steps 1 and 2) it lists the network files and checks them, with the same code as `playbooks/validate-network.yaml`, and shows each network's topology with which hosts are deployed and running. It doesn't change any file or run any playbook. Its only call to Proxmox reads the node's VM list, with the same settings as the playbooks (`proxmox/vars.yaml`, and `PROXMOX_TOKEN_SECRET` from the environment or `proxmox/.env`).
 
 ## Running it
 
@@ -28,8 +28,8 @@ The server will be able to run playbooks with the Proxmox token, so it only acce
 
 | Path | What |
 |---|---|
-| `server/` | Python: the FastAPI app (`app.py`), the access rules (`access.py`) and the network files (`networks.py`, which imports `plugins/filter/network_config.py`) |
-| `web/` | React and TypeScript, built with Vite into `web/dist/` |
+| `server/` | Python: the FastAPI app (`app.py`), the access rules (`access.py`), the network files and their diagrams (`networks.py`, which imports `plugins/filter/network_config.py` and `network_diagram.py`), and reading Proxmox (`proxmox.py`) |
+| `web/` | React and TypeScript, built with Vite into `web/dist/`. The topology view is `src/Topology.tsx`, drawn with React Flow from `network_diagram_model` |
 | `../ui.sh` | Builds the front end if needed and starts the server |
 | `../tests/test_ui_server.py` | The server's tests, run with the others: `.venv/bin/python -m unittest discover -s tests` |
 

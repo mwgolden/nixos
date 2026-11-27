@@ -152,7 +152,7 @@ def vm_tagged_networks(vms, vm_id):
     return []
 
 
-def _host_node(h, net, deployed, indent):
+def _host_lines(h, net, deployed):
     lines = [f"{h['name']}, VM {h['vm_id']}", f"{h['type']}, {h['ip']}"]
     ports = _service_ports(h, net)
     if ports:
@@ -163,35 +163,72 @@ def _host_node(h, net, deployed, indent):
                      if pki.get("provider") == "openbao" and pki.get("instance") == h["id"] else "TLS root")
     if h["id"] not in deployed:
         lines.append("not deployed")
-    return f"{indent}{_node(h['name'])}[{_label(*lines)}]"
+    return lines
 
 
-def _flowchart(inventory, network, deployed):
+def _lines(*lines):
+    return [str(line) for line in lines if line != ""]
+
+
+def network_diagram_model(inventory, network, deployed):
+    """What a network's diagram shows, as data: the flowchart in its
+    Markdown file is drawn from this, and so is the web UI's topology view.
+
+    Returns {"network", "type", "groups", "nodes", "edges", "pending"}:
+      groups  [{"id", "lines"}]: the boxes hosts sit in (net for a home
+              network; lan and dmz for an isolated one)
+      nodes   [{"id", "kind", "group", "shape", "lines", "pending", ...}] in
+              drawing order. kind is upstream, gateway, router, host,
+              router_ref (another network's router on a home network),
+              vpn, ca or empty (the placeholder in an empty group). group
+              is a group id or None; shape is box, circle or stadium;
+              pending marks what isn't deployed. Hosts also have host (the
+              host ID), name, type and deployed; router_ref has network.
+      edges   [{"from", "to", "kind", "lines"}]: kind is link (a network
+              connection), flow (traffic the configuration allows) or
+              blocked. from and to are node or group ids.
+      pending the ids of the nodes not deployed, in file order (hosts,
+              then other networks' routers)
+    lines are a label's lines, unescaped."""
     net = inventory["networks"][network]
     hosts = _hosts(inventory, network)
     deployed = set(deployed)
-    out = ["```mermaid", "flowchart TB"]
-    pending = [h for h in hosts if h["id"] not in deployed]
+    groups, nodes, edges = [], [], []
+
+    def node(id_, kind, lines, group=None, shape="box", pending=False, **extra):
+        nodes.append({"id": id_, "kind": kind, "group": group, "shape": shape,
+                      "lines": _lines(*lines), "pending": pending, **extra})
+
+    def host(h, group, kind="host"):
+        node(_node(h["name"]), kind, _host_lines(h, net, deployed), group=group,
+             pending=h["id"] not in deployed, host=h["id"], name=h["name"], type=h["type"],
+             deployed=h["id"] in deployed)
+
+    def edge(from_, to, kind, *lines):
+        edges.append({"from": from_, "to": to, "kind": kind, "lines": _lines(*lines)})
 
     if net["type"] == "home":
-        out.append(f"    subgraph net[{_label(f'{network} {net['cidr']} on {net['bridge']}', _dhcp_home(net))}]")
-        out.append(f"        gw[{_label('home gateway and DNS', net['gateway'])}]")
+        groups.append({"id": "net", "lines": _lines(f"{network} {net['cidr']} on {net['bridge']}", _dhcp_home(net))})
+        node("gw", "gateway", ["home gateway and DNS", net["gateway"]], group="net")
         for h in hosts:
-            out.append(_host_node(h, net, deployed, "        "))
+            host(h, "net")
         routers = [n for n in inventory["networks"].values()
                    if n["type"] == "isolated" and n["upstream"] == network and n["router"]]
         for other in routers:
             router = inventory["hosts"][other["router_id"]]
-            out.append(f"        r_{other['name'].replace('-', '_')}"
-                       f"[{_label(f'router of {other['name']}, VM {router['vm_id']}', f'WAN {other['router_wan_ip']}', '' if router['id'] in deployed else 'not deployed')}]")
-        out.append("    end")
+            node(f"r_{other['name'].replace('-', '_')}", "router_ref",
+                 [f"router of {other['name']}, VM {router['vm_id']}", f"WAN {other['router_wan_ip']}",
+                  "" if router["id"] in deployed else "not deployed"],
+                 group="net", pending=router["id"] not in deployed, network=other["name"],
+                 host=router["id"], deployed=router["id"] in deployed)
         for h in hosts:
-            out.append(f"    gw <--> {_node(h['name'])}")
+            edge("gw", _node(h["name"]), "link")
         for other in routers:
-            out.append(f"    gw <--> r_{other['name'].replace('-', '_')}")
+            edge("gw", f"r_{other['name'].replace('-', '_')}", "link")
     else:
         up = inventory["networks"].get(net["upstream"]) or {}
-        out.append(f"    up[{_label(f'{up.get('name', net['upstream'])} {up.get('cidr', '')} on {up.get('bridge', '')}', f'gateway {up.get('gateway', '')}')}]")
+        node("up", "upstream", [f"{up.get('name', net['upstream'])} {up.get('cidr', '')} on {up.get('bridge', '')}",
+                                f"gateway {up.get('gateway', '')}"], network=net["upstream"])
         router = inventory["hosts"].get(net["router_id"]) if net["router_id"] else None
         if router:
             lines = [f"{router['name']}, VM {router['vm_id']}", f"WAN {net['router_wan_ip']}", f"LAN {net['gateway']}"]
@@ -200,26 +237,25 @@ def _flowchart(inventory, network, deployed):
             lines.append("NAT, firewall, DHCP, DNS")
             if router["id"] not in deployed:
                 lines.append("not deployed")
-            out.append(f"    {_node(router['name'])}[{_label(*lines)}]")
+            node(_node(router["name"]), "router", lines, pending=router["id"] not in deployed,
+                 host=router["id"], name=router["name"], type=router["type"], deployed=router["id"] in deployed)
         lan = [h for h in hosts if h["type"] != "router" and h["zone"] == "lan"]
         dmz = [h for h in hosts if h["zone"] == "dmz"]
-        out.append(f"    subgraph lan[{_label(f'LAN {net['cidr']} on {net['bridge']}', _dhcp(net['dhcp']))}]")
+        groups.append({"id": "lan", "lines": _lines(f"LAN {net['cidr']} on {net['bridge']}", _dhcp(net["dhcp"]))})
         for h in lan:
-            out.append(_host_node(h, net, deployed, "        "))
+            host(h, "lan")
         if not lan:
-            out.append(f"        lan_empty[{_label('no hosts')}]")
-        out.append("    end")
+            node("lan_empty", "empty", ["no hosts"], group="lan")
         if net["dmz"]:
-            out.append(f"    subgraph dmz[{_label(f'DMZ {net['dmz']['cidr']} on {net['dmz']['bridge']}', _dhcp(net['dmz']['dhcp']))}]")
+            groups.append({"id": "dmz", "lines": _lines(f"DMZ {net['dmz']['cidr']} on {net['dmz']['bridge']}",
+                                                        _dhcp(net["dmz"]["dhcp"]))})
             for h in dmz:
-                out.append(_host_node(h, net, deployed, "        "))
+                host(h, "dmz")
             if not dmz:
-                out.append(f"        dmz_empty[{_label('no hosts')}]")
-            out.append("    end")
+                node("dmz_empty", "empty", ["no hosts"], group="dmz")
         if net["vpn"]:
             vpn = net["vpn"]
-            peers = ", ".join(p["name"] for p in vpn["peers"])
-            out.append(f"    vpn(({_label('VPN clients', vpn['cidr'], peers)}))")
+            node("vpn", "vpn", ["VPN clients", vpn["cidr"], ", ".join(p["name"] for p in vpn["peers"])], shape="circle")
         # A TLS root on another network: no connection, the deploys carry
         # the requests (docs/plans/completed/INTERNAL-CA.md).
         pki = _pki(inventory, network)
@@ -227,54 +263,78 @@ def _flowchart(inventory, network, deployed):
             lines = [f"TLS root {pki['instance']}", f"intermediate {pki['mount']}, {net['domain']}"]
             if pki["host"] is None or pki["instance"] not in deployed:
                 lines.append("not deployed")
-            out.append(f"    ca([{_label(*lines)}])")
+            node("ca", "ca", lines, shape="stadium", host=pki["instance"])
 
         if router:
             r = _node(router["name"])
-            out.append(f"    up <-->|{_label('ens18 WAN ' + net['router_wan_ip'])}| {r}")
-            out.append(f"    {r} <-->|{_label('ens19 LAN ' + net['gateway'])}| lan")
+            edge("up", r, "link", "ens18 WAN " + net["router_wan_ip"])
+            edge(r, "lan", "link", "ens19 LAN " + net["gateway"])
             if net["dmz"]:
-                out.append(f"    {r} <-->|{_label('ens20 DMZ ' + net['dmz']['gateway'])}| dmz")
+                edge(r, "dmz", "link", "ens20 DMZ " + net["dmz"]["gateway"])
         wan = net["router_wan_ip"]
         external = [r for r in net["proxy_routes"] if r["external"]]
         if external and net["proxy"]:
-            names = ", ".join(r["fqdn"] for r in external)
-            out.append(f"    up -.->|{_label(f'external routes {wan}:443', names)}| {_node(net['proxy'])}")
+            edge("up", _node(net["proxy"]), "flow", f"external routes {wan}:443",
+                 ", ".join(r["fqdn"] for r in external))
         proxy_forwards = {f"{net['proxy']}-https", f"{net['proxy']}-http"} if net["proxy"] else set()
         for f in net["port_forwards"]:
             if f["name"] in proxy_forwards:
                 continue
-            out.append(f"    up -.->|{_label(f'port forward {f['proto']} {wan}:{f['wan_port']}')}| {_node(f['host'])}")
+            edge("up", _node(f["host"]), "flow", f"port forward {f['proto']} {wan}:{f['wan_port']}")
         if net["proxy"]:
             for r in net["proxy_routes"]:
                 kind = "external" if r["external"] else "internal"
-                out.append(f"    {_node(net['proxy'])} -.->|{_label(f'route {r['name']} ({kind}), tcp {r['port']}')}| {_node(r['host'])}")
+                edge(_node(net["proxy"]), _node(r["host"]), "flow", f"route {r['name']} ({kind}), tcp {r['port']}")
         routed = {(net["proxy"], r["host"], "tcp", r["port"]) for r in net["proxy_routes"]}
         for rule in net["dmz_rules"]:
             if (rule["src_host"], rule["dst_host"], rule["proto"], rule["port"]) in routed:
                 continue
-            out.append(f"    {_node(rule['src_host'])} -.->|{_label(f'reach {rule['proto']} {rule['port']}')}| {_node(rule['dst_host'])}")
+            edge(_node(rule["src_host"]), _node(rule["dst_host"]), "flow", f"reach {rule['proto']} {rule['port']}")
         if net["vpn"]:
-            out.append(f"    vpn -.->|{_label(f'udp {net['vpn']['endpoint']}')}| {_node(net['router']) if router else 'lan'}")
+            edge("vpn", _node(net["router"]) if router else "lan", "flow", f"udp {net['vpn']['endpoint']}")
         if pki and not pki["local"]:
-            out.append(f"    ca -.->|{_label('certificates, issued at deploy')}| lan")
+            edge("ca", "lan", "flow", "certificates, issued at deploy")
             if net["dmz"]:
-                out.append(f"    ca -.->|{_label('certificates, issued at deploy')}| dmz")
-        out.append(f"    lan -.->|{_label('outbound, NAT through ' + wan)}| up")
+                edge("ca", "dmz", "flow", "certificates, issued at deploy")
+        edge("lan", "up", "flow", "outbound, NAT through " + wan)
         blocked = (router or {}).get("settings", {}).get("blocked_networks") or []
         if blocked:
-            out.append(f"    lan -.-x|{_label('blocked: ' + ', '.join(str(b) for b in blocked))}| up")
+            edge("lan", "up", "blocked", "blocked: " + ", ".join(str(b) for b in blocked))
 
-    if net["type"] == "home":
-        pending_ids = [_node(h["name"]) for h in pending] + [
-            "r_" + n["name"].replace("-", "_") for n in inventory["networks"].values()
-            if n["type"] == "isolated" and n["upstream"] == network and n["router"]
-            and n["router_id"] not in deployed]
-    else:
-        pending_ids = [_node(h["name"]) for h in pending]
-    if pending_ids:
+    by_host = {n.get("host"): n for n in nodes if n["kind"] in ("host", "router", "router_ref")}
+    order = [h["id"] for h in hosts] + [n["host"] for n in nodes if n["kind"] == "router_ref"]
+    pending = [by_host[i]["id"] for i in order if i in by_host and by_host[i]["pending"]]
+    return {"network": network, "type": net["type"], "groups": groups, "nodes": nodes, "edges": edges,
+            "pending": pending}
+
+
+SHAPES = {"box": "[{}]", "circle": "(({}))", "stadium": "([{}])"}
+ARROWS = {"link": "<-->", "flow": "-.->", "blocked": "-.-x"}
+
+
+def _flowchart(inventory, network, deployed):
+    """The Mermaid flowchart of network_diagram_model."""
+    model = network_diagram_model(inventory, network, deployed)
+    labels = {g["id"]: g["lines"] for g in model["groups"]}
+    out = ["```mermaid", "flowchart TB"]
+    current = None
+    for n in model["nodes"]:
+        if n["group"] != current:
+            if current is not None:
+                out.append("    end")
+            if n["group"] is not None:
+                out.append(f"    subgraph {n['group']}[{_label(*labels[n['group']])}]")
+            current = n["group"]
+        indent = "        " if n["group"] else "    "
+        out.append(f"{indent}{n['id']}{SHAPES[n['shape']].format(_label(*n['lines']))}")
+    if current is not None:
+        out.append("    end")
+    for e in model["edges"]:
+        label = f"|{_label(*e['lines'])}|" if e["lines"] else ""
+        out.append(f"    {e['from']} {ARROWS[e['kind']]}{label} {e['to']}")
+    if model["pending"]:
         out.append("    classDef pending stroke-dasharray: 5 5")
-        out.append("    class " + ",".join(pending_ids) + " pending")
+        out.append("    class " + ",".join(model["pending"]) + " pending")
     out.append("```")
     return out
 
@@ -414,6 +474,7 @@ class FilterModule:
         return {
             "network_diagram": network_diagram,
             "network_diagram_index": network_diagram_index,
+            "network_diagram_model": network_diagram_model,
             "network_diagram_deployed": network_diagram_deployed,
             "network_diagram_targets": network_diagram_targets,
             "networks_with_deployed_hosts": networks_with_deployed_hosts,

@@ -260,3 +260,55 @@ class Software(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Model(unittest.TestCase):
+    """network_diagram_model, which the flowchart and the web UI draw from."""
+
+    def test_isolated(self):
+        inv = inventory(full)
+        model = nd.network_diagram_model(inv, "lab", ["lab.router"])
+        self.assertEqual(model["type"], "isolated")
+        self.assertEqual([g["id"] for g in model["groups"]], ["lan", "dmz"])
+        nodes = {n["id"]: n for n in model["nodes"]}
+        self.assertEqual(nodes["up"]["kind"], "upstream")
+        self.assertEqual(nodes["h_router"]["kind"], "router")
+        self.assertIsNone(nodes["h_router"]["group"])
+        self.assertEqual(nodes["h_proxy"]["group"], "dmz")
+        self.assertEqual(nodes["h_proxy"]["host"], "lab.proxy")
+        self.assertFalse(nodes["h_proxy"]["deployed"])
+        self.assertEqual(nodes["vpn"]["shape"], "circle")
+        self.assertEqual({e["kind"] for e in model["edges"]}, {"link", "flow", "blocked"})
+        for e in model["edges"]:
+            for end in (e["from"], e["to"]):
+                self.assertTrue(end in nodes or end in ("lan", "dmz"), end)
+        self.assertNotIn("h_router", model["pending"])
+        self.assertIn("h_proxy", model["pending"])
+
+    def test_home(self):
+        inv = inventory()
+        model = nd.network_diagram_model(inv, "home", [])
+        self.assertEqual([g["id"] for g in model["groups"]], ["net"])
+        self.assertTrue(all(n["group"] == "net" for n in model["nodes"]))
+        ref = next(n for n in model["nodes"] if n["kind"] == "router_ref")
+        self.assertEqual((ref["network"], ref["host"], ref["pending"]), ("lab", "lab.router", True))
+        self.assertEqual(model["pending"][-1], ref["id"])
+
+    def test_labels_are_not_escaped(self):
+        inv = inventory(full)
+        model = nd.network_diagram_model(inv, "lab", nd.network_diagram_deployed(inv))
+        self.assertFalse(any("#quot;" in line or "<br/>" in line
+                             for n in model["nodes"] for line in n["lines"]))
+
+    def test_pending_keeps_file_order(self):
+        # A DMZ host listed before LAN hosts is drawn after them, but the
+        # Markdown's 'class ... pending' line lists hosts in file order.
+        def dmz_first(configs):
+            full(configs)
+            hosts = configs["lab"]["hosts"]
+            hosts.insert(1, hosts.pop(next(i for i, h in enumerate(hosts) if h["name"] == "proxy")))
+        inv = inventory(dmz_first)
+        model = nd.network_diagram_model(inv, "lab", [])
+        self.assertEqual(model["pending"][:2], ["h_router", "h_proxy"])
+        self.assertIn("    class " + ",".join(model["pending"]) + " pending",
+                      nd.network_diagram(inv, "lab", []))
