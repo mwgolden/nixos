@@ -50,10 +50,21 @@ def second_lab(lab):
 
 
 class Examples(unittest.TestCase):
-    def test_examples_are_valid_next_to_the_repo_networks(self):
+    def test_examples_are_valid_next_to_the_fixtures(self):
         for path in sorted((ROOT / "networks" / "examples").glob("*.yaml")):
             with self.subTest(example=path.name):
-                files = load_repo_networks() + [{"file": path.stem, "config": yaml.safe_load(path.read_text())}]
+                files = load_networks() + [{"file": path.stem, "config": yaml.safe_load(path.read_text())}]
+                self.assertEqual(errors(files), [])
+
+    def test_examples_are_valid_next_to_your_networks(self):
+        """Your own network files are not committed; this checks the
+        examples against them only when there are some."""
+        repo = load_repo_networks()
+        if not repo:
+            self.skipTest("no network files in networks/")
+        for path in sorted((ROOT / "networks" / "examples").glob("*.yaml")):
+            with self.subTest(example=path.name):
+                files = repo + [{"file": path.stem, "config": yaml.safe_load(path.read_text())}]
                 self.assertEqual(errors(files), [])
 
 

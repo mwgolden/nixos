@@ -103,7 +103,7 @@ It prints a URL with a token, for `127.0.0.1` only. It's a front end over this r
 | `secrets/`                   | Host passwords and keys, gitignored. See [secrets/README.md](secrets/README.md) |
 | `scripts/ssh-cert`           | Gets SSH certificates from an OpenBao SSH user CA. See [roles/openbao/README.md](roles/openbao/README.md#ssh-certificates) |
 | `docs/`                      | [ARCHITECTURE.md](docs/ARCHITECTURE.md), the design and its decisions, and [plans/](docs/plans/) for changes to it |
-| `docs/network-diagrams/`     | One diagram per network, written by deploys. See [Network diagrams](#network-diagrams) |
+| `docs/network-diagrams/`     | One diagram per network, written by deploys and ignored by git. See [Network diagrams](#network-diagrams) |
 | `Dockerfile`, `start_container.sh` | The project's image: Nix for the ISO, plus Ansible and the web UI (`./ui.sh --docker`). `requirements.txt` pins its Python libraries |
 | `ui.sh`, `ui/`                | The web UI, in progress. See [ui/README.md](ui/README.md) and [docs/plans/WEB-UI.md](docs/plans/WEB-UI.md) |
 | `plugins/callback/`           | Run locks (`nixlab_lock.py`, see [One run at a time](#one-run-at-a-time)) and the web UI's run events (`nixlab_events.py`) |
@@ -203,12 +203,12 @@ ansible-playbook proxmox/scripts/install-nix.yaml -e installer_iso="$PWD/build/n
 
 ## Deploying VMs from the template
 
-Each network is described by a file in [networks/](networks/README.md): its bridge, subnet and gateway, and the VMs on it. Today there are two:
+Each network is described by a file in [networks/](networks/README.md): its bridge, subnet and gateway, and the VMs on it. Those files are your own and git ignores them, so the repository has none. The examples in this README use two:
 
-- [networks/home.yaml](networks/home.yaml): a webserver (and garage, commented out), directly on the home LAN.
-- [networks/lab.yaml](networks/lab.yaml): an isolated network. The router, postgres, gitea and a second webserver are on its LAN, and the reverse proxy is in its DMZ.
+- `home`: a webserver (and garage, commented out), directly on the home LAN.
+- `lab`: an isolated network. The router, postgres, gitea and a second webserver are on its LAN, and the reverse proxy is in its DMZ.
 
-[networks/examples/test.yaml](networks/examples/test.yaml) is a small throwaway network, used in the [Quickstart](#quickstart).
+[tests/fixtures/networks/](tests/fixtures/networks/) has small versions of both. [networks/examples/test.yaml](networks/examples/test.yaml) is a small throwaway network, used in the [Quickstart](#quickstart).
 
 Check the files, then deploy a whole network, or one host:
 
@@ -310,7 +310,7 @@ Static addresses must stay outside the home router's DHCP pool. Validation check
 | `192.168.1.10` | Installer ISO and the template, on VM 110 (never at the same time). New clones also boot here first. |
 | `192.168.1.11` | webserver (VM 150)                                        |
 | `192.168.1.13` | router (VM 113), WAN side: port forwards, and the proxy's external routes |
-| `192.168.1.15` | garage (VM 115), commented out in `home.yaml`             |
+| `192.168.1.15` | garage (VM 115), commented out in `home`'s network file   |
 
 Because every new clone starts on `.10`, the deploy works on one VM at a time.
 
@@ -326,7 +326,7 @@ Because every new clone starts on `.10`, the deploy works on one VM at a time.
 | `10.1.0.14`                 | gitea (VM 114)                             |
 | `10.1.0.100` – `10.1.0.199` | DHCP pool                                  |
 
-VMs on `vmbr1` reach the internet but not `192.168.1.0/24` or other private networks. From home, they're reachable only through port forwards on the router, made from each host's `expose:` entries in `networks/lab.yaml`. The router's DNS server answers for the network's hosts, as `postgres` or `postgres.lab.home.arpa`.
+VMs on `vmbr1` reach the internet but not `192.168.1.0/24` or other private networks. From home, they're reachable only through port forwards on the router, made from each host's `expose:` entries in `lab`'s network file. The router's DNS server answers for the network's hosts, as `postgres` or `postgres.lab.home.arpa`.
 
 ### DMZ
 
@@ -370,14 +370,13 @@ Only names of external routes work this way. Internal routes, like `www`, refuse
 
 ### Network diagrams
 
-Every deploy writes a diagram of its network to [docs/network-diagrams/](docs/network-diagrams/), such as [lab.md](docs/network-diagrams/lab.md). Each one shows the bridges, the router's addresses, the hosts by zone, and the port forwards, proxy routes, DMZ rules and VPN, with tables of the same data. Where the network gets its TLS certificates from an OpenBao root, the diagram shows that root and a TLS certificates table names the file to trust. A Software table lists each host's declared `packages` and `tools`. They are made from the network files, so don't edit them; `destroy-host.yaml` and `destroy-network.yaml` update them too. To redraw them without deploying:
+Every deploy writes a diagram of its network to `docs/network-diagrams/`, such as `lab.md`, and a `README.md` there listing them. Git ignores that folder, as it does the network files. Each one shows the bridges, the router's addresses, the hosts by zone, and the port forwards, proxy routes, DMZ rules and VPN, with tables of the same data. Where the network gets its TLS certificates from an OpenBao root, the diagram shows that root and a TLS certificates table names the file to trust. A Software table lists each host's declared `packages` and `tools`. They are made from the network files, so don't edit them; `destroy-host.yaml` and `destroy-network.yaml` update them too. To redraw them without deploying:
 
 ```bash
 ansible-playbook playbooks/diagram-network.yaml               # every network
 ansible-playbook playbooks/diagram-network.yaml -e network=lab
 ```
 
-The playbooks write the files but never commit them: commit them with the network file change they come from.
 
 In the diagrams, solid lines are the physical and virtual links. Dashed lines are what the router's firewall allows or blocks, all of it enforced on the router. The router's own SSH is reachable only from the home side and the VPN. The LAN and the DMZ can only use DHCP, DNS and ping on the router.
 

@@ -233,3 +233,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Your own networks and the diagrams deploys draw of them: they show your
+# addresses, port forwards and users, so they stay out of the repository.
+# networks/examples/ and networks/schema/ are still committed.
+networks/*.yaml
+docs/network-diagrams/

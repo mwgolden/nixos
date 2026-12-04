@@ -1,3 +1,9 @@
 # Fixed copies of the network files for the unit tests, so the tests do
 # not change whenever networks/ is edited. tests/test_network_config.py
-# still checks that the real files in networks/ are valid.
+# checks the examples against the real files in networks/ when there are any.
+#
+# networks/ holds the small home and lab networks most tests use.
+# repo-networks/ holds copies of the four networks this repository used to
+# commit (home, lab, workstation-lab, agent-developer), for the tests in
+# test_pki.py and test_security.py that need all of them. Real network
+# files are no longer committed (see networks/README.md).

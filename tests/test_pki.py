@@ -31,7 +31,7 @@ nc = load("network_config")
 pki = load("pki")
 
 REPO_FILES = [{"file": p.stem, "config": yaml.safe_load(p.read_text())}
-              for p in sorted((ROOT / "networks").glob("*.yaml"))]
+              for p in sorted((ROOT / "tests" / "fixtures" / "repo-networks").glob("*.yaml"))]
 NOW = datetime.datetime(2026, 11, 21, tzinfo=datetime.timezone.utc)
 
 
@@ -195,7 +195,7 @@ class CertState(unittest.TestCase):
 
 
 class RepoFiles(unittest.TestCase):
-    """What the repository's own network files declare."""
+    """What the network files in tests/fixtures/repo-networks/ declare."""
 
     def test_every_network_uses_the_home_root(self):
         inv = inventory(copy.deepcopy(REPO_FILES))

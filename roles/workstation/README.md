@@ -108,7 +108,7 @@ Each deploy prints every tool's version. A curl tool is installed once; `-e work
 
 A tool that updates itself, such as Claude Code, stays up to date between deploys when it isn't pinned. If you pin one, turn its updater off too (for Claude Code, `DISABLE_AUTOUPDATER: "1"` in `environment`), or every deploy puts the pin back.
 
-The network's diagram in [docs/network-diagrams/](../../docs/network-diagrams/) lists each workstation's `packages` and `tools` in its Software table. A curl tool is shown by its `creates` path.
+The network's diagram in `docs/network-diagrams/` lists each workstation's `packages` and `tools` in its Software table. A curl tool is shown by its `creates` path.
 
 ### Removing a tool
 

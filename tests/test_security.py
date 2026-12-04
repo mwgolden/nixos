@@ -20,11 +20,11 @@ spec.loader.exec_module(nc)
 TEMPLATE_VM_ID = 110
 TEMPLATE_IP = "192.168.1.10"
 REPO_FILES = [{"file": p.stem, "config": yaml.safe_load(p.read_text())}
-              for p in sorted((ROOT / "networks").glob("*.yaml"))]
+              for p in sorted((ROOT / "tests" / "fixtures" / "repo-networks").glob("*.yaml"))]
 
 
 def repo():
-    """The repository's network files with every security: block removed,
+    """The network files in tests/fixtures/repo-networks/ with every security: block removed,
     and openbao hosts' PKI settings that need one (pki, tls: pki) undone,
     so tests don't depend on what the files declare today."""
     files = copy.deepcopy(REPO_FILES)

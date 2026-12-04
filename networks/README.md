@@ -1,12 +1,10 @@
 # Network files
 
-Each `<name>.yaml` here describes one network and the VMs on it. The file's name must match `network.name`.
+Each `<name>.yaml` here describes one network and the VMs on it. The file's name must match `network.name`. Git ignores these files: they show your addresses, port forwards and users, so they stay out of the repository. Keep them in a private repository of their own if you want their history. [tests/fixtures/networks/](../tests/fixtures/networks/) has small examples of a network on the home LAN (`home.yaml`) and an isolated one behind the router VM (`lab.yaml`).
 
-- [home.yaml](home.yaml): VMs directly on the home LAN.
-- [lab.yaml](lab.yaml): an isolated network behind the router VM.
 - [examples/](examples/): files that validation and deploys don't read, such as [examples/test.yaml](examples/test.yaml), a throwaway isolated network for trying out changes. Copy one into this folder to use it.
 
-Deploy a whole network with `ansible-playbook playbooks/deploy-network.yaml -e network=<name>`, or one host with `playbooks/deploy-host.yaml -e network=<name> -e host=<host>`. Either one then rewrites the network's diagram in [docs/network-diagrams/](../docs/network-diagrams/).
+Deploy a whole network with `ansible-playbook playbooks/deploy-network.yaml -e network=<name>`, or one host with `playbooks/deploy-host.yaml -e network=<name> -e host=<host>`. Either one then rewrites the network's diagram in `docs/network-diagrams/`, which git also ignores.
 
 A network deploys in this order: its router (which creates the bridge), then its `openbao` host if it has one, then the other hosts in the order the file lists them. An `openbao` host also changes where the other hosts' secrets come from: their `secrets/<network>/<host>.env` files are imported into it, and from then on the deploys read them there. See [secrets/README.md](../secrets/README.md#networks-with-an-openbao-host).
 
@@ -207,7 +205,7 @@ Validation rejects, among other things: an `instance` that isn't an `openbao` ho
 | The proxy's sites | `proxy:` on the network's hosts |
 | Postgres password logins | `settings.allowed_networks`, or the networks that can reach the host, including DMZ hosts with a DMZ rule to it |
 | The router's DMZ rules | Proxy routes from a DMZ proxy to LAN hosts, and `reach:` entries |
-| The diagrams in [docs/network-diagrams/](../docs/network-diagrams/) | Everything above, plus which hosts exist in Proxmox. Written by deploys and destroys, or by `playbooks/diagram-network.yaml` |
+| The diagrams in `docs/network-diagrams/` | Everything above, plus which hosts exist in Proxmox. Written by deploys and destroys, or by `playbooks/diagram-network.yaml` |
 
 ## What validation checks
 
