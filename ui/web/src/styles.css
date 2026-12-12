@@ -61,6 +61,20 @@ h3 { font-size: 0.95rem; }
 .top nav a { color: var(--muted); text-decoration: none; }
 .top nav a[aria-current="page"] { color: var(--text); font-weight: 600; }
 
+/* The Allow destroy switch, at the right of the header. */
+.switch { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.9em; cursor: pointer; }
+.switch.on { color: var(--bad); font-weight: 600; }
+.top .switch button[role="switch"] {
+  position: relative; width: 38px; height: 22px; padding: 0; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--code-bg);
+}
+.top .switch.on button[role="switch"] { background: var(--bad); border-color: var(--bad); }
+.switch .knob {
+  position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / 0.3); transition: left 0.15s;
+}
+.switch.on .knob { left: 18px; }
+
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .lede { color: var(--muted); max-width: 70ch; }
 .crumbs { color: var(--muted); margin: 0 0 8px; }
@@ -254,3 +268,15 @@ textarea.yaml-editor {
 pre.diff .add { color: var(--ok); background: var(--ok-bg); display: inline-block; width: 100%; }
 pre.diff .del { color: var(--bad); background: var(--bad-bg); display: inline-block; width: 100%; }
 pre.diff .hunk { color: var(--muted); }
+
+/* SSH certificates page */
+.role-list { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0; }
+.file-pick { color: var(--accent); text-decoration: underline; cursor: pointer; }
+.file-pick input { display: none; }
+pre.snippet {
+  background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px;
+  padding: 10px 12px; overflow-x: auto; margin: 4px 0 12px;
+}
+.snippet-group { margin-top: 16px; }
+.snippet-group h3 { margin: 0 0 6px; }
+.snippet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

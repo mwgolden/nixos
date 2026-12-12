@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { api, ApiError, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
+import { CertificatesPage } from "./Certificates";
+import { DESTROY_OFF_TITLE, DestroyArmed, DestroySwitch } from "./Destroy";
 import { EditorPage } from "./Editor";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { TemplatePage } from "./Template";
 import { edgeLabel, Topology } from "./Topology";
 
 // Pages are picked from the URL hash: #/ for the list, #/networks/<name>,
-// #/runs and #/runs/<id>.
+// #/runs, #/runs/<id>, #/template and #/ssh.
 function useRoute(): string[] {
   const read = () => window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   const [route, setRoute] = useState(read);
@@ -39,7 +41,9 @@ function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
 
 export function App() {
   const route = useRoute();
+  const [armed, setArmed] = useState(false);
   return (
+    <DestroyArmed.Provider value={{ armed, setArmed }}>
     <div className="shell">
       <header className="top">
         <a className="brand" href="#/">nixlab</a>
@@ -47,7 +51,9 @@ export function App() {
           <a href="#/" aria-current={route.length === 0 || route[0] === "networks" ? "page" : undefined}>Networks</a>
           <a href="#/template" aria-current={route[0] === "template" ? "page" : undefined}>Template</a>
           <a href="#/runs" aria-current={route[0] === "runs" ? "page" : undefined}>Runs</a>
+          <a href="#/ssh" aria-current={route[0] === "ssh" ? "page" : undefined}>SSH certificates</a>
         </nav>
+        <DestroySwitch />
       </header>
       <main>
         {route[0] === "networks" && route[1] && route[2] === "edit" ? (
@@ -58,6 +64,8 @@ export function App() {
           <RunPage id={route[1]} />
         ) : route[0] === "runs" ? (
           <RunsPage />
+        ) : route[0] === "ssh" ? (
+          <CertificatesPage />
         ) : route[0] === "template" ? (
           <TemplatePage />
         ) : (
@@ -65,6 +73,7 @@ export function App() {
         )}
       </main>
     </div>
+    </DestroyArmed.Provider>
   );
 }
 
@@ -164,6 +173,8 @@ function NetworkPage({ name }: { name: string }) {
   const [confirm, setConfirm] = useState<null | { kind: "network" } | { kind: "host"; host: string }>(null);
   const [removeBridge, setRemoveBridge] = useState(false);
   const canRun = !busy && !starting && !!file.data?.valid;
+  const { armed, setArmed } = useContext(DestroyArmed);
+  const destroyTitle = armed ? undefined : DESTROY_OFF_TITLE;
 
   return (
     <>
@@ -195,7 +206,8 @@ function NetworkPage({ name }: { name: string }) {
           </button>
           <button onClick={() => start({ action: "verify", network: name })} disabled={!canRun}>Verify</button>
           <button onClick={() => start({ action: "diagram", network: name })} disabled={!canRun}>Redraw diagram</button>
-          <button className="danger" onClick={() => { clear(); setConfirm({ kind: "network" }); }} disabled={!canRun}>
+          <button className="danger" onClick={() => { clear(); setConfirm({ kind: "network" }); }}
+                  disabled={!canRun || !armed} title={destroyTitle}>
             Destroy network…
           </button>
           <label className="check small">
@@ -213,6 +225,7 @@ function NetworkPage({ name }: { name: string }) {
           onClose={() => setConfirm(null)}
           onConfirm={(typed) => {
             setConfirm(null);
+            setArmed(false);
             start({ action: "destroy-network", network: name, confirm: typed, options: { remove_bridge: removeBridge } });
           }}
         >
@@ -232,6 +245,7 @@ function NetworkPage({ name }: { name: string }) {
           onConfirm={(typed) => {
             const host = confirm.host;
             setConfirm(null);
+            setArmed(false);
             start({ action: "destroy-host", network: name, host, confirm: typed });
           }}
         >
@@ -304,7 +318,7 @@ function NetworkPage({ name }: { name: string }) {
                                 onClick={() => start({ action: "deploy-host", network: name, host: h.name, options: { restart } })}>
                           Deploy
                         </button>
-                        <button className="small-button danger" disabled={!canRun || h.deployed === false}
+                        <button className="small-button danger" disabled={!canRun || !armed || h.deployed === false} title={destroyTitle}
                                 onClick={() => { clear(); setConfirm({ kind: "host", host: h.name }); }}>
                           Destroy…
                         </button>

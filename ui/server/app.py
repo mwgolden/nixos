@@ -18,6 +18,7 @@ from .locks import Locks
 from .networks import InvalidNetworks, Networks
 from .proxmox import Proxmox
 from .runs import RunError, Runs
+from .sshcert import CertError, Certificates
 from .template import Template
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -40,6 +41,16 @@ class SaveRequest(BaseModel):
     text: str
 
 
+class SignRequest(BaseModel):
+    instance: str
+    user: str
+    password: str
+    totp: str = ""
+    roles: list[str]
+    public_key: str
+    ttl: str = ""
+
+
 class RunRequest(BaseModel):
     action: str
     network: str | None = None
@@ -48,7 +59,8 @@ class RunRequest(BaseModel):
     options: dict[str, bool] = {}
 
 
-def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None, template=None):
+def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None, template=None,
+               bao_session=None):
     networks = Networks(root)
     settings = yaml.safe_load((pathlib.Path(root) / "proxmox" / "vars.yaml").read_text()) or {}
     if proxmox is None:
@@ -58,6 +70,7 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
         template = Template(root, settings, proxmox, locks)
     if runs is None:
         runs = Runs(root, networks, locks, template_name=template.name)
+    certificates = Certificates(root, networks, session=bao_session)
 
     @contextlib.asynccontextmanager
     async def lifespan(_):
@@ -219,6 +232,31 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
 
         return StreamingResponse(updates(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @api.get("/api/ssh")
+    def ssh_authorities():
+        """The SSH user CAs in the network files: their roles, who may ask,
+        and the ~/.ssh/config and known_hosts lines for their networks."""
+        try:
+            return {"authorities": certificates.authorities(), "directory": "~/.ssh/nixlab"}
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors},
+                                status_code=409)
+
+    @api.post("/api/ssh/sign")
+    def ssh_sign(request: SignRequest):
+        """Signs a public key once per role. The password and TOTP code go
+        to OpenBao only; see sshcert.py."""
+        try:
+            result = certificates.sign(request.instance, request.user, request.password, request.totp,
+                                       request.roles, request.public_key, request.ttl)
+        except CertError as err:
+            return JSONResponse({"detail": str(err)}, status_code=err.status,
+                                headers={"Cache-Control": "no-store"})
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors},
+                                status_code=409)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @api.post("/api/validate")
     def validate(request: ValidateRequest):

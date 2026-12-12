@@ -190,6 +190,51 @@ export interface TemplateStatus {
   busy: string | null;
 }
 
+export interface SshNetwork {
+  name: string;
+  type: string;
+  patterns: string[];
+  certificates: string[];
+  known_hosts: string | null;
+  known_hosts_problem: string | null;
+}
+
+export interface SshAuthority {
+  id: string;
+  url: string;
+  tls: boolean;
+  max_ttl: string;
+  roles: { name: string; admin: boolean }[];
+  admins: { name: string; roles: string[]; mfa: boolean }[];
+  networks: SshNetwork[];
+}
+
+export interface SignRequest {
+  instance: string;
+  user: string;
+  password: string;
+  totp: string;
+  roles: string[];
+  public_key: string;
+  ttl: string;
+}
+
+export interface SignedCertificate {
+  role: string;
+  file: string;
+  certificate: string;
+  key_id?: string;
+  principals?: string[];
+  valid_after?: number;
+  valid_before?: number;
+}
+
+export interface SignResult {
+  certificates: SignedCertificate[];
+  errors: { role: string; message: string }[];
+  directory: string;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details: string[] = []) {
     super(message);
@@ -244,6 +289,13 @@ export const api = {
     }),
   cancelRun: (id: string) => call<Run>(`/api/runs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
   streamUrl: (id: string) => `/api/runs/${encodeURIComponent(id)}/stream`,
+  ssh: () => call<{ authorities: SshAuthority[]; directory: string }>("/api/ssh"),
+  sign: (request: SignRequest) =>
+    call<SignResult>("/api/ssh/sign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    }),
   validate: (name: string, text: string) =>
     call<Validation>("/api/validate", {
       method: "POST",

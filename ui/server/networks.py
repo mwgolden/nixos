@@ -206,6 +206,16 @@ class Networks:
             "other_errors": others + errors_by[None],
         }
 
+    def inventory(self):
+        """The playbooks' inventory of every network file
+        (network_config_inventory). Raises InvalidNetworks if the files
+        have errors, since the inventory needs valid files."""
+        texts = {n: (self.dir / f"{n}.yaml").read_text() for n in self.names()}
+        files, parse_errors, errors, _ = self._check(texts)
+        if parse_errors or errors:
+            raise InvalidNetworks(list(parse_errors.values()) + errors)
+        return self.nc.network_config_inventory({f["file"]: f["config"] for f in files})
+
     # Topology
 
     def diagram(self, name, vms=None):
@@ -219,14 +229,9 @@ class Networks:
 
         Raises InvalidNetworks if the files have errors, since the model
         is built from the playbooks' inventory, which needs valid files."""
-        names = self.names()
-        if name not in names:
+        if name not in self.names():
             return None
-        texts = {n: (self.dir / f"{n}.yaml").read_text() for n in names}
-        files, parse_errors, errors, _ = self._check(texts)
-        if parse_errors or errors:
-            raise InvalidNetworks(list(parse_errors.values()) + errors)
-        inventory = self.nc.network_config_inventory({f["file"]: f["config"] for f in files})
+        inventory = self.inventory()
         known = vms is not None
         deployed = self.nd.network_diagram_deployed(inventory, vms if known else None)
         model = self.nd.network_diagram_model(inventory, name, deployed)

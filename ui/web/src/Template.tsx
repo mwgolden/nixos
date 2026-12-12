@@ -1,8 +1,9 @@
 // The template page: VM 110, what was cloned from it, the ISOs on hand,
 // bootstrap.sh's prerequisite checks, and building or rebuilding it.
 
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { api, type TemplateStatus } from "./api";
+import { DESTROY_OFF_TITLE, DestroyArmed } from "./Destroy";
 import { ConfirmDialog, useStartRun } from "./Runs";
 
 export function TemplatePage() {
@@ -11,6 +12,7 @@ export function TemplatePage() {
   const [loading, setLoading] = useState(true);
   const [confirming, setConfirming] = useState(false);
   const { start, error: startError, starting } = useStartRun();
+  const { armed, setArmed } = useContext(DestroyArmed);
 
   const load = (refresh = false) => {
     setLoading(true);
@@ -73,7 +75,8 @@ export function TemplatePage() {
             )}
             <div className="actions">
               {exists ? (
-                <button className="danger" disabled={blocked || starting} onClick={() => setConfirming(true)}>
+                <button className="danger" disabled={blocked || starting || !armed} title={armed ? undefined : DESTROY_OFF_TITLE}
+                        onClick={() => setConfirming(true)}>
                   Rebuild template…
                 </button>
               ) : (
@@ -121,6 +124,7 @@ export function TemplatePage() {
               onClose={() => setConfirming(false)}
               onConfirm={(typed) => {
                 setConfirming(false);
+                setArmed(false);
                 start({ action: "template-build", confirm: typed, options: { force: true } });
               }}
             >

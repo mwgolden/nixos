@@ -6,9 +6,18 @@ It:
 
 - lists the network files and checks them, with the same code as `playbooks/validate-network.yaml`.
 - shows each network's topology, with which hosts are deployed and running. Its own call to Proxmox only reads the node's VM list, with the playbooks' settings (`proxmox/vars.yaml`, and `PROXMOX_TOKEN_SECRET` from the environment or `proxmox/.env`).
-- runs the playbooks: validate, verify, deploy a network or a host, destroy a host or a network (you type the name to confirm), and redraw diagrams. Each run shows a live grid of tasks and hosts and the full output, and can be cancelled.
+- runs the playbooks: validate, verify, deploy a network or a host, destroy a host or a network (only while the **Allow destroy** switch at the top right is on, and you type the name to confirm; the switch is off on every page load and turns off again once a destroy starts, and it gates rebuilding the template too), and redraw diagrams. Each run shows a live grid of tasks and hosts and the full output, and can be cancelled.
 - edits network files: forms for the network and each host (its type's settings come from [networks/schema/](../networks/schema/)), or the raw YAML, checked as you type, with the diff before saving. Comments and layout are kept, and only the edited lines change. A file with errors can't be saved, nor one changed on disk since you opened it, nor one whose network a run is using.
+- gets SSH certificates from an OpenBao SSH user CA, as downloads (see [SSH certificates](#ssh-certificates)).
 - shows the template (VM 110), what may have been cloned from it, the installer ISOs and `bootstrap.sh --check`'s results, and builds or rebuilds it by running `./bootstrap.sh`. A rebuild is refused while any VM this project deployed exists: on LVM-thin storage Proxmox doesn't say which are linked clones, and it won't delete a template they use.
+
+## SSH certificates
+
+The **SSH certificates** page does what `scripts/ssh-cert` does, through OpenBao's HTTP API, so it needs no `bao` CLI. Pick the CA (an `openbao` host with `ssh_user_ca: true`), log in with your OpenBao login, password and TOTP code if MFA is on for you, pick roles and a lifetime, and give your public key: paste it or choose your `.pub` file. Each certificate comes back as a download, `<role>-cert.pub`, to move into `~/.ssh/nixlab/` on the machine you SSH from; the page shows the command.
+
+Nothing is written where the app runs, which needn't be the machine you SSH from. A certificate isn't secret, and your private key never leaves your machine. The password and code go only to OpenBao, over HTTPS checked against `secrets/<network>/<host>-tls.crt`. They aren't stored or logged, and the token they get is revoked before the page gets its answer. Plain-HTTP CAs are refused.
+
+The page also shows the `~/.ssh/config` blocks and `known_hosts` lines that `scripts/ssh-cert --config` and `--trust-hosts` print, for your key's path, with copy buttons.
 
 ## Runs
 

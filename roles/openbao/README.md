@@ -176,6 +176,8 @@ scripts/ssh-cert --config home lab >> ~/.ssh/config     # once: which certificat
 ssh admin@192.168.1.18
 ```
 
+The [web UI](../../ui/README.md#ssh-certificates)'s SSH certificates page does the same without the `bao` CLI, and hands each certificate over as a download.
+
 Certificates go to `~/.ssh/nixlab/<role>-cert.pub`, one per role, so asking for one doesn't replace another. The `--config` blocks set `IdentitiesOnly yes` and list only the network's certificates, because each one offered counts against sshd's 6 attempts. A home network's block matches its whole subnet (`192.168.1.*`), so it applies to every SSH connection to that range from your machine; trim it to the hosts you want if you use other keys there.
 
 To reach a host on an isolated network, jump through its router with an admin certificate: `ssh -J admin@<router wan_ip> admin@<host ip>`, or use its VPN.
