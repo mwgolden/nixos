@@ -258,3 +258,52 @@ class TestOpenBaoHealth(SshCertTestCase):
         response = self.client.get("/api/openbao")
         self.assertEqual(response.status_code, 200)
         self.assertIn("home.openbao", [h["id"] for h in response.json()["hosts"]])
+
+
+class FakeSealed:
+    """A sealed OpenBao that needs `needed` keys."""
+
+    def __init__(self, needed=1):
+        self.needed, self.given = needed, []
+
+    def post(self, url, json, verify, timeout, **_):
+        assert url.endswith("/v1/sys/unseal")
+        self.given.append(json["key"])
+        return FakeResponse(200, {"sealed": len(self.given) < self.needed})
+
+
+class TestUnseal(SshCertTestCase):
+    def setUp(self):
+        super().setUp()
+        (self.repo / "secrets" / "home" / "openbao-init.json").write_text(
+            '{"unseal_keys_b64": ["KEY1", "KEY2"], "root_token": "ROOT"}')
+
+    def unseal(self, fake):
+        from ui.server.networks import Networks
+        from ui.server.openbao import OpenBaoHealth
+        return OpenBaoHealth(self.repo, Networks(self.repo), session=fake).unseal("home.openbao")
+
+    def test_unseals_with_the_keys_it_needs(self):
+        fake = FakeSealed(needed=1)
+        self.assertEqual(self.unseal(fake)["state"], "unsealed")
+        self.assertEqual(fake.given, ["KEY1"])
+
+    def test_not_enough_keys(self):
+        from ui.server.openbao import UnsealError
+        with self.assertRaises(UnsealError) as caught:
+            self.unseal(FakeSealed(needed=3))
+        self.assertIn("Still sealed", str(caught.exception))
+        self.assertNotIn("KEY", str(caught.exception))
+
+    def test_no_init_file(self):
+        from ui.server.openbao import UnsealError
+        (self.repo / "secrets" / "home" / "openbao-init.json").unlink()
+        with self.assertRaises(UnsealError):
+            self.unseal(FakeSealed())
+
+    def test_api_is_admin_only_and_asks_again(self):
+        response = self.client.post("/api/openbao/home.openbao/unseal", json={}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(response.json()["step_up"])
+        from ui.server.access import needed_role
+        self.assertEqual(needed_role("POST", "/api/openbao/home.openbao/unseal"), "admin")

@@ -336,6 +336,10 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   session: () => call<Session>("/api/session"),
+  unseal: (id: string, code: string) =>
+    call<{ id: string; state: string }>(`/api/openbao/${encodeURIComponent(id)}/unseal`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+    }),
   openbao: (refresh = false) => call<{ hosts: OpenBaoHost[] }>(`/api/openbao${refresh ? "?refresh=true" : ""}`),
   login: (name: string, password: string, code: string) =>
     call<Session>("/api/login", {

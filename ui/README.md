@@ -21,7 +21,7 @@ The page also shows the `~/.ssh/config` blocks and `known_hosts` lines that `scr
 
 ## OpenBao
 
-The header shows each OpenBao's state (active, sealed, not initialized, unreachable), from its `/v1/sys/health`, which needs no token, read every 30 seconds. Deploys need it active ([HOME-CORE.md](../docs/plans/HOME-CORE.md), section 5). An OpenBao on an isolated network is behind its router, which this machine doesn't reach directly, so it isn't checked.
+The header shows each OpenBao's state (active, sealed, not initialized, unreachable), from its `/v1/sys/health`, which needs no token, read every 30 seconds. Deploys need it active ([HOME-CORE.md](../docs/plans/HOME-CORE.md), section 5). An OpenBao on an isolated network is behind its router, which this machine doesn't reach directly, so it isn't checked. When one is sealed (after a reboot or a power cut), admins get an **Unseal** button there: with a fresh code from their authenticator app, the server gives it the keys from its `secrets/<network>/<host>-init.json`, one at a time until it's unsealed. The keys never reach the browser.
 
 ## Accounts
 

@@ -16,7 +16,7 @@ from . import editor
 from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role, step_up_needed
 from .locks import Locks
 from .networks import InvalidNetworks, Networks
-from .openbao import OpenBaoHealth
+from .openbao import OpenBaoHealth, UnsealError
 from .proxmox import Proxmox
 from .releases import ReleaseError, Releases, Selection
 from .repo import GitError, Repo
@@ -335,6 +335,19 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         """Each OpenBao's health: active, sealed, not initialized, unreachable."""
         try:
             return openbao.state(refresh)
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+
+    @api.post("/api/openbao/{host_id}/unseal")
+    def unseal_openbao(host_id: str, request: StepUpRequest, raw: Request):
+        """Unseals it with its init file's keys. Admins only, asking again."""
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        try:
+            return openbao.unseal(host_id)
+        except UnsealError as err:
+            return JSONResponse({"detail": str(err)}, status_code=err.status)
         except InvalidNetworks as err:
             return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
 

@@ -314,3 +314,5 @@ img.qr { width: 220px; height: 220px; background: #fff; padding: 8px; border-rad
 .openbao-status { display: flex; gap: 12px; font-size: 0.85em; color: var(--muted); margin-left: auto; }
 .openbao-status .bad { color: var(--bad); font-weight: 600; }
 .openbao-status + .switch { margin-left: 0; }
+.unseal { display: inline-flex; gap: 6px; align-items: center; }
+.unseal input { width: 7em; }
