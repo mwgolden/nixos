@@ -63,10 +63,37 @@ def openbao_identity_added(recorded, current):
     return recorded if added else None
 
 
+def openbao_check_lines(results):
+    """openbao-check.yaml's report lines, one per CA: [{what, file,
+    served, saved}], served being what OpenBao gives and saved the file in
+    secrets/ ("" for none)."""
+    lines = []
+    for r in results or []:
+        served, saved = r.get("served") or "", r.get("saved") or ""
+        if served and saved:
+            state = "matches" if served == saved else f"DIFFERS from {r['file']}"
+        elif saved:
+            state = f"not served, but {r['file']} exists"
+        elif served:
+            state = f"served, with no {r['file']} here"
+        else:
+            state = "none (not turned on)"
+        lines.append(f"{r['what']}: {state}")
+    return lines
+
+
+def openbao_check_mismatches(results):
+    """The CAs whose served copy differs from the file, or whose file
+    exists while nothing is served."""
+    return [r["what"] for r in results or [] if (r.get("saved") and r.get("served") != r.get("saved"))]
+
+
 class FilterModule:
     def filters(self):
         return {
             "openbao_identity": openbao_identity,
             "openbao_identity_problems": openbao_identity_problems,
             "openbao_identity_added": openbao_identity_added,
+            "openbao_check_lines": openbao_check_lines,
+            "openbao_check_mismatches": openbao_check_mismatches,
         }

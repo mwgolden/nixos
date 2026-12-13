@@ -53,7 +53,11 @@ class FakeOpenBao:
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 path = self.path.split("?")[0].removeprefix("/v1/")
-                if path == "sys/health":
+                if path == "auth/token/lookup-self":
+                    ok = self.headers.get("X-Vault-Token") == "ROOT"
+                    body, status = json.dumps({"data": {"id": "x"}} if ok else {"errors": ["permission denied"]}), (
+                        200 if ok else 403)
+                elif path == "sys/health":
                     body, status = json.dumps({"cluster_id": fake.cluster_id, "initialized": True}), fake.health_status
                 elif fake.public.get(path) is not None:
                     body, status = fake.public[path], 200
@@ -146,6 +150,66 @@ class TestTaskFile(unittest.TestCase):
         self.assertEqual(json.loads(self.file.read_text())["ssh_host_ca"], "")
         self.assertEqual(self.play(record=True).returncode, 0)
         self.assertTrue(json.loads(self.file.read_text())["ssh_host_ca"].startswith("sha256:"))
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class TestCheckPlaybook(unittest.TestCase):
+    """playbooks/openbao-check.yaml against the fake, as a made-up home
+    network on 127.0.0.0/24, with its own network and secrets folders."""
+
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.bao = FakeOpenBao()
+        self.addCleanup(self.bao.server.shutdown)
+        port = self.bao.server.server_address[1]
+        (self.dir / "networks").mkdir()
+        (self.dir / "networks" / "baotest.yaml").write_text(json.dumps({
+            "network": {"name": "baotest", "type": "home", "bridge": "vmbr0", "cidr": "127.0.0.0/24",
+                        "gateway": "127.0.0.254", "nameserver": "127.0.0.254"},
+            "hosts": [{"name": "openbao", "type": "openbao", "vm_id": 501, "ip": "127.0.0.1",
+                       "data_disk": {"size_gb": 10, "storage": "local-lvm"}, "settings": {"port": port}}]}))
+        self.secrets = self.dir / "secrets" / "baotest"
+        self.secrets.mkdir(parents=True)
+        (self.secrets / "openbao-init.json").write_text(json.dumps({"root_token": "ROOT", "unseal_keys_b64": ["K"]}))
+        (self.secrets / "openbao-pki-root.crt").write_text("ROOT PEM\n")
+        (self.secrets / "openbao-ssh-user-ca.pub").write_text("ssh-ed25519 USERCA\n")
+
+    def check(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_"))}
+        env.update(ANSIBLE_NOCOLOR="1")
+        return subprocess.run([str(ANSIBLE_PLAYBOOK), "playbooks/openbao-check.yaml", "-e", "openbao=baotest.openbao",
+                               "-e", f"network_config_dir={self.dir / 'networks'}",
+                               "-e", f"openbao_check_secrets={self.dir / 'secrets'}"],
+                              cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+
+    def test_all_good_and_recorded(self):
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:])
+        self.assertIn("now recorded in openbao-identity.json", result.stdout)
+        self.assertIn("Root token: works", result.stdout)
+        self.assertIn("TLS root: matches", result.stdout)
+        self.assertIn("SSH host CA: none (not turned on)", result.stdout)
+        self.assertTrue((self.secrets / "openbao-identity.json").exists())
+        self.assertIn("is the OpenBao recorded", self.check().stdout)
+
+    def test_a_ca_that_differs_fails(self):
+        (self.secrets / "openbao-ssh-user-ca.pub").write_text("ssh-ed25519 SOMETHINGELSE\n")
+        result = self.check()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SSH user CA: DIFFERS from ssh-user-ca.pub", result.stdout)
+
+    def test_a_refused_root_token_fails(self):
+        (self.secrets / "openbao-init.json").write_text(json.dumps({"root_token": "WRONG"}))
+        result = self.check()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Root token: REFUSED", result.stdout)
+
+    def test_sealed_fails(self):
+        self.bao.health_status = 503
+        result = self.check()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("isn't active", result.stdout)
 
 
 if __name__ == "__main__":

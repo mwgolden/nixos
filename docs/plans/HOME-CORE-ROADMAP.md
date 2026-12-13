@@ -99,7 +99,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 - [x] **S6.2 Reserved network name.** `nixlab` can't be a network's name. *Tests:* validation.
 - [x] **S6.3 The example.** `networks/examples/home-core.yaml`. *Tests:* it validates on its own.
 - [x] **S6.4 Pinned OpenBao identity.** `cluster_id` and the PKI root's and SSH CAs' fingerprints recorded in `secrets/<network>/<host>-identity.json` (changed from the network repository: deploys read a read-only release, so they can't write there; it can move with S11.1's public outputs); deploys of an openbao host, and the certificate and secrets requests to it, stop when they differ. *Tests:* the filters and the comparison, with fixtures.
-- [ ] **S6.5 `openbao-check.yaml`.** Check-only: the root token works, the identity matches what is recorded (or is recorded when there's nothing yet), the CA files match `secrets/`. *Tests:* with fixtures; live, read-only, against `home.openbao`.
+- [x] **S6.5 `openbao-check.yaml`.** Check-only: the root token works, the identity matches what is recorded (or is recorded when there's nothing yet), the CA files match `secrets/`. *Tests:* with fixtures; live, read-only, against `home.openbao`.
 - [ ] **S6.6 Guarded restore.** `openbao-restore.yaml`: refuses to restore over an unsealed OpenBao holding data without a typed confirmation, and takes a snapshot first. *Tests:* the checks, with a fake; never run live here.
 
 ## E7. No Docker for the UI
