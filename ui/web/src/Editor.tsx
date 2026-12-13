@@ -111,8 +111,9 @@ function fromSchema(key: string, prop: SchemaProp): FieldSpec | null {
 }
 
 function HostCard({
-  index, host, schemas, problems, warnings, onChange, onRemove,
+  index, host, schemas, problems, warnings, onChange, onRemove, netType,
 }: {
+  netType: string;
   index: number;
   host: Json;
   schemas: Schemas;
@@ -157,6 +158,10 @@ function HostCard({
         <Field spec={{ label: "cores", kind: "int", placeholder: "the template's" }} value={host?.cores} onCommit={set(["cores"])} />
         <Field spec={{ label: "memory_mb", kind: "int", placeholder: "the template's" }} value={host?.memory_mb} onCommit={set(["memory_mb"])} />
         <Field spec={{ label: "full_clone", kind: "bool", placeholder: "false" }} value={host?.full_clone} onCommit={set(["full_clone"])} />
+        {netType === "home" && (
+          <Field spec={{ label: "core", kind: "bool", placeholder: "false", help: "Never deleted with its network (OpenBao, git)" }}
+                 value={host?.core} onCommit={set(["core"])} />
+        )}
         <Field spec={{ label: "data_disk.size_gb", kind: "int" }} value={host?.data_disk?.size_gb}
                onCommit={(v) => onChange(v === undefined && !host?.data_disk?.storage ? [{ op: "delete", path: [...path, "data_disk"] }]
                  : [v === undefined ? { op: "delete", path: [...path, "data_disk", "size_gb"] } : { op: "set", path: [...path, "data_disk", "size_gb"], value: v }])} />
@@ -346,7 +351,7 @@ export function EditorPage({ name }: { name: string }) {
           <section>
             <h2>hosts</h2>
             {hosts.map((h, i) => (
-              <HostCard key={`${i}-${h?.name}`} index={i} host={h} schemas={schemas}
+              <HostCard key={`${i}-${h?.name}`} index={i} host={h} schemas={schemas} netType={String(net.type ?? "")}
                         problems={forHost(state.errors, h)} warnings={forHost(state.warnings, h)}
                         onChange={change}
                         onRemove={() => window.confirm(`Remove ${h?.name ?? "this host"} from ${fileLabel}? Its VM isn't touched.`)

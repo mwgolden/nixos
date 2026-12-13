@@ -106,6 +106,17 @@ class Networks:
         hosts = config.get("hosts") if isinstance(config, dict) else None
         return [h["name"] for h in hosts or [] if isinstance(h, dict) and isinstance(h.get("name"), str)]
 
+    def core_hosts(self, name):
+        """The names of the network's hosts with core: true, from its file
+        as written (empty when it can't be read)."""
+        try:
+            doc = yaml.safe_load(self.read_text(name) or "")
+        except yaml.YAMLError:
+            return []
+        hosts = doc.get("hosts") if isinstance(doc, dict) else None
+        return [h["name"] for h in hosts or [] if isinstance(h, dict) and h.get("core") is True
+                and isinstance(h.get("name"), str)]
+
     # Checks
 
     def _parse(self, texts):
@@ -266,6 +277,7 @@ class Networks:
             hosts.append({
                 "id": host["id"], "name": host["name"], "type": host["type"], "vm_id": host["vm_id"],
                 "ip": host["ip"], "zone": "router" if host["type"] == "router" else host["zone"],
+                "core": host.get("core", False),
                 "deployed": (host["id"] in deployed) if known else None,
                 "status": status.get((host["vm_id"], host["name"])) if known else None,
             })

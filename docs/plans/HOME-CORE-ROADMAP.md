@@ -95,7 +95,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 
 ## E6. Protecting the core
 
-- [ ] **S6.1 `core: true`.** Valid only on home networks; `destroy-network` refuses a network with core hosts; `destroy-host` on one asks twice, in the playbooks and the UI. *Tests:* validation, the playbooks' checks, the UI.
+- [x] **S6.1 `core: true`.** Valid only on home networks; `destroy-network` refuses a network with core hosts; `destroy-host` on one asks twice, in the playbooks and the UI. *Tests:* validation, the playbooks' checks, the UI.
 - [ ] **S6.2 Reserved network name.** `nixlab` can't be a network's name. *Tests:* validation.
 - [ ] **S6.3 The example.** `networks/examples/home-core.yaml`. *Tests:* it validates on its own.
 - [ ] **S6.4 Pinned OpenBao identity.** `cluster_id` and the PKI root's and SSH CAs' fingerprints recorded in the network repository (`public/<network>/<host>.json`); deploys of an openbao host, and the certificate and secrets requests to it, stop when they differ. *Tests:* the filters and the comparison, with fixtures.

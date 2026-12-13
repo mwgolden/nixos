@@ -259,6 +259,8 @@ function NetworkPage({ name }: { name: string }) {
   const canOperate = useCan("operator");
   const canDestroy = useCan("admin");
   const canRun = canOperate && !busy && !starting && !!file.data?.valid;
+  const coreHosts = d?.hosts.filter((h) => h.core).map((h) => h.name) ?? [];
+  const isCore = (host: string) => coreHosts.includes(host);
   const { armed, setArmed } = useContext(DestroyArmed);
   const destroyTitle = armed ? undefined : DESTROY_OFF_TITLE;
 
@@ -294,7 +296,8 @@ function NetworkPage({ name }: { name: string }) {
           <button onClick={() => start({ action: "verify", network: name })} disabled={!canRun}>Verify</button>
           <button onClick={() => start({ action: "diagram", network: name })} disabled={!canRun}>Redraw diagram</button>
           {canDestroy && <button className="danger" onClick={() => { clear(); setConfirm({ kind: "network" }); }}
-                  disabled={!canRun || !armed} title={destroyTitle}>
+                  disabled={!canRun || !armed || coreHosts.length > 0}
+                  title={coreHosts.length ? `It has core hosts (${coreHosts.join(", ")}), which are never deleted with their network.` : destroyTitle}>
             Destroy network…
           </button>}
           <label className="check small">
@@ -326,7 +329,7 @@ function NetworkPage({ name }: { name: string }) {
       {confirm?.kind === "host" && (
         <ConfirmDialog
           title={`Destroy ${confirm.host}?`}
-          name={confirm.host}
+          name={isCore(confirm.host) ? `core ${confirm.host}` : confirm.host}
           action="Destroy host"
           onClose={() => setConfirm(null)}
           onConfirm={(typed, code) => {
@@ -336,6 +339,10 @@ function NetworkPage({ name }: { name: string }) {
             start({ action: "destroy-host", network: name, host, confirm: typed, code });
           }}
         >
+          {isCore(confirm.host) && (
+            <p><strong>{confirm.host} is a core host.</strong> Deleting it takes everything in it with it: for OpenBao,
+              every secret and CA (a snapshot is saved first).</p>
+          )}
           <p>
             This stops and permanently deletes the VM of {confirm.host} in {name}, with its data disk. Its entry stays in the
             network file, so the next deploy creates it again.
@@ -397,7 +404,8 @@ function NetworkPage({ name }: { name: string }) {
                   return (
                     <tr key={h.id} className={h.id === selected ? "selected" : undefined}
                         onClick={() => setSelected(h.id === selected ? null : h.id)}>
-                      <td>{h.name}</td><td>{h.type}</td><td>{h.zone}</td>
+                      <td>{h.name}{h.core && <> <span className="badge warn" title="core: true">core</span></>}</td>
+                      <td>{h.type}</td><td>{h.zone}</td>
                       <td className="num">{h.vm_id}</td><td><code>{h.ip}</code></td>
                       <td><span className={`dot state-${cls}`} /> {label}</td>
                       <td className="row-actions" onClick={(e) => e.stopPropagation()}>

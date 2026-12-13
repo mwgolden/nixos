@@ -255,7 +255,7 @@ To delete a whole network, routers last, and optionally its bridge once no VM us
 ansible-playbook playbooks/destroy-network.yaml -e network=lab -e remove_bridge=true
 ```
 
-It asks you to type the network name. The network file stays, so deploying it again recreates everything.
+It asks you to type the network name. The network file stays, so deploying it again recreates everything. A network with `core: true` hosts (the home network's OpenBao and git server) is refused: those are deleted one at a time with `destroy-host`, which asks twice for them.
 
 The deploy:
 

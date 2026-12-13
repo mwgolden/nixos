@@ -112,6 +112,7 @@ export interface HostState {
   zone: string;
   deployed: boolean | null;
   status: string | null;
+  core?: boolean; // core: true, on the home network: never deleted with its network
 }
 
 export interface ProxmoxState {

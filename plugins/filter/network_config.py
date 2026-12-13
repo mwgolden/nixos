@@ -69,7 +69,7 @@ CORES_RANGE = (1, 64)
 MEMORY_MB_RANGE = (512, 262144)
 
 HOST_KEYS = {"name", "type", "vm_id", "ip", "wan_ip", "full_clone", "cpu", "cores", "memory_mb",
-             "data_disk", "settings", "expose", "proxy", "zone", "reach"}
+             "data_disk", "settings", "expose", "proxy", "zone", "reach", "core"}
 ZONES = ("lan", "dmz")
 REACH_KEYS = {"host", "port", "proto"}
 EXPOSE_KEYS = {"name", "proto", "port", "wan_port"}
@@ -534,6 +534,14 @@ class _Checker:
 
         if "full_clone" in host and not isinstance(host["full_clone"], bool):
             self.error(where, "full_clone must be true or false.")
+
+        # The home core (docs/plans/HOME-CORE.md, 6.4): hosts destroy-network
+        # refuses to delete, and destroy-host asks twice for.
+        if "core" in host:
+            if not isinstance(host["core"], bool):
+                self.error(where, "core must be true or false.")
+            elif host["core"] and net.get("type") != "home":
+                self.error(where, "core is only for hosts on a home network (OpenBao, the git server).")
 
         if "cpu" in host:
             problem = cpu_type_error(host["cpu"])
@@ -1443,6 +1451,7 @@ def network_config_inventory(network_configs):
                 "vm_id": int(h["vm_id"]),
                 "ip": str(h["ip"]),
                 "full_clone": bool(h.get("full_clone", False)),
+                "core": h.get("core") is True,
                 # "" means the project default, vm_cpu_type.
                 "cpu": h.get("cpu", ""),
                 # 0 means not set: the VM keeps what it has.

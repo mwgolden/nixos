@@ -235,9 +235,17 @@ class Runs:
             if host not in hosts:
                 raise RunError(f"There is no host '{host or ''}' in {nets.label(network)}.")
             extra["host"] = host
+        core = nets.core_hosts(network) if network else []
+        if action == "destroy-network" and core:
+            raise RunError(f"{network} has core hosts ({', '.join(core)}), which destroy-network never deletes.", 409)
         if "confirm" in needs:
             target = host if "host" in needs else network
-            if confirm != target:
+            if "host" in needs and host in core:
+                # A core host: a second, different confirmation (destroy-host's confirm_core).
+                if confirm != f"core {host}":
+                    raise RunError(f"{host} is a core host: type 'core {host}' to confirm.")
+                extra["confirm_core"] = host
+            elif confirm != target:
                 raise RunError(f"Type '{target}' to confirm.")
             extra["confirm_destroy"] = target
         flags = []

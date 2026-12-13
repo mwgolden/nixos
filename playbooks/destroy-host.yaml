@@ -6,6 +6,9 @@
 #
 # To skip the prompt (for scripts): -e confirm_destroy=<host name>
 #
+# A core host (core: true: OpenBao or the git server on the home network)
+# also needs -e confirm_core=<host name>, as a second confirmation.
+#
 # The host's entry stays in its network file; remove it there too, or the
 # next deploy creates it again. A router can't be deleted while other VMs
 # of its network still exist, since they would lose their only way out.
@@ -66,6 +69,17 @@
     - name: Note the host
       ansible.builtin.set_fact:
         destroy_vm: "{{ destroy_inventory.hosts[network ~ '.' ~ host] }}"
+
+    - name: Ask twice for a core host
+      ansible.builtin.assert:
+        that:
+          - not destroy_vm.core or (confirm_core | default('')) == host
+        fail_msg: >-
+          {{ host }} is a core host of {{ network }} (core: true). Deleting it
+          takes {{ 'every secret and CA in it' if destroy_vm.type == 'openbao' else 'its data' }}
+          with it. Nothing was deleted. To go ahead, also pass
+          -e confirm_core={{ host }}.
+        quiet: true
 
     - name: Check no VMs still depend on the router
       when: destroy_vm.type == 'router'
