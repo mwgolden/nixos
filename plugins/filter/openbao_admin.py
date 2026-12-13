@@ -90,6 +90,7 @@ CALLS = [
     ("tls-cert.yml", "POST", "{{ nixos_base_tls_ca.url }}/v1/{{ nixos_base_pki.mount }}/sign/hosts", "admin"),
     # Which token a deploy uses (S10.2): the admin token checking itself
     ("token.yml", "GET", "/v1/auth/token/lookup-self", "admin"),
+    ("admin-token.yml", "POST", "/v1/sys/capabilities-self", "admin"),
     # Checking the root token itself, before migration
     ("openbao-check.yaml", "GET", "{{ check_endpoint.url }}/v1/auth/token/lookup-self", "root"),
 ]

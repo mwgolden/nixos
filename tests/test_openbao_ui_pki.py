@@ -133,6 +133,11 @@ class FakeOpenBao:
             token = f"token-{len(self.tokens) + 1}"
             self.tokens[token] = body
             return 200, {"auth": {"client_token": token}}
+        if path == "sys/capabilities-self":
+            # Enough for admin-token.yml: what the token's policies name.
+            names = self.tokens.get(self.used[-1][2], {}).get("policies", [])
+            text = "".join(self.policies.get(n, "") for n in names)
+            return 200, {p: (["create", "update"] if f'path "{p}"' in text else ["deny"]) for p in body["paths"]}
         if path == "auth/token/lookup-self":
             token = self.used[-1][2]
             return (200, {"data": self.tokens[token]}) if token in self.tokens else (403, {"errors": ["bad token"]})
@@ -331,6 +336,18 @@ class TestPkiTasks(unittest.TestCase):
         self.assertEqual([(m, p) for m, p, t in self.bao.used if t == "ROOT"], [])
         self.assertIn(("PUT", "sys/policies/acl/nixlab-admin", token), self.bao.used)
         self.assertIn(("POST", f"pki-{NETWORK}/roles/hosts", token), self.bao.used)
+
+        # An admin token whose policy can't rewrite itself (made before it
+        # could): the root token writes the new one, once.
+        self.bao.policies["nixlab-admin"] = expected.replace('path "sys/policies/acl/nixlab-admin"', 'path "x"')
+        self.bao.used.clear()
+        result = self.play(play="admin.yaml")
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        self.assertIn("the root token writes the new one this time", result.stdout)
+        self.assertIn(("PUT", "sys/policies/acl/nixlab-admin", "ROOT"), self.bao.used)
+        self.assertEqual(self.bao.policies["nixlab-admin"], expected)
+        self.assertEqual([p for m, p, t in self.bao.used if t == "ROOT"],
+                         ["sys/policies/acl/nixlab-admin", "auth/token/lookup", "auth/token/renew"])
 
         # A refused admin token: back to the root token, and a new one made.
         token_file.write_text("revoked\n")
