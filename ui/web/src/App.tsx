@@ -3,13 +3,14 @@ import { api, ApiError, type RepoState, type SyncResult, type Diagram, type Host
 import { CertificatesPage } from "./Certificates";
 import { DESTROY_OFF_TITLE, DestroyArmed, DestroySwitch } from "./Destroy";
 import { EditorPage } from "./Editor";
+import { ReleasesPage } from "./Releases";
 import { SyncNotice } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { TemplatePage } from "./Template";
 import { edgeLabel, Topology } from "./Topology";
 
 // Pages are picked from the URL hash: #/ for the list, #/networks/<name>,
-// #/runs, #/runs/<id>, #/template and #/ssh.
+// #/runs, #/runs/<id>, #/releases, #/template and #/ssh.
 function useRoute(): string[] {
   const read = () => window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   const [route, setRoute] = useState(read);
@@ -50,6 +51,7 @@ export function App() {
         <a className="brand" href="#/">nixlab</a>
         <nav>
           <a href="#/" aria-current={route.length === 0 || route[0] === "networks" ? "page" : undefined}>Networks</a>
+          <a href="#/releases" aria-current={route[0] === "releases" ? "page" : undefined}>Releases</a>
           <a href="#/template" aria-current={route[0] === "template" ? "page" : undefined}>Template</a>
           <a href="#/runs" aria-current={route[0] === "runs" ? "page" : undefined}>Runs</a>
           <a href="#/ssh" aria-current={route[0] === "ssh" ? "page" : undefined}>SSH certificates</a>
@@ -65,6 +67,8 @@ export function App() {
           <RunPage id={route[1]} />
         ) : route[0] === "runs" ? (
           <RunsPage />
+        ) : route[0] === "releases" ? (
+          <ReleasesPage />
         ) : route[0] === "ssh" ? (
           <CertificatesPage />
         ) : route[0] === "template" ? (

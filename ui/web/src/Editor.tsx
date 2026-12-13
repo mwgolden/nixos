@@ -185,7 +185,7 @@ function HostCard({
   );
 }
 
-function DiffView({ diff }: { diff: string }) {
+export function DiffView({ diff }: { diff: string }) {
   if (!diff) return <p className="muted">No changes.</p>;
   return (
     <pre className="yaml diff">

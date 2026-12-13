@@ -259,6 +259,31 @@ export interface SyncResult {
   warning: string | null;
 }
 
+export interface Release {
+  tag: string;
+  commit: string;
+  code_name: string;
+  made_by: string;
+  code_commit: string;
+  notes: string;
+  date: string;
+  moved?: string | null;
+  on_remote?: boolean | null;
+  push_error?: string | null;
+}
+
+export interface Selected { tag: string; commit: string; code_name: string; by: string; at: string; path: string }
+
+export interface ReleasePreview {
+  release: Release;
+  errors: string[];
+  warnings: string[];
+  current: Selected | null;
+  diff: string;
+  older: boolean;
+  dropped_hosts: string[];
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details: string[] = []) {
     super(message);
@@ -290,6 +315,17 @@ export const api = {
   schema: () => call<Schemas>("/api/schema"),
   repo: () => call<RepoState>("/api/repo"),
   sync: () => call<SyncResult>("/api/repo/sync", { method: "POST" }),
+  releases: (fetch = true) => call<{ releases: Release[]; error: string | null }>(`/api/releases?fetch=${fetch}`),
+  makeRelease: (codeName: string, notes: string) =>
+    call<Release>("/api/releases", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code_name: codeName, notes }),
+    }),
+  selected: () => call<{ selected: Selected | null; branch_ahead: number | null }>("/api/releases/selected"),
+  previewRelease: (tag: string) => call<ReleasePreview>(`/api/releases/${encodeURIComponent(tag)}/preview`),
+  selectRelease: (tag: string) =>
+    call<ReleasePreview & { selected: Selected }>(`/api/releases/${encodeURIComponent(tag)}/select`, { method: "POST" }),
   preview: (name: string, body: { text?: string; changes?: Change[] }) =>
     call<Preview>(`/api/networks/${encodeURIComponent(name)}/preview`, {
       method: "POST",

@@ -311,6 +311,14 @@ class TestSelection(ReleaseTestCase):
             self.selection.select(release["tag"])
         self.assertIn("can't be selected", str(caught.exception))
 
+    def test_status_counts_unreleased_commits(self):
+        self.assertEqual(self.selection.status(), {"selected": None, "branch_ahead": None})
+        release = self.releases.make(code_name="one")
+        self.selection.select(release["tag"])
+        self.assertEqual(self.selection.status()["branch_ahead"], 0)
+        self.change("vm_id: 113", "vm_id: 120")
+        self.assertEqual(self.selection.status()["branch_ahead"], 1)
+
     def test_unknown_tag(self):
         with self.assertRaises(ReleaseError):
             self.selection.select("2026-01-01.9")

@@ -143,7 +143,7 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
 
     @api.get("/api/releases/selected")
     def selected_release():
-        return {"selected": Selection(releases()).current()}
+        return Selection(releases()).status()
 
     @api.get("/api/releases/{tag}/preview")
     def preview_release(tag: str):

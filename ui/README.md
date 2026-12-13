@@ -19,6 +19,16 @@ Nothing is written where the app runs, which needn't be the machine you SSH from
 
 The page also shows the `~/.ssh/config` blocks and `known_hosts` lines that `scripts/ssh-cert --config` and `--trust-hosts` print, for your key's path, with copy buttons.
 
+## Releases
+
+When the network folder is a git repository of its own, deploys use a **release** of it, not the branch you edit ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 3.4). The **Releases** page:
+
+- **makes one** from the branch's head: everything must be committed, and every file as committed must pass the checks. It's an annotated tag named by date and counter (`2026-12-12.1`), with a code name you type or one made up Docker-style (`eager_turing`), your notes, who made it and the code's commit. The tag is pushed.
+- **lists them**, after fetching new tags. Each tag's commit is recorded the first time it's seen (`ui-state/releases.json`); a tag that later names another commit, here or on the remote, is marked and can't be selected.
+- **selects one**: first its checks against today's code, its diff from the selected release, whether it's a rollback, and which hosts it lacks. Then it's checked out read-only in `releases/<tag>/`, and `releases/selected` points at it.
+
+"Release and select" does both in one go.
+
 ## Runs
 
 The server starts `ansible-playbook` from the repository root with `proxmox/.env` sourced, exactly as you would in a terminal, and the result is the same. Each run is kept in `ui-runs/<time>-<action>-<id>/` (gitignored, newest 100): `run.json`, `output.log`, and `events.jsonl`, which `plugins/callback/nixlab_events.py` writes. Nothing secret is stored there.

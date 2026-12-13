@@ -308,6 +308,16 @@ class Selection:
             return None
         return {**data, "path": str(self.dir / data["tag"])}
 
+    def status(self):
+        """The selection, and how many commits the branch has that it
+        doesn't (None when nothing is selected or there's no branch)."""
+        current = self.current()
+        ahead = None
+        if current:
+            count = self.repo.git("rev-list", "--count", f"{current['commit']}..HEAD", check=False)
+            ahead = int(count) if count is not None else None
+        return {"selected": current, "branch_ahead": ahead}
+
     def _find(self, tag):
         listed = self.releases.listing(fetch=False)["releases"]
         release = next((r for r in listed if r["tag"] == tag), None)

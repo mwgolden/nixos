@@ -290,3 +290,17 @@ pre.snippet {
 .repo-sync { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .diverged { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
 .diverged ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* Releases page */
+.code-name { font-family: var(--mono); font-size: 0.88em; color: var(--muted); }
+.release-notes { white-space: pre-wrap; }
+.overlay {
+  position: fixed; inset: 0; background: rgb(0 0 0 / 0.45); display: flex; align-items: flex-start;
+  justify-content: center; padding: 6vh 16px; overflow-y: auto; z-index: 20;
+}
+.dialog-box {
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
+  padding: 18px 22px; width: min(860px, 100%);
+}
+.dialog-box h2 { margin-top: 0; }
+.notice.small { padding: 4px 8px; margin-top: 4px; font-size: 0.85em; }
