@@ -1,0 +1,139 @@
+# Roadmap: core services on home
+
+The work in [HOME-CORE.md](HOME-CORE.md), split into epics, features and stories, in the order they are built. Each story is one commit, with its tests and docs, and ends with everything working as before or better.
+
+**Ground rule** (HOME-CORE.md): nothing here destroys or modifies the agent-developer network. Tests use fixtures, the test network, home hosts, or IDs and addresses nothing uses.
+
+**Live stories** change something real: Proxmox, `home.openbao`, a VM. They are marked **live**, and each one waits for a go-ahead before its live part runs. Everything else is code and tests only.
+
+## Order
+
+Code-only epics come first, so that most of the work is built and tested before anything real changes; live epics follow, in the order HOME-CORE.md needs them. This moves accounts (E4) ahead of the UI machine (E8), the reverse of HOME-CORE.md's steps 4 and 5: accounts work on a workstation too, and the UI machine then starts with them instead of the token.
+
+| # | Epic | Plan step | Live |
+|---|---|---|---|
+| E1 | Where the network files are | 1 | no |
+| E2 | The network repository | 2 | no |
+| E3 | Releases | 3 | no |
+| E4 | Accounts | 5 | no |
+| E5 | OpenBao in the UI | 6 | read-only |
+| E6 | Protecting the core | 9 | read-only |
+| E7 | No Docker for the UI | 4 (2.5) | no |
+| E8 | The UI machine | 4 | yes |
+| E9 | TLS for the UI | 5 (TLS) | yes |
+| E10 | A narrower admin token | 8 | yes |
+| E11 | Home's secrets in OpenBao | 7 | yes |
+| E12 | Migration | 10 | yes |
+| E13 | Fresh installs | 11 | yes (spare IDs) |
+| E14 | Documentation | 12 | no |
+
+## E1. Where the network files are
+
+### F1.1 One setting
+
+- [ ] **S1.1.1 `NIXLAB_NETWORKS_DIR` for the playbooks and scripts.** `network_config_dir` defaults to `$NIXLAB_NETWORKS_DIR` when set, else `networks/`; `scripts/ssh-cert` reads the same. *Tests:* `validate-network.yaml` against a fixture folder through the variable; `ssh-cert --config` through it.
+- [ ] **S1.1.2 The UI server reads it.** `Networks`, the editor's saves and the runs use the same folder; runs pass it on to `ansible-playbook`; the Networks page says which folder it is. *Tests:* the server reads and saves in the folder named, and runs get it in their environment.
+
+## E2. The network repository
+
+### F2.1 Its state
+
+- [ ] **S2.1.1 Reading the repository.** A server module for the network folder's git state: whether it's a repository, branch, head, uncommitted files, remote, ahead and behind. `GET /api/repo`. A folder that isn't a repository works as today. *Tests:* temporary repositories in each state.
+- [ ] **S2.1.2 Showing it.** The Networks page shows the branch, last commit, ahead/behind and uncommitted files.
+
+### F2.2 Saving commits
+
+- [ ] **S2.2.1 Commit on save.** Saving a file commits that file only, with a message from the change; the author is the account once E4 exists, until then the repository's git identity. *Tests:* one commit per save, other files untouched, messages.
+
+### F2.3 The remote
+
+- [ ] **S2.3.1 Push and pull.** Push after each commit, reporting unpushed commits when it fails; pull fast-forward only before opening the editor and on "Sync"; diverged histories stop with both sides shown. *Tests:* a bare remote in a temporary folder: push, pull, offline remote, divergence.
+- [ ] **S2.3.2 Public remote warning.** An `http(s)` remote readable without credentials gets a warning. *Tests:* the check, with a stand-in for `git ls-remote`.
+
+## E3. Releases
+
+### F3.1 Making releases
+
+- [ ] **S3.1.1 Names.** Tag names (`2026-12-12.1`, counted per day), code names (typed, checked and unique, or generated Docker-style from word lists until unused). *Tests:* names, counters, collisions, validation.
+- [ ] **S3.1.2 Making one.** From the branch's head with no uncommitted changes: every file validated as committed (read from git, not the working tree), an annotated tag with the code name, notes, author and code commit, pushed. *Tests:* refused with errors or uncommitted changes; the tag's message; push.
+
+### F3.2 Listing and selecting
+
+- [ ] **S3.2.1 Listing.** Fetched tags with their code names; each tag's commit recorded on first sight, and a tag that moved since is refused. *Tests:* listing, moved tags.
+- [ ] **S3.2.2 Selecting.** Validated against today's code, checked out read-only as a worktree in `releases/<tag>/`, `releases/selected` pointing at it; its diff from the selected one; a warning for an older release. *Tests:* selection, refusal, diff, warning, the worktree's contents.
+- [ ] **S3.2.3 The Releases page.** List, make (with "Release and select"), select with diff and warnings.
+
+### F3.3 Deploying from releases
+
+- [ ] **S3.3.1 Runs use the selected release.** In a repository, runs read `releases/selected` and are refused without one; `run.json` records the release, its commit and the code commit; a warning when the code changed since the release was validated. *Tests:* environment of runs, refusals, `run.json`.
+- [ ] **S3.3.2 Terminal runs too.** The playbooks' default folder is `releases/selected` when it exists (unless `NIXLAB_NETWORKS_DIR` is set), so a terminal deploy uses the release as well. *Tests:* `validate-network.yaml` with and without a selection.
+
+## E4. Accounts
+
+### F4.1 Accounts and second factors
+
+- [ ] **S4.1.1 TOTP.** RFC 6238 codes, secrets, `otpauth://` URIs, a QR code for the terminal. *Tests:* the RFC's test vectors, clock skew of one step.
+- [ ] **S4.1.2 The accounts file and `nixlab-ui user`.** scrypt hashes, TOTP secrets, roles, in a file only the service reads; `add`, `reset`, `list`, `remove`. *Tests:* hashing, file mode, each command.
+
+### F4.2 Logging in
+
+- [ ] **S4.2.1 Login and sessions.** Login page, password and code, server-side sessions with idle and absolute expiry, logout, growing delays on failures, a log of logins; replaces the startup token. `./ui.sh` asks to make the first account when there is none. *Tests:* login, wrong password or code, expiry, logout, delays, every API needing a session.
+- [ ] **S4.2.2 Names and HTTPS.** The allowed host names (`nixlab.home.arpa`, the address, 127.0.0.1) and Origin checks; serving TLS from a certificate and key when given; `Secure` cookies. *Tests:* Host and Origin rules, cookie flags.
+
+### F4.3 What accounts may do
+
+- [ ] **S4.3.1 Roles.** admin, operator, viewer checked on every request; the page hides what a role can't do. *Tests:* each endpoint per role.
+- [ ] **S4.3.2 Asking again.** The second factor again before a destroy, a template rebuild, unsealing and account changes. *Tests:* refused without, allowed within the window.
+- [ ] **S4.3.3 Who did what.** The account in `run.json`, commit authors and release taggers. *Tests:* each record.
+- [ ] **S4.3.4 The Accounts page.** Admins list, add and remove accounts and see and end sessions.
+
+## E5. OpenBao in the UI
+
+- [ ] **S5.1 Health in the header.** Each OpenBao's state from `/v1/sys/health`. *Tests:* states with a fake; live read of `home.openbao` (read-only).
+- [ ] **S5.2 Unseal.** An admin-only Unseal button using the init file's keys, asking again (S4.3.2). *Tests:* with a fake OpenBao only.
+- [ ] **S5.3 Sealed OpenBao in runs.** A run that stops because OpenBao is sealed or down says so and links to Unseal. *Tests:* from recorded run events.
+
+## E6. Protecting the core
+
+- [ ] **S6.1 `core: true`.** Valid only on home networks; `destroy-network` refuses a network with core hosts; `destroy-host` on one asks twice, in the playbooks and the UI. *Tests:* validation, the playbooks' checks, the UI.
+- [ ] **S6.2 Reserved network name.** `nixlab` can't be a network's name. *Tests:* validation.
+- [ ] **S6.3 The example.** `networks/examples/home-core.yaml`. *Tests:* it validates on its own.
+- [ ] **S6.4 Pinned OpenBao identity.** `cluster_id` and the PKI root's and SSH CAs' fingerprints recorded in the network repository (`public/<network>/<host>.json`); deploys of an openbao host, and the certificate and secrets requests to it, stop when they differ. *Tests:* the filters and the comparison, with fixtures.
+- [ ] **S6.5 `openbao-check.yaml`.** Check-only: the root token works, the identity matches what is recorded (or is recorded when there's nothing yet), the CA files match `secrets/`. *Tests:* with fixtures; live, read-only, against `home.openbao`.
+- [ ] **S6.6 Guarded restore.** `openbao-restore.yaml`: refuses to restore over an unsealed OpenBao holding data without a typed confirmation, and takes a snapshot first. *Tests:* the checks, with a fake; never run live here.
+
+## E7. No Docker for the UI
+
+- [ ] **S7.1 Remove `./ui.sh --docker`.** And the image's `web` and final stages, the UI's Docker docs; the `nix` stage stays for `bootstrap.sh`. `bootstrap.sh` gets `NIXLAB_NATIVE_NIX=1` (what `NIXLAB_IN_CONTAINER=1` does today). *Tests:* `./ui.sh` and `bootstrap.sh --check` still work; the image's `nix` stage builds.
+
+## E8. The UI machine (live)
+
+- [ ] **S8.1 Settings and the playbook.** `ui-host/settings.yaml` (VM ID, name `nixlab`, address, admin keys) and `playbooks/ui-host.yaml`: checks the address is in home's `reserved:` and the VM ID and address are free, makes a full clone of the template, untagged. *Tests:* the checks with fixtures; **live**: one VM at a spare ID.
+- [ ] **S8.2 Its NixOS configuration.** The native service (virtualenv from `requirements.txt`, `nix-ld`, the front end built), its own user, the firewall, admin keys, the bootstrap set's place. **Live** on the S8.1 VM.
+- [ ] **S8.3 Installing what it runs from.** First time only: the network repository, the bootstrap set; every time: the code checkout and restart. **Live**, with copies of test data, not the real `secrets/`.
+
+## E9. TLS for the UI (live)
+
+- [ ] **S9.1 `pki-nixlab/`.** `home.openbao`'s deploy makes an intermediate limited to `nixlab.home.arpa` and the UI machine's address, with a role only the UI's credential may use. The UI requests and renews its certificate. *Tests:* templates and filters; **live**: a deploy of `home.openbao`, with agent-developer's intermediate, SSH roles and certificates read before and after and compared.
+
+## E10. A narrower admin token (live)
+
+- [ ] **S10.1 The policy.** Every OpenBao endpoint the deploys use with the root token, read from `roles/openbao`, `nixos_base` and `host_secrets`, in one policy; the token made and renewed by `home.openbao`'s deploy. *Tests:* the policy against the list; **live**: a `home.openbao` deploy (agent-developer compared as in S9.1).
+- [ ] **S10.2 Using it.** Deploys use the token where they used the root token; the root token only for recovery. *Tests:* each place; **live**: a home host deploy.
+
+## E11. Home's secrets in OpenBao (live)
+
+- [ ] **S11.1 Public outputs in the repository.** Deploys write CA certificates and public keys to `public/<network>/` in the network repository and commit them to the branch. *Tests:* with a temporary repository.
+- [ ] **S11.2 Home's secrets.** `secrets.provider: files` removed from home, the import, the bootstrap set. **Live**: home hosts deployed, their secrets read from OpenBao.
+
+## E12. Migration (live)
+
+- [ ] **S12.1 The guide and the migration.** `docs/MIGRATING-TO-HOME-CORE.md`, written while migrating the current install (HOME-CORE.md 6.3).
+
+## E13. Fresh installs
+
+- [ ] **S13.1 `./install-home-core.sh`.** The six stages, their checks, rerunning, refusing an existing install, `--no-gitea`. *Tests:* the checks and the refusal; **live** with VM IDs and addresses nothing uses.
+
+## E14. Documentation
+
+- [ ] **S14.1 Architecture decision and READMEs.** What each story didn't already cover: ARCHITECTURE.md §11, the README's quickstart and deploy sections, secrets/README.md.
