@@ -17,6 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from ui.server import releases  # noqa: E402
+from ui.server.runs import RunError  # noqa: E402
 from ui.server.releases import ReleaseError, Releases, check_code_name, make_code_name, tag_name  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures" / "networks"
@@ -334,6 +335,84 @@ class TestSelection(ReleaseTestCase):
             self.selection.select(tags[-1])
         left = sorted(p.name for p in (self.root / "releases").iterdir() if not p.is_symlink())
         self.assertEqual(left, sorted(tags[-2:]))
+
+
+class TestRunsUseTheRelease(ReleaseTestCase):
+    """Runs started by the app read the selected release's files. A stand-in
+    for ansible-playbook prints the folder it was given and lab's router
+    vm_id from the files there."""
+
+    def setUp(self):
+        super().setUp()
+        import os
+        import time
+        from ui.server.locks import Locks
+        from ui.server.releases import Selection
+        from ui.server.runs import Runs
+        self.time = time
+        fake = self.root / "fake-ansible-playbook"
+        fake.write_text('#!/bin/sh\necho "DIR=$NIXLAB_NETWORKS_DIR"\n'
+                        'grep -m1 "vm_id" "$NIXLAB_NETWORKS_DIR/lab.yaml"\n')
+        fake.chmod(0o755)
+        (self.root / "build.sh").write_text("#!/bin/sh\necho built\n")
+        (self.root / "build.sh").chmod(0o755)
+        actions = {"show": ("playbooks/show.yaml", ("network",), {}, None),
+                   "show-host": ("playbooks/show.yaml", ("network", "host"), {}, None),
+                   "build": ("build.sh", (), {}, None)}
+        self.runs = Runs(self.root, self.releases.networks, Locks(self.root), ansible_playbook=str(fake),
+                         actions=actions, env_file="none.env")
+        self.selection = Selection(self.releases)
+
+    def finish(self, run):
+        for _ in range(200):
+            done = self.runs.get(run["id"])
+            if done["finished"]:
+                return done, (self.root / "ui-runs" / run["id"] / "output.log").read_text()
+            self.time.sleep(0.05)
+        self.fail("run didn't finish")
+
+    def test_refused_without_a_selection(self):
+        with self.assertRaises(RunError) as caught:
+            self.runs.start("show", network="lab")
+        self.assertIn("No release is selected", str(caught.exception))
+        self.assertEqual(caught.exception.status, 409)
+
+    def test_reads_the_release_not_the_branch(self):
+        release = self.releases.make(code_name="one")
+        self.selection.select(release["tag"])
+        lab = self.nets / "lab.yaml"
+        lab.write_text(lab.read_text().replace("vm_id: 113", "vm_id: 199", 1))
+        git(self.nets, "commit", "-q", "-am", "Unreleased change")
+        run, output = self.finish(self.runs.start("show", network="lab"))
+        self.assertIn(f"DIR={(self.root / 'releases' / release['tag']).resolve()}", output)
+        self.assertIn("vm_id: 113", output)
+        self.assertEqual(run["release"], {"tag": release["tag"], "commit": release["commit"], "code_name": "one"})
+        self.assertEqual(run["code_commit"], git(self.root, "rev-parse", "HEAD").strip())
+        self.assertEqual(run["warnings"], [])
+
+    def test_hosts_are_checked_in_the_release(self):
+        release = self.releases.make(code_name="one")
+        self.selection.select(release["tag"])
+        lab = self.nets / "lab.yaml"
+        lab.write_text(lab.read_text().replace("- name: router", "- name: router2", 1))
+        git(self.nets, "commit", "-q", "-am", "Rename on the branch")
+        with self.assertRaises(RunError) as caught:
+            self.runs.start("show-host", network="lab", host="router2")
+        self.assertIn("releases/", str(caught.exception))
+        self.finish(self.runs.start("show-host", network="lab", host="router"))
+
+    def test_warns_when_the_code_changed(self):
+        release = self.releases.make(code_name="one")
+        self.selection.select(release["tag"])
+        (self.root / "proxmox" / "vars.yaml").write_text((self.root / "proxmox" / "vars.yaml").read_text() + "# x\n")
+        git(self.root, "commit", "-q", "-am", "Code change")
+        run, _ = self.finish(self.runs.start("show", network="lab"))
+        self.assertIn("The code has changed since", run["warnings"][0])
+
+    def test_scripts_dont_need_a_release(self):
+        run, output = self.finish(self.runs.start("build"))
+        self.assertEqual(run["status"], "succeeded")
+        self.assertIn("built", output)
 
 
 if __name__ == "__main__":

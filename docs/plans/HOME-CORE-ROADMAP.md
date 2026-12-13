@@ -65,7 +65,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 
 ### F3.3 Deploying from releases
 
-- [ ] **S3.3.1 Runs use the selected release.** In a repository, runs read `releases/selected` and are refused without one; `run.json` records the release, its commit and the code commit; a warning when the code changed since the release was validated. *Tests:* environment of runs, refusals, `run.json`.
+- [x] **S3.3.1 Runs use the selected release.** In a repository, runs read `releases/selected` and are refused without one; `run.json` records the release, its commit and the code commit; a warning when the code changed since the release was validated. *Tests:* environment of runs, refusals, `run.json`.
 - [ ] **S3.3.2 Terminal runs too.** The playbooks' default folder is `releases/selected` when it exists (unless `NIXLAB_NETWORKS_DIR` is set), so a terminal deploy uses the release as well. *Tests:* `validate-network.yaml` with and without a selection.
 
 ## E4. Accounts

@@ -262,6 +262,16 @@ export function RunPage({ id }: { id: string }) {
         <code>{run.command.join(" ")}</code> · started {when(run.started)} · {going ? "running for" : "took"} {duration(run)}
         {run.rc !== null && <> · exit {run.rc}</>}
       </p>
+      {(run.release || run.network_files) && (
+        <p className="muted small">
+          {run.release
+            ? <>Network files: release <code>{run.release.tag}</code> <span className="code-name">{run.release.code_name}</span>{" "}
+                (<code>{run.release.commit.slice(0, 12)}</code>) · code <code>{(run.code_commit ?? "").slice(0, 12)}</code>
+                {run.code_dirty && " with uncommitted changes"}</>
+            : <>Network files: <code>{run.network_files}</code>, not a repository</>}
+        </p>
+      )}
+      {(run.warnings ?? []).map((w, i) => <div key={i} className="notice warn">{w}</div>)}
       {startError && <div className="notice error" role="alert">{startError}</div>}
       {cancelError && <div className="notice error" role="alert">{cancelError}</div>}
       {(run.status === "cancelled" || run.status === "interrupted") && (

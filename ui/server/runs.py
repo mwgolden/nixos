@@ -91,9 +91,49 @@ def load_env_file(path, base_env):
     return {k: v for k, v in env.items() if base_env.get(k) != v and k not in shell}
 
 
+def run_source(root, networks):
+    """Which network files a run reads, and what to record about them.
+
+    When the network folder is a repository of its own, the selected
+    release's checkout (its own folder, not the releases/selected link, so
+    a selection made during the run doesn't change its files); refused when
+    nothing is selected. Otherwise the folder itself, as before.
+    Returns {"networks", "dir", "record", "warnings"}."""
+    from .networks import Networks
+    from .releases import Releases, Selection
+    from .repo import Repo
+
+    repo = Repo(networks.dir)
+    if repo.why_not():
+        return {"networks": networks, "dir": networks.dir.resolve(), "warnings": [],
+                "record": {"network_files": networks.folder}}
+    code = Repo(root)
+    releases = Releases(repo, networks, code)
+    current = Selection(releases).current()
+    if current is None:
+        raise RunError("No release is selected. Deploys use only a release of the network files: make one and "
+                       "select it on the Releases page.", 409)
+    path = (pathlib.Path(root) / "releases" / current["tag"]).resolve()
+    if not (path / ".git").exists():
+        raise RunError(f"The selected release's checkout, releases/{current['tag']}/, is missing. "
+                       "Select the release again.", 409)
+    code_commit = code.git("rev-parse", "HEAD", check=False) or ""
+    code_dirty = bool(code.git("status", "--porcelain", "--untracked-files=no", check=False))
+    made_with = next((r["code_commit"] for r in releases.existing() if r["tag"] == current["tag"]), "")
+    warnings = []
+    if made_with.split(" ")[0] != code_commit or code_dirty:
+        warnings.append(f"The code has changed since {current['tag']} was released (made with "
+                        f"{made_with[:12] or 'unknown'}, now {code_commit[:12]}{', with uncommitted changes' if code_dirty else ''}). "
+                        "It passed today's checks when selected.")
+    record = {"release": {k: current[k] for k in ("tag", "commit", "code_name")},
+              "code_commit": code_commit, "code_dirty": code_dirty}
+    return {"networks": Networks(root, directory=path), "dir": path, "record": record, "warnings": warnings}
+
+
 class Runs:
     def __init__(self, root, networks, locks, ansible_playbook=None, actions=None, keep=KEEP_RUNS,
-                 env_file="proxmox/.env", grace=(GRACE_INT, GRACE_TERM), template_name="nixos-template"):
+                 env_file="proxmox/.env", grace=(GRACE_INT, GRACE_TERM), template_name="nixos-template",
+                 source=run_source):
         self.root = pathlib.Path(root)
         self.dir = self.root / RUNS_DIR
         self.networks = networks
@@ -103,6 +143,7 @@ class Runs:
         self.env_file = self.root / env_file
         self.grace = grace
         self.template_name = template_name
+        self.source = source
         self.mutex = threading.Lock()
         self.procs = {}  # run id -> Popen
         self.dir.mkdir(exist_ok=True)
@@ -155,20 +196,29 @@ class Runs:
 
     # Starting
 
-    def check(self, action, network=None, host=None, confirm=None, options=None):
-        """The extra vars for a run, after checking its arguments."""
+    def files_for(self, action):
+        """The run's network files (run_source), or None for a script such
+        as bootstrap.sh, which reads none."""
+        if action in self.actions and self.actions[action][0].endswith(".sh"):
+            return None
+        return self.source(self.root, self.networks)
+
+    def check(self, action, network=None, host=None, confirm=None, options=None, files=None):
+        """The extra vars for a run, after checking its arguments against
+        the files it will read (files_for)."""
         if action not in self.actions:
             raise RunError(f"Unknown action '{action}'.")
         playbook, needs, allowed, _ = self.actions[action]
+        nets = (files or {}).get("networks") or self.networks
         extra = {}
         if network or "network" in needs:
-            if not network or not NAME_RE.match(network) or network not in self.networks.names():
-                raise RunError(f"There is no network '{network or ''}' in networks/.")
+            if not network or not NAME_RE.match(network) or network not in nets.names():
+                raise RunError(f"There is no network '{network or ''}' in {nets.folder}.")
             extra["network"] = network
         if "host" in needs:
-            hosts = self.networks.host_names(network)
+            hosts = nets.host_names(network)
             if host not in hosts:
-                raise RunError(f"There is no host '{host or ''}' in {self.networks.label(network)}.")
+                raise RunError(f"There is no host '{host or ''}' in {nets.label(network)}.")
             extra["host"] = host
         if "confirm" in needs:
             target = host if "host" in needs else network
@@ -190,7 +240,10 @@ class Runs:
         return playbook, extra, flags
 
     def start(self, action, network=None, host=None, confirm=None, options=None):
-        playbook, extra, flags = self.check(action, network, host, confirm, options)
+        if action not in self.actions:
+            raise RunError(f"Unknown action '{action}'.")
+        files = self.files_for(action)
+        playbook, extra, flags = self.check(action, network, host, confirm, options, files)
         kind = self.actions[action][3]
         with self.mutex:
             if kind:
@@ -212,8 +265,10 @@ class Runs:
                 "options": {k: v for k, v in (options or {}).items() if v},
                 "command": shown,
                 "started": _now(started), "finished": None, "status": "running", "rc": None, "pid": None,
+                **((files or {}).get("record") or {}),
+                "warnings": (files or {}).get("warnings") or [],
             }
-            env = self._env(path)
+            env = self._env(path, files["dir"] if files else None)
             with open(path / "output.log", "wb") as log:
                 proc = subprocess.Popen(command, cwd=self.root, env=env, stdin=subprocess.DEVNULL,
                                         stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -223,13 +278,13 @@ class Runs:
         threading.Thread(target=self._wait, args=(run_id, path, proc), daemon=True).start()
         return run
 
-    def _env(self, path):
+    def _env(self, path, networks_dir=None):
         env = dict(os.environ)
         env.update(load_env_file(self.env_file, env))
         env.update({
             "NIXLAB_EVENTS_FILE": str(path / "events.jsonl"),
-            # The folder the app read, so the playbook checks the same files.
-            "NIXLAB_NETWORKS_DIR": str(self.networks.dir.resolve()),
+            # The run's own files (run_source), so the playbook reads what was checked.
+            "NIXLAB_NETWORKS_DIR": str(networks_dir or self.networks.dir.resolve()),
             "NIXLAB_RUN_SOURCE": "the app",
             "ANSIBLE_FORCE_COLOR": "0",
             "ANSIBLE_NOCOLOR": "1",
