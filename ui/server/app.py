@@ -17,6 +17,7 @@ from .access import Access
 from .locks import Locks
 from .networks import InvalidNetworks, Networks
 from .proxmox import Proxmox
+from .repo import GitError, Repo
 from .runs import RunError, Runs
 from .sshcert import CertError, Certificates
 from .template import Template
@@ -97,6 +98,15 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
             raise HTTPException(404, f"There is no {networks.label(name)}.")
         return {"name": name, "file": networks.label(name), "text": text, "hash": editor.text_hash(text),
                 "data": editor.data(text), **networks.validate(name, text)}
+
+    @api.get("/api/repo")
+    def repo_state():
+        """The network folder's git state: branch, last commit, changed
+        files, remote, ahead and behind (against the last fetch)."""
+        try:
+            return Repo(networks.dir).state()
+        except GitError as err:
+            return JSONResponse({"detail": str(err)}, status_code=500)
 
     @api.get("/api/schema")
     def schema():

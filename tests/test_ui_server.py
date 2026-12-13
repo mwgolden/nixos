@@ -405,3 +405,20 @@ class NetworksDir(UiTestCase):
         runs = Runs(self.repo, Networks(self.repo, environ={"NIXLAB_NETWORKS_DIR": "elsewhere"}), Locks(self.repo))
         env = runs._env(self.repo / "ui-runs" / "x")
         self.assertEqual(env["NIXLAB_NETWORKS_DIR"], str(self.elsewhere.resolve()))
+
+
+class RepoEndpoint(UiTestCase):
+    def test_folder_that_isnt_a_repository(self):
+        self.sign_in()
+        state = self.client.get("/api/repo").json()
+        self.assertFalse(state["git"])
+        self.assertIn("isn't a git repository", state["reason"])
+
+    def test_repository(self):
+        import subprocess
+        subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q"], cwd=self.repo / "networks", check=True)
+        self.sign_in()
+        state = self.client.get("/api/repo").json()
+        self.assertTrue(state["git"])
+        self.assertEqual(state["branch"], "main")
+        self.assertEqual(len(state["changed"]), 2)  # home.yaml, lab.yaml: not committed yet

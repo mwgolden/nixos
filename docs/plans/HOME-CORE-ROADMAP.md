@@ -38,7 +38,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 
 ### F2.1 Its state
 
-- [ ] **S2.1.1 Reading the repository.** A server module for the network folder's git state: whether it's a repository, branch, head, uncommitted files, remote, ahead and behind. `GET /api/repo`. A folder that isn't a repository works as today. *Tests:* temporary repositories in each state.
+- [x] **S2.1.1 Reading the repository.** A server module for the network folder's git state: whether it's a repository, branch, head, uncommitted files, remote, ahead and behind. `GET /api/repo`. A folder that isn't a repository works as today. *Tests:* temporary repositories in each state.
 - [ ] **S2.1.2 Showing it.** The Networks page shows the branch, last commit, ahead/behind and uncommitted files.
 
 ### F2.2 Saving commits
