@@ -62,13 +62,16 @@ Gitea puts its own address in links, redirects and clone URLs, so it has to know
 
 | Host entry | Web address | SSH clones |
 |---|---|---|
-| Home network | `http://192.168.1.14:3000/` | `192.168.1.14`, port 22 |
+| Home network, certificates from OpenBao | `https://192.168.1.14/` (`https://<public_host>/` with it set) | `192.168.1.14`, port 22 |
+| Home network, no OpenBao PKI or `https: false` | `http://192.168.1.14:3000/` | `192.168.1.14`, port 22 |
 | Isolated, nothing else | `http://10.1.0.14:3000/`, from the network's VMs and VPN | `10.1.0.14`, port 22 |
 | `proxy:` route to `http_port` | `https://git.lab.home.arpa/` | `gitea.lab.home.arpa`, port 22 |
 | `expose:` entry for `http_port` | `http://192.168.1.13:<wan_port>/` | |
 | `expose:` entry for port 22 | | `192.168.1.13`, its `wan_port` |
 
 A route wins over an `expose:` entry for the web address. Behind a route, SSH uses the VM's own name: the route's name points at the proxy, which only serves HTTPS.
+
+**HTTPS on a home network.** When the network's `security.pki` is an OpenBao, Gitea serves HTTPS with the host's own certificate from it, which browsers trust once they trust the root (`secrets/home/openbao-pki-root.crt`). The certificate is for `<name>.home.arpa`, each of the host's `aliases`, and its address. Gitea runs without privileges, so the VM's firewall forwards 443 to `http_port`, where Gitea serves HTTPS, and 80 to a listener that redirects to it. A renewed certificate restarts Gitea. For `https://git.home.arpa/`, give the host `aliases: [git]`, set `public_host: git.home.arpa`, and add the DNS record on the home router. `https: false` keeps plain HTTP on `http_port`. Runners reach it at `https://<address>:<http_port>/`.
 
 Set `public_host`, `public_http_port` or `public_ssh_port` only to override this, such as for a name you gave the router's address on the home router. `public_host` sets the host for both web and SSH; with a route, `public_http_port` is ignored.
 

@@ -37,6 +37,11 @@
       "type": "boolean",
       "description": "Let anyone who can reach Gitea create an account. When false, only the admin can add users.",
       "default": false
+    },
+    "https": {
+      "type": "boolean",
+      "description": "On a home network whose certificates come from OpenBao, serve HTTPS with the host's own certificate at https://<public_host or address>/ (443, with 80 redirecting there). false keeps plain HTTP on http_port.",
+      "default": true
     }
   },
   "additionalProperties": false

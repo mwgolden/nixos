@@ -7,18 +7,55 @@
       ROOT_URL = "{{ gitea_url | trim }}";
       SSH_DOMAIN = "{{ gitea_ssh_host | trim }}";
       SSH_PORT = {{ gitea_url_ssh_port }};
+{% if gitea_https | bool %}
+      # HTTPS with the host's certificate from its network's OpenBao, which
+      # systemd hands over (LoadCredential below). Plain HTTP on the
+      # redirect port sends browsers to ROOT_URL.
+      PROTOCOL = "https";
+      CERT_FILE = "/run/credentials/gitea.service/tls-cert";
+      KEY_FILE = "/run/credentials/gitea.service/tls-key";
+      REDIRECT_OTHER_PORT = true;
+      PORT_TO_REDIRECT = {{ gitea_redirect_port }};
+{% endif %}
     };
 {% if gitea_route %}
     # Behind the network's proxy, which serves HTTPS: the login cookie can
     # require it, and the proxy's forwarded client addresses are trusted.
     session.COOKIE_SECURE = true;
     security.REVERSE_PROXY_TRUSTED_PROXIES = "{{ gitea_proxy_ip | trim }}";
+{% elif gitea_https | bool %}
+    # Served over HTTPS, so the login cookie can require it.
+    session.COOKIE_SECURE = true;
 {% else %}
     # Served over plain HTTP, so the login cookie can't require HTTPS.
     session.COOKIE_SECURE = false;
 {% endif %}
     service.DISABLE_REGISTRATION = {{ 'false' if gitea_allow_registration | bool else 'true' }};
   };
+{% if gitea_https | bool %}
+
+  systemd.services.gitea.serviceConfig.LoadCredential = [
+    "tls-cert:{{ nixos_base_tls_dir }}/fullchain.pem"
+    "tls-key:{{ nixos_base_tls_dir }}/key.pem"
+  ];
+
+  # Gitea runs without privileges (NixOS gives it no capabilities), so it
+  # can't listen on 443 and 80 itself: they are forwarded to its ports.
+  networking.firewall.allowedTCPPorts = [ {{ gitea_http_port }} {{ gitea_redirect_port }} ];
+  networking.firewall.extraCommands = ''
+    iptables -t nat -N nixlab-gitea 2>/dev/null || true
+    iptables -t nat -F nixlab-gitea
+    iptables -t nat -C PREROUTING -j nixlab-gitea 2>/dev/null || iptables -t nat -A PREROUTING -j nixlab-gitea
+    iptables -t nat -A nixlab-gitea -p tcp --dport 443 -j REDIRECT --to-ports {{ gitea_http_port }}
+    iptables -t nat -A nixlab-gitea -p tcp --dport 80 -j REDIRECT --to-ports {{ gitea_redirect_port }}
+  '';
+  networking.firewall.extraStopCommands = ''
+    iptables -t nat -D PREROUTING -j nixlab-gitea 2>/dev/null || true
+    iptables -t nat -F nixlab-gitea 2>/dev/null || true
+    iptables -t nat -X nixlab-gitea 2>/dev/null || true
+  '';
+{% else %}
 
   networking.firewall.allowedTCPPorts = [ {{ gitea_http_port }} ];
+{% endif %}
 }

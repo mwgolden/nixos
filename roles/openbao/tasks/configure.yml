@@ -313,6 +313,31 @@
           The VM's own trusted certificates get the root on its next deploy.
       when: openbao_tls_source == 'pki'
 
+# Its own certificate is asked for early in the deploy, before pki.yml
+# writes this run's intermediate and role. When that was refused, as when
+# a home network's names changed (roadmap S12.5), ask again now, and
+# restart the listener if it uses the certificate.
+- name: Ask again for this host's TLS certificate, now its role is written
+  when:
+    - openbao_pki | bool
+    - (nixos_base_pki.instance | default('')) == vm.id
+    - not openbao_tls_late | default(false)
+    - nixos_base_tls_state | default('keep') != 'keep'
+    - (nixos_base_tls_signed.status | default(-1)) != 200
+  block:
+    - name: Get this host's TLS certificate again
+      ansible.builtin.include_role:
+        name: nixos_base
+        tasks_from: tls-cert
+
+    - name: Use the new certificate for the listener
+      ansible.builtin.include_tasks: tls.yml
+      when: openbao_tls == 'pki'
+
+    - name: Restart OpenBao to use it
+      ansible.builtin.include_tasks: restart.yml
+      when: openbao_tls == 'pki' and openbao_tls_changed | bool
+
 # ---- SSH user CA and its administrators ----
 
 - name: Set up the SSH user CA

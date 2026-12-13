@@ -39,7 +39,11 @@ gitea_runner_gitea: >-
 gitea_runner_gitea_port: "{{ (gitea_runner_gitea.settings | default({})).http_port | default(3000) }}"
 # The runner talks to Gitea directly on the network. Jobs clone from the
 # address Gitea gives them, its ROOT_URL, which may be the proxy's.
-gitea_runner_gitea_url: "http://{{ gitea_runner_gitea.ip | default('') }}:{{ gitea_runner_gitea_port }}/"
+# A gitea that serves HTTPS with its own certificate (pki.gitea_serves_https)
+# does so on its port too; its certificate is for its address.
+gitea_runner_gitea_url: >-
+  {{ 'https' if gitea_runner_gitea and (gitea_runner_gitea | gitea_serves_https) else 'http' }}://{{
+  gitea_runner_gitea.ip | default('') }}:{{ gitea_runner_gitea_port }}/
 # Where requests to Gitea are made from: its router on an isolated
 # network, which is the only thing that can reach it.
 gitea_runner_gitea_via: >-

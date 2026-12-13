@@ -6,13 +6,30 @@
 
 - name: Check Gitea answers
   ansible.builtin.uri:
-    url: "http://{{ final.ip }}:{{ gitea_http_port }}/api/healthz"
+    url: "{{ 'https' if gitea_https | bool else 'http' }}://{{ final.ip }}:{{ gitea_http_port }}/api/healthz"
+    # Its certificate chains to the network's root, which the deploy keeps.
+    ca_path: "{{ (role_path ~ '/../../' ~ nixos_base_pki.root_file) if gitea_https | bool else omit }}"
     status_code: 200
   register: gitea_check
   retries: 10
   delay: 3
   until: gitea_check is succeeded
   delegate_to: "{{ final.via_router or 'localhost' }}"
+
+# What browsers use: 443, and 80 sending them there (forwarded by its
+# firewall to Gitea's ports).
+- name: Check HTTPS on 443 and the redirect from 80
+  ansible.builtin.uri:
+    url: "{{ item.url }}"
+    ca_path: "{{ role_path }}/../../{{ nixos_base_pki.root_file }}"
+    follow_redirects: none
+    status_code: "{{ item.status }}"
+  loop:
+    - {url: "https://{{ final.ip }}/api/healthz", status: [200]}
+    - {url: "http://{{ final.ip }}/", status: [301, 302, 307, 308]}
+  loop_control:
+    label: "{{ item.url }}"
+  when: gitea_https | bool
 
 - name: Show where Gitea is
   ansible.builtin.debug:

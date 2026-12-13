@@ -61,6 +61,23 @@ def tls_cert_names(vm):
     return {"common_name": dns[0], "dns": dns, "ip": ips}
 
 
+def gitea_serves_https(vm):
+    """Whether a gitea host serves HTTPS itself, with its TLS certificate
+    from its network's OpenBao (roadmap S12.5): on a home network whose
+    security.pki is openbao, unless settings.https is false or a proxy
+    route serves it. Isolated networks keep their proxy for HTTPS. Its role
+    also needs the certificate to be there; the runner role uses this to
+    reach it."""
+    if vm.get("type") != "gitea":
+        return False
+    net = vm["network"]
+    if net.get("type") != "home" or net["security"]["pki"]["provider"] != "openbao":
+        return False
+    if (vm.get("settings") or {}).get("https") is False:
+        return False
+    return not any(r.get("host") == vm["name"] for r in net.get("proxy_routes") or [])
+
+
 def _ip_cidrs(inventory, network):
     """Addresses a network's intermediate may put in certificates: its LAN
     and DMZ, its router's upstream address, and loopback when it has an
@@ -272,7 +289,7 @@ def x509_first(pem_bundle):
 
 class FilterModule:
     def filters(self):
-        return {
+        return {"gitea_serves_https": gitea_serves_https, 
             "pki_root_file": pki_root_file,
             "pki_intermediate_file": pki_intermediate_file,
             "pki_networks": pki_networks,

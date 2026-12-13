@@ -25,6 +25,14 @@
     name: nixos_base
     tasks_from: switch
 
+# Gitea reads its certificate when it starts; a renewed one leaves its
+# configuration as it was, so the switch doesn't restart it.
+- name: Restart Gitea for its renewed certificate
+  ansible.builtin.systemd_service:
+    name: gitea
+    state: restarted
+  when: gitea_https | bool and nixos_base_tls_changed | default(false) | bool
+
 - name: Check the data disk is mounted
   ansible.builtin.command:
     cmd: findmnt --source {{ data_disk_device }} --target /var/lib/gitea

@@ -21,6 +21,11 @@ gitea_settings_defaults:
   # Let anyone who can reach Gitea create an account. When false, only the
   # admin can add users.
   allow_registration: false
+  # On a home network whose certificates come from OpenBao: serve HTTPS
+  # with the host's own certificate, at https://<public_host or address>/
+  # (443, and 80 redirecting there; both forwarded to http_port, where
+  # Gitea serves HTTPS too). false keeps plain HTTP on http_port.
+  https: true
 
 gitea_settings: "{{ gitea_settings_defaults | combine(vm.settings) }}"
 
@@ -30,6 +35,11 @@ gitea_public_host: "{{ gitea_settings.public_host }}"
 gitea_public_http_port: "{{ gitea_settings.public_http_port }}"
 gitea_public_ssh_port: "{{ gitea_settings.public_ssh_port }}"
 gitea_allow_registration: "{{ gitea_settings.allow_registration }}"
+# HTTPS with the host's certificate (pki.gitea_serves_https), once it has
+# one (roles/nixos_base, tls-cert.yml). The redirect listener answers what
+# the firewall forwards from port 80.
+gitea_https: "{{ vm | gitea_serves_https and nixos_base_tls_cert | default(false) | bool }}"
+gitea_redirect_port: 3080
 
 gitea_vm_name: "{{ vm.name }}"
 
@@ -66,4 +76,5 @@ gitea_cli: >-
 
 gitea_url: >-
   {{ ('https://' ~ gitea_route.fqdn ~ '/') if gitea_route
+     else ('https://' ~ gitea_url_host ~ '/') if gitea_https | bool
      else ('http://' ~ gitea_url_host ~ ':' ~ gitea_url_http_port ~ '/') }}
