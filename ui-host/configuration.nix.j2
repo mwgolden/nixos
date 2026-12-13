@@ -32,6 +32,8 @@
 let
   home = "{{ ui_host_home }}";
   python = pkgs.python313;
+  # What the playbooks the UI (or nixlab-ui playbook) runs call.
+  playbookPath = with pkgs; [ bash coreutils findutils gnugrep gnused gawk git openssh iputils procps util-linux nix ];
   runsFrom = [
     "${home}/venv/bin/python"
     "${home}/nixos/ui/server/__main__.py"
@@ -56,9 +58,21 @@ let
     case "''${1:-}" in
       user) module=ui.server.users ;;
       release) module=ui.server.releases ;;
+      playbook)
+        # A playbook from the checkout, as the UI's runs start one: with
+        # proxmox/.env, the network repository and the machine's own Nix.
+        shift
+        cd /
+        exec /run/wrappers/bin/sudo -u nixlab -- env -C ${home}/nixos HOME=${home} \
+          NIXLAB_NETWORKS_DIR=${home}/networks NIXLAB_NATIVE_NIX=1 ANSIBLE_NOCOLOR=1 \
+          PATH=${lib.makeBinPath playbookPath} \
+          LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib pkgs.zlib ]} \
+          ${pkgs.bash}/bin/bash -c 'set -a; . proxmox/.env; set +a; exec ../venv/bin/ansible-playbook "$@"' \
+          nixlab-ui "$@" ;;
       *)
         echo "usage: nixlab-ui user add|reset|list|remove ..." >&2
         echo "       nixlab-ui release list|make|select ..." >&2
+        echo "       nixlab-ui playbook playbooks/<file>.yaml [-e ...]" >&2
         echo "The service: systemctl status nixlab-ui, journalctl -u nixlab-ui" >&2
         exit 2 ;;
     esac
@@ -129,8 +143,7 @@ in
     after = [ "network-online.target" ];
     unitConfig.ConditionPathExists = runsFrom;
 
-    # What the playbooks it runs call.
-    path = with pkgs; [ bash coreutils findutils gnugrep gnused gawk git openssh iputils procps util-linux nix ];
+    path = playbookPath;
 
     environment = {
       HOME = home;

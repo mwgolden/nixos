@@ -4,7 +4,7 @@
 # For an install made before, follow docs/MIGRATING-TO-HOME-CORE.md instead:
 # this refuses one.
 #
-# Usage: ./install-home-core.sh [--check] [--defaults] [--set KEY=VALUE ...]
+# Usage: ./install-home-core.sh [--check] [--defaults] [--no-gitea] [--set KEY=VALUE ...]
 #
 # Needs what ./bootstrap.sh needs (proxmox/.env, the project's virtualenv
 # in .venv). It asks for the settings once, with defaults, and can be run

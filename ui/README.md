@@ -74,6 +74,8 @@ Runs started here then read the selected release's own checkout, so selecting an
 
 On the UI machine, `nixlab-ui release list`, `nixlab-ui release make [--code-name <name>] [--notes <text>] [--select] [--by <account>]` and `nixlab-ui release select <tag>` do the same from a terminal, as the service's user. `./install-home-core.sh` makes the first release this way.
 
+`nixlab-ui playbook playbooks/<file>.yaml [-e ...]` runs a playbook there the way the UI's runs do (as `nixlab`, from the checkout, with `proxmox/.env` and the network repository), without a record in Runs: for a terminal, `./install-home-core.sh`'s deploys and the migration's checks.
+
 ## Runs
 
 The server starts `ansible-playbook` from the repository root with `proxmox/.env` sourced, exactly as you would in a terminal, and the result is the same. Each run is kept in `ui-runs/<time>-<action>-<id>/` (gitignored, newest 100): `run.json`, `output.log`, and `events.jsonl`, which `plugins/callback/nixlab_events.py` writes. Nothing secret is stored there.

@@ -64,13 +64,10 @@ ssh admin@<ui machine> "sudo -u nixlab bash -c 'mkdir -p ~/.ssh && cat > ~/.ssh/
 
 ## 4. Check OpenBao from the UI machine
 
-Before anything is deployed from the UI machine, `openbao-check.yaml` confirms the copied root token works and that the OpenBao it reaches is the recorded one, with the TLS root and SSH CAs in `secrets/`. As `admin` on the UI machine, with the service's environment:
+Before anything is deployed from the UI machine, `openbao-check.yaml` confirms the copied root token works and that the OpenBao it reaches is the recorded one, with the TLS root and SSH CAs in `secrets/`. As `admin` on the UI machine (`nixlab-ui playbook` runs a playbook as the UI's runs do):
 
 ```bash
-sudo -u nixlab env HOME=/var/lib/nixlab NIXLAB_NETWORKS_DIR=/var/lib/nixlab/networks NIXLAB_NATIVE_NIX=1 \
-  LD_LIBRARY_PATH="$(systemctl show nixlab-ui -p Environment --value | tr ' ' '\n' | sed -n 's/^LD_LIBRARY_PATH=//p')" \
-  bash -c 'cd /var/lib/nixlab/nixos && set -a && . proxmox/.env && set +a &&
-           ../venv/bin/ansible-playbook playbooks/openbao-check.yaml -e openbao=home.openbao'
+nixlab-ui playbook playbooks/openbao-check.yaml -e openbao=home.openbao
 ```
 
 Every line of its report must say it works or matches. If it doesn't, stop here: the UI machine reaches something other than what the workstation deployed.

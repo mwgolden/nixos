@@ -17,8 +17,11 @@ ui-state/install-home-core/settings.json, so a rerun after a failure asks
 nothing and skips the stages that are done. That file also marks the
 install as this script's own: the checks then accept the VMs it made.
 
-This module has stage 1 and the settings so far; the other stages follow
-(roadmap S13.1).
+Stages 3 to 5 work on the UI machine over SSH, as admin with the
+deployment key, through its nixlab-ui command (release, user, playbook).
+The stages done are recorded in that file too. --no-gitea leaves gitea
+out: the network repository stays on the UI machine only (HOME-CORE.md
+3.2), for a remote added later.
 """
 
 import argparse
@@ -80,7 +83,7 @@ def defaults(cidr="192.168.1.0/24", gateway=None, home=pathlib.Path.home()):
     gateway = gateway or str(net.network_address + 1)
     key = next((str(p) for p in (home / ".ssh" / "id_ed25519.pub", home / ".ssh" / "id_rsa.pub") if p.is_file()), "")
     out = {"cidr": str(net), "gateway": gateway, "nameserver": gateway, "bridge": "vmbr0", "storage": "local-lvm",
-           "ui_name": "nixlab", "admin_key": key, "account": "admin"}
+           "ui_name": "nixlab", "admin_key": key, "account": "admin", "gitea": True}
     for part, (vm_id, host) in DEFAULT_PLACES.items():
         out[f"{part}_vm_id"] = vm_id
         out[f"{part}_ip"] = str(net.network_address + host)
@@ -153,10 +156,15 @@ def ask(current, read=input, write=print):
 
 def render_home(example_text, s):
     """home.yaml from networks/examples/home-core.yaml, its comments kept,
-    with the settings' subnet, addresses, VM IDs and storage."""
+    with the settings' subnet, addresses, VM IDs and storage, and without
+    gitea when the settings leave it out (--no-gitea)."""
     yaml = YAML()
     yaml.preserve_quotes = True
     data = yaml.load(example_text)
+    if not s.get("gitea", True):
+        for i, host in enumerate(list(data["hosts"])):
+            if host["name"] == "gitea":
+                del data["hosts"][i]
     net = data["network"]
     net["cidr"], net["gateway"], net["nameserver"] = str(s["cidr"]), str(s["gateway"]), str(s["nameserver"])
     net["bridge"] = str(s["bridge"])
@@ -266,13 +274,17 @@ def lan_answers(address, port=None, timeout=1.0):
 # ---- Running it ----
 
 class Install:
-    def __init__(self, root=ROOT, out=print, answers=lan_answers, proxmox=None, run=subprocess.run):
+    def __init__(self, root=ROOT, out=print, answers=lan_answers, proxmox=None, run=None):
         self.root = pathlib.Path(root)
         self.out = out
         self.answers = answers
         self.proxmox = proxmox
-        self.run = run
+        self.run = run or self._run
         self.state_dir = self.root / STATE_DIR
+
+    @staticmethod
+    def _run(argv, cwd=None, capture=False):
+        return subprocess.run(argv, cwd=cwd, text=True, capture_output=capture)
 
     def load(self):
         try:
@@ -311,8 +323,95 @@ class Install:
                 reasons.append(f"To move an existing install to a UI machine, follow {GUIDE} instead.")
             raise Refused(reasons)
         check = self.run([str(self.root / "bootstrap.sh"), "--check"], cwd=self.root)
+        self.vms_seen = vms
         if check.returncode != 0:
             raise Refused(["bootstrap.sh --check found missing prerequisites (listed above)."])
+
+    # ---- Stages 2 to 6 ----
+
+    def ssh(self, s, command, tty=False, capture=False):
+        """A command on the UI machine as admin, with the deployment key."""
+        import os
+        key = os.environ.get("NIXOS_DEPLOYMENT_PRIVATE_KEY", "")
+        argv = ["ssh", "-i", key, "-o", "StrictHostKeyChecking=accept-new"] + (["-t"] if tty else ["-o", "BatchMode=yes"])
+        return self.run(argv + [f"admin@{s['ui_ip']}", command], cwd=self.root, capture=capture)
+
+    def stage_template(self, s, vms):
+        """Stage 2: ./bootstrap.sh, unless the template exists."""
+        import yaml
+        settings = yaml.safe_load((self.root / "proxmox" / "vars.yaml").read_text()) or {}
+        template = int(settings.get("template_vm_id", 110))
+        if any(int(v["vmid"]) == template and v.get("template") for v in vms):
+            self.out(f"ok: the template, VM {template}, exists.")
+            return
+        if self.run([str(self.root / "bootstrap.sh")], cwd=self.root).returncode != 0:
+            raise Refused(["./bootstrap.sh failed (above). Fix that, then run this again."])
+
+    def stage_ui(self, s):
+        """Stage 3: the UI machine, with the network repository from
+        home.yaml, an empty bootstrap set (proxmox/.env and no secrets yet),
+        and its first release, selected."""
+        networks = self.write_files(s)
+        bootstrap = self.state_dir / "bootstrap"
+        (bootstrap / "proxmox").mkdir(parents=True, exist_ok=True, mode=0o700)
+        (bootstrap / "secrets").mkdir(exist_ok=True, mode=0o700)
+        env = self.root / "proxmox" / ".env"
+        (bootstrap / "proxmox" / ".env").write_text(env.read_text() if env.is_file() else "")
+        (bootstrap / "proxmox" / ".env").chmod(0o600)
+        playbook = [str(self.root / ".venv" / "bin" / "ansible-playbook"), "playbooks/ui-host.yaml",
+                    "-e", f"network_config_dir={networks}", "-e", f"ui_host_networks_from={networks}",
+                    "-e", f"ui_host_bootstrap_from={bootstrap}"]
+        if self.run(playbook, cwd=self.root).returncode != 0:
+            raise Refused(["playbooks/ui-host.yaml failed (above). Fix that, then run this again."])
+        listed = self.ssh(s, "nixlab-ui release list", capture=True)
+        if "No releases yet" in (listed.stdout or ""):
+            made = self.ssh(s, f"nixlab-ui release make --code-name first_light --select --by {s['account']}")
+            if made.returncode != 0:
+                raise Refused(["Making the first release on the UI machine failed (above)."])
+
+    def stage_account(self, s):
+        """Stage 4: the first account, made on the UI machine. It asks for a
+        password there and shows the authenticator app's QR code."""
+        listed = self.ssh(s, "nixlab-ui user list", capture=True)
+        if re.search(rf"(?m)^\s*{re.escape(s['account'])}\b", listed.stdout or ""):
+            self.out(f"ok: the account {s['account']} exists.")
+            return
+        if self.ssh(s, f"nixlab-ui user add {s['account']} --role admin", tty=True).returncode != 0:
+            raise Refused([f"Making the account {s['account']} failed (above)."])
+
+    def stage_core(self, s):
+        """Stage 5: home.openbao, twice (its own certificate comes from the
+        root its first deploy makes), then home.gitea, all deployed on the
+        UI machine, where their secrets are made and kept."""
+        hosts = ["openbao", "openbao"] + (["gitea"] if s.get("gitea", True) else [])
+        for host in hosts:
+            self.out(f"-- deploying home.{host} on the UI machine")
+            result = self.ssh(s, f"nixlab-ui playbook playbooks/deploy-host.yaml -e network=home -e host={host}")
+            if result.returncode != 0:
+                raise Refused([f"Deploying home.{host} failed (above). Fix that, then run this again."])
+
+    def stage_handover(self, s):
+        """Stage 6: what to do next, and the TLS root to trust, copied here."""
+        root_crt = self.state_dir / "home-root.crt"
+        got = self.ssh(s, "sudo -u nixlab cat /var/lib/nixlab/nixos/secrets/home/openbao-pki-root.crt", capture=True)
+        if got.returncode == 0 and "BEGIN CERTIFICATE" in (got.stdout or ""):
+            self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            root_crt.write_text(got.stdout)
+        names = [(f"{s['ui_name']}.home.arpa", s["ui_ip"]), ("openbao.home.arpa", s["openbao_ip"])]
+        if s.get("gitea", True):
+            names.append(("gitea.home.arpa", s["gitea_ip"]))
+        lines = [
+            "The home core is installed.",
+            f"  The UI:  https://{s['ui_name']}.home.arpa/  (or https://{s['ui_ip']}/), as {s['account']}",
+            "  On the home router, add these DNS records:",
+            *[f"    {name} -> {address}" for name, address in names],
+            f"  Trust home's TLS root on your devices: {root_crt if root_crt.is_file() else 'secrets/home/openbao-pki-root.crt on the UI machine'}",
+            "  Back up: the UI's Secrets page, Download backup..., kept off the UI machine and OpenBao.",
+        ]
+        if not s.get("gitea", True):
+            lines.append("  The network repository has no remote yet (--no-gitea); see docs/plans/HOME-CORE.md 3.2.")
+        for line in lines:
+            self.out(line)
 
     def write_files(self, s):
         """home.yaml for the network repository, and the UI machine's settings."""
@@ -328,6 +427,8 @@ def main(argv=None, read=input):
                                      description="A fresh install of the home core (docs/plans/HOME-CORE.md, 6.2).")
     parser.add_argument("--check", action="store_true", help="only stage 1: check, then stop")
     parser.add_argument("--defaults", action="store_true", help="take every default without asking")
+    parser.add_argument("--no-gitea", action="store_true",
+                        help="leave gitea out: the network repository stays on the UI machine only")
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                         help="a setting, such as ui_ip=192.168.1.40 (repeatable)")
     args = parser.parse_args(argv)
@@ -345,6 +446,8 @@ def main(argv=None, read=input):
         s[key] = value
     if not own and not args.defaults and saved is None:
         s = ask(s, read=read)
+    if args.no_gitea:
+        s["gitea"] = False
     errors = settings_errors(s)
     if errors:
         print("\n".join(errors), file=sys.stderr)
@@ -358,14 +461,32 @@ def main(argv=None, read=input):
         for reason in refused.reasons:
             print(f"  - {reason}", file=sys.stderr)
         return 1
-    install.save({**s, "started": own})
+    done = list((saved or {}).get("done", [])) if own else []
+    install.save({**s, "started": own, "done": done})
     print(f"ok: nothing in the way. Settings saved in {STATE_DIR}/settings.json.")
     if args.check:
         return 0
-    networks = install.write_files(s)
-    print(f"Wrote home.yaml in {networks} and the UI machine's settings in ui-host/settings.yaml.")
-    print("Stages 2 to 6 aren't written yet (roadmap S13.1).", file=sys.stderr)
-    return 3
+
+    stages = [("template", "2. Template", lambda: install.stage_template(s, install.vms_seen)),
+              ("ui", "3. UI machine", lambda: install.stage_ui(s)),
+              ("account", "4. First account", lambda: install.stage_account(s)),
+              ("core", "5. Core", lambda: install.stage_core(s)),
+              ("handover", "6. Hand-over", lambda: install.stage_handover(s))]
+    for key, title, stage in stages:
+        print(f"== {title}", flush=True)
+        if key in done and key != "handover":
+            print("ok: done on an earlier run.")
+            continue
+        install.save({**s, "started": True, "done": done})
+        try:
+            stage()
+        except Refused as refused:
+            for reason in refused.reasons:
+                print(reason, file=sys.stderr)
+            return 1
+        done.append(key)
+        install.save({**s, "started": True, "done": done})
+    return 0
 
 
 if __name__ == "__main__":

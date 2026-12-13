@@ -44,12 +44,20 @@ class FakeProxmox:
 
 
 class Ran:
-    def __init__(self, rc=0):
-        self.rc, self.calls = rc, []
+    """Records each command; prints[substring] is what a command whose last
+    argument contains it prints."""
 
-    def __call__(self, argv, cwd=None):
+    def __init__(self, rc=0, prints=None):
+        self.rc, self.calls, self.prints = rc, [], prints or {}
+
+    def __call__(self, argv, cwd=None, capture=False):
         self.calls.append(argv)
-        return type("R", (), {"returncode": self.rc})()
+        out = next((v for k, v in self.prints.items() if k in argv[-1]), "")
+        return type("R", (), {"returncode": self.rc, "stdout": out})()
+
+    def remote(self):
+        """The commands run on the UI machine, in order."""
+        return [c[-1] for c in self.calls if c[0] == "ssh"]
 
 
 class TestSettings(unittest.TestCase):
@@ -192,6 +200,82 @@ class TestStageCheck(unittest.TestCase):
         self.install(vms, answers=lambda a, p: a == "192.168.1.40").stage_check(s, own=True)
         with self.assertRaises(hc.Refused):
             self.install(vms, answers=lambda a, p: a == "192.168.1.40").stage_check(s, own=False)
+
+
+class TestStages(unittest.TestCase):
+    def setUp(self):
+        self.root = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "networks" / "examples").mkdir(parents=True)
+        shutil.copy(ROOT / hc.EXAMPLE, self.root / hc.EXAMPLE)
+        (self.root / "ui-host").mkdir()
+        (self.root / "proxmox").mkdir()
+        shutil.copy(ROOT / "proxmox" / "vars.yaml", self.root / "proxmox" / "vars.yaml")
+        (self.root / "proxmox" / ".env").write_text("export PROXMOX_TOKEN_SECRET=x\n")
+        self.said = []
+
+    def install(self, **prints):
+        self.ran = Ran(prints=prints)
+        return hc.Install(self.root, out=self.said.append, proxmox=FakeProxmox(), answers=lambda a, p: False,
+                          run=self.ran)
+
+    def test_template(self):
+        install = self.install()
+        install.stage_template(settings(), [{"vmid": VARS["template_vm_id"], "name": "t", "template": True}])
+        self.assertEqual(self.ran.calls, [])
+        install.stage_template(settings(), [])
+        self.assertEqual(self.ran.calls, [[str(self.root / "bootstrap.sh")]])
+
+    def test_ui_machine_and_first_release(self):
+        s = settings()
+        install = self.install(**{"release list": "No releases yet: nixlab-ui release make\n"})
+        install.stage_ui(s)
+        playbook = self.ran.calls[0]
+        state = self.root / hc.STATE_DIR
+        self.assertEqual(playbook[1:], ["playbooks/ui-host.yaml", "-e", f"network_config_dir={state / 'networks'}",
+                                        "-e", f"ui_host_networks_from={state / 'networks'}",
+                                        "-e", f"ui_host_bootstrap_from={state / 'bootstrap'}"])
+        self.assertTrue((state / "networks" / "home.yaml").is_file())
+        self.assertEqual((state / "bootstrap" / "proxmox" / ".env").read_text(), "export PROXMOX_TOKEN_SECRET=x\n")
+        self.assertEqual(list((state / "bootstrap" / "secrets").iterdir()), [])
+        self.assertEqual(self.ran.remote(), ["nixlab-ui release list",
+                                             "nixlab-ui release make --code-name first_light --select --by admin"])
+        self.assertEqual(self.ran.calls[1][:3], ["ssh", "-i", ""])
+        self.assertIn(f"admin@{s['ui_ip']}", self.ran.calls[1])
+        # Run again: a release exists.
+        install = self.install(**{"release list": "* 2026-12-13.1 first_light\n"})
+        install.stage_ui(s)
+        self.assertEqual(self.ran.remote(), ["nixlab-ui release list"])
+
+    def test_account(self):
+        self.install(**{"user list": "admin  admin  2026-12-13\n"}).stage_account(settings())
+        self.assertEqual(self.ran.remote(), ["nixlab-ui user list"])
+        self.install(**{"user list": "There are no accounts yet.\n"}).stage_account(settings())
+        self.assertEqual(self.ran.remote(), ["nixlab-ui user list", "nixlab-ui user add admin --role admin"])
+        self.assertIn("-t", self.ran.calls[1])
+
+    def test_core(self):
+        self.install().stage_core(settings())
+        self.assertEqual(self.ran.remote(), [
+            "nixlab-ui playbook playbooks/deploy-host.yaml -e network=home -e host=openbao",
+            "nixlab-ui playbook playbooks/deploy-host.yaml -e network=home -e host=openbao",
+            "nixlab-ui playbook playbooks/deploy-host.yaml -e network=home -e host=gitea"])
+        self.install().stage_core(settings(gitea=False))
+        self.assertEqual(len(self.ran.remote()), 2)
+
+    def test_handover(self):
+        self.install(**{"openbao-pki-root.crt": "-----BEGIN CERTIFICATE-----\nx\n"}).stage_handover(settings())
+        self.assertTrue((self.root / hc.STATE_DIR / "home-root.crt").is_file())
+        text = "\n".join(self.said)
+        for wanted in ("https://nixlab.home.arpa/", "nixlab.home.arpa -> 192.168.1.40",
+                       "openbao.home.arpa -> 192.168.1.41", "gitea.home.arpa -> 192.168.1.42", "Download backup"):
+            self.assertIn(wanted, text)
+
+    def test_no_gitea(self):
+        data = yaml.safe_load(hc.render_home((ROOT / hc.EXAMPLE).read_text(), settings(gitea=False)))
+        self.assertEqual([h["name"] for h in data["hosts"]], ["openbao"])
+        self.assertEqual(nc.network_config_errors([{"file": "home", "config": data}], VARS["template_vm_id"],
+                                                  VARS["template_ip"]), [])
 
 
 if __name__ == "__main__":
