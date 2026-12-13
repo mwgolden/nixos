@@ -13,6 +13,14 @@
 #   network's domain changed, or with -e openbao_pki_rotate=<network>.
 #   Each certificate goes to secrets/<network>/<host>-pki-<network>.crt,
 #   where the hosts' deploys check their certificates against it.
+# - pki-nixlab/: the same for the UI machine, when ui-host/settings.yaml
+#   puts it on a network that uses this host (openbao_pki_ui), limited to
+#   its own name and address, with one role, ui, for the UI's token alone
+#   (ui-pki.yml; docs/plans/HOME-CORE.md, 2.2).
+
+- name: Note the intermediates this host keeps
+  ansible.builtin.set_fact:
+    openbao_pki_all: "{{ openbao_pki_networks + openbao_pki_ui }}"
 
 - name: List the secrets engines for the PKI
   ansible.builtin.uri:
@@ -147,7 +155,7 @@
       config:
         max_lease_ttl: "{{ openbao_pki_settings.intermediate_ttl }}"
     status_code: [200, 204]
-  loop: "{{ openbao_pki_networks }}"
+  loop: "{{ openbao_pki_all }}"
   loop_control:
     label: "{{ item.mount }}"
   when: (item.mount ~ '/') not in openbao_pki_mounts.json.data
@@ -160,7 +168,7 @@
     ca_path: "{{ openbao_uri_ca or omit }}"
     return_content: true
     status_code: [200, 204]
-  loop: "{{ openbao_pki_networks }}"
+  loop: "{{ openbao_pki_all }}"
   loop_control:
     label: "{{ item.mount }}"
   register: openbao_pki_int_read
@@ -264,9 +272,11 @@
   changed_when: true
   no_log: true
 
+# hosts: names under the network's domain. ui (pki-nixlab/): the UI's
+# name itself.
 - name: Write each network's signing role
   ansible.builtin.uri:
-    url: "{{ openbao_local_url }}/v1/{{ item.mount }}/roles/hosts"
+    url: "{{ openbao_local_url }}/v1/{{ item.mount }}/roles/{{ item.role | default('hosts') }}"
     ca_path: "{{ openbao_uri_ca or omit }}"
     method: POST
     headers:
@@ -274,8 +284,8 @@
     body_format: json
     body:
       allowed_domains: ["{{ item.domain }}"]
-      allow_subdomains: true
-      allow_bare_domains: false
+      allow_subdomains: "{{ not item.bare | default(false) }}"
+      allow_bare_domains: "{{ item.bare | default(false) }}"
       allow_localhost: false
       allow_wildcard_certificates: false
       allow_glob_domains: false
@@ -294,7 +304,7 @@
       # Keep a record of every certificate issued: bao list <mount>/certs.
       no_store: false
     status_code: [200, 204]
-  loop: "{{ openbao_pki_networks }}"
+  loop: "{{ openbao_pki_all }}"
   loop_control:
     label: "{{ item.mount }}"
   changed_when: false
@@ -305,7 +315,7 @@
     url: "{{ openbao_local_url }}/v1/{{ item.mount }}/ca/pem"
     ca_path: "{{ openbao_uri_ca or omit }}"
     return_content: true
-  loop: "{{ openbao_pki_networks }}"
+  loop: "{{ openbao_pki_all }}"
   loop_control:
     label: "{{ item.mount }}"
   register: openbao_pki_int_current
@@ -325,7 +335,7 @@
 
 - name: Note intermediates no network uses
   ansible.builtin.set_fact:
-    openbao_pki_stale: "{{ openbao_pki_mounts.json.data | list | pki_stale_mounts(nixlab, vm.id) }}"
+    openbao_pki_stale: "{{ openbao_pki_mounts.json.data | list | pki_stale_mounts(nixlab, vm.id, openbao_pki_ui) }}"
 
 - name: Say which intermediates no network uses
   ansible.builtin.debug:
@@ -349,3 +359,11 @@
   when: openbao_pki_prune | bool
   changed_when: true
   no_log: true
+
+# ---- The UI's token ----
+
+- name: Make and renew the UI's token for pki-nixlab/
+  ansible.builtin.include_tasks: tokens.yml
+  vars:
+    openbao_token_set: "{{ openbao_pki_ui | map(attribute='token') | list }}"
+  when: openbao_pki_ui | length > 0

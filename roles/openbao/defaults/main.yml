@@ -120,6 +120,13 @@ openbao_pki_root_name: "nixlab root on {{ vm.id }}"
 openbao_pki_intermediate_name: "nixlab NETWORK intermediate"
 # {network, mount, domain, ip_cidrs, file} for each network using this host.
 openbao_pki_networks: "{{ nixlab | pki_networks(vm.id) }}"
+# The UI machine's intermediate, pki-nixlab/, when ui-host/settings.yaml
+# puts it on a network whose security.pki is this host (pki_ui_host).
+openbao_ui_host_settings_file: "{{ role_path }}/../../ui-host/settings.yaml"
+openbao_pki_ui: >-
+  {{ ((lookup('ansible.builtin.file', openbao_ui_host_settings_file) | from_yaml)
+      if openbao_ui_host_settings_file is file else {})
+     | pki_ui_host(nixlab, vm.id) }}
 openbao_pki_root_file_short: "{{ vm.id | pki_root_file }}"
 openbao_pki_root_file: "{{ role_path }}/../../{{ openbao_pki_root_file_short }}"
 # An intermediate with fewer days left is signed again: more than a host

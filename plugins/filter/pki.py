@@ -95,10 +95,53 @@ def pki_networks(inventory, instance):
     return result
 
 
-def pki_stale_mounts(mounts, inventory, instance):
+# The UI machine's intermediate (docs/plans/HOME-CORE.md, 2.2, "TLS"): one
+# more on the openbao host that is its home network's PKI, limited to the
+# UI's own name and address, with one role, ui, that only the UI's token
+# may use. "nixlab" is a reserved network name, so no network's
+# intermediate can be called pki-nixlab.
+UI_NETWORK = "nixlab"
+UI_ROLE = "ui"
+UI_TOKEN = "nixlab-ui-pki"
+
+
+def pki_ui_host(settings, inventory, instance):
+    """[] or the one intermediate for the UI machine, shaped like
+    pki_networks' entries, plus role, bare (the role signs the domain
+    itself, not names under it) and token: {name, policy, file}, the
+    UI's token. settings: ui-host/settings.yaml, or {} when there is none.
+    It's this host's when the UI machine's network uses it for its PKI."""
+    if not isinstance(settings, dict) or not settings.get("name") or not settings.get("ip"):
+        return []
+    net = inventory["networks"].get(settings.get("network"))
+    if net is None:
+        return []
+    pki = net["security"]["pki"]
+    if pki["provider"] != "openbao" or pki["instance"] != instance:
+        return []
+    auth_network, name = _split(instance)
+    mount = f"{INTERMEDIATE_PREFIX}{UI_NETWORK}"
+    return [{
+        "network": UI_NETWORK,
+        "mount": mount,
+        "domain": f"{settings['name']}.home.arpa",
+        "ip_cidrs": [f"{ipaddress.ip_address(str(settings['ip']))}/32"],
+        "file": pki_intermediate_file(instance, UI_NETWORK),
+        "role": UI_ROLE,
+        "bare": True,
+        "token": {
+            "name": UI_TOKEN,
+            "policy": f'path "{mount}/issue/{UI_ROLE}" {{\n  capabilities = ["update"]\n}}\n',
+            "file": f"secrets/{auth_network}/{name}-{UI_TOKEN}-token",
+        },
+    }]
+
+
+def pki_stale_mounts(mounts, inventory, instance, extra=()):
     """Intermediate mounts (pki-<network>/) an openbao host has that no
-    network uses any more, from the keys of GET sys/mounts."""
-    wanted = {n["mount"] for n in pki_networks(inventory, instance)}
+    network uses any more, from the keys of GET sys/mounts. extra: other
+    intermediates it keeps (pki_ui_host), which aren't stale either."""
+    wanted = {n["mount"] for n in pki_networks(inventory, instance)} | {e["mount"] for e in extra or ()}
     have = {m.rstrip("/") for m in mounts}
     return sorted(m for m in have if m.startswith(INTERMEDIATE_PREFIX) and m not in wanted)
 
@@ -225,6 +268,7 @@ class FilterModule:
             "pki_intermediate_file": pki_intermediate_file,
             "pki_networks": pki_networks,
             "pki_stale_mounts": pki_stale_mounts,
+            "pki_ui_host": pki_ui_host,
             "host_pki": host_pki,
             "tls_cert_names": tls_cert_names,
             "tls_cert_state": tls_cert_state,

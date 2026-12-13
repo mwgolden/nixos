@@ -114,7 +114,8 @@ Code-only epics come first, so that most of the work is built and tested before 
 
 ## E9. TLS for the UI (live)
 
-- [ ] **S9.1 `pki-nixlab/`.** `home.openbao`'s deploy makes an intermediate limited to `nixlab.home.arpa` and the UI machine's address, with a role only the UI's credential may use. The UI requests and renews its certificate. *Tests:* templates and filters; **live**: a deploy of `home.openbao`, with agent-developer's intermediate, SSH roles and certificates read before and after and compared.
+- [x] **S9.1 `pki-nixlab/`.** `home.openbao`'s deploy makes an intermediate limited to `nixlab.home.arpa` and the UI machine's address, with a role only the UI's credential may use. *Tests:* templates and filters; **live**: a deploy of `home.openbao`, with agent-developer's intermediate, SSH roles and certificates read before and after and compared. *Done:* the deploy reads `ui-host/settings.yaml`; when the UI machine's network uses this host for its PKI, `pki.yml` keeps `pki-nixlab/` with the same steps as a network's intermediate, its role `ui` signing the bare name only, and `tokens.yml` makes and renews the token (policy: `pki-nixlab/issue/ui` alone, file `secrets/home/openbao-nixlab-ui-pki-token`). Pruning leaves it alone. *Tests:* against a fake OpenBao issuing real certificates, the requests for a network's own intermediate are the same with and without the UI machine's settings. The live deploy waits for a go-ahead.
+- [ ] **S9.2 The UI's certificate.** On the UI machine: the token comes with the bootstrap set; a timer requests the certificate from `pki-nixlab/issue/ui` and renews it (and the token), and the service listens on 443 with it, answering to `nixlab.home.arpa` and its address. *Tests:* the request and renewal against a fake OpenBao; **live** on the UI machine, after S9.1's deploy.
 
 ## E10. A narrower admin token (live)
 
