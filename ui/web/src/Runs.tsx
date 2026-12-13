@@ -59,7 +59,8 @@ export function useStartRun() {
   return { start, error, starting, clear: () => setError(null) };
 }
 
-/** Asks for the name of what's about to be destroyed, as GitHub does. */
+/** Asks for the name of what's about to be destroyed, as GitHub does, and a
+ * fresh code from the authenticator app (the server asks again for these). */
 export function ConfirmDialog({
   title,
   name,
@@ -72,10 +73,12 @@ export function ConfirmDialog({
   name: string;
   children?: ReactNode;
   action: string;
-  onConfirm: (typed: string) => void;
+  onConfirm: (typed: string, code: string) => void;
   onClose: () => void;
 }) {
   const [typed, setTyped] = useState("");
+  const [code, setCode] = useState("");
+  const ready = typed === name && code.trim().length >= 6;
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     ref.current?.showModal();
@@ -86,7 +89,7 @@ export function ConfirmDialog({
         method="dialog"
         onSubmit={(e) => {
           e.preventDefault();
-          if (typed === name) onConfirm(typed);
+          if (ready) onConfirm(typed, code.trim());
         }}
       >
         <h2>{title}</h2>
@@ -95,9 +98,14 @@ export function ConfirmDialog({
           Type <code>{name}</code> to confirm
           <input autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} spellCheck={false} autoComplete="off" />
         </label>
+        <label>
+          A fresh code from your authenticator app
+          <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={8}
+                 autoComplete="one-time-code" />
+        </label>
         <div className="dialog-buttons">
           <button type="button" onClick={onClose}>Keep it</button>
-          <button type="submit" className="danger" disabled={typed !== name}>{action}</button>
+          <button type="submit" className="danger" disabled={!ready}>{action}</button>
         </div>
       </form>
     </dialog>

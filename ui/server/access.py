@@ -42,6 +42,15 @@ ADMIN_CHANGES = [re.compile(p) for p in (r"^/api/accounts(/.*)?$",)]
 ADMIN_ACTIONS = {"destroy-host", "destroy-network", "template-build"}
 
 
+# Asking again: a fresh code from the authenticator app before a destroy, a
+# template rebuild, unsealing or an account change, good for this long.
+STEP_UP_WINDOW = 300
+
+
+def step_up_needed(action, options):
+    return action in ("destroy-host", "destroy-network") or (action == "template-build" and options.get("force"))
+
+
 def has_role(role, needed):
     return role in ROLES and ROLES.index(role) >= ROLES.index(needed)
 
@@ -96,6 +105,11 @@ class Sessions:
             if touch:
                 session["seen"] = now
             return dict(session, id=sid)
+
+    def stepped_up(self, sid):
+        """Whether the session gave a fresh code within STEP_UP_WINDOW."""
+        session = self.get(sid, touch=False)
+        return bool(session) and self.clock() - session["stepped_up"] <= STEP_UP_WINDOW
 
     def update(self, sid, **changes):
         with self.lock:

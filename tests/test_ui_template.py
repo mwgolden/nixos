@@ -20,7 +20,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 try:
     from fastapi.testclient import TestClient
-    from test_ui_server import BASE, ORIGIN, PORT, log_in, make_accounts, make_repo
+    from test_ui_server import BASE, ORIGIN, PORT, SECRET, log_in, make_accounts, make_repo
+    from ui.server import totp
     from ui.server.access import local_hosts
     from ui.server.app import create_app
     from ui.server.locks import Locks
@@ -206,7 +207,9 @@ class BuildApi(unittest.TestCase):
         log_in(self.client, make_accounts(self.repo))
 
     def post(self, **body):
-        return self.client.post("/api/runs", json={"action": "template-build", **body}, headers=ORIGIN)
+        # A rebuild asks again for a code; the login used this step's, so give the next one.
+        code = totp.code_at(SECRET, totp.step_at() + 1)
+        return self.client.post("/api/runs", json={"action": "template-build", "code": code, **body}, headers=ORIGIN)
 
     def test_refused_while_clones_exist(self):
         response = self.post(options={"force": True}, confirm="nixos-template")

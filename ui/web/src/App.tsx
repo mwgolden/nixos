@@ -304,10 +304,10 @@ function NetworkPage({ name }: { name: string }) {
           name={name}
           action="Destroy network"
           onClose={() => setConfirm(null)}
-          onConfirm={(typed) => {
+          onConfirm={(typed, code) => {
             setConfirm(null);
             setArmed(false);
-            start({ action: "destroy-network", network: name, confirm: typed, options: { remove_bridge: removeBridge } });
+            start({ action: "destroy-network", network: name, confirm: typed, code, options: { remove_bridge: removeBridge } });
           }}
         >
           <p>This stops and permanently deletes every VM of {name}, with all their disks and data. The network file stays.</p>
@@ -323,11 +323,11 @@ function NetworkPage({ name }: { name: string }) {
           name={confirm.host}
           action="Destroy host"
           onClose={() => setConfirm(null)}
-          onConfirm={(typed) => {
+          onConfirm={(typed, code) => {
             const host = confirm.host;
             setConfirm(null);
             setArmed(false);
-            start({ action: "destroy-host", network: name, host, confirm: typed });
+            start({ action: "destroy-host", network: name, host, confirm: typed, code });
           }}
         >
           <p>

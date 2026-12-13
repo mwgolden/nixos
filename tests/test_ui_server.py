@@ -697,7 +697,8 @@ class Roles(UiTestCase):
     def test_admin_does_everything(self):
         self.as_("admin")
         self.assertEqual(self.save().status_code, 200)
-        self.assertEqual(self.start(action="destroy-network", network="lab", confirm="wrong").status_code, 400)
+        code = totp.code_at(SECRET, totp.step_at() + 1)  # a fresh one: the login used this step's
+        self.assertEqual(self.start(action="destroy-network", network="lab", confirm="wrong", code=code).status_code, 400)
 
     def test_needed_roles(self):
         from ui.server.access import needed_role
@@ -706,3 +707,50 @@ class Roles(UiTestCase):
         self.assertEqual(needed_role("PUT", "/api/networks/lab"), "operator")
         self.assertEqual(needed_role("POST", "/api/accounts"), "admin")
         self.assertEqual(needed_role("DELETE", "/api/accounts/bob"), "admin")
+
+
+class AskingAgain(UiTestCase):
+    """Destroys and a template rebuild need a fresh code, good for a while."""
+
+    def setUp(self):
+        super().setUp()
+        self.sign_in()
+
+    def destroy(self, code=""):
+        # A wrong confirmation, so a destroy that gets past the code stops there (400).
+        return self.client.post("/api/runs", json={"action": "destroy-network", "network": "lab", "confirm": "x",
+                                                   "code": code}, headers=ORIGIN)
+
+    def next_code(self):
+        # The login used this step's code; the next step's is fresh and still accepted.
+        return totp.code_at(SECRET, totp.step_at() + 1)
+
+    def test_needs_a_code(self):
+        response = self.destroy()
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(response.json()["step_up"])
+        self.assertIn("fresh code", response.json()["detail"])
+
+    def test_wrong_or_reused_code(self):
+        self.assertEqual(self.destroy("000000").status_code, 403)
+        self.assertEqual(self.destroy(totp.code_at(SECRET, totp.step_at())).status_code, 403)  # the login's
+
+    def test_a_fresh_code_is_good_for_a_while(self):
+        self.assertEqual(self.destroy(self.next_code()).status_code, 400)
+        self.assertEqual(self.destroy().status_code, 400)  # within the window, no code needed
+
+    def test_window_ends(self):
+        from ui.server import access
+        self.assertEqual(self.destroy(self.next_code()).status_code, 400)
+        with unittest.mock.patch.object(access, "STEP_UP_WINDOW", -1):
+            self.assertEqual(self.destroy().status_code, 403)
+
+    def test_only_rebuilds_ask(self):
+        # An unknown option stops a build at the argument check (400), after the code check.
+        build = self.client.post("/api/runs", json={"action": "template-build", "confirm": "",
+                                                    "options": {"bogus": True}}, headers=ORIGIN)
+        self.assertEqual(build.status_code, 400)
+        rebuild = self.client.post("/api/runs", json={"action": "template-build", "confirm": "",
+                                                      "options": {"force": True}}, headers=ORIGIN)
+        self.assertEqual(rebuild.status_code, 403)
+        self.assertTrue(rebuild.json()["step_up"])

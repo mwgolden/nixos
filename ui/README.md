@@ -38,7 +38,7 @@ Each account has a role, checked by the server on every request:
 | operator | also save network files, sync, make and select releases, validate, verify, deploy, redraw diagrams, cancel runs |
 | admin | also destroy hosts and networks, build the template, and manage accounts |
 
-The page doesn't offer what a role can't do, and the server refuses it anyway.
+The page doesn't offer what a role can't do, and the server refuses it anyway. Destroying a host or a network, and rebuilding the template, also ask for a fresh code from the authenticator app, as well as the typed name and the **Allow destroy** switch, so a session left open in a browser can't do them alone. A code given there is good for five minutes of such actions.
 
 Adding an account shows a QR code when `qrencode` is installed, and always the secret and `otpauth://` link to type into the app. It asks for a code from the app before saving anything, so an enrolment that didn't work leaves no account. Passwords are at least 12 characters.
 

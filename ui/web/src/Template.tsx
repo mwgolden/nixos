@@ -124,10 +124,10 @@ export function TemplatePage() {
               name={data.name}
               action="Rebuild template"
               onClose={() => setConfirming(false)}
-              onConfirm={(typed) => {
+              onConfirm={(typed, code) => {
                 setConfirming(false);
                 setArmed(false);
-                start({ action: "template-build", confirm: typed, options: { force: true } });
+                start({ action: "template-build", confirm: typed, code, options: { force: true } });
               }}
             >
               <p>This destroys VM {data.vm_id} and builds the template again. VMs cloned from it before keep running.</p>

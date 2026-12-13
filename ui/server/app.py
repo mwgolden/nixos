@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import editor
-from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role
+from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role, step_up_needed
 from .locks import Locks
 from .networks import InvalidNetworks, Networks
 from .proxmox import Proxmox
@@ -71,6 +71,7 @@ class RunRequest(BaseModel):
     host: str | None = None
     confirm: str | None = None
     options: dict[str, bool] = {}
+    code: str = ""  # a fresh TOTP code, for actions that ask again
 
 
 def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None, template=None,
@@ -143,6 +144,27 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         response = JSONResponse({"signed_in": False})
         response.delete_cookie(cookie_name, path="/", httponly=True, samesite="strict", secure=secure)
         return response
+
+    def step_up(raw, code):
+        """None when the session may go ahead with a destructive action (it
+        gave a fresh code within the window, or gives one now), else the
+        refusal."""
+        session = raw.scope["state"]["session"]
+        if sessions.stepped_up(session["id"]):
+            return None
+        address = raw.client.host if raw.client else "unknown"
+        wait = logins.wait(session["user"], address)
+        if wait:
+            return JSONResponse({"detail": f"Too many wrong codes. Try again in {wait} seconds.", "step_up": True},
+                                status_code=429)
+        if code and accounts.use_code(session["user"], code):
+            sessions.update(session["id"], stepped_up=sessions.clock())
+            return None
+        if code:
+            logins.failed(session["user"], address, "step-up code")
+        return JSONResponse({"detail": "Enter a fresh code from your authenticator app to do this."
+                                       if not code else "That code is wrong or was already used.",
+                             "step_up": True}, status_code=403)
 
     def require_name(name):
         if networks.path(name) is None:
@@ -311,6 +333,10 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         if request.action in ADMIN_ACTIONS and not has_role(session["role"], "admin"):
             return JSONResponse({"detail": f"{request.action} needs the admin role; {session['user']} is "
                                            f"{session['role']}."}, status_code=403)
+        if step_up_needed(request.action, request.options):
+            refused = step_up(raw, request.code)
+            if refused:
+                return refused
         try:
             if request.action == "template-build":
                 # Arguments first, so a wrong name doesn't read Proxmox.

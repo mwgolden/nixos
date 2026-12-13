@@ -183,6 +183,7 @@ export interface RunRequest {
   host?: string;
   confirm?: string;
   options?: Record<string, boolean>;
+  code?: string; // a fresh code from the authenticator app, for destroys and rebuilds
 }
 
 export interface TemplateStatus {

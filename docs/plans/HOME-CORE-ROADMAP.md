@@ -83,7 +83,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 ### F4.3 What accounts may do
 
 - [x] **S4.3.1 Roles.** admin, operator, viewer checked on every request; the page hides what a role can't do. *Tests:* each endpoint per role.
-- [ ] **S4.3.2 Asking again.** The second factor again before a destroy, a template rebuild, unsealing and account changes. *Tests:* refused without, allowed within the window.
+- [x] **S4.3.2 Asking again.** The second factor again before a destroy, a template rebuild, unsealing and account changes. *Tests:* refused without, allowed within the window.
 - [ ] **S4.3.3 Who did what.** The account in `run.json`, commit authors and release taggers. *Tests:* each record.
 - [ ] **S4.3.4 The Accounts page.** Admins list, add and remove accounts and see and end sessions.
 
