@@ -236,6 +236,18 @@ export interface SignResult {
   directory: string;
 }
 
+export interface RepoState {
+  git: boolean;
+  reason?: string;
+  branch?: string | null;
+  head?: { commit: string; short: string; subject: string; author: string; date: string } | null;
+  changed?: { status: string; path: string }[];
+  remote?: { name: string; url: string } | null;
+  upstream?: string | null;
+  ahead?: number | null;
+  behind?: number | null;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details: string[] = []) {
     super(message);
@@ -265,6 +277,7 @@ export const api = {
   diagram: (name: string, refresh = false) =>
     call<Diagram>(`/api/networks/${encodeURIComponent(name)}/diagram${refresh ? "?refresh=true" : ""}`),
   schema: () => call<Schemas>("/api/schema"),
+  repo: () => call<RepoState>("/api/repo"),
   preview: (name: string, body: { text?: string; changes?: Change[] }) =>
     call<Preview>(`/api/networks/${encodeURIComponent(name)}/preview`, {
       method: "POST",

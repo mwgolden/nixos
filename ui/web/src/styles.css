@@ -280,3 +280,10 @@ pre.snippet {
 .snippet-group { margin-top: 16px; }
 .snippet-group h3 { margin: 0 0 6px; }
 .snippet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* The network repository's state, on the Networks page */
+.repo-status {
+  margin-top: 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); display: grid; gap: 4px;
+}
+.repo-status details ul { margin: 6px 0 0; padding-left: 18px; }
