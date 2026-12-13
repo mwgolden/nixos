@@ -6,6 +6,10 @@ import type { Commit, SyncResult } from "./api";
 
 export function SyncNotice({ result }: { result: SyncResult | null }) {
   if (!result) return null;
+  return <>{result.warning && <div className="notice error" role="alert">{result.warning}</div>}<SyncOutcome result={result} /></>;
+}
+
+function SyncOutcome({ result }: { result: SyncResult }) {
   if (result.diverged) {
     const list = (items: Commit[]) => <ul>{items.map((c) => <li key={c.short}><code>{c.short}</code> {c.subject} <span className="muted small">{c.author}</span></li>)}</ul>;
     return (

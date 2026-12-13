@@ -24,8 +24,8 @@ class Repo:
     def git(self, *args, check=True, env=None, strip=True):
         """git's output, stripped unless strip is false. Raises GitError with git's message if it
         fails and check is set."""
-        full = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", SSH_ASKPASS="true",
-                    LC_ALL="C", **(env or {}))
+        full = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true", "SSH_ASKPASS": "true",
+                "LC_ALL": "C", **(env or {})}
         full.pop("GIT_DIR", None)
         full.pop("GIT_WORK_TREE", None)
         try:
@@ -140,7 +140,7 @@ class Repo:
         pushes when only this one does. Never merges: when both have, it
         stops and lists each side's commits. Returns {"state", "pulled",
         "pushed", "diverged", "error"}."""
-        result = {"pulled": 0, "pushed": 0, "diverged": None, "error": None}
+        result = {"pulled": 0, "pushed": 0, "diverged": None, "error": None, "warning": None}
         reason = self.why_not()
         if reason:
             return {**result, "state": {"git": False, "reason": reason}}
@@ -151,6 +151,7 @@ class Repo:
             self.git("fetch", "--quiet", "--prune", "--tags", before["remote"]["name"])
         except GitError as err:
             return {**result, "state": before, "error": f"Couldn't fetch from {before['remote']['url']}: {err}"}
+        result["warning"] = self.public_warning(self.git("remote", "get-url", before["remote"]["name"]))
         state = self.state()
         if state["upstream"] and state["ahead"] and state["behind"]:
             result["diverged"] = {"ours": self._commits(f"{state['upstream']}..HEAD"),
@@ -166,6 +167,19 @@ class Repo:
                 return {**result, "state": self.state(), "error": f"Couldn't fast-forward to {state['upstream']}: {err}"}
         result["error"], result["pushed"] = self._push_counted(state["remote"]["name"])
         return {**result, "state": self.state()}
+
+    def public_warning(self, url):
+        """A warning when an http(s) remote can be read with no credentials
+        at all (helpers off, no password): network files show addresses,
+        port forwards and users. None otherwise, and for SSH remotes, which
+        always need a key."""
+        if not url.startswith(("http://", "https://")) or "@" in url.split("://", 1)[1].split("/", 1)[0]:
+            return None
+        # git() already turns prompts off and answers any password request with nothing.
+        if self.git("-c", "credential.helper=", "ls-remote", "--heads", url, check=False) is None:
+            return None
+        return (f"{_without_password(url)} can be read without logging in. Network files show your addresses, "
+                "port forwards and users: make the repository private.")
 
     def _push_counted(self, remote):
         """(error or None, how many commits the push sent)."""

@@ -219,6 +219,63 @@ class TestSync(RepoTestCase):
         self.assertEqual(repo.state()["ahead"], 1)  # waits, counted against the last fetch
 
 
+class TestPublicRemote(RepoTestCase):
+    """A bare repository served over HTTP as plain files (git's "dumb"
+    protocol), once open to anyone and once behind a password."""
+
+    def serve(self, folder, password_needed):
+        import functools
+        import http.server
+        import threading
+
+        class Handler(http.server.SimpleHTTPRequestHandler):
+            def do_GET(self):
+                if password_needed:
+                    self.send_response(401)
+                    self.send_header("WWW-Authenticate", 'Basic realm="git"')
+                    self.end_headers()
+                    return
+                super().do_GET()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=str(folder)))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}/remote.git"
+
+    def setUp(self):
+        super().setUp()
+        remote = self.tmp / "served" / "remote.git"
+        remote.parent.mkdir()
+        git(self.tmp, "init", "-q", "--bare", str(remote))
+        git(self.dir, "init", "-q")
+        commit(self.dir, "lab.yaml", "a: 1\n", "Add lab")
+        git(self.dir, "push", "-q", str(remote), "main")
+        git(remote, "update-server-info")
+        self.served = self.tmp / "served"
+
+    def test_open_to_anyone(self):
+        url = self.serve(self.served, password_needed=False)
+        warning = Repo(self.dir).public_warning(url)
+        self.assertIn("can be read without logging in", warning)
+
+    def test_needs_a_password(self):
+        url = self.serve(self.served, password_needed=True)
+        self.assertIsNone(Repo(self.dir).public_warning(url))
+
+    def test_ssh_and_file_remotes_arent_checked(self):
+        self.assertIsNone(Repo(self.dir).public_warning("git@example.invalid:me/networks.git"))
+        self.assertIsNone(Repo(self.dir).public_warning(str(self.served / "remote.git")))
+
+    def test_sync_reports_it(self):
+        url = self.serve(self.served, password_needed=False)
+        git(self.dir, "remote", "add", "origin", url)
+        result = Repo(self.dir).sync()
+        self.assertIn("make the repository private", result["warning"])
+
+
 class TestChangeSummary(unittest.TestCase):
     def test_summaries(self):
         from ui.server.editor import change_summary

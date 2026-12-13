@@ -256,6 +256,7 @@ export interface SyncResult {
   pushed: number;
   diverged: { ours: Commit[]; theirs: Commit[] } | null;
   error: string | null;
+  warning: string | null;
 }
 
 export class ApiError extends Error {

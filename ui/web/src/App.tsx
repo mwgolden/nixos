@@ -112,7 +112,7 @@ function RepoStatus({ folder, onSynced }: { folder?: string; onSynced: () => voi
     setSyncing(true);
     api.sync()
       .then((r) => { setResult(r); reload(); if (r.pulled) onSynced(); })
-      .catch((e: Error) => setResult({ state: data!, pulled: 0, pushed: 0, diverged: null, error: e.message }))
+      .catch((e: Error) => setResult({ state: data!, pulled: 0, pushed: 0, diverged: null, error: e.message, warning: null }))
       .finally(() => setSyncing(false));
   };
   if (error) return <div className="notice warn">Couldn't read the network repository: {error.message}</div>;

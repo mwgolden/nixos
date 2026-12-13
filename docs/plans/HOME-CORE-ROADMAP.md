@@ -48,7 +48,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 ### F2.3 The remote
 
 - [x] **S2.3.1 Push and pull.** Push after each commit, reporting unpushed commits when it fails; pull fast-forward only before opening the editor and on "Sync"; diverged histories stop with both sides shown. *Tests:* a bare remote in a temporary folder: push, pull, offline remote, divergence.
-- [ ] **S2.3.2 Public remote warning.** An `http(s)` remote readable without credentials gets a warning. *Tests:* the check, with a stand-in for `git ls-remote`.
+- [x] **S2.3.2 Public remote warning.** An `http(s)` remote readable without credentials gets a warning. *Tests:* the check, with a stand-in for `git ls-remote`.
 
 ## E3. Releases
 
