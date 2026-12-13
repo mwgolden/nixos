@@ -335,3 +335,8 @@
 - name: Set up the administrators
   ansible.builtin.include_tasks: admins.yml
   when: openbao_ssh_user_ca
+
+# ---- The admin token, for deploys in place of the root token ----
+
+- name: Make and renew the admin token
+  ansible.builtin.include_tasks: admin-token.yml

@@ -268,6 +268,22 @@ A host in the DMZ can't reach this host, so its timer fails; its deploys still r
 
 A token that is missing, expired or revoked is made again on the next deploy of this host; `-e openbao_rotate_tokens=true` replaces them all and revokes the old ones. Destroying a host revokes its read-only token (its secret stays). The root token is then needed only by this host's own deploy.
 
+### The admin token
+
+Every deploy of this host also makes and renews `nixlab-admin` ([docs/plans/HOME-CORE.md](../../docs/plans/HOME-CORE.md), 4.3), in `secrets/<network>/<host>-admin-token`, the same way. Its policy covers what deploys do with this OpenBao after its first deploy, by exact mount, role and policy name, and is written again on every deploy, so it follows new networks, hosts and admins:
+- the KV mounts and this host's intermediates: mounting, signing, roles, and signing hosts' certificates
+- the SSH CAs' roles, and signing host keys
+- the administrators' logins, policies and TOTP
+- the tokens above: their policies, making, renewing and revoking them
+- snapshots, for backups
+
+[plugins/filter/openbao_admin.py](../../plugins/filter/openbao_admin.py) lists every request deploys make with the root token, and which ones stay with it:
+- making an authority's own keys and mounts (the PKI root, the SSH CA keys, enabling userpass), done on the first deploy
+- removing intermediates (`-e openbao_pki_prune=true`) and restoring a snapshot
+- checking the root token itself
+
+The token can't read secrets or write its own policy. It isn't as narrow as it looks, though: making tokens needs `sudo`, so it can give the tokens it makes any of the policies it writes. Its gain is that the root token leaves everyday use, the audit log names `nixlab-admin`, and the token can be revoked and made again without a new root. Deploys still use the root token until roadmap S10.2.
+
 ## Backups
 
 ```bash

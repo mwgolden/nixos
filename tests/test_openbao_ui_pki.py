@@ -195,12 +195,12 @@ class TestPkiTasks(unittest.TestCase):
         openbao_init: {root_token: ROOT}
 """)
 
-    def play(self, settings_file=None, **extra):
+    def play(self, settings_file=None, play="play.yaml", **extra):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_"))}
         env.update(ANSIBLE_NOCOLOR="1", ANSIBLE_CONFIG=str(ROOT / "ansible.cfg"))
         variables = {"configs": {NETWORK: NETWORK_FILE}, "bao_url": self.bao.url,
                      "openbao_ui_host_settings_file": str(settings_file or self.settings), **extra}
-        return subprocess.run([str(ANSIBLE_PLAYBOOK), str(self.dir / "play.yaml"), "-e", json.dumps(variables)],
+        return subprocess.run([str(ANSIBLE_PLAYBOOK), str(self.dir / play), "-e", json.dumps(variables)],
                               cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
 
     def test_the_ui_intermediate_and_its_token(self):
@@ -273,6 +273,42 @@ class TestPkiTasks(unittest.TestCase):
         result = self.play()
         self.assertEqual(result.returncode, 0, result.stdout[-4000:])
         self.assertNotIn("pki-nixlab/", self.bao.mounts)
+
+    def test_the_admin_token(self):
+        """admin-token.yml after pki.yml (roadmap S10.1): its policy names
+        this host's intermediates, the UI's included, and its token is
+        made once and then kept."""
+        (self.dir / "admin.yaml").write_text(
+            (self.dir / "play.yaml").read_text().replace("tasks_from: pki", "tasks_from: pki\n      vars: &v")
+            .replace("      vars:\n        nixlab:", "        nixlab:", 1)
+            .replace("openbao_settings: {pki: true}",
+                     "openbao_settings: {pki: true, kv_mounts: [], ssh_user_ca: false, ssh_host_ca: false, "
+                     "admins: [], admin_mfa: false}")
+            + """
+    - ansible.builtin.include_role:
+        name: openbao
+        tasks_from: admin-token
+      vars: *v
+""")
+        result = self.play(play="admin.yaml")
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        sys.path.insert(0, str(ROOT / "plugins" / "filter"))
+        import openbao_admin
+        expected = openbao_admin.openbao_admin_policy(
+            [NETWORK], [{"mount": f"pki-{NETWORK}"}, {"mount": "pki-nixlab", "role": "ui"}],
+            [f"deploy-{NETWORK}", "nixlab-ui-pki"], [],
+            pki=True)
+        self.assertEqual(self.bao.policies["nixlab-admin"], expected)
+        token_file = SECRETS / "openbao-admin-token"
+        token = token_file.read_text().strip()
+        self.assertEqual(self.bao.tokens[token]["policies"], ["nixlab-admin"])
+        self.assertEqual(self.bao.tokens[token]["period"], "768h")
+        self.assertEqual(token_file.stat().st_mode & 0o777, 0o600)
+
+        result = self.play(play="admin.yaml")
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        self.assertEqual(token_file.read_text().strip(), token)
+        self.assertEqual([t["policies"] for t in self.bao.tokens.values()].count(["nixlab-admin"]), 1)
 
 
 class TestFilter(unittest.TestCase):

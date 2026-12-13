@@ -26,6 +26,9 @@ Nothing done for this plan, while building, testing or migrating, destroys or mo
 
 Changes to shared code (where the network files are read from, the pinned identity check, the narrower token in [tls-cert.yml](../../roles/nixos_base/tasks/tls-cert.yml) and [host-cert.yml](../../roles/nixos_base/tasks/host-cert.yml)) take effect on agent-developer's next deploy, which this plan doesn't run. That deploy is a separate decision, made after this plan, with what changed for it written down in the plan's Progress.
 
+What changed for that deploy so far:
+- **S10.1:** every deploy of an `openbao` host makes and renews `nixlab-admin`, so agent-developer's next deploy of `agent-developer.openbao` writes the `nixlab-admin` policy there and makes `secrets/agent-developer/openbao-admin-token`. It adds a policy and a token and changes nothing else ([roles/openbao/README.md](../../roles/openbao/README.md), The admin token).
+
 [UPSTREAM-REACH.md](UPSTREAM-REACH.md) does modify agent-developer (gitea moves out, `reach:` entries go in). It comes after this plan, and starts by lifting this rule deliberately.
 
 ## 1. Target
