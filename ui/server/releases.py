@@ -263,3 +263,117 @@ class Releases:
         name = self.repo.git("config", "user.name", check=False)
         email = self.repo.git("config", "user.email", check=False)
         return [name, email] if name and email else list(self.repo.FALLBACK_IDENTITY)
+
+
+def _hosts(texts):
+    """network -> set of host names, from file texts that may be broken."""
+    import yaml
+    out = {}
+    for name, text in texts.items():
+        try:
+            doc = yaml.safe_load(text)
+        except yaml.YAMLError:
+            continue
+        hosts = doc.get("hosts") if isinstance(doc, dict) else None
+        out[name] = {h["name"] for h in hosts or [] if isinstance(h, dict) and isinstance(h.get("name"), str)}
+    return out
+
+
+class Selection:
+    """Which release deploys use, checked out read-only as a worktree.
+
+    The worktrees are in <code>/releases/<tag>/, and <code>/releases/selected
+    points at the selected one: deploys read the network files there
+    (S3.3.1, S3.3.2). Who selected what, and when, is in
+    <code>/ui-state/selected.json."""
+
+    KEEP = 5  # worktrees kept besides the selected one
+
+    def __init__(self, releases):
+        self.releases = releases
+        self.repo = releases.repo
+        base = pathlib.Path(releases.code.path)
+        self.dir = base / "releases"
+        self.link = self.dir / "selected"
+        self.record = base / "ui-state" / "selected.json"
+
+    def current(self):
+        """{"tag", "commit", "code_name", "by", "at", "path"} of the selected
+        release, or None."""
+        try:
+            data = json.loads(self.record.read_text())
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict) or not self.link.is_symlink():
+            return None
+        return {**data, "path": str(self.dir / data["tag"])}
+
+    def _find(self, tag):
+        listed = self.releases.listing(fetch=False)["releases"]
+        release = next((r for r in listed if r["tag"] == tag), None)
+        if release is None:
+            raise ReleaseError(f"There is no release {tag}.")
+        if release["moved"]:
+            raise ReleaseError(f"{release['moved']} It can't be selected: a release must always mean the same files.")
+        return release
+
+    def preview(self, tag):
+        """What selecting tag would do: the release, its checks against
+        today's code, its diff from the selected one, whether it's older
+        (a rollback), and hosts it lacks that the selected one has."""
+        release = self._find(tag)
+        errors, warnings = self.releases.check(release["commit"])
+        current = self.current()
+        diff, older, dropped = "", False, []
+        if current and current["commit"] != release["commit"]:
+            diff = self.repo.git("diff", current["commit"], release["commit"], "--", "*.yaml", strip=False) or ""
+            older = self.repo.git("merge-base", "--is-ancestor", release["commit"], current["commit"],
+                                  check=False) is not None
+            before = _hosts(self.releases.committed_texts(current["commit"]))
+            after = _hosts(self.releases.committed_texts(release["commit"]))
+            dropped = sorted(f"{net}.{host}" for net, hosts in before.items()
+                             for host in hosts - after.get(net, set()))
+        return {"release": release, "errors": errors, "warnings": warnings, "current": current,
+                "diff": diff, "older": older, "dropped_hosts": dropped}
+
+    def select(self, tag, by=""):
+        """Checks out tag read-only and points releases/selected at it.
+        Refused when its files fail today's checks. Returns the preview
+        and the new selection."""
+        preview = self.preview(tag)
+        if preview["errors"]:
+            raise ReleaseError(f"{tag} doesn't pass the checks with this code, so it can't be selected: "
+                               + " ".join(preview["errors"]))
+        release = preview["release"]
+        self.dir.mkdir(exist_ok=True)
+        path = self.dir / tag
+        if not path.exists():
+            self.repo.git("worktree", "prune")
+            self.repo.git("worktree", "add", "--quiet", "--detach", str(path), release["commit"])
+            for f in path.rglob("*"):
+                if f.is_file() and ".git" not in f.relative_to(path).parts and f.name != ".git":
+                    f.chmod(0o444)
+        tmp = self.dir / ".selected.tmp"
+        if tmp.is_symlink() or tmp.exists():
+            tmp.unlink()
+        tmp.symlink_to(tag)
+        tmp.replace(self.link)
+        record = {"tag": tag, "commit": release["commit"], "code_name": release["code_name"], "by": by,
+                  "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+        self.record.parent.mkdir(parents=True, exist_ok=True)
+        tmp_record = self.record.with_name(".selected.json.tmp")
+        tmp_record.write_text(json.dumps(record, indent=1) + "\n")
+        tmp_record.replace(self.record)
+        self._tidy(tag)
+        return {**preview, "selected": self.current()}
+
+    def _tidy(self, keep_tag):
+        """Removes all but the newest KEEP worktrees besides the selected."""
+        worktrees = sorted((p for p in self.dir.iterdir() if p.is_dir() and not p.is_symlink()
+                            and TAG_RE.match(p.name) and p.name != keep_tag),
+                           key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in worktrees[self.KEEP:]:
+            for f in old.rglob("*"):
+                if f.is_file():
+                    f.chmod(0o644)
+            self.repo.git("worktree", "remove", "--force", str(old), check=False)

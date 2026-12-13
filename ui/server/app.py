@@ -17,7 +17,7 @@ from .access import Access
 from .locks import Locks
 from .networks import InvalidNetworks, Networks
 from .proxmox import Proxmox
-from .releases import ReleaseError, Releases
+from .releases import ReleaseError, Releases, Selection
 from .repo import GitError, Repo
 from .runs import RunError, Runs
 from .sshcert import CertError, Certificates
@@ -138,6 +138,25 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
         committed passes the checks, and pushes the tag."""
         try:
             return releases().make(request.code_name, request.notes)
+        except (ReleaseError, GitError) as err:
+            return JSONResponse({"detail": str(err)}, status_code=409)
+
+    @api.get("/api/releases/selected")
+    def selected_release():
+        return {"selected": Selection(releases()).current()}
+
+    @api.get("/api/releases/{tag}/preview")
+    def preview_release(tag: str):
+        """What selecting it would do: checks, diff, rollback, dropped hosts."""
+        try:
+            return Selection(releases()).preview(tag)
+        except (ReleaseError, GitError) as err:
+            return JSONResponse({"detail": str(err)}, status_code=409)
+
+    @api.post("/api/releases/{tag}/select")
+    def select_release(tag: str):
+        try:
+            return Selection(releases()).select(tag)
         except (ReleaseError, GitError) as err:
             return JSONResponse({"detail": str(err)}, status_code=409)
 

@@ -236,5 +236,97 @@ class TestListing(ReleaseTestCase):
         self.assertIsNone(listed["releases"][0]["on_remote"])
 
 
+class TestSelection(ReleaseTestCase):
+    def setUp(self):
+        super().setUp()
+        from ui.server.releases import Selection
+        self.selection = Selection(self.releases)
+
+    def change(self, old, new, message="Change"):
+        path = self.nets / "lab.yaml"
+        path.write_text(path.read_text().replace(old, new, 1))
+        git(self.nets, "commit", "-q", "-am", message)
+
+    def test_nothing_selected(self):
+        self.assertIsNone(self.selection.current())
+
+    def test_select_checks_out_read_only(self):
+        release = self.releases.make(code_name="one")
+        result = self.selection.select(release["tag"])
+        current = result["selected"]
+        self.assertEqual((current["tag"], current["commit"], current["code_name"]),
+                         (release["tag"], release["commit"], "one"))
+        link = self.root / "releases" / "selected"
+        self.assertEqual(link.resolve(), (self.root / "releases" / release["tag"]).resolve())
+        lab = link / "lab.yaml"
+        self.assertEqual(lab.read_text(), (self.nets / "lab.yaml").read_text())
+        self.assertEqual(lab.stat().st_mode & 0o777, 0o444)
+        # Editing the branch afterwards doesn't change the release's files.
+        self.change("vm_id: 113", "vm_id: 120")
+        self.assertIn("vm_id: 113", lab.read_text())
+
+    def test_diff_rollback_and_dropped_hosts(self):
+        first = self.releases.make(code_name="one")
+        self.selection.select(first["tag"])
+        text = (self.nets / "lab.yaml").read_text()
+        # Remove lab's last host in the second release.
+        lines = text.rstrip("\n").split("\n")
+        last = max(i for i, l in enumerate(lines) if l.startswith("  - name: "))
+        (self.nets / "lab.yaml").write_text("\n".join(lines[:last]) + "\n")
+        removed = lines[last].split("name: ", 1)[1].strip()
+        git(self.nets, "commit", "-q", "-am", "Remove a host")
+        second = self.releases.make(code_name="two")
+
+        preview = self.selection.preview(second["tag"])
+        self.assertEqual(preview["errors"], [])
+        self.assertIn(f"-  - name: {removed}", preview["diff"])
+        self.assertFalse(preview["older"])
+        self.assertEqual(preview["dropped_hosts"], [f"lab.{removed}"])
+
+        self.selection.select(second["tag"])
+        back = self.selection.preview(first["tag"])
+        self.assertTrue(back["older"])
+        self.assertEqual(back["dropped_hosts"], [])
+
+    def test_refuses_what_fails_todays_checks(self):
+        release = self.releases.make(code_name="one")
+        # Today's code is stricter: a release that passed then fails now.
+        original = self.releases.networks._check
+        def stricter(texts):
+            files, parse_errors, errors, warnings = original(texts)
+            return files, parse_errors, errors + ["network lab: a new rule fails"], warnings
+        self.releases.networks._check = stricter
+        with self.assertRaises(ReleaseError) as caught:
+            self.selection.select(release["tag"])
+        self.assertIn("a new rule fails", str(caught.exception))
+        self.assertIsNone(self.selection.current())
+
+    def test_refuses_a_moved_tag(self):
+        release = self.releases.make(code_name="one")
+        self.releases.listing(fetch=False)
+        self.change("vm_id: 113", "vm_id: 120")
+        git(self.nets, "-c", "user.name=O", "-c", "user.email=o@x", "tag", "-f", "-a", "-m", "moved",
+            release["tag"], "HEAD")
+        with self.assertRaises(ReleaseError) as caught:
+            self.selection.select(release["tag"])
+        self.assertIn("can't be selected", str(caught.exception))
+
+    def test_unknown_tag(self):
+        with self.assertRaises(ReleaseError):
+            self.selection.select("2026-01-01.9")
+
+    def test_old_worktrees_are_removed(self):
+        from ui.server.releases import Selection
+        Selection.KEEP, keep = 1, Selection.KEEP
+        self.addCleanup(setattr, Selection, "KEEP", keep)
+        tags = []
+        for i in range(4):
+            self.change("vm_id: 113" if i == 0 else f"vm_id: {120 + i - 1}", f"vm_id: {120 + i}")
+            tags.append(self.releases.make(code_name=f"r{i}")["tag"])
+            self.selection.select(tags[-1])
+        left = sorted(p.name for p in (self.root / "releases").iterdir() if not p.is_symlink())
+        self.assertEqual(left, sorted(tags[-2:]))
+
+
 if __name__ == "__main__":
     unittest.main()

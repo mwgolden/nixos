@@ -60,7 +60,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 ### F3.2 Listing and selecting
 
 - [x] **S3.2.1 Listing.** Fetched tags with their code names; each tag's commit recorded on first sight, and a tag that moved since is refused. *Tests:* listing, moved tags.
-- [ ] **S3.2.2 Selecting.** Validated against today's code, checked out read-only as a worktree in `releases/<tag>/`, `releases/selected` pointing at it; its diff from the selected one; a warning for an older release. *Tests:* selection, refusal, diff, warning, the worktree's contents.
+- [x] **S3.2.2 Selecting.** Validated against today's code, checked out read-only as a worktree in `releases/<tag>/`, `releases/selected` pointing at it; its diff from the selected one; a warning for an older release. *Tests:* selection, refusal, diff, warning, the worktree's contents.
 - [ ] **S3.2.3 The Releases page.** List, make (with "Release and select"), select with diff and warnings.
 
 ### F3.3 Deploying from releases
