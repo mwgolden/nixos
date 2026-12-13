@@ -238,9 +238,16 @@ def _enrol(name):
     raise AccountError("The app's codes didn't match: nothing was changed.")
 
 
+def user_command(environ=os.environ):
+    """How to run this command where the UI runs: ./ui.sh user on a
+    workstation, nixlab-ui user on the UI machine (its service and its
+    wrapper set NIXLAB_UI_USER_COMMAND)."""
+    return environ.get("NIXLAB_UI_USER_COMMAND") or "./ui.sh user"
+
+
 def main(argv=None, root=None):
     root = root or pathlib.Path(__file__).resolve().parents[2]
-    parser = argparse.ArgumentParser(prog="ui.sh user", description="Manage the web UI's accounts.")
+    parser = argparse.ArgumentParser(prog=user_command().removeprefix("./"), description="Manage the web UI's accounts.")
     sub = parser.add_subparsers(dest="command", required=True)
     add = sub.add_parser("add", help="make an account: asks for a password and enrols a TOTP app")
     add.add_argument("name")
@@ -259,7 +266,7 @@ def main(argv=None, root=None):
         if args.command == "list":
             rows = accounts.summary()
             if not rows:
-                print("No accounts yet: ./ui.sh user add <name>")
+                print(f"No accounts yet: {user_command()} add <name>")
             for row in rows:
                 print(f"{row['name']:<20} {row['role']:<9} made {row['created']}, password {row['password_changed']}")
         elif args.command == "add":

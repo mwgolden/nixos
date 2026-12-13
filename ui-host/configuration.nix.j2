@@ -29,8 +29,10 @@ let
       exit 2
     fi
     shift
-    cd ${home}/nixos
+    # Only nixlab may enter ${home}, so not from the caller's folder.
+    cd /
     exec /run/wrappers/bin/sudo -u nixlab -- env NIXLAB_UI_USERS=${home}/ui/users.json \
+      NIXLAB_UI_USER_COMMAND="nixlab-ui user" PYTHONPATH=${home}/nixos \
       ${home}/venv/bin/python -m ui.server.users "$@"
   '';
 in
@@ -98,6 +100,7 @@ in
       HOME = home;
       NIXLAB_NETWORKS_DIR = "${home}/networks";
       NIXLAB_UI_USERS = "${home}/ui/users.json";
+      NIXLAB_UI_USER_COMMAND = "nixlab-ui user";
       NIXLAB_NATIVE_NIX = "1";
       NIXLAB_UI_PORT = "{{ ui_host_port }}";
       # The virtualenv's compiled libraries need the C++ runtime and zlib.

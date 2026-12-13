@@ -16,7 +16,7 @@ import uvicorn
 
 from .access import local_hosts
 from .app import ROOT, create_app
-from .users import Accounts, default_path
+from .users import Accounts, default_path, user_command
 
 
 def options(argv=None, environ=os.environ):
@@ -54,7 +54,7 @@ def main(argv=None):
         port = "" if (secure and args.port == 443) else f":{args.port}"
         print(f"nixlab UI: {scheme}://{name}{port}/", file=sys.stderr, flush=True)
     if not accounts.names():
-        print("There are no accounts yet: make one with ./ui.sh user add <name>", file=sys.stderr, flush=True)
+        print(f"There are no accounts yet: make one with {user_command()} add <name>", file=sys.stderr, flush=True)
     tls = {"ssl_certfile": args.tls_cert, "ssl_keyfile": args.tls_key} if secure else {}
     uvicorn.run(app, host=args.listen, port=args.port, log_level="warning", **tls)
 

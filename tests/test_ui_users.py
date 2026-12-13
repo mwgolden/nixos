@@ -169,5 +169,21 @@ class TestCommand(FastScrypt):
         self.assertEqual(self.accounts.names(), [])
 
 
+
+
+class TestUserCommand(unittest.TestCase):
+    def test_named_for_where_it_runs(self):
+        self.assertEqual(users.user_command({}), "./ui.sh user")
+        self.assertEqual(users.user_command({"NIXLAB_UI_USER_COMMAND": "nixlab-ui user"}), "nixlab-ui user")
+
+    def test_list_says_how_to_add(self):
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(out), \
+                unittest.mock.patch.dict("os.environ", {"NIXLAB_UI_USER_COMMAND": "nixlab-ui user",
+                                                       "NIXLAB_UI_USERS": f"{root}/users.json"}):
+            users.main(["list"], root=pathlib.Path(root))
+        self.assertIn("No accounts yet: nixlab-ui user add <name>", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
