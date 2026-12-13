@@ -73,7 +73,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 ### F4.1 Accounts and second factors
 
 - [x] **S4.1.1 TOTP.** RFC 6238 codes, secrets, `otpauth://` URIs, a QR code for the terminal. *Tests:* the RFC's test vectors, clock skew of one step.
-- [ ] **S4.1.2 The accounts file and `nixlab-ui user`.** scrypt hashes, TOTP secrets, roles, in a file only the service reads; `add`, `reset`, `list`, `remove`. *Tests:* hashing, file mode, each command.
+- [x] **S4.1.2 The accounts file and `nixlab-ui user`.** scrypt hashes, TOTP secrets, roles, in a file only the service reads; `add`, `reset`, `list`, `remove`. *Tests:* hashing, file mode, each command.
 
 ### F4.2 Logging in
 

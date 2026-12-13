@@ -19,6 +19,19 @@ Nothing is written where the app runs, which needn't be the machine you SSH from
 
 The page also shows the `~/.ssh/config` blocks and `known_hosts` lines that `scripts/ssh-cert --config` and `--trust-hosts` print, for your key's path, with copy buttons.
 
+## Accounts
+
+The UI's accounts are its own: not OpenBao logins and not in git ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 2.2). They're kept in `ui-state/users.json` (or `$NIXLAB_UI_USERS`), readable only by its owner, with scrypt password hashes and TOTP secrets. There is no sign-up page; on the machine the UI runs on:
+
+```bash
+./ui.sh user add <name> [--role admin|operator|viewer]   # asks for a password, then enrols an authenticator app
+./ui.sh user reset <name> [--password-only | --totp-only]
+./ui.sh user list
+./ui.sh user remove <name>
+```
+
+Adding an account shows a QR code when `qrencode` is installed, and always the secret and `otpauth://` link to type into the app. It asks for a code from the app before saving anything, so an enrolment that didn't work leaves no account. Passwords are at least 12 characters.
+
 ## Releases
 
 When the network folder is a git repository of its own, deploys use a **release** of it, not the branch you edit ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 3.4). The **Releases** page:

@@ -4,11 +4,13 @@
 # See ui/README.md and docs/plans/WEB-UI.md.
 #
 # Usage: ./ui.sh [--docker] [--port N]
+#        ./ui.sh user add|reset|list|remove ...
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
 Usage: ./ui.sh [--docker] [--port N]
+       ./ui.sh user add <name> | reset <name> | list | remove <name>
 
   --docker   Run the server in the project's Docker image, which has
              Python, Ansible and Nix. Needs only Docker, proxmox/.env and
@@ -22,6 +24,14 @@ EOF
 }
 
 die() { echo "error: $*" >&2; exit 1; }
+
+# The UI's accounts: python -m ui.server.users, from .venv.
+if [ "${1:-}" = "user" ]; then
+  shift
+  cd "$(dirname "$0")"
+  [ -x .venv/bin/python ] || die ".venv is missing; see the README's Quickstart"
+  exec .venv/bin/python -m ui.server.users "$@"
+fi
 
 port="${NIXLAB_UI_PORT:-8470}"
 docker_mode=false
