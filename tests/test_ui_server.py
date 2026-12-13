@@ -759,3 +759,71 @@ class AskingAgain(UiTestCase):
                                                       "options": {"force": True}}, headers=ORIGIN)
         self.assertEqual(rebuild.status_code, 403)
         self.assertTrue(rebuild.json()["step_up"])
+
+
+class AccountsApi(UiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.sign_in()
+        self.fresh = totp.code_at(SECRET, totp.step_at() + 1)  # the admin's, for asking again
+
+    def add(self, name="bob", role="operator", app_code=None, code=None):
+        enrol = self.client.post("/api/accounts/enrol", headers=ORIGIN).json()
+        app_code = app_code or totp.code_at(enrol["secret"], totp.step_at())
+        body = {"name": name, "role": role, "password": "a different long password", "secret": enrol["secret"],
+                "app_code": app_code, "code": self.fresh if code is None else code}
+        return self.client.post("/api/accounts", json=body, headers=ORIGIN), enrol["secret"]
+
+    def test_add_an_account(self):
+        response, secret = self.add()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("bob", [a["name"] for a in response.json()["accounts"]])
+        self.assertEqual(self.accounts.get("bob")["totp"], secret)
+        other = TestClient(self.client.app, base_url=BASE)
+        code = totp.code_at(secret, totp.step_at())
+        login = other.post("/api/login", json={"name": "bob", "password": "a different long password", "code": code},
+                           headers=ORIGIN)
+        self.assertEqual(login.status_code, 200)
+
+    def test_needs_the_new_apps_code_and_the_admins(self):
+        self.assertEqual(self.add(code="")[0].status_code, 403)
+        self.assertEqual(self.add(app_code="000000")[0].status_code, 400)
+        self.assertNotIn("bob", self.accounts.names())
+
+    def test_admins_only(self):
+        self.accounts.add("victor", PASSWORD, "viewer", SECRET)
+        other = TestClient(self.client.app, base_url=BASE)
+        self.assertEqual(log_in(other, self.accounts, name="victor").status_code, 200)
+        self.assertEqual(other.get("/api/accounts").status_code, 403)
+        self.assertEqual(other.post("/api/accounts/enrol", headers=ORIGIN).status_code, 403)
+
+    def test_the_last_admin_stays(self):
+        remove = self.client.post("/api/accounts/admin/remove", json={"code": self.fresh}, headers=ORIGIN)
+        self.assertEqual(remove.status_code, 409)
+        demote = self.client.post("/api/accounts/admin/role", json={"role": "viewer"}, headers=ORIGIN)
+        self.assertEqual(demote.status_code, 409)
+        self.assertEqual(self.accounts.get("admin")["role"], "admin")
+
+    def test_role_change_and_removal_end_sessions(self):
+        self.add()
+        secret = self.accounts.get("bob")["totp"]
+        other = TestClient(self.client.app, base_url=BASE)
+        code = totp.code_at(secret, totp.step_at())
+        other.post("/api/login", json={"name": "bob", "password": "a different long password", "code": code}, headers=ORIGIN)
+        self.assertEqual(other.get("/api/networks").status_code, 200)
+        changed = self.client.post("/api/accounts/bob/role", json={"role": "viewer"}, headers=ORIGIN)
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(self.accounts.get("bob")["role"], "viewer")
+        self.assertEqual(other.get("/api/networks").status_code, 401)
+        removed = self.client.post("/api/accounts/bob/remove", json={}, headers=ORIGIN)
+        self.assertEqual(removed.status_code, 200)
+        self.assertNotIn("bob", self.accounts.names())
+
+    def test_sessions_listed_and_ended(self):
+        listed = self.client.get("/api/accounts").json()
+        (mine,) = listed["sessions"]
+        self.assertEqual(mine["user"], "admin")
+        self.assertEqual(len(mine["id"]), 8)
+        self.assertEqual(self.client.post(f"/api/accounts/sessions/{mine['id']}/end", headers=ORIGIN).status_code, 200)
+        self.assertEqual(self.client.get("/api/networks").status_code, 401)
+        self.assertNotIn(self.accounts.get("admin")["totp"], str(listed))

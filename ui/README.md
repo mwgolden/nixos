@@ -40,6 +40,8 @@ Each account has a role, checked by the server on every request:
 
 The page doesn't offer what a role can't do, and the server refuses it anyway. Destroying a host or a network, and rebuilding the template, also ask for a fresh code from the authenticator app, as well as the typed name and the **Allow destroy** switch, so a session left open in a browser can't do them alone. A code given there is good for five minutes of such actions. Every run records the account that started it, commits from the editor are authored by it (`<name> <name@nixlab-ui>`), and releases and selections say who made them.
 
+Admins also have an **Accounts** page: change roles, delete accounts, end sessions, and add accounts, whose authenticator app is enrolled there (a code from it is checked before the account is saved). Each change asks for a fresh code of the admin's own. The last admin can't be deleted or demoted, and an account's sessions end when it's deleted or its role changes. Resetting a password or a lost app stays a job for `./ui.sh user reset` on the machine.
+
 Adding an account shows a QR code when `qrencode` is installed, and always the secret and `otpauth://` link to type into the app. It asks for a code from the app before saving anything, so an enrolment that didn't work leaves no account. Passwords are at least 12 characters.
 
 ## Releases

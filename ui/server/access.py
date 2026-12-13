@@ -38,7 +38,8 @@ PUBLIC_API = {"/api/login", "/api/session"}
 ROLES = ("viewer", "operator", "admin")
 VIEWER_CHANGES = [re.compile(p) for p in (r"^/api/logout$", r"^/api/validate$", r"^/api/networks/[^/]+/preview$",
                                            r"^/api/ssh/sign$")]
-ADMIN_CHANGES = [re.compile(p) for p in (r"^/api/accounts(/.*)?$",)]
+# Admin only, even to read.
+ADMIN_PATHS = [re.compile(p) for p in (r"^/api/accounts(/.*)?$",)]
 ADMIN_ACTIONS = {"destroy-host", "destroy-network", "template-build"}
 
 
@@ -56,10 +57,10 @@ def has_role(role, needed):
 
 
 def needed_role(method, path):
+    if any(p.match(path) for p in ADMIN_PATHS):
+        return "admin"
     if method in SAFE_METHODS:
         return "viewer"
-    if any(p.match(path) for p in ADMIN_CHANGES):
-        return "admin"
     if any(p.match(path) for p in VIEWER_CHANGES):
         return "viewer"
     return "operator"
@@ -124,6 +125,15 @@ class Sessions:
         with self.lock:
             for sid in [s for s, v in self.items.items() if v["user"] == user]:
                 del self.items[sid]
+
+    def end_short(self, short):
+        """Ends the session whose ID starts with short (as of() shows them).
+        True when there was one."""
+        with self.lock:
+            matches = [sid for sid in self.items if sid.startswith(short)] if len(short) >= 8 else []
+            for sid in matches:
+                del self.items[sid]
+        return bool(matches)
 
     def of(self, user=None):
         """Live sessions (all, or one user's), newest first, IDs shortened."""

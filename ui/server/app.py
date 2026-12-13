@@ -22,7 +22,8 @@ from .repo import GitError, Repo
 from .runs import RunError, Runs
 from .sshcert import CertError, Certificates
 from .template import Template
-from .users import Accounts
+from . import totp
+from .users import ROLES, AccountError, Accounts
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 # The built front end: ui/web/dist, or the image's copy in Docker.
@@ -33,6 +34,24 @@ class LoginRequest(BaseModel):
     name: str
     password: str
     code: str
+
+
+class AccountRequest(BaseModel):
+    name: str
+    role: str
+    password: str
+    secret: str      # from /api/accounts/enrol
+    app_code: str    # from the new account's authenticator app, proving it's enrolled
+    code: str = ""   # a fresh code of the admin's own (asking again)
+
+
+class RoleRequest(BaseModel):
+    role: str
+    code: str = ""
+
+
+class StepUpRequest(BaseModel):
+    code: str = ""
 
 
 class ValidateRequest(BaseModel):
@@ -170,6 +189,71 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         """The signed-in account, and the identity its git commits and tags use."""
         name = raw.scope["state"]["session"]["user"]
         return name, (name, f"{name}@nixlab-ui")
+
+    # Accounts (admins only: access.ADMIN_PATHS)
+
+    def admins():
+        return [u for u in accounts.summary() if u["role"] == "admin"]
+
+    @api.get("/api/accounts")
+    def list_accounts():
+        return {"accounts": accounts.summary(), "sessions": sessions.of(), "roles": list(ROLES)}
+
+    @api.post("/api/accounts/enrol")
+    def enrol():
+        """A new TOTP secret for an account about to be made, with its QR
+        code when qrencode is installed. Nothing is saved yet."""
+        secret = totp.new_secret()
+        return {"secret": secret, "uri": totp.uri(secret, "new account"), "qr_svg": totp.qr(
+            totp.uri(secret, "new account"), "SVG")}
+
+    @api.post("/api/accounts")
+    def add_account(request: AccountRequest, raw: Request):
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        if totp.verify(request.secret, request.app_code) is None:
+            return JSONResponse({"detail": "The code from the new account's app doesn't match: scan the QR code "
+                                           "again, check the phone's clock, and use the next code."}, status_code=400)
+        try:
+            accounts.add(request.name.strip(), request.password, request.role, request.secret)
+        except AccountError as err:
+            return JSONResponse({"detail": str(err)}, status_code=400)
+        return list_accounts()
+
+    @api.post("/api/accounts/{name}/remove")
+    def remove_account(name: str, request: StepUpRequest, raw: Request):
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        if [a["name"] for a in admins()] == [name]:
+            return JSONResponse({"detail": f"{name} is the only admin: make another admin first."}, status_code=409)
+        try:
+            accounts.remove(name)
+        except AccountError as err:
+            return JSONResponse({"detail": str(err)}, status_code=404)
+        sessions.end_user(name)
+        return list_accounts()
+
+    @api.post("/api/accounts/{name}/role")
+    def change_role(name: str, request: RoleRequest, raw: Request):
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        if request.role != "admin" and [a["name"] for a in admins()] == [name]:
+            return JSONResponse({"detail": f"{name} is the only admin: make another admin first."}, status_code=409)
+        try:
+            accounts.set_role(name, request.role)
+        except AccountError as err:
+            return JSONResponse({"detail": str(err)}, status_code=400)
+        sessions.end_user(name)  # its sessions carry the old role
+        return list_accounts()
+
+    @api.post("/api/accounts/sessions/{short}/end")
+    def end_session(short: str):
+        if not sessions.end_short(short):
+            return JSONResponse({"detail": "No such session."}, status_code=404)
+        return list_accounts()
 
     def require_name(name):
         if networks.path(name) is None:

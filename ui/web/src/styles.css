@@ -308,3 +308,4 @@ pre.snippet {
 /* Login, and who is signed in */
 .login { max-width: 380px; margin: 8vh auto 0; display: grid; gap: 12px; }
 .who { display: flex; align-items: center; gap: 8px; font-size: 0.9em; }
+img.qr { width: 220px; height: 220px; background: #fff; padding: 8px; border-radius: 6px; }

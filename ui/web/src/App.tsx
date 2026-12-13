@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import { api, ApiError, SIGNED_OUT, type RepoState, type Session, type SyncResult, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
+import { AccountsPage } from "./Accounts";
 import { CertificatesPage } from "./Certificates";
 import { DESTROY_OFF_TITLE, DestroyArmed, DestroySwitch } from "./Destroy";
 import { EditorPage } from "./Editor";
@@ -76,6 +77,7 @@ export function App() {
           <a href="#/template" aria-current={route[0] === "template" ? "page" : undefined}>Template</a>
           <a href="#/runs" aria-current={route[0] === "runs" ? "page" : undefined}>Runs</a>
           <a href="#/ssh" aria-current={route[0] === "ssh" ? "page" : undefined}>SSH certificates</a>
+          {session.role === "admin" && <a href="#/accounts" aria-current={route[0] === "accounts" ? "page" : undefined}>Accounts</a>}
         </nav>
         {session.role === "admin" ? <DestroySwitch /> : <span className="switch" />}
         <span className="who">
@@ -94,6 +96,8 @@ export function App() {
           <RunsPage />
         ) : route[0] === "releases" ? (
           <ReleasesPage />
+        ) : route[0] === "accounts" ? (
+          <AccountsPage />
         ) : route[0] === "ssh" ? (
           <CertificatesPage />
         ) : route[0] === "template" ? (

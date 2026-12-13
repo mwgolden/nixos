@@ -292,6 +292,12 @@ export interface ReleasePreview {
   dropped_hosts: string[];
 }
 
+export interface AccountsState {
+  accounts: { name: string; role: string; created: string; password_changed: string }[];
+  sessions: { id: string; user: string; role: string; created: number; seen: number }[];
+  roles: string[];
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details: string[] = []) {
     super(message);
@@ -335,6 +341,21 @@ export const api = {
       body: JSON.stringify({ name, password, code }),
     }),
   logout: () => call<Session>("/api/logout", { method: "POST" }),
+  accounts: () => call<AccountsState>("/api/accounts"),
+  enrolAccount: () => call<{ secret: string; uri: string; qr_svg: string | null }>("/api/accounts/enrol", { method: "POST" }),
+  addAccount: (body: { name: string; role: string; password: string; secret: string; app_code: string; code: string }) =>
+    call<AccountsState>("/api/accounts", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }),
+  removeAccount: (name: string, code: string) =>
+    call<AccountsState>(`/api/accounts/${encodeURIComponent(name)}/remove`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+    }),
+  setRole: (name: string, role: string, code: string) =>
+    call<AccountsState>(`/api/accounts/${encodeURIComponent(name)}/role`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role, code }),
+    }),
+  endSession: (id: string) => call<AccountsState>(`/api/accounts/sessions/${encodeURIComponent(id)}/end`, { method: "POST" }),
   networks: () => call<Overview>("/api/networks"),
   network: (name: string) => call<NetworkFile>(`/api/networks/${encodeURIComponent(name)}`),
   diagram: (name: string, refresh = false) =>
