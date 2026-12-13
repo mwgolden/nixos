@@ -46,13 +46,14 @@ def pki_intermediate_file(instance, network):
 
 def tls_cert_names(vm):
     """The names a host's TLS certificate is for: {common_name, dns, ip}.
-    DNS: <name>.<domain>, and for a proxy every route's name. IP: its
+    DNS: its full names (on a home network <name>.home.arpa and each
+    alias, elsewhere <name>.<domain>), and for a proxy every route's name. IP: its
     address, a router's upstream address too, and 127.0.0.1 for an openbao
     host (its own deploy talks to it there). Bare host names aren't
     included: they aren't under the network's domain, so the intermediate
     can't sign them."""
     net = vm["network"]
-    dns = [f"{vm['name']}.{net['domain']}"]
+    dns = list(vm["names"])
     if vm["type"] == "proxy":
         dns += [r["fqdn"] for r in net.get("proxy_routes", [])]
     ips = [vm["ip"], vm["attach"]["ip"]] + ([LOOPBACK] if vm["type"] == "openbao" else [])
@@ -79,16 +80,24 @@ def _ip_cidrs(inventory, network):
 def pki_networks(inventory, instance):
     """The intermediates an openbao host with settings.pki keeps: one per
     network whose security.pki is {provider: openbao, instance: <this>},
-    sorted by network. Each: {network, mount, domain, ip_cidrs, file}, with
-    file relative to the repository (pki_intermediate_file)."""
+    sorted by network. Each: {network, mount, domains, bare, ip_cidrs,
+    file}, with file relative to the repository (pki_intermediate_file).
+    domains limit the intermediate (in its certificate) and its role: an
+    isolated network's domain, with bare false (names under it); a home
+    network's hosts' exact names (<name>.home.arpa and aliases, sorted),
+    with bare true, so it can't sign another network's names, all of which
+    are under home.arpa too. When those change, pki.yml signs it again."""
     result = []
     for name, net in sorted(inventory["networks"].items()):
         pki = net["security"]["pki"]
         if pki["provider"] == "openbao" and pki["instance"] == instance:
+            names = sorted({n for vm in inventory["hosts"].values() if vm["network"]["name"] == name
+                            for n in vm["names"]}) if net["type"] == "home" else []
             result.append({
                 "network": name,
                 "mount": f"{INTERMEDIATE_PREFIX}{name}",
-                "domain": net["domain"],
+                "domains": names or [net["domain"]],
+                "bare": bool(names),
                 "ip_cidrs": _ip_cidrs(inventory, name),
                 "file": pki_intermediate_file(instance, name),
             })
@@ -124,7 +133,7 @@ def pki_ui_host(settings, inventory, instance):
     return [{
         "network": UI_NETWORK,
         "mount": mount,
-        "domain": f"{settings['name']}.home.arpa",
+        "domains": [f"{settings['name']}.home.arpa"],
         "ip_cidrs": [f"{ipaddress.ip_address(str(settings['ip']))}/32"],
         "file": pki_intermediate_file(instance, UI_NETWORK),
         "role": UI_ROLE,

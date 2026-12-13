@@ -78,3 +78,13 @@
     apply:
       delegate_to: localhost
       become: false
+
+# A home network's DNS is the home router's, outside this project, so its
+# records are made by hand (roadmap S12.5): one per name, to the address.
+- name: Say which DNS records {{ vm.name }} needs on the home router
+  ansible.builtin.debug:
+    msg: >-
+      On the home router, these names should point at {{ vm.ip }}
+      (they are in {{ vm.name }}'s TLS and SSH host certificates):
+      {{ vm.names | join(', ') }}.
+  when: vm.network.type == 'home' and vm.names | default([]) | length > 0

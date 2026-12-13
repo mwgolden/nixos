@@ -238,7 +238,7 @@ def ui_host_tls(pki, endpoint):
         "ca_file": endpoint["ca_file"],
         "issue": f"{entry['mount']}/issue/{entry['role']}",
         "token_file": entry["token"]["file"],
-        "names": [entry["domain"]] + [c.split("/")[0] for c in entry["ip_cidrs"]],
+        "names": entry["domains"] + [c.split("/")[0] for c in entry["ip_cidrs"]],
     }
 
 

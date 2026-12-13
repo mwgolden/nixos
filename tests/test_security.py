@@ -513,7 +513,7 @@ class HostCA(unittest.TestCase):
     def test_host_principals(self):
         inv = inventory(self.files())
         self.assertEqual(nc.ssh_host_principals(inv["hosts"]["home.nats"]),
-                         ["nats", "nats.home.home.arpa", "192.168.1.18"])
+                         ["nats", "nats.home.arpa", "192.168.1.18"])
         self.assertEqual(nc.ssh_host_principals(inv["hosts"]["lab.router"]),
                          ["router", "router.lab.home.arpa", "10.1.0.1", "192.168.1.13"])
 

@@ -225,10 +225,12 @@ class TestPkiTasks(unittest.TestCase):
         self.assertIs(role["allow_subdomains"], False)
         self.assertEqual(role["allowed_ip_sans_cidr"], ["192.168.1.2/32"])
         self.assertNotIn("pki-nixlab/hosts", self.bao.roles)
-        # The network's own role is as it always was.
+        # The network's own role: a home network's hosts' exact names (S12.5).
         own = self.bao.roles[f"pki-{NETWORK}/hosts"]
-        self.assertIs(own["allow_subdomains"], True)
-        self.assertIs(own["allow_bare_domains"], False)
+        self.assertEqual(own["allowed_domains"], ["openbao.home.arpa"])
+        self.assertIs(own["allow_subdomains"], False)
+        self.assertIs(own["allow_bare_domains"], True)
+        self.assertEqual(pki.x509_permitted_dns(pem(self.bao.certs[f"pki-{NETWORK}"])), ["openbao.home.arpa"])
 
         self.assertEqual(self.bao.policies["nixlab-ui-pki"],
                          'path "pki-nixlab/issue/ui" {\n  capabilities = ["update"]\n}\n')
@@ -364,8 +366,8 @@ class TestFilter(unittest.TestCase):
 
     def test_entry(self):
         (entry,) = pki.pki_ui_host(UI_SETTINGS, self.inv, f"{NETWORK}.openbao")
-        self.assertEqual((entry["mount"], entry["domain"], entry["ip_cidrs"], entry["role"], entry["bare"]),
-                         ("pki-nixlab", "nixlab.home.arpa", ["192.168.1.2/32"], "ui", True))
+        self.assertEqual((entry["mount"], entry["domains"], entry["ip_cidrs"], entry["role"], entry["bare"]),
+                         ("pki-nixlab", ["nixlab.home.arpa"], ["192.168.1.2/32"], "ui", True))
         self.assertEqual(entry["file"], f"secrets/{NETWORK}/openbao-pki-nixlab.crt")
         self.assertEqual(entry["token"]["file"], f"secrets/{NETWORK}/openbao-nixlab-ui-pki-token")
 

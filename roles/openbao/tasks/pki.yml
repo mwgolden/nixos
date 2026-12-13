@@ -10,7 +10,7 @@
 #   names this host (the pki_networks filter), limited to that network's
 #   domain, with one role, hosts, that signs its hosts' certificates.
 #   Re-signed when fewer than openbao_pki_resign_days are left, when the
-#   network's domain changed, or with -e openbao_pki_rotate=<network>.
+#   names it may sign changed (a home network's hosts' names, roadmap S12.5), or with -e openbao_pki_rotate=<network>.
 #   Each certificate goes to secrets/<network>/<host>-pki-<network>.crt,
 #   where the hosts' deploys check their certificates against it.
 # - pki-nixlab/: the same for the UI machine, when ui-host/settings.yaml
@@ -184,7 +184,7 @@
       {%-   set pem = r.content | default('') -%}
       {%-   if 'BEGIN CERTIFICATE' not in pem
               or (pem | x509_days_left) < openbao_pki_resign_days | int
-              or (pem | x509_permitted_dns) != [r.item.domain]
+              or (pem | x509_permitted_dns | sort) != (r.item.domains | sort)
               or openbao_pki_rotate == r.item.network -%}
       {%-     set _ = out.append(r.item) -%}
       {%-   endif -%}
@@ -227,7 +227,7 @@
       csr: "{{ item.json.data.csr }}"
       common_name: "{{ openbao_pki_intermediate_name | replace('NETWORK', item.item.network) }}"
       ttl: "{{ openbao_pki_settings.intermediate_ttl }}"
-      permitted_dns_domains: ["{{ item.item.domain }}"]
+      permitted_dns_domains: "{{ item.item.domains }}"
       max_path_length: 0
       use_csr_values: false
   loop: "{{ openbao_pki_csrs.results }}"
@@ -283,7 +283,7 @@
       X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
-      allowed_domains: ["{{ item.domain }}"]
+      allowed_domains: "{{ item.domains }}"
       allow_subdomains: "{{ not item.bare | default(false) }}"
       allow_bare_domains: "{{ item.bare | default(false) }}"
       allow_localhost: false

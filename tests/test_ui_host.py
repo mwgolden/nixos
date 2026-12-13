@@ -420,7 +420,7 @@ class TestTls(unittest.TestCase):
     """Where the UI machine's certificate comes from (roadmap S9.2)."""
 
     def entry(self):
-        return [{"mount": "pki-nixlab", "role": "ui", "domain": "nixlab.home.arpa", "ip_cidrs": ["192.168.1.2/32"],
+        return [{"mount": "pki-nixlab", "role": "ui", "domains": ["nixlab.home.arpa"], "ip_cidrs": ["192.168.1.2/32"],
                  "token": {"file": "secrets/home/openbao-nixlab-ui-pki-token"}}]
 
     def test_from_pki_nixlab(self):

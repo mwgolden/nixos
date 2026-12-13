@@ -19,6 +19,10 @@ import re
 NETWORK_TYPES = ("home", "isolated")
 HOST_TYPES = ("webserver", "postgres", "gitea", "garage", "router", "proxy", "ldap", "nats", "openbao", "monitoring", "workstation", "gitea_runner")
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
+# Hosts on a home network are named under this, directly: <name>.home.arpa
+# (and <alias>.home.arpa), so the home router's DNS needs only one record
+# per name. Isolated networks keep <name>.<network>.home.arpa.
+HOME_SUFFIX = "home.arpa"
 PORT_FORWARD_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
@@ -69,7 +73,7 @@ CORES_RANGE = (1, 64)
 MEMORY_MB_RANGE = (512, 262144)
 
 HOST_KEYS = {"name", "type", "vm_id", "ip", "wan_ip", "full_clone", "cpu", "cores", "memory_mb",
-             "data_disk", "settings", "expose", "proxy", "zone", "reach", "core"}
+             "data_disk", "settings", "expose", "proxy", "zone", "reach", "core", "aliases"}
 ZONES = ("lan", "dmz")
 REACH_KEYS = {"host", "port", "proto"}
 EXPOSE_KEYS = {"name", "proto", "port", "wan_port"}
@@ -550,6 +554,17 @@ class _Checker:
                 self.error(where, "core must be true or false.")
             elif host["core"] and net.get("type") != "home":
                 self.error(where, "core is only for hosts on a home network (OpenBao, the git server).")
+
+        # More names for a home host, each <alias>.home.arpa (HOME_SUFFIX).
+        if "aliases" in host:
+            aliases = host["aliases"]
+            if net.get("type") != "home":
+                self.error(where, "aliases are only for hosts on a home network, whose names are <name>.home.arpa.")
+            elif not isinstance(aliases, list) or not all(isinstance(a, str) and NAME_RE.match(a) for a in aliases):
+                self.error(where, "aliases must be a list of names: lowercase letters, digits and '-', "
+                                  "starting with a letter.")
+            elif len(set(aliases)) != len(aliases) or name in aliases:
+                self.error(where, "aliases must differ from each other and from the host's name.")
 
         if "cpu" in host:
             problem = cpu_type_error(host["cpu"])
@@ -1065,6 +1080,24 @@ class _Checker:
                 self.error(where, f"settings.allowed_networks: '{item}' is neither a network in networks/ "
                                   "nor a subnet like 10.1.0.0/24 (host bits zero).")
 
+    def check_home_names(self):
+        """Every host on a home network is <name>.home.arpa, and each alias
+        <alias>.home.arpa: unique across every home network, and never a
+        network's own domain (<network>.home.arpa) or the UI's name."""
+        taken = {n: f"network {n}'s domain" for n in self.networks}
+        taken.update({n: "the UI machine's name" for n in RESERVED_NETWORK_NAMES})
+        for net_name, net in sorted(self.networks.items()):
+            if net.get("type") != "home":
+                continue
+            for host in self.hosts_by_network.get(net_name, []):
+                aliases = host.get("aliases") if isinstance(host.get("aliases"), list) else []
+                for label in [host.get("name")] + [a for a in aliases if isinstance(a, str)]:
+                    owner = f"host {host.get('name')} (network {net_name})"
+                    if label in taken:
+                        self.error(owner, f"{label}.{HOME_SUFFIX} is already {taken[label]}; rename it.")
+                    else:
+                        taken[label] = f"the name of {owner}"
+
     # Driver
 
     def run(self, network_files):
@@ -1125,6 +1158,7 @@ class _Checker:
             elif other.get("zone", "lan") != "lan" or other.get("type") == "router":
                 self.error(where, f"{label}: {target} isn't a LAN host. reach only opens DMZ → LAN; "
                                   "DMZ hosts already reach each other.")
+        self.check_home_names()
         for net, config in parsed:
             self.check_security(net, config)
             self.check_openbao_tls_pki(net)
@@ -1488,6 +1522,11 @@ def network_config_inventory(network_configs):
                          if is_router else []),
                 "expose": _expose_entries(h),
                 "dns_name": f"{h['name']}.{net['domain']}" if net["type"] == "isolated" else "",
+                "aliases": list(h.get("aliases") or []),
+                # Its full names, for certificates: on a home network
+                # <name>.home.arpa and each alias, elsewhere <name>.<domain>.
+                "names": ([f"{n}.{HOME_SUFFIX}" for n in [h["name"]] + list(h.get("aliases") or [])]
+                          if net["type"] == "home" else [f"{h['name']}.{net['domain']}"]),
             }
     return {"networks": networks, "hosts": hosts}
 
@@ -1772,9 +1811,10 @@ def openbao_ssh_admin_roles(inventory, instance):
 
 def ssh_host_principals(vm):
     """The names a host's SSH host certificate is valid for: its name, its
-    name in its network's domain, its address, and a router's upstream
+    full names (names: <name>.home.arpa and its aliases on a home network,
+    <name>.<domain> elsewhere), its address, and a router's upstream
     address too (it is reached there)."""
-    names = [vm["name"], f"{vm['name']}.{vm['network']['domain']}", vm["ip"], vm["attach"]["ip"]]
+    names = [vm["name"]] + vm["names"] + [vm["ip"], vm["attach"]["ip"]]
     return list(dict.fromkeys(names))
 
 
