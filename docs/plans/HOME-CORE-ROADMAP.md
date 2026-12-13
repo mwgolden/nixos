@@ -205,6 +205,7 @@ Code-only epics come first, so that most of the work is built and tested before 
     - the remote, `origin`, at gitea's own clone address.
 
     It then pushes the branch, with its upstream, and the tags. Gitea's API is reached over HTTPS when gitea serves it, trusting home's root. *Tests:* against a fake gitea API, with a bare repository as its clone address: the repository, the key and the push (branch, tags, upstream); a second run that adds nothing; a public repository refused; a wrong login reported without the password; the known_hosts line. **Live:** for the existing install, run `nixlab-ui remote gitea` on the UI machine (waits for a go-ahead).
+  - [ ] **S13.1 live: deferred** (2026-12-13). The home node can't be used: stage 1 refuses any Proxmox host with VMs tagged `nixlab` or `net-*`, which keeps the install away from a real network, and that check stays. Containers can't stand in for Proxmox and VMs. The plan is a nested Proxmox VE in a local QEMU/KVM VM on the workstation (KVM and nested virtualization are available; about 10–12 GB of RAM for the UI machine, OpenBao and gitea), standalone and not in a cluster, on a private libvirt network, run from a fresh clone whose `proxmox/.env` points at it. Until then, the stages are covered by the unit tests only.
 
 ## E14. Documentation
 
