@@ -37,6 +37,23 @@ export function SecretsPage() {
       .finally(() => setBusy(false));
   };
 
+  const downloadBackup = () => {
+    setBusy(true); setError(null); setSaved(null);
+    api.secretsBackup(code.trim())
+      .then(({ name, blob }) => {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = name;
+        link.click();
+        URL.revokeObjectURL(url);
+        setCode("");
+        setSaved(`Downloaded ${name}. Keep it off the UI machine, as carefully as the secrets in it.`);
+      })
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setBusy(false));
+  };
+
   const host = hosts?.find((h) => h.id === open?.id) ?? null;
   const changes = Object.fromEntries(
     Object.entries(edits).filter(([k, v]) => v !== "" && v !== (open?.values[k] ?? "")));
@@ -76,6 +93,21 @@ export function SecretsPage() {
         {error && <div className="notice error" role="alert">{error}</div>}
         {saved && <div className="notice ok-notice" role="status">{saved}</div>}
       </div>
+
+      <section>
+        <div className="section-head">
+          <h2>Backup</h2>
+          <div className="section-tools">
+            <button disabled={busy} onClick={downloadBackup}>Download backup…</button>
+          </div>
+        </div>
+        <p className="muted small">
+          One <code>.tar.gz</code> with everything the UI machine holds that can't be made again: every network's
+          secrets (OpenBao's unseal keys and root token among them), the Proxmox token and SSH keys, the UI's
+          accounts, and each host's secrets as OpenBao holds them. It isn't encrypted; keep it somewhere safe that
+          is neither the UI machine nor OpenBao. Asks for a fresh code, and is logged.
+        </p>
+      </section>
 
       {loading && !hosts && <p className="muted">Loading…</p>}
       {hosts && hosts.length === 0 && (

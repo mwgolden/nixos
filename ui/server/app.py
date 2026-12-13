@@ -17,6 +17,7 @@ from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role, step_up_n
 from .locks import Locks
 from .networks import InvalidNetworks, Networks
 from .openbao import OpenBaoHealth, UnsealError
+from .backup import Backup
 from .secrets import HostSecrets, SecretsError
 from .proxmox import Proxmox
 from .releases import ReleaseError, Releases, Selection
@@ -120,6 +121,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     certificates = Certificates(root, networks, session=bao_session)
     openbao = OpenBaoHealth(pathlib.Path(root), networks, session=bao_session)
     host_secrets = HostSecrets(pathlib.Path(root), networks, session=bao_session)
+    backup = Backup(pathlib.Path(root), networks, host_secrets, users_file=getattr(accounts, "path", None))
 
     @contextlib.asynccontextmanager
     async def lifespan(_):
@@ -371,6 +373,20 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             return host_secrets.listing()
         except InvalidNetworks as err:
             return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+
+    @api.post("/api/secrets/backup")
+    def secrets_backup(request: StepUpRequest, raw: Request):
+        """Everything that can't be made again, as a .tar.gz (backup.py)."""
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        try:
+            name, data = backup.make(who(raw)[0])
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+        return StreamingResponse(iter([data]), media_type="application/gzip",
+                                 headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                          "Cache-Control": "no-store"})
 
     @api.post("/api/secrets/{host_id}/read")
     def secrets_read(host_id: str, request: StepUpRequest, raw: Request):

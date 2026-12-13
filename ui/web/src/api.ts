@@ -354,6 +354,24 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+// A file from the server, for a download: its name and contents. Errors as call() has them.
+async function download(path: string, init: RequestInit): Promise<{ name: string; blob: Blob }> {
+  const response = await fetch(path, { credentials: "same-origin", ...init });
+  if (response.status === 401) window.dispatchEvent(new Event(SIGNED_OUT));
+  if (!response.ok) {
+    let message = await response.text();
+    try {
+      message = JSON.parse(message).detail ?? message;
+    } catch {
+      // plain text
+    }
+    throw new ApiError(response.status, message.trim());
+  }
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "nixlab-backup.tar.gz";
+  return { name, blob: await response.blob() };
+}
+
 export const api = {
   session: () => call<Session>("/api/session"),
   unseal: (id: string, code: string) =>
@@ -361,6 +379,10 @@ export const api = {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
     }),
   secrets: () => call<{ hosts: SecretsHost[] }>("/api/secrets"),
+  secretsBackup: (code: string) =>
+    download("/api/secrets/backup", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+    }),
   readSecrets: (id: string, code: string) =>
     call<SecretValues>(`/api/secrets/${encodeURIComponent(id)}/read`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),

@@ -116,7 +116,7 @@ class HostSecrets:
 
     # OpenBao
 
-    def _bao(self, store, method, body=None):
+    def _bao(self, store, method, body=None, path=None):
         if store.get("via_router"):
             raise SecretsError(f"OpenBao on {store['name']} is behind {store['via_router']}, which this machine "
                                "doesn't reach directly; change its secrets with bao on the router.", 409)
@@ -131,14 +131,14 @@ class HostSecrets:
             except (OSError, ValueError):
                 token = ""
         verify = str(self.root / store["ca_file"]) if store.get("ca_file") else True
-        url = f"{store['url']}/v1/{store['mount']}/data/{store['_name']}"
+        url = f"{store['url']}/v1/{path or (store['mount'] + '/data/' + store['_name'])}"
         try:
             response = self._session().request(method, url, json=body, verify=verify, timeout=self.timeout,
                                                headers={"X-Vault-Token": token})
         except Exception as err:
             raise SecretsError(f"No answer from OpenBao on {store['name']} ({store['url']}): "
                                f"{type(err).__name__}. Is it up and unsealed?", 502)
-        if method == "GET" and response.status_code == 404:
+        if method in ("GET", "LIST") and response.status_code == 404:
             return None
         if response.status_code not in (200, 204):
             try:
@@ -148,6 +148,11 @@ class HostSecrets:
             raise SecretsError(f"OpenBao on {store['name']} answered HTTP {response.status_code}"
                                f"{': ' + errors if errors else ''}.", 502)
         return response.json() if response.text else {}
+
+    def list_store(self, store):
+        """The names a network's KV mount holds secrets under."""
+        answer = self._bao(store, "LIST", path=f"{store['mount']}/metadata/")
+        return sorted(k for k in ((answer or {}).get("data") or {}).get("keys", []) if not k.endswith("/"))
 
     def _store_values(self, store, name):
         store = {**store, "_name": name}

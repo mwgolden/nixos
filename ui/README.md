@@ -27,6 +27,14 @@ The header shows each OpenBao's state (active, sealed, not initialized, unreacha
 
 The **Secrets** page, for admins, lists every host whose type has secrets (`roles/<type>/secrets.yaml`) or that has some. It shows where each host's secrets live, the same place its deploy reads them from: OpenBao once the network's OpenBao has been deployed, and `secrets/<network>/<host>.env` otherwise. It also shows which keys are set. The list never holds a value. **Show…** opens a host's values, and saving changes the ones you edited. Both ask for a fresh code from your authenticator app, good for five minutes. Changes go to OpenBao as a new version, and to the `.env` file as well when there is one, so the next deploy doesn't stop on a difference. The host uses them from its next deploy. Each showing and change is logged in `ui-state/secrets.log`, with the account and the key names, never the values. A deploy makes the keys a host is missing ([secrets/README.md](../secrets/README.md)). An OpenBao on an isolated network is behind its router, which the UI doesn't reach, so its secrets can't be changed here.
 
+**Download backup…** on the same page gives an admin one `.tar.gz` of everything the UI machine holds that can't be made again (ui/server/backup.py):
+- every network's `secrets/`, with OpenBao's init files (unseal keys, root token) and any snapshots;
+- `proxmox/.env` and the key files it names;
+- the UI's accounts;
+- each host's secrets as OpenBao holds them, for the OpenBaos the UI machine reaches.
+
+A `README.txt` inside says what was left out, such as an OpenBao behind an isolated network's router. Downloading asks for a fresh code and is logged. The archive isn't encrypted, so keep it as carefully as the secrets in it, somewhere that is neither the UI machine nor OpenBao (HOME-CORE.md 4.4).
+
 ## Accounts
 
 The UI's accounts are its own: not OpenBao logins and not in git ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 2.2). They're kept in `ui-state/users.json` (or `$NIXLAB_UI_USERS`), readable only by its owner, with scrypt password hashes and TOTP secrets. There is no sign-up page; on the machine the UI runs on:

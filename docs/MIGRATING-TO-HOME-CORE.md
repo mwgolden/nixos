@@ -117,7 +117,7 @@ The `.env` files stay on the UI machine; the **Secrets** page writes both while 
 
 The workstation still has `secrets/`, `proxmox/.env` and `networks/*.yaml`. Don't deploy from it again: its network files and secrets no longer change when the UI machine's do, and a deploy from it could put old values back.
 
-Its `secrets/` is also the one other copy of OpenBao's unseal keys and root token (`secrets/home/openbao-init.json`). Keep it as the backup until there is another one ([HOME-CORE.md](plans/HOME-CORE.md), 4.4: the bootstrap set and OpenBao snapshots, encrypted, somewhere that is neither the UI machine nor OpenBao). After that, remove `secrets/`, `proxmox/.env` and `networks/*.yaml` from the workstation, which then keeps only its SSH keys and a clone of the code repository.
+Its `secrets/` is also the one other copy of OpenBao's unseal keys and root token (`secrets/home/openbao-init.json`), and it stops being current as the UI machine changes things. The **Secrets** page's **Download backup…** gives a current copy of everything the UI machine holds that can't be made again; keep one on the workstation, or elsewhere, and take a new one after changes. Keep the workstation's `secrets/` as well until there is another backup ([HOME-CORE.md](plans/HOME-CORE.md), 4.4: the bootstrap set and OpenBao snapshots, encrypted, somewhere that is neither the UI machine nor OpenBao). After that, remove `secrets/`, `proxmox/.env` and `networks/*.yaml` from the workstation, which then keeps only its SSH keys and a clone of the code repository.
 
 
 ## What was found migrating the first install

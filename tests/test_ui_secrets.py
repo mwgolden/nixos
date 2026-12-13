@@ -6,10 +6,12 @@ Against a temporary copy of a repository with the fixture networks: secrets
 in .env files, and, with an openbao host added to home, in a fake OpenBao.
 """
 
+import io
 import json
 import pathlib
 import shutil
 import sys
+import tarfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -49,6 +51,10 @@ class FakeBao:
         self.calls.append((method, path, headers.get("X-Vault-Token")))
         if headers.get("X-Vault-Token") != self.token:
             return Response(403, {"errors": ["permission denied"]})
+        if method == "LIST":
+            mount = path.split("/metadata/")[0]
+            keys = [k.split("/data/", 1)[1] for k in self.data if k.startswith(mount + "/data/")]
+            return Response(200, {"data": {"keys": sorted(keys)}}) if keys else Response(404, {})
         if method == "GET":
             return Response(200, {"data": {"data": self.data[path]}}) if path in self.data else Response(404, {})
         self.data[path] = dict(json["data"])
@@ -160,6 +166,58 @@ class TestWithFiles(Case):
         self.assertEqual(self.post("/api/secrets/home.gitea", {"code": "x", "values": {"A": "b"}}).status_code, 403)
 
 
+def archive(response):
+    """{name inside the top folder: bytes} of a backup download."""
+    out = {}
+    with tarfile.open(fileobj=io.BytesIO(response.content), mode="r:gz") as tar:
+        for member in tar.getmembers():
+            out[member.name.split("/", 1)[1]] = tar.extractfile(member).read()
+            assert member.mode == 0o600, member.name
+    return out
+
+
+class TestBackup(Case):
+    def prepare(self):
+        secrets = self.repo / "secrets" / "home"
+        secrets.mkdir(parents=True)
+        (secrets / "gitea.env").write_text("GITEA_ADMIN_PASSWORD=hunter2hunter2\n")
+        (secrets / "backups").mkdir()
+        (secrets / "backups" / "openbao-1.snap").write_bytes(b"snapshot")
+        keys = self.repo / "keys"
+        keys.mkdir()
+        (keys / "deploy").write_text("PRIVATE KEY\n")
+        (self.repo / "proxmox" / ".env").write_text(
+            f"export PROXMOX_TOKEN_SECRET=s\nexport NIXOS_DEPLOYMENT_PRIVATE_KEY={keys / 'deploy'}\n"
+            "export NIXOS_INSTALLER_KEY=/missing/key\n")
+
+    def test_download(self):
+        refused = self.post("/api/secrets/backup", {"code": ""})
+        self.assertEqual(refused.status_code, 403)
+        response = self.post("/api/secrets/backup", {"code": self.code()})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["content-type"], "application/gzip")
+        self.assertRegex(response.headers["content-disposition"], r'attachment; filename="nixlab-backup-\d{8}-\d{6}\.tar\.gz"')
+        files = archive(response)
+        self.assertEqual(files["secrets/home/gitea.env"], b"GITEA_ADMIN_PASSWORD=hunter2hunter2\n")
+        self.assertEqual(files["secrets/home/backups/openbao-1.snap"], b"snapshot")
+        self.assertIn(b"PROXMOX_TOKEN_SECRET=s", files["proxmox/.env"])
+        self.assertEqual(files["keys/deploy"], b"PRIVATE KEY\n")
+        self.assertIn("ui/users.json", files)
+        readme = files["README.txt"].decode()
+        self.assertIn("made", readme)
+        self.assertIn("by admin", readme)
+        self.assertIn("NIXOS_INSTALLER_KEY names /missing/key, which isn't there.", readme)
+        log = (self.repo / "ui-state" / "secrets.log").read_text()
+        self.assertIn('"action": "backup"', log)
+        self.assertNotIn("hunter2", log)
+
+    def test_admins_only(self):
+        self.client.cookies.clear()
+        self.accounts._change(lambda data: data["users"]["olivia"].__setitem__("totp_last_step", -1))
+        log_in(self.client, self.accounts, name="olivia")
+        self.assertEqual(self.post("/api/secrets/backup", {"code": "x"}).status_code, 403)
+
+
 class TestWithOpenBao(Case):
     """home with an openbao host, deployed (its init file exists)."""
 
@@ -197,6 +255,15 @@ class TestWithOpenBao(Case):
         self.post("/api/secrets/home.gitea", {"code": self.code(), "values": {"GITEA_ADMIN_PASSWORD": "both"}})
         self.assertEqual(parse_env(self.env().read_text())["GITEA_ADMIN_PASSWORD"], "both")
         self.assertEqual(self.bao.data["home/data/gitea"]["GITEA_ADMIN_PASSWORD"], "both")
+
+    def test_backup_exports_openbao(self):
+        self.bao.data["home/data/gitea"] = {"GITEA_ADMIN_PASSWORD": "Zq9-made-by-deploy"}
+        self.bao.data["home/data/nats"] = {"NATS_USER": "app"}
+        files = archive(self.post("/api/secrets/backup", {"code": self.code()}))
+        self.assertEqual(json.loads(files["openbao/home/gitea.json"]), {"GITEA_ADMIN_PASSWORD": "Zq9-made-by-deploy"})
+        self.assertEqual(json.loads(files["openbao/home/nats.json"]), {"NATS_USER": "app"})
+        self.assertIn("secrets/home/openbao-init.json", files)
+        self.assertIn(("LIST", "home/metadata/", "deploy-token"), self.bao.calls)
 
     def test_openbao_refusing(self):
         self.bao.token = "another"
