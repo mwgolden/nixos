@@ -134,7 +134,11 @@ Code-only epics come first, so that most of the work is built and tested before 
 
 ## E12. Migration (live)
 
-- [ ] **S12.1 The guide and the migration.** `docs/MIGRATING-TO-HOME-CORE.md`, written while migrating the current install (HOME-CORE.md 6.3).
+- [ ] **S12.1 The guide and the migration.** `docs/MIGRATING-TO-HOME-CORE.md`, written while migrating the current install (HOME-CORE.md 6.3). *In progress* (2026-12-13), guide steps 1 to 4 done:
+  - **Test data removed** from the UI machine; the accounts were kept.
+  - **Bootstrap set and network files copied** by `ui-host.yaml`. The bootstrap set is `proxmox/.env`, its four key files and all of `secrets/`, agent-developer's included (decided 2026-12-13), without `secrets/home/backups/`. Every file was checked by checksum: 42 in `secrets/`, the 4 network files and the 4 keys.
+  - **`openbao-check.yaml` passed from the UI machine:** the recorded OpenBao, the root token works, and the TLS root and SSH CAs match.
+  - **Two bugs found and fixed:** `$HOME/…` key paths in `proxmox/.env` (de23635), and a virtualenv whose scripts named the folder it was made in (e0b8894).
 - [ ] **S12.2 Home's secrets** (was S11.2). `secrets.provider: files` removed from home, the import, the bootstrap set, run from the UI machine as migration step 7. **Live**: home hosts deployed from the UI machine, their secrets read from OpenBao; `home.openbao` checked before and after as in S9.1.
 
 ## E13. Fresh installs
