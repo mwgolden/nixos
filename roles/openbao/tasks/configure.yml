@@ -202,6 +202,18 @@
   delay: 3
   until: openbao_health is succeeded
 
+# The OpenBao answering is the one recorded (first deploy: record it), so
+# nothing below is done to a different one (docs/plans/HOME-CORE.md, 6.5).
+- name: Check it's the recorded OpenBao
+  ansible.builtin.include_tasks: identity.yml
+  vars:
+    openbao_identity_url: "{{ openbao_local_url }}"
+    openbao_identity_ca: "{{ openbao_uri_ca }}"
+    openbao_identity_via: "{{ inventory_hostname }}"
+    openbao_identity_file: "{{ role_path }}/../../secrets/{{ vm.network.name }}/{{ vm.name }}-identity.json"
+    openbao_identity_record: true
+    openbao_identity_name: "{{ vm.id }}"
+
 # ---- KV secrets engines ----
 # The network's mount (openbao_network_mount) always, then kv_mounts.
 

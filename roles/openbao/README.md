@@ -141,6 +141,10 @@ Without `tls`, OpenBao listens on plain HTTP, so tokens and secrets cross the ne
 
 Clients then use `https://bao.<domain>`, trusting the proxy's root certificate.
 
+## Its identity
+
+Every deploy of this host, and every deploy that asks it for secrets or certificates, first checks that the OpenBao answering is the one it was before: its `cluster_id` (from `/v1/sys/health`, which stays the same for as long as its storage does) and the fingerprints of its TLS root and SSH CA keys, all read without a token, against `secrets/<network>/<host>-identity.json`. This host's first deploy writes that file, and later ones add a CA made since. A different OpenBao at the address (reinstalled, its data disk wiped, or another server on the address) stops the deploy before anything is asked of it, and the message says what differs. To accept a new one on purpose, restore a [snapshot](#backups) or move the file away, then redeploy every host that trusts it. While OpenBao is sealed the check is skipped, with a note; the deploys that need it stop anyway.
+
 ## SSH certificates
 
 With `ssh_user_ca: true` (and `tls`), OpenBao signs short-lived SSH certificates for administrators. Networks whose `security:` block names this host as `administrative_identity.instance` trust it: each of their hosts gets the CA's public key and a list of accepted principals per user, and static keys keep working. The design is in [docs/ARCHITECTURE.md §12.3](../../docs/ARCHITECTURE.md#123-administrative-access); the network side is in [networks/README.md](../../networks/README.md#security).

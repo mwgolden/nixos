@@ -106,6 +106,18 @@
           also unseals it: {{ host_secrets_deploy_openbao }}
         quiet: true
 
+    - name: Check it's the recorded OpenBao
+      ansible.builtin.include_role:
+        name: openbao
+        tasks_from: identity
+      vars:
+        openbao_identity_url: "{{ host_secrets_store.url }}"
+        openbao_identity_ca: "{{ host_secrets_ca }}"
+        openbao_identity_via: "{{ host_secrets_via }}"
+        openbao_identity_file: >-
+          {{ role_path }}/../../secrets/{{ host_secrets_store.host_id | replace('.', '/', 1) }}-identity.json
+        openbao_identity_name: "{{ host_secrets_store.host_id }}"
+
     # One request that checks both the token and the network's mount: the
     # KV mount's own settings, which the deploy token may read. 200: both
     # fine; 403: the token; 404: no such mount.

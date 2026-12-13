@@ -62,6 +62,18 @@
         src: /etc/ssh/ssh_host_ed25519_key.pub
       register: nixos_base_host_pub
 
+    - name: Check it's the recorded OpenBao
+      ansible.builtin.include_role:
+        name: openbao
+        tasks_from: identity
+      vars:
+        openbao_identity_url: "{{ nixos_base_host_ca.url }}"
+        openbao_identity_ca: "{{ (role_path ~ '/../../' ~ nixos_base_host_ca.ca_file) if nixos_base_host_ca.ca_file else '' }}"
+        openbao_identity_via: localhost
+        openbao_identity_file: >-
+          {{ role_path }}/../../secrets/{{ nixos_base_security.administrative_identity.instance | replace('.', '/', 1) }}-identity.json
+        openbao_identity_name: "{{ nixos_base_security.administrative_identity.instance }}"
+
     # From this machine, which reaches the home OpenBao directly.
     - name: Ask {{ nixos_base_security.administrative_identity.instance }} to sign it
       ansible.builtin.uri:

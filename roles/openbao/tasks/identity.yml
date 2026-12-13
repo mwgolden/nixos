@@ -1,0 +1,113 @@
+# Checks that the OpenBao at an address is the one recorded, and records it
+# the first time (docs/plans/HOME-CORE.md, 6.5). Read-only towards OpenBao:
+# everything it asks for needs no token. Included with tasks_from: identity
+# by this role's deploy, playbooks/openbao-check.yaml, and the deploys that
+# ask an OpenBao for secrets or certificates (host_secrets, nixos_base's
+# tls-cert.yml and host-cert.yml).
+#
+# Vars:
+#   openbao_identity_url     its address, https://<ip>:<port>
+#   openbao_identity_ca      the certificate to check it against, on the
+#                            machine that asks ("" without TLS)
+#   openbao_identity_via     where the requests are made from: localhost,
+#                            or the router of an isolated network
+#   openbao_identity_file    secrets/<network>/<host>-identity.json, on
+#                            this machine
+#   openbao_identity_record  true to write the file when there's none yet
+#                            (this role's deploy and openbao-check only)
+#   openbao_identity_name    its host ID, for messages
+# Sets openbao_identity_state: checked, recorded, skipped (sealed or down).
+
+- name: Read OpenBao's health ({{ openbao_identity_name }})
+  ansible.builtin.uri:
+    url: "{{ openbao_identity_url }}/v1/sys/health"
+    ca_path: "{{ openbao_identity_ca or omit }}"
+    status_code: [200, 429, 472, 473, 501, 503]
+  register: openbao_identity_health
+  failed_when: false
+  delegate_to: "{{ openbao_identity_via }}"
+  become: false
+
+- name: Note OpenBao can't be checked while it isn't active
+  ansible.builtin.set_fact:
+    openbao_identity_state: skipped
+  when: openbao_identity_health.status | default(-1) != 200
+
+- name: Say why the identity wasn't checked
+  ansible.builtin.debug:
+    msg: >-
+      {{ openbao_identity_name }} isn't active ({{ 'no answer' if openbao_identity_health.status | default(-1) == -1
+      else 'HTTP ' ~ openbao_identity_health.status }}), so whether it's the OpenBao
+      recorded in {{ openbao_identity_file | basename }} isn't checked now.
+  when: openbao_identity_state | default('') == 'skipped'
+
+- name: Check it's the recorded OpenBao
+  when: openbao_identity_health.status | default(-1) == 200
+  block:
+    - name: Read its public CA certificates and keys
+      ansible.builtin.uri:
+        url: "{{ openbao_identity_url }}/v1/{{ item }}"
+        ca_path: "{{ openbao_identity_ca or omit }}"
+        return_content: true
+        status_code: [200, 400, 404, 405, 500, 503]
+      loop: [pki/ca/pem, ssh-client-signer/public_key, ssh-host-signer/public_key]
+      register: openbao_identity_public
+      failed_when: false
+      delegate_to: "{{ openbao_identity_via }}"
+      become: false
+
+    - name: Work out its identity
+      ansible.builtin.set_fact:
+        openbao_identity_current: >-
+          {{ openbao_identity_health.json | default({}) | openbao_identity(
+               r[0].content if r[0].status | default(0) == 200 else '',
+               r[1].content if r[1].status | default(0) == 200 else '',
+               r[2].content if r[2].status | default(0) == 200 else '') }}
+      vars:
+        r: "{{ openbao_identity_public.results }}"
+
+    - name: Look for the recorded identity
+      ansible.builtin.stat:
+        path: "{{ openbao_identity_file }}"
+      register: openbao_identity_stat
+      delegate_to: localhost
+      become: false
+
+    - name: Note the recorded identity
+      ansible.builtin.set_fact:
+        openbao_identity_recorded: >-
+          {{ (lookup('ansible.builtin.file', openbao_identity_file) | from_json)
+             if openbao_identity_stat.stat.exists else {} }}
+
+    - name: Refuse a different OpenBao
+      ansible.builtin.assert:
+        that:
+          - openbao_identity_problems | length == 0
+        fail_msg: >-
+          The OpenBao at {{ openbao_identity_url }} isn't the {{ openbao_identity_name }}
+          recorded in {{ openbao_identity_file }}: {{ openbao_identity_problems | join('; ') }}.
+          It may have been reinstalled, its data disk wiped, or another server may
+          have its address. Nothing was asked of it. If it really is a new one,
+          restore a snapshot (roles/openbao/README.md, Backups), or move that file
+          away to accept it and then redeploy every host that trusts it.
+        quiet: true
+      vars:
+        openbao_identity_problems: "{{ openbao_identity_recorded | openbao_identity_problems(openbao_identity_current) }}"
+
+    - name: Record the identity
+      ansible.builtin.copy:
+        content: "{{ (openbao_identity_recorded | openbao_identity_added(openbao_identity_current)
+                      if openbao_identity_stat.stat.exists else openbao_identity_current) | to_nice_json }}\n"
+        dest: "{{ openbao_identity_file }}"
+        mode: "0644"
+      delegate_to: localhost
+      become: false
+      when: >-
+        openbao_identity_record | default(false) | bool and (not openbao_identity_stat.stat.exists
+        or openbao_identity_recorded | openbao_identity_added(openbao_identity_current) is not none)
+
+    - name: Note the identity was checked
+      ansible.builtin.set_fact:
+        openbao_identity_state: >-
+          {{ 'recorded' if openbao_identity_record | default(false) | bool
+             and not openbao_identity_stat.stat.exists else 'checked' }}

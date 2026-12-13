@@ -1,0 +1,152 @@
+"""The pinned OpenBao identity (plugins/filter/openbao_identity.py and
+roles/openbao/tasks/identity.yml; docs/plans/HOME-CORE.md, 6.5).
+
+    .venv/bin/python -m unittest tests.test_openbao_identity
+
+The task file runs against a fake OpenBao over plain HTTP on 127.0.0.1.
+"""
+
+import http.server
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+ANSIBLE_PLAYBOOK = ROOT / ".venv" / "bin" / "ansible-playbook"
+sys.path.insert(0, str(ROOT / "plugins" / "filter"))
+
+import openbao_identity as oi  # noqa: E402
+
+
+class TestFilters(unittest.TestCase):
+    def test_identity_and_comparison(self):
+        a = oi.openbao_identity({"cluster_id": "C1"}, "ROOT", "USER", "")
+        self.assertEqual(a["cluster_id"], "C1")
+        self.assertTrue(a["pki_root"].startswith("sha256:"))
+        self.assertEqual(a["ssh_host_ca"], "")
+        self.assertEqual(oi.openbao_identity_problems(a, a), [])
+        b = dict(a, cluster_id="C2")
+        (problem,) = oi.openbao_identity_problems(a, b)
+        self.assertIn("cluster ID is C2", problem)
+
+    def test_missing_fields_arent_differences(self):
+        old = oi.openbao_identity({"cluster_id": "C1"}, "ROOT", "USER", "")
+        new = oi.openbao_identity({"cluster_id": "C1"}, "ROOT", "USER", "HOST")
+        self.assertEqual(oi.openbao_identity_problems(old, new), [])
+        self.assertEqual(oi.openbao_identity_added(old, new)["ssh_host_ca"], new["ssh_host_ca"])
+        self.assertIsNone(oi.openbao_identity_added(new, new))
+
+
+class FakeOpenBao:
+    def __init__(self):
+        self.health_status, self.cluster_id = 200, "cluster-1"
+        self.public = {"pki/ca/pem": "ROOT PEM", "ssh-client-signer/public_key": "ssh-ed25519 USERCA",
+                       "ssh-host-signer/public_key": None}
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                path = self.path.split("?")[0].removeprefix("/v1/")
+                if path == "sys/health":
+                    body, status = json.dumps({"cluster_id": fake.cluster_id, "initialized": True}), fake.health_status
+                elif fake.public.get(path) is not None:
+                    body, status = fake.public[path], 200
+                else:
+                    body, status = json.dumps({"errors": ["no handler"]}), 404
+                self.send_response(status)
+                is_json = body.startswith("{")
+                self.send_header("Content-Type", "application/json" if is_json else "text/plain")
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class TestTaskFile(unittest.TestCase):
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.bao = FakeOpenBao()
+        self.addCleanup(self.bao.server.shutdown)
+        self.file = self.dir / "openbao-identity.json"
+        (self.dir / "play.yaml").write_text(f"""
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - ansible.builtin.include_role:
+        name: openbao
+        tasks_from: identity
+      vars:
+        openbao_identity_url: {self.bao.url}
+        openbao_identity_ca: ""
+        openbao_identity_via: localhost
+        openbao_identity_file: {self.file}
+        openbao_identity_record: "{{{{ record | default(false) | bool }}}}"
+        openbao_identity_name: home.openbao
+    - ansible.builtin.debug:
+        msg: "STATE={{{{ openbao_identity_state }}}}"
+""")
+
+    def play(self, record=False):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_"))}
+        env.update(ANSIBLE_NOCOLOR="1", ANSIBLE_CONFIG=str(ROOT / "ansible.cfg"))
+        return subprocess.run([str(ANSIBLE_PLAYBOOK), str(self.dir / "play.yaml"), "-e", f"record={record}"],
+                              cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+
+    def test_records_then_checks(self):
+        result = self.play(record=True)
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:])
+        self.assertIn("STATE=recorded", result.stdout)
+        recorded = json.loads(self.file.read_text())
+        self.assertEqual(recorded["cluster_id"], "cluster-1")
+        self.assertEqual(recorded["ssh_host_ca"], "")
+        result = self.play()
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:])
+        self.assertIn("STATE=checked", result.stdout)
+
+    def test_a_different_openbao_is_refused(self):
+        self.play(record=True)
+        self.bao.cluster_id = "cluster-2"
+        result = self.play()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("isn't the home.openbao", result.stdout)
+        self.assertIn("cluster ID is cluster-2", result.stdout)
+        self.bao.cluster_id = "cluster-1"
+        self.bao.public["pki/ca/pem"] = "ANOTHER ROOT"
+        self.assertIn("TLS root certificate", self.play().stdout)
+
+    def test_nothing_recorded_without_record(self):
+        result = self.play()
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:])
+        self.assertFalse(self.file.exists())
+
+    def test_sealed_is_skipped(self):
+        self.play(record=True)
+        self.bao.health_status = 503
+        result = self.play()
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:])
+        self.assertIn("STATE=skipped", result.stdout)
+
+    def test_a_ca_made_later_is_added(self):
+        self.play(record=True)
+        self.bao.public["ssh-host-signer/public_key"] = "ssh-ed25519 HOSTCA"
+        self.assertEqual(self.play().returncode, 0)
+        self.assertEqual(json.loads(self.file.read_text())["ssh_host_ca"], "")
+        self.assertEqual(self.play(record=True).returncode, 0)
+        self.assertTrue(json.loads(self.file.read_text())["ssh_host_ca"].startswith("sha256:"))
+
+
+if __name__ == "__main__":
+    unittest.main()

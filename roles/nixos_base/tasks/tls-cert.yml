@@ -99,6 +99,18 @@
       when: nixos_base_tls_ca.ca_file | length > 0 and nixos_base_tls_ca.via_router | length > 0
       failed_when: false
 
+    - name: Check it's the recorded OpenBao
+      ansible.builtin.include_role:
+        name: openbao
+        tasks_from: identity
+      vars:
+        openbao_identity_url: "{{ nixos_base_tls_ca.url }}"
+        openbao_identity_ca: "{{ nixos_base_tls_ca_path }}"
+        openbao_identity_via: "{{ nixos_base_tls_via }}"
+        openbao_identity_file: >-
+          {{ role_path }}/../../secrets/{{ nixos_base_pki.instance | replace('.', '/', 1) }}-identity.json
+        openbao_identity_name: "{{ nixos_base_pki.instance }}"
+
     # From this machine (or, for an authority on an isolated network, its
     # router), never from the VM.
     - name: Ask {{ nixos_base_pki.instance }} to sign it

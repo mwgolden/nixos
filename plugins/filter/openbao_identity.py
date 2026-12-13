@@ -1,0 +1,72 @@
+"""An OpenBao's identity, pinned so deploys notice when the OpenBao at an
+address is a different one (docs/plans/HOME-CORE.md, 6.5): a reinstall, a
+wiped data disk, or another server on the address.
+
+The identity is its cluster_id (from /v1/sys/health while unsealed, which
+stays the same for as long as its storage does) and the SHA-256
+fingerprints of its TLS root and SSH CA public keys, all of which it
+serves without a token. roles/openbao/tasks/identity.yml reads them and
+compares them with secrets/<network>/<host>-identity.json.
+"""
+
+import hashlib
+
+FIELDS = {
+    "cluster_id": "cluster ID",
+    "pki_root": "TLS root certificate",
+    "ssh_user_ca": "SSH user CA key",
+    "ssh_host_ca": "SSH host CA key",
+}
+
+
+def _fingerprint(text):
+    text = (text or "").strip()
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest() if text else ""
+
+
+def openbao_identity(health, pki_root="", ssh_user_ca="", ssh_host_ca=""):
+    """The identity from /v1/sys/health's answer and the public CA texts;
+    a CA it doesn't have is ""."""
+    health = health if isinstance(health, dict) else {}
+    return {
+        "cluster_id": str(health.get("cluster_id") or ""),
+        "pki_root": _fingerprint(pki_root),
+        "ssh_user_ca": _fingerprint(ssh_user_ca),
+        "ssh_host_ca": _fingerprint(ssh_host_ca),
+    }
+
+
+def openbao_identity_problems(recorded, current):
+    """What differs between a recorded identity and the current one, as
+    sentences. A field either side lacks isn't compared: a CA made after
+    the record (ssh_host_ca turned on later, say) isn't a different
+    OpenBao."""
+    recorded = recorded if isinstance(recorded, dict) else {}
+    current = current if isinstance(current, dict) else {}
+    problems = []
+    for key, label in FIELDS.items():
+        old, new = recorded.get(key) or "", current.get(key) or ""
+        if old and new and old != new:
+            problems.append(f"its {label} is {new[:23]}…, not {old[:23]}… as recorded")
+    return problems
+
+
+def openbao_identity_added(recorded, current):
+    """The recorded identity with fields it lacked filled in from current
+    (a CA turned on since); None when nothing was added."""
+    recorded = dict(recorded) if isinstance(recorded, dict) else {}
+    added = False
+    for key in FIELDS:
+        if not recorded.get(key) and (current or {}).get(key):
+            recorded[key] = current[key]
+            added = True
+    return recorded if added else None
+
+
+class FilterModule:
+    def filters(self):
+        return {
+            "openbao_identity": openbao_identity,
+            "openbao_identity_problems": openbao_identity_problems,
+            "openbao_identity_added": openbao_identity_added,
+        }
