@@ -121,6 +121,10 @@ PKI_SETTINGS_DEFAULTS = {
 }
 OPENBAO_ADMIN_KEYS = {"name", "roles", "mfa"}
 ADMIN_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+# The web UI's machine is nixlab.home.arpa (docs/plans/HOME-CORE.md, 2.2):
+# no network may be named nixlab, whose domain that would be, or use it.
+RESERVED_NETWORK_NAMES = {"nixlab"}
+RESERVED_DOMAINS = {"nixlab.home.arpa"}
 TTL_RE = re.compile(r"^[1-9][0-9]*[smh]$")
 
 
@@ -309,6 +313,8 @@ class _Checker:
             self.error(where, "network.name must be lowercase letters, digits and '-', starting with a letter.")
             return None
         where = f"network {name}"
+        if name in RESERVED_NETWORK_NAMES:
+            self.error(where, f"'{name}' can't be a network's name: {name}.home.arpa is the web UI's machine.")
 
         kind = net.get("type")
         if kind not in NETWORK_TYPES:
@@ -334,6 +340,8 @@ class _Checker:
             self.error(where, f"domain must be a DNS name like lab.home.arpa (lowercase), not '{domain}'.")
         else:
             self.unique(self.domains, network_domain(net), where, "domain")
+            if domain in RESERVED_DOMAINS:
+                self.error(where, f"domain {domain} is the web UI's machine's name, so no network can use it.")
 
         parsed = {"name": name, "type": kind, "bridge": bridge, "cidr": cidr,
                   "domain": network_domain(net),

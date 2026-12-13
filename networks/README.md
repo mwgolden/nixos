@@ -26,7 +26,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 
 | Setting | Required | Meaning |
 |---|---|---|
-| `name` | yes | Same as the file name. Lowercase letters, digits and `-`. |
+| `name` | yes | Same as the file name. Lowercase letters, digits and `-`. Not `nixlab`, whose domain, `nixlab.home.arpa`, is the web UI's machine; no network may use that domain either. |
 | `type` | yes | `home`: VMs on an existing LAN whose router is outside this project. `isolated`: a bridge with no physical port, whose only way out is this network's router host. |
 | `bridge` | yes | Proxmox bridge, such as `vmbr1`. Each network has its own. A home bridge must already exist. An isolated bridge is created when its router is deployed, and must have no ports and no address if it already exists. |
 | `cidr` | yes | Subnet, such as `10.1.0.0/24`. Subnets of different networks may not overlap. |

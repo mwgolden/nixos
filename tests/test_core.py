@@ -61,6 +61,24 @@ class TestChecks(unittest.TestCase):
         self.assertTrue(any("core is only for hosts on a home network" in e for e in errors), errors)
 
 
+class TestReservedName(unittest.TestCase):
+    def errors(self, name, domain=None):
+        doc = coretest(core=False)
+        doc["network"]["name"] = name
+        if domain:
+            doc["network"]["domain"] = domain
+        return nc.network_config_errors([{"file": name, "config": doc}])
+
+    def test_nixlab_is_reserved(self):
+        self.assertTrue(any("can't be a network's name" in e for e in self.errors("nixlab")))
+
+    def test_its_domain_is_too(self):
+        self.assertTrue(any("web UI's machine's name" in e for e in self.errors("homey", "nixlab.home.arpa")))
+
+    def test_others_are_fine(self):
+        self.assertEqual(self.errors("nixlab-lab"), [])
+
+
 @unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
 class TestPlaybooks(unittest.TestCase):
     def setUp(self):
