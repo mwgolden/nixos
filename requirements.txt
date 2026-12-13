@@ -1,7 +1,7 @@
 # Python libraries for running this project: Ansible (whose package
 # includes the collections the playbooks use), the Proxmox modules'
-# libraries, and the web UI's server. The Docker image installs exactly
-# these; the README's uv commands install the same.
+# libraries, and the web UI's server. The README's uv commands install
+# exactly these into .venv; the UI machine's virtualenv is made from them too.
 ansible==14.4.0
 proxmoxer==2.3.0
 requests==2.34.2

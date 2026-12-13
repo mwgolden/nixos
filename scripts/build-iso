@@ -5,8 +5,8 @@
 #
 # Run from the repository root, with Nix and NIXOS_INSTALLER_AUTHORIZED_KEY
 # (the installer's public key, as text) set. bootstrap.sh runs it: directly
-# in the project's image (NIXLAB_IN_CONTAINER=1), otherwise in a container
-# of that image.
+# with this machine's Nix (NIXLAB_NATIVE_NIX=1), otherwise in a container
+# of the project's image (its nix stage).
 set -euo pipefail
 
 [ -n "${NIXOS_INSTALLER_AUTHORIZED_KEY:-}" ] \

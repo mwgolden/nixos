@@ -11,12 +11,12 @@ if [ -z "${NIXOS_INSTALLER_AUTHORIZED_KEY:-}" ] && [ -n "${NIXOS_INSTALLER_PUBLI
   NIXOS_INSTALLER_AUTHORIZED_KEY="$(cat "$NIXOS_INSTALLER_PUBLIC_KEY")"
 fi
 
-docker build \
+docker build --target nix \
   --build-arg UID="$(id -u)" \
   --build-arg GID="$(id -g)" \
-  -t nixos-lab .
+  -t nixos-lab:nix .
 
 docker run --rm -it \
   -v "$(pwd):/workspace" \
   -e NIXOS_INSTALLER_AUTHORIZED_KEY="${NIXOS_INSTALLER_AUTHORIZED_KEY:-}" \
-  nixos-lab
+  nixos-lab:nix

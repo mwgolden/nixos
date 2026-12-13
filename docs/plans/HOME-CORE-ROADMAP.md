@@ -104,7 +104,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 
 ## E7. No Docker for the UI
 
-- [ ] **S7.1 Remove `./ui.sh --docker`.** And the image's `web` and final stages, the UI's Docker docs; the `nix` stage stays for `bootstrap.sh`. `bootstrap.sh` gets `NIXLAB_NATIVE_NIX=1` (what `NIXLAB_IN_CONTAINER=1` does today). *Tests:* `./ui.sh` and `bootstrap.sh --check` still work; the image's `nix` stage builds.
+- [x] **S7.1 Remove `./ui.sh --docker`.** And the image's `web` and final stages, the UI's Docker docs; the `nix` stage stays for `bootstrap.sh`. `bootstrap.sh` gets `NIXLAB_NATIVE_NIX=1` (what `NIXLAB_IN_CONTAINER=1` does today). *Tests:* `./ui.sh` and `bootstrap.sh --check` still work; the image's `nix` stage builds.
 
 ## E8. The UI machine (live)
 

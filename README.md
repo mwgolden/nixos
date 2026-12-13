@@ -78,7 +78,6 @@ Everything above can also be done from a web page on your machine: see each netw
 
 ```bash
 ./ui.sh            # from .venv, after: uv pip install --python .venv/bin/python -r requirements.txt
-./ui.sh --docker   # or in the project's Docker image, with nothing else installed
 ```
 
 It prints the URL, for `127.0.0.1` only; you log in with an account of the UI's own (`./ui.sh user add <name>`, which `ui.sh` offers when there's none). It's a front end over this repository: the network files stay the source of truth, runs are the same `ansible-playbook` commands, and they share [the locks](#one-run-at-a-time) with runs from a terminal. Details are in [ui/README.md](ui/README.md).
@@ -104,7 +103,7 @@ It prints the URL, for `127.0.0.1` only; you log in with an account of the UI's 
 | `scripts/ssh-cert`           | Gets SSH certificates from an OpenBao SSH user CA. See [roles/openbao/README.md](roles/openbao/README.md#ssh-certificates) |
 | `docs/`                      | [ARCHITECTURE.md](docs/ARCHITECTURE.md), the design and its decisions, and [plans/](docs/plans/) for changes to it |
 | `docs/network-diagrams/`     | One diagram per network, written by deploys and ignored by git. See [Network diagrams](#network-diagrams) |
-| `Dockerfile`, `start_container.sh` | The project's image: Nix for the ISO, plus Ansible and the web UI (`./ui.sh --docker`). `requirements.txt` pins its Python libraries |
+| `Dockerfile`, `start_container.sh` | The project's image: Nix, for building the ISO on a workstation without it |
 | `ui.sh`, `ui/`                | The web UI, in progress. See [ui/README.md](ui/README.md) and [docs/plans/WEB-UI.md](docs/plans/WEB-UI.md) |
 | `plugins/callback/`           | Run locks (`nixlab_lock.py`, see [One run at a time](#one-run-at-a-time)) and the web UI's run events (`nixlab_events.py`) |
 
@@ -136,7 +135,6 @@ On the workstation:
   uv pip install --python .venv/bin/python -r requirements.txt
   ```
 
-  Or run the UI with `./ui.sh --docker`, which needs none of this installed.
 
 On Proxmox:
 
@@ -187,7 +185,7 @@ The script stops at the first failure. In order, it:
 ./bootstrap.sh -- -vv      # pass extra arguments to ansible-playbook
 ```
 
-Inside the project's image (as with `./ui.sh --docker`, or a shell from `start_container.sh`), `NIXLAB_IN_CONTAINER=1` is set, and the script builds the ISO with Nix directly instead of starting another container, and uses the image's Ansible instead of `.venv`.
+With `NIXLAB_NATIVE_NIX=1`, as on the UI machine (NixOS), the script builds the ISO with that machine's own Nix (`scripts/build-iso`) instead of in a container; `--check` then checks for `nix` instead of Docker.
 
 While the template is being built, no network run can start, and the build won't start while one is going (see [One run at a time](#one-run-at-a-time)).
 

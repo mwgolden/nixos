@@ -75,44 +75,30 @@ uv pip install --python .venv/bin/python -r requirements.txt   # once
 ./ui.sh                                                        # or ./ui.sh --port 8480
 ```
 
-Or in Docker, with nothing installed but Docker, `proxmox/.env` and the SSH keys:
-
-```bash
-./ui.sh --docker
-```
-
 It prints the URL, `http://127.0.0.1:8470/`. Log in there with one of the UI's [accounts](#accounts): its password and a code from its authenticator app. When there are none yet, `./ui.sh` offers to make one first. A session ends after 12 hours without use, after 7 days in any case, on **Log out**, or when the server restarts (sessions are only kept in memory). After three failed logins in a row, for one account or from one address, each try waits longer (1 second, then 2, 4, … up to 15 minutes); every attempt is written to `ui-state/logins.log`, without the password or code.
 
 To answer browsers on other machines, as on the UI machine ([HOME-CORE.md](../docs/plans/HOME-CORE.md), 2.2), the server needs a certificate: `python -m ui.server --listen 0.0.0.0 --port 443 --name nixlab.home.arpa --name <its address> --tls-cert cert.pem --tls-key key.pem` (or `NIXLAB_UI_LISTEN`, `NIXLAB_UI_PORT`, `NIXLAB_UI_NAMES`, `NIXLAB_UI_TLS_CERT`, `NIXLAB_UI_TLS_KEY`). It refuses to listen beyond this machine without one. It then answers only to those names (and 127.0.0.1 and localhost), its cookie is `Secure`, and it sends `Strict-Transport-Security`. Every response forbids framing by other sites.
 
 `ui.sh` builds the front end first when `ui/web/dist/` is missing or older than its sources: with npm if it's installed, otherwise in a `node` container. The server runs from `.venv`, from the repository root.
 
-### In Docker
+### On the UI machine
 
-`./ui.sh --docker` builds the project's image (the same one `bootstrap.sh` uses: Nix, Python 3.13 with the libraries in `requirements.txt`, and the built front end) and runs the server in it, in the foreground; Ctrl-C stops it and its runs. Paths are the same inside and out, so `proxmox/.env`, the run logs and Ansible's output read the same either way:
-
-- the repository is mounted at its own path, and the container runs as you, so what it writes is yours;
-- `HOME` is your home directory's path, with your `~/.ssh` mounted in it (deploys update `known_hosts`, and SSH certificates and config live there);
-- the key files named in `proxmox/.env` that aren't in `~/.ssh` are mounted read-only at their own paths;
-- your SSH agent's socket is passed through, if `SSH_AUTH_SOCK` is set;
-- the container uses the host's network, so it reaches Proxmox and the routers as your machine does, and the server's `127.0.0.1` is your machine's.
-
-Settings in `~/.ssh/config` that point at things only your machine has (an `IdentityAgent` socket, a `ProxyCommand` program) won't work in the container. Runs in the container and in a terminal on the host share the same locks.
+On its own machine ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), section 2), which is NixOS, the server runs as a service from a virtualenv made from `requirements.txt`, not in Docker, and `bootstrap.sh` builds the installer ISO with that machine's own Nix (`NIXLAB_NATIVE_NIX=1`). The project's Docker image is now only the `nix` stage that `bootstrap.sh` builds the ISO in on a workstation without Nix.
 
 ## Access
 
-The server will be able to run playbooks with the Proxmox token, so it only accepts:
+The server runs playbooks with the Proxmox token, so it only accepts:
 
-- connections to `127.0.0.1`;
-- requests whose `Host` is `127.0.0.1:<port>` or `localhost:<port>`, so a website can't reach it by pointing its own name at your machine (DNS rebinding);
-- requests carrying the session cookie;
+- connections to `127.0.0.1`, unless it's given a certificate and told to listen further (above);
+- requests whose `Host` is one of its names (`127.0.0.1:<port>`, `localhost:<port>`, and the names it was given), so a website can't reach it by pointing its own name at your machine (DNS rebinding);
+- under `/api/`, requests with a session from logging in (except the login itself), from an account whose role allows the request ([Accounts](#accounts));
 - for anything but `GET` and `HEAD`, an `Origin` that is the server's own, so another site's page can't send it requests (CSRF).
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `server/` | Python: the FastAPI app (`app.py`), the access rules (`access.py`), the network files and their diagrams (`networks.py`, which imports `plugins/filter/network_config.py` and `network_diagram.py`), reading Proxmox (`proxmox.py`), runs (`runs.py`), lock status (`locks.py`), the template page (`template.py`) and editing files (`editor.py`) |
+| `server/` | Python: the FastAPI app (`app.py`), sessions, roles and the access rules (`access.py`), accounts and `./ui.sh user` (`users.py`, `totp.py`), the network files and their diagrams (`networks.py`, which imports `plugins/filter/network_config.py` and `network_diagram.py`), the network repository and its releases (`repo.py`, `releases.py`), reading Proxmox (`proxmox.py`), OpenBao's state and unsealing (`openbao.py`), SSH certificates (`sshcert.py`), runs (`runs.py`), lock status (`locks.py`), the template page (`template.py`) and editing files (`editor.py`) |
 | `web/` | React and TypeScript, built with Vite into `web/dist/`. The topology view is `src/Topology.tsx`, drawn with React Flow from `network_diagram_model` |
 | `../ui.sh` | Builds the front end if needed and starts the server |
 | `../tests/test_ui_*.py`, `../tests/test_run_lock.py` | The server's and the locks' tests, run with the others: `.venv/bin/python -m unittest discover -s tests`. Runs are tested with throwaway playbooks on localhost |
