@@ -4,7 +4,7 @@ A web front end over this repository. The plan it was built from, step by step, 
 
 It:
 
-- lists the network files and checks them, with the same code as `playbooks/validate-network.yaml`. They're read from `networks/`, or from `$NIXLAB_NETWORKS_DIR` when it's set (see [networks/README.md](../networks/README.md)); the page says which, and runs started here read the same folder.
+- lists the network files and checks them, with the same code as `playbooks/validate-network.yaml`. They're read from `networks/`, or from `$NIXLAB_NETWORKS_DIR` when it's set (see [networks/README.md](../networks/README.md)); the page says which. Runs started here read that folder too, unless it's a git repository of its own: then they read the selected release (see [Releases](#releases)).
 - shows each network's topology, with which hosts are deployed and running. Its own call to Proxmox only reads the node's VM list, with the playbooks' settings (`proxmox/vars.yaml`, and `PROXMOX_TOKEN_SECRET` from the environment or `proxmox/.env`).
 - runs the playbooks: validate, verify, deploy a network or a host, destroy a host or a network (only while the **Allow destroy** switch at the top right is on, and you type the name to confirm; the switch is off on every page load and turns off again once a destroy starts, and it gates rebuilding the template too), and redraw diagrams. Each run shows a live grid of tasks and hosts and the full output, and can be cancelled.
 - edits network files: forms for the network and each host (its type's settings come from [networks/schema/](../networks/schema/)), or the raw YAML, checked as you type, with the diff before saving. Comments and layout are kept, and only the edited lines change. A file with errors can't be saved, nor one changed on disk since you opened it, nor one whose network a run is using. When the network folder is a git repository of its own, each save commits that file alone, with a message saying which hosts were added, removed or changed; the author is the repository's git identity (or `nixlab web UI` when it has none). With a remote, each commit is pushed, and a push that fails (the remote is down, say) waits until the next sync. Opening the editor, and **Sync** on the Networks page, fetch and fast-forward when only the remote has new commits. When both this copy and the remote have commits the other doesn't, nothing is merged: the page lists each side's, to sort out with git. A sync also warns when an `http(s)` remote can be read without logging in, since network files show your addresses, port forwards and users.
@@ -38,11 +38,11 @@ Each account has a role, checked by the server on every request:
 
 | Role | May |
 |---|---|
-| viewer | read every page; validate and preview edits; get SSH certificates (OpenBao decides which) |
-| operator | also save network files, sync, make and select releases, validate, verify, deploy, redraw diagrams, cancel runs |
-| admin | also destroy hosts and networks, build the template, and manage accounts |
+| viewer | read every page; check and preview edits in the editor; get SSH certificates (OpenBao decides which) |
+| operator | also save network files, sync, make and select releases, run the validate and verify playbooks, deploy, redraw diagrams, cancel runs |
+| admin | also destroy hosts and networks, build the template, unseal OpenBao, and manage accounts |
 
-The page doesn't offer what a role can't do, and the server refuses it anyway. Destroying a host or a network, and rebuilding the template, also ask for a fresh code from the authenticator app, as well as the typed name and the **Allow destroy** switch, so a session left open in a browser can't do them alone. A code given there is good for five minutes of such actions. Every run records the account that started it, commits from the editor are authored by it (`<name> <name@nixlab-ui>`), and releases and selections say who made them.
+The page doesn't offer what a role can't do, and the server refuses it anyway. Destroying a host or a network, and rebuilding the template (not its first build), also ask for a fresh code from the authenticator app, as well as the typed name and the **Allow destroy** switch, so a session left open in a browser can't do them alone. A code given there is good for five minutes of such actions. Every run records the account that started it, commits from the editor are authored by it (`<name> <name@nixlab-ui>`), and releases and selections say who made them.
 
 Admins also have an **Accounts** page: change roles, delete accounts, end sessions, and add accounts, whose authenticator app is enrolled there (a code from it is checked before the account is saved). Each change asks for a fresh code of the admin's own. The last admin can't be deleted or demoted, and an account's sessions end when it's deleted or its role changes. Resetting a password or a lost app stays a job for `./ui.sh user reset` on the machine.
 
@@ -83,7 +83,7 @@ To answer browsers on other machines, as on the UI machine ([HOME-CORE.md](../do
 
 ### On the UI machine
 
-On its own machine ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), section 2), which is NixOS, the server runs as a service from a virtualenv made from `requirements.txt`, not in Docker, and `bootstrap.sh` builds the installer ISO with that machine's own Nix (`NIXLAB_NATIVE_NIX=1`). The project's Docker image is now only the `nix` stage that `bootstrap.sh` builds the ISO in on a workstation without Nix.
+The UI machine isn't built yet (roadmap epic E8, [docs/plans/HOME-CORE-ROADMAP.md](../docs/plans/HOME-CORE-ROADMAP.md)). The plan ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), section 2) is that it's NixOS and runs the server as a service from a virtualenv made from `requirements.txt`, not in Docker. What exists today: `bootstrap.sh` can build the installer ISO with the machine's own Nix (`NIXLAB_NATIVE_NIX=1`), as it will there. The project's Docker image is now only the `nix` stage that `bootstrap.sh` builds the ISO in on a workstation without Nix.
 
 ## Access
 
