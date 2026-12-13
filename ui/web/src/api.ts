@@ -302,6 +302,24 @@ export interface AccountsState {
 
 export interface OpenBaoHost { id: string; url: string; state: string; version: string | null; error: string | null }
 
+// Hosts' secrets (ui/server/secrets.py). The listing never holds values.
+export interface SecretsHost {
+  id: string;
+  network: string;
+  name: string;
+  type: string;
+  where: string;
+  keys: { key: string; set: boolean; made: boolean }[];
+  error: string | null;
+}
+
+export interface SecretValues {
+  id: string;
+  where: string;
+  values: Record<string, string>;
+  changed?: string[];
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details: string[] = []) {
     super(message);
@@ -341,6 +359,15 @@ export const api = {
   unseal: (id: string, code: string) =>
     call<{ id: string; state: string }>(`/api/openbao/${encodeURIComponent(id)}/unseal`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+    }),
+  secrets: () => call<{ hosts: SecretsHost[] }>("/api/secrets"),
+  readSecrets: (id: string, code: string) =>
+    call<SecretValues>(`/api/secrets/${encodeURIComponent(id)}/read`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+    }),
+  writeSecrets: (id: string, values: Record<string, string>, code: string) =>
+    call<SecretValues>(`/api/secrets/${encodeURIComponent(id)}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values, code }),
     }),
   openbao: (refresh = false) => call<{ hosts: OpenBaoHost[] }>(`/api/openbao${refresh ? "?refresh=true" : ""}`),
   login: (name: string, password: string, code: string) =>

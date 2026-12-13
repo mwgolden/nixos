@@ -23,6 +23,10 @@ The page also shows the `~/.ssh/config` blocks and `known_hosts` lines that `scr
 
 The header shows each OpenBao's state (active, sealed, not initialized, unreachable), from its `/v1/sys/health`, which needs no token, read every 30 seconds. Deploys need it active ([HOME-CORE.md](../docs/plans/HOME-CORE.md), section 5). An OpenBao on an isolated network is behind its router, which this machine doesn't reach directly, so it isn't checked. When one is sealed (after a reboot or a power cut), admins get an **Unseal** button there: with a fresh code from their authenticator app, the server gives it the keys from its `secrets/<network>/<host>-init.json`, one at a time until it's unsealed. The keys never reach the browser.
 
+## Secrets
+
+The **Secrets** page, for admins, lists every host whose type has secrets (`roles/<type>/secrets.yaml`) or that has some. It shows where each host's secrets live, the same place its deploy reads them from: OpenBao once the network's OpenBao has been deployed, and `secrets/<network>/<host>.env` otherwise. It also shows which keys are set. The list never holds a value. **Show…** opens a host's values, and saving changes the ones you edited. Both ask for a fresh code from your authenticator app, good for five minutes. Changes go to OpenBao as a new version, and to the `.env` file as well when there is one, so the next deploy doesn't stop on a difference. The host uses them from its next deploy. Each showing and change is logged in `ui-state/secrets.log`, with the account and the key names, never the values. A deploy makes the keys a host is missing ([secrets/README.md](../secrets/README.md)). An OpenBao on an isolated network is behind its router, which the UI doesn't reach, so its secrets can't be changed here.
+
 ## Accounts
 
 The UI's accounts are its own: not OpenBao logins and not in git ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 2.2). They're kept in `ui-state/users.json` (or `$NIXLAB_UI_USERS`), readable only by its owner, with scrypt password hashes and TOTP secrets. There is no sign-up page; on the machine the UI runs on:
@@ -40,7 +44,7 @@ Each account has a role, checked by the server on every request:
 |---|---|
 | viewer | read every page; check and preview edits in the editor; get SSH certificates (OpenBao decides which) |
 | operator | also save network files, sync, make and select releases, run the validate and verify playbooks, deploy, redraw diagrams, cancel runs |
-| admin | also destroy hosts and networks, build the template, unseal OpenBao, and manage accounts |
+| admin | also destroy hosts and networks, build the template, unseal OpenBao, see and change hosts' secrets, and manage accounts |
 
 The page doesn't offer what a role can't do, and the server refuses it anyway. Destroying a host or a network, and rebuilding the template (not its first build), also ask for a fresh code from the authenticator app, as well as the typed name and the **Allow destroy** switch, so a session left open in a browser can't do them alone. A code given there is good for five minutes of such actions. Every run records the account that started it, commits from the editor are authored by it (`<name> <name@nixlab-ui>`), and releases and selections say who made them.
 

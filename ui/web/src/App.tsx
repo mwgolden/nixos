@@ -8,13 +8,15 @@ import { LoginPage } from "./Login";
 import { OpenBaoStatus } from "./OpenBao";
 import { RoleContext, useCan } from "./Role";
 import { ReleasesPage } from "./Releases";
+import { SecretsPage } from "./Secrets";
 import { SyncNotice } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { TemplatePage } from "./Template";
 import { edgeLabel, Topology } from "./Topology";
 
 // Pages are picked from the URL hash: #/ for the list, #/networks/<name>,
-// #/runs, #/runs/<id>, #/releases, #/template and #/ssh.
+// #/runs, #/runs/<id>, #/releases, #/template, #/ssh, and for admins
+// #/accounts and #/secrets.
 function useRoute(): string[] {
   const read = () => window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   const [route, setRoute] = useState(read);
@@ -78,6 +80,7 @@ export function App() {
           <a href="#/template" aria-current={route[0] === "template" ? "page" : undefined}>Template</a>
           <a href="#/runs" aria-current={route[0] === "runs" ? "page" : undefined}>Runs</a>
           <a href="#/ssh" aria-current={route[0] === "ssh" ? "page" : undefined}>SSH certificates</a>
+          {session.role === "admin" && <a href="#/secrets" aria-current={route[0] === "secrets" ? "page" : undefined}>Secrets</a>}
           {session.role === "admin" && <a href="#/accounts" aria-current={route[0] === "accounts" ? "page" : undefined}>Accounts</a>}
         </nav>
         <OpenBaoStatus />
@@ -100,6 +103,8 @@ export function App() {
           <ReleasesPage />
         ) : route[0] === "accounts" ? (
           <AccountsPage />
+        ) : route[0] === "secrets" ? (
+          <SecretsPage />
         ) : route[0] === "ssh" ? (
           <CertificatesPage />
         ) : route[0] === "template" ? (

@@ -17,6 +17,7 @@ from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role, step_up_n
 from .locks import Locks
 from .networks import InvalidNetworks, Networks
 from .openbao import OpenBaoHealth, UnsealError
+from .secrets import HostSecrets, SecretsError
 from .proxmox import Proxmox
 from .releases import ReleaseError, Releases, Selection
 from .repo import GitError, Repo
@@ -53,6 +54,11 @@ class RoleRequest(BaseModel):
 
 class StepUpRequest(BaseModel):
     code: str = ""
+
+
+class SecretsRequest(BaseModel):
+    code: str = ""
+    values: dict[str, str] = {}
 
 
 class ValidateRequest(BaseModel):
@@ -113,6 +119,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         runs = Runs(root, networks, locks, template_name=template.name)
     certificates = Certificates(root, networks, session=bao_session)
     openbao = OpenBaoHealth(pathlib.Path(root), networks, session=bao_session)
+    host_secrets = HostSecrets(pathlib.Path(root), networks, session=bao_session)
 
     @contextlib.asynccontextmanager
     async def lifespan(_):
@@ -350,6 +357,41 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         try:
             return openbao.unseal(host_id)
         except UnsealError as err:
+            return JSONResponse({"detail": str(err)}, status_code=err.status)
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+
+    # Hosts' secrets (admins only: access.ADMIN_PATHS). Seeing or changing
+    # values asks again for a fresh code.
+
+    @api.get("/api/secrets")
+    def secrets_listing():
+        """Where each host's secrets are and which keys are set, no values."""
+        try:
+            return host_secrets.listing()
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+
+    @api.post("/api/secrets/{host_id}/read")
+    def secrets_read(host_id: str, request: StepUpRequest, raw: Request):
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        try:
+            return host_secrets.read(host_id, who(raw)[0])
+        except SecretsError as err:
+            return JSONResponse({"detail": str(err)}, status_code=err.status)
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+
+    @api.post("/api/secrets/{host_id}")
+    def secrets_write(host_id: str, request: SecretsRequest, raw: Request):
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        try:
+            return host_secrets.write(host_id, request.values, who(raw)[0])
+        except SecretsError as err:
             return JSONResponse({"detail": str(err)}, status_code=err.status)
         except InvalidNetworks as err:
             return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)

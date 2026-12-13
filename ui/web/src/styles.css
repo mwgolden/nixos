@@ -316,3 +316,7 @@ img.qr { width: 220px; height: 220px; background: #fff; padding: 8px; border-rad
 .openbao-status + .switch { margin-left: 0; }
 .unseal { display: inline-flex; gap: 6px; align-items: center; }
 .unseal input { width: 7em; }
+
+/* Secrets */
+.secret-keys .badge { display: inline-block; margin: 0 4px 4px 0; font-family: var(--mono); font-weight: 500; }
+.secret-error { color: var(--bad); }
