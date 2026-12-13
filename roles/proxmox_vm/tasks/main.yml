@@ -58,6 +58,7 @@
         name: "{{ proxmox_vm_name }}"
         full: "{{ proxmox_vm_full_clone }}"
         format: "{{ omit if proxmox_vm_full_clone else 'unspecified' }}"
+        storage: "{{ proxmox_vm_clone_storage if proxmox_vm_full_clone and proxmox_vm_clone_storage else omit }}"
         timeout: 300
       when: proxmox_vm_new_clone
 
@@ -118,6 +119,7 @@
         node: "{{ proxmox_node }}"
         vmid: "{{ proxmox_vm_id }}"
         state: started
+      when: proxmox_vm_start | bool
 
     # A new clone's network card and the notes a deploy records are only
     # known once the VM exists.

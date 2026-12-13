@@ -1,0 +1,118 @@
+# Sets up the UI machine from ui-host/settings.yaml. See
+# docs/plans/HOME-CORE.md, 2.1, and docs/plans/HOME-CORE-ROADMAP.md, E8.
+#
+#   source proxmox/.env
+#   ansible-playbook playbooks/ui-host.yaml
+#   ansible-playbook playbooks/ui-host.yaml -e ui_host_check_only=true   # checks, changes nothing
+#
+# So far (roadmap S8.1) it checks the settings and creates the VM: a full
+# clone of the template, so a template rebuild can't break it, with no
+# project tags, so destroy-network and pruning never touch it. A new clone
+# is left stopped, since it would boot at the template's address; its
+# configuration (S8.2) starts it and moves it to its own.
+#
+# Before anything changes it checks that the address is in reserved: in the
+# home network's file, that no network file's host has the VM ID or the
+# address, that the VM ID is free in Proxmox or already this machine's, and,
+# for a new VM, that nothing answers at the address.
+
+- name: Set up the UI machine
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab_lock: template
+    ui_host_settings_file: "{{ playbook_dir }}/../ui-host/settings.yaml"
+    ui_host_check_only: false
+  vars_files:
+    - ../proxmox/vars.yaml
+
+  tasks:
+    # Cloning reads the template, so not while it's being rebuilt.
+    - ansible.builtin.import_tasks: tasks/lock.yml
+
+    - name: Read the UI machine's settings
+      ansible.builtin.set_fact:
+        ui_host: "{{ lookup('file', ui_host_settings_file) | from_yaml }}"
+
+    - name: Load and check the network files
+      ansible.builtin.include_role:
+        name: network_config
+      vars:
+        network_config_check_proxmox: false
+
+    - name: Read the admin keys
+      ansible.builtin.set_fact:
+        ui_host_keys: >-
+          {{ ui_host_keys | default({}) | combine({item: lookup('ansible.builtin.file', item | expanduser)
+                                                         if (item | expanduser) is file else none}) }}
+      loop: "{{ ui_host_key_files if ui_host_key_files is iterable and ui_host_key_files is not string else [] }}"
+      vars:
+        ui_host_key_files: "{{ ui_host.admin_key_files | default([]) if ui_host is mapping else [] }}"
+      when: item is string
+
+    - name: Check the settings against the network files
+      ansible.builtin.set_fact:
+        ui_host_errors: >-
+          {{ ui_host | ui_host_errors(network_config_files, template_vm_id, template_ip,
+                                      ui_host_keys | default(none)) }}
+
+    - name: Report problems in the settings
+      ansible.builtin.fail:
+        msg: "{{ ['The UI machine\\'s settings have problems:'] + ui_host_errors }}"
+      when: ui_host_errors | length > 0
+
+    - name: Read the VMs in Proxmox
+      community.proxmox.proxmox_vm_info:
+        api_host: "{{ proxmox_api_host }}"
+        api_user: "{{ proxmox_api_user }}"
+        api_token_id: "{{ proxmox_api_token_id }}"
+        api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+        validate_certs: "{{ proxmox_validate_certs }}"
+        node: "{{ proxmox_node }}"
+      register: ui_host_vms
+      check_mode: false
+
+    - name: Note whether the UI machine exists
+      ansible.builtin.set_fact:
+        ui_host_proxmox_errors: "{{ ui_host | ui_host_proxmox_errors(ui_host_vms.proxmox_vms) }}"
+        ui_host_exists: >-
+          {{ ui_host_vms.proxmox_vms | selectattr('vmid', 'equalto', ui_host.vm_id | int) | list | length > 0 }}
+
+    - name: Report problems in Proxmox
+      ansible.builtin.fail:
+        msg: "{{ ['The UI machine can\\'t be set up:'] + ui_host_proxmox_errors }}"
+      when: ui_host_proxmox_errors | length > 0
+
+    # Only before the VM exists: afterwards the machine itself answers there.
+    - name: Make sure nothing answers at {{ ui_host.ip }}
+      ansible.builtin.command: ping -c 2 -W 1 {{ ui_host.ip }}
+      register: ui_host_ping
+      changed_when: false
+      failed_when: ui_host_ping.rc == 0
+      check_mode: false
+      when: not ui_host_exists
+
+    - name: Say what would be done
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'VM ' ~ ui_host.vm_id ~ ' (' ~ ui_host.name ~ ') exists; it would be checked and updated.'
+             if ui_host_exists else
+             'VM ' ~ ui_host.vm_id ~ ' (' ~ ui_host.name ~ ') would be created at ' ~ ui_host.ip
+             ~ ': a full clone of VM ' ~ template_vm_id ~ ' on ' ~ (ui_host.storage | default("the template's storage"))
+             ~ ', untagged, with ' ~ (ui_host.cores | default(template_cores)) ~ ' cores and '
+             ~ (ui_host.memory_mb | default(template_memory_mb)) ~ ' MB, left stopped.' }}
+
+    - name: Create or update the UI machine's VM
+      ansible.builtin.include_role:
+        name: proxmox_vm
+      vars:
+        proxmox_vm_id: "{{ ui_host.vm_id }}"
+        proxmox_vm_name: "{{ ui_host.name }}"
+        proxmox_vm_full_clone: true
+        proxmox_vm_clone_storage: "{{ ui_host.storage | default('') }}"
+        proxmox_vm_tags: []
+        proxmox_vm_start: false
+        proxmox_vm_cpu_type: "{{ vm_cpu_type }}"
+        proxmox_vm_cores: "{{ ui_host.cores | default(template_cores) }}"
+        proxmox_vm_memory_mb: "{{ ui_host.memory_mb | default(template_memory_mb) }}"
+      when: not ui_host_check_only | bool

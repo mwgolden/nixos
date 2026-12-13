@@ -108,7 +108,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 
 ## E8. The UI machine (live)
 
-- [ ] **S8.1 Settings and the playbook.** `ui-host/settings.yaml` (VM ID, name `nixlab`, address, admin keys) and `playbooks/ui-host.yaml`: checks the address is in home's `reserved:` and the VM ID and address are free, makes a full clone of the template, untagged. *Tests:* the checks with fixtures; **live**: one VM at a spare ID.
+- [x] **S8.1 Settings and the playbook.** `ui-host/settings.yaml` (VM ID, name `nixlab`, address, admin keys) and `playbooks/ui-host.yaml`: checks the address is in home's `reserved:` and the VM ID and address are free, makes a full clone of the template, untagged. *Tests:* the checks with fixtures; **live**: one VM at a spare ID. *Done:* a new clone is left stopped, since it would boot at the template's address until S8.2 moves it; `-e ui_host_check_only=true` checks without changing anything, and passed against the real files and Proxmox. The live clone (VM 101) waits for a go-ahead.
 - [ ] **S8.2 Its NixOS configuration.** The native service (virtualenv from `requirements.txt`, `nix-ld`, the front end built), its own user, the firewall, admin keys, the bootstrap set's place. **Live** on the S8.1 VM.
 - [ ] **S8.3 Installing what it runs from.** First time only: the network repository, the bootstrap set; every time: the code checkout and restart. **Live**, with copies of test data, not the real `secrets/`.
 

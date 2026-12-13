@@ -1,0 +1,16 @@
+# The UI machine: the VM the web UI runs on, at nixlab.home.arpa. It isn't
+# in any network file, so no network's deploy or destroy touches it; it is
+# set up by playbooks/ui-host.yaml alone. See docs/plans/HOME-CORE.md, 2.1.
+
+vm_id: 101                # outside the IDs the network files use
+name: nixlab
+ip: 192.168.1.2           # must be in reserved: in networks/<network>.yaml
+network: home             # the home network whose LAN it sits on
+cores: 2
+memory_mb: 4096
+storage: local-lvm        # for its disk, a full copy of the template's
+
+# Public keys for admin SSH logins (setup, updates, terminal deploys,
+# account resets). Plain keys, so getting in never depends on OpenBao.
+admin_key_files:
+  - ~/.ssh/nixlab_admin.pub

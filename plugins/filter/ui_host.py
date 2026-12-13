@@ -1,0 +1,132 @@
+"""Checks for the UI machine's settings (ui-host/settings.yaml), used by
+playbooks/ui-host.yaml. See docs/plans/HOME-CORE.md, 2.1.
+
+The UI machine isn't in any network file, so nothing else checks that its
+VM ID and address stay clear of the networks' hosts.
+"""
+
+import ipaddress
+import re
+
+KEYS = {"vm_id", "name", "ip", "network", "cores", "memory_mb", "storage", "admin_key_files"}
+REQUIRED = ("vm_id", "name", "ip", "network", "admin_key_files")
+NAME = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
+PUBLIC_KEY = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com"
+                        r"|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/=]+( .*)?$")
+
+
+def _int(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _addr(value):
+    try:
+        return ipaddress.IPv4Address(str(value))
+    except ValueError:
+        return None
+
+
+def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=None):
+    """Every problem with the settings, given every network file.
+
+    settings: the parsed settings file. network_files: network_config's
+    network_config_files ([{file, config}]), already checked on their own.
+    keys: path -> the file's contents, for admin_key_files (None skips).
+    """
+    where = "ui-host/settings.yaml"
+    if not isinstance(settings, dict):
+        return [f"{where} must be a mapping of settings."]
+    errors = []
+    for key in sorted(set(settings) - KEYS):
+        errors.append(f"{where}: unknown setting '{key}'. Known: {', '.join(sorted(KEYS))}.")
+    for key in REQUIRED:
+        if settings.get(key) in (None, "", []):
+            errors.append(f"{where}: {key} is required.")
+    if errors:
+        return errors
+
+    vm_id = _int(settings["vm_id"])
+    if vm_id is None or not 100 <= vm_id <= 999999999:
+        errors.append(f"{where}: vm_id must be a whole number from 100 up.")
+    elif vm_id == int(template_vm_id):
+        errors.append(f"{where}: vm_id {vm_id} is the template's.")
+
+    name = settings["name"]
+    if not isinstance(name, str) or not NAME.match(name):
+        errors.append(f"{where}: name must be lower case letters, digits and dashes, starting with a letter.")
+
+    for key in ("cores", "memory_mb"):
+        if key in settings and (_int(settings[key]) is None or settings[key] < 1):
+            errors.append(f"{where}: {key} must be a whole number above 0.")
+    if "storage" in settings and not (isinstance(settings["storage"], str) and settings["storage"]):
+        errors.append(f"{where}: storage must be the name of a Proxmox storage.")
+
+    files = settings["admin_key_files"]
+    if not isinstance(files, list) or not all(isinstance(f, str) and f for f in files):
+        errors.append(f"{where}: admin_key_files must be a list of public key files.")
+    elif keys is not None:
+        for path in files:
+            text = keys.get(path)
+            if text is None:
+                errors.append(f"{where}: admin key file {path} can't be read.")
+            elif not text.strip() or not all(PUBLIC_KEY.match(line.strip())
+                                             for line in text.strip().splitlines() if line.strip()):
+                errors.append(f"{where}: {path} isn't an SSH public key (a .pub file).")
+
+    ip = _addr(settings["ip"])
+    if ip is None:
+        errors.append(f"{where}: ip '{settings['ip']}' is not an IPv4 address.")
+    elif str(ip) == str(template_ip):
+        errors.append(f"{where}: ip {ip} is the template's address (template_ip in proxmox/vars.yaml).")
+
+    by_file = {f["file"]: f["config"] for f in network_files}
+    home = by_file.get(settings["network"])
+    if home is None:
+        errors.append(f"{where}: network '{settings['network']}' has no file in the network folder.")
+    elif (home.get("network") or {}).get("type") != "home":
+        errors.append(f"{where}: network '{settings['network']}' isn't a home network; "
+                      "the UI machine sits on the home LAN.")
+    elif ip is not None:
+        net = home["network"]
+        reserved = {str(a) for a in net.get("reserved") or []}
+        try:
+            cidr = ipaddress.IPv4Network(str(net.get("cidr")), strict=False)
+        except ValueError:
+            cidr = None
+        if cidr is not None and ip not in cidr:
+            errors.append(f"{where}: ip {ip} isn't in network {settings['network']}'s {cidr}.")
+        if str(ip) == str(net.get("gateway")):
+            errors.append(f"{where}: ip {ip} is network {settings['network']}'s gateway.")
+        if str(ip) not in reserved:
+            errors.append(f"{where}: ip {ip} isn't in reserved: in {settings['network']}.yaml. Add it there, "
+                          "so no host of that network is ever given it.")
+
+    for file, config in by_file.items():
+        for host in config.get("hosts") or []:
+            if vm_id is not None and _int(host.get("vm_id")) == vm_id:
+                errors.append(f"{where}: vm_id {vm_id} is host {file}.{host.get('name')}'s.")
+            if ip is not None and str(host.get("ip")) == str(ip):
+                errors.append(f"{where}: ip {ip} is host {file}.{host.get('name')}'s.")
+    return errors
+
+
+def ui_host_proxmox_errors(settings, vms):
+    """The VM ID must be free, or already the UI machine's; its name must
+    not be another VM's. vms: proxmox_vm_info's proxmox_vms."""
+    errors = []
+    vm_id, name = int(settings["vm_id"]), settings["name"]
+    for vm in vms:
+        if int(vm["vmid"]) == vm_id and vm.get("name") != name:
+            errors.append(f"VM {vm_id} exists and is named '{vm.get('name')}', not '{name}'. "
+                          "Pick a free vm_id in ui-host/settings.yaml.")
+        elif int(vm["vmid"]) != vm_id and vm.get("name") == name:
+            errors.append(f"A VM named '{name}' already exists as VM {vm['vmid']}, not {vm_id}.")
+        elif int(vm["vmid"]) == vm_id and "nixlab" in re.split(r"[;, ]", str(vm.get("tags") or "")):
+            errors.append(f"VM {vm_id} carries the project's tags, so destroy-network or pruning could "
+                          "delete it. The UI machine must be untagged.")
+    return errors
+
+
+class FilterModule:
+    def filters(self):
+        return {"ui_host_errors": ui_host_errors, "ui_host_proxmox_errors": ui_host_proxmox_errors}
