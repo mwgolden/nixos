@@ -31,3 +31,12 @@ host_secrets_path: "{{ host_secrets_store.mount | default('') }}/{{ host_secrets
 host_secrets_deploy_openbao: >-
   ansible-playbook playbooks/deploy-host.yaml -e network={{ vm.network.name }}
   -e host={{ host_secrets_store.name | default('') }}
+
+# What the host's type says it needs (roles/<type>/secrets.yaml), for
+# making what's missing (roadmap S12.3): only when the host reads its own
+# secrets, not another host's (gitea_runner) or a second set (postgres'
+# <host>-users). {} for a type without one: then nothing is made.
+host_secrets_spec: >-
+  {{ ((lookup('ansible.builtin.file', role_path ~ '/../' ~ vm.type ~ '/secrets.yaml', errors='ignore')
+       | default('', true) | from_yaml) or {})
+     if host_secrets_name == vm.name else {} }}

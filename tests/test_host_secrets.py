@@ -87,7 +87,8 @@ class Decide(unittest.TestCase):
             self.assertNotIn("other", repr(result))
 
     def test_registered(self):
-        self.assertEqual(set(hs.FilterModule().filters()), {"host_secrets_diff", "host_secrets_decide"})
+        self.assertEqual(set(hs.FilterModule().filters()), {"host_secrets_diff", "host_secrets_decide", "host_secrets_generate",
+                                                           "host_secrets_lines", "host_secrets_appended"})
 
 
 if __name__ == "__main__":

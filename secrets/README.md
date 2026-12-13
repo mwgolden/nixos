@@ -20,6 +20,8 @@ secrets/<network>/vpn/                 # written by deploys: WireGuard keys and 
 
 Everything here except this README is gitignored. Each file holds `KEY=value` lines. `export ` and quotes around values are optional.
 
+**You don't have to write them.** For host types with a `roles/<type>/secrets.yaml` (all in the table but workstation), a deploy makes each secret the host is missing: a default such as the admin's user name, or a random password or key. It puts them where the host's secrets live: this folder, with `<host>.env` created readable only by you, or OpenBao when the network keeps its secrets there, without a file. It never replaces a value that exists, and a key a type gains later is added alone. The deploy names the keys it made, never their values. To choose your own, write the file, or change the value in OpenBao, before the first deploy or afterwards, then deploy the host again. The `env.example` files show the same keys, for writing them by hand. Postgres' `<host>-users.env` and the workstation's file are never made: they hold your own choices.
+
 | Host type | File | Example |
 |---|---|---|
 | gitea | `<host>.env`: the admin login | [roles/gitea/env.example](../roles/gitea/env.example) |
@@ -58,7 +60,8 @@ On every deploy of a host, [roles/host_secrets](../roles/host_secrets/tasks/main
 | exists | nothing yet | **Imported:** the file's values are written to OpenBao, and the deploy says you can delete the file. |
 | any | has the secret, same as the file or no file | **Read from OpenBao.** |
 | differs | has the secret | **Stops**, naming the keys that differ (never the values). `-e secrets_push=true` makes the file win: it is written as a new version, and `bao kv rollback` brings the old one back. |
-| missing | nothing | Stops, with the usual hint to copy `env.example`. |
+| missing | nothing | **Made in OpenBao** from the type's `secrets.yaml`, without a file. For a type without one, it stops, with the usual hint to copy `env.example`. |
+| exists, or OpenBao has some | with keys missing | The missing ones are made and added to both, so they still agree. |
 
 To change a secret afterwards, either `bao kv patch <network>/<host> KEY=value` and redeploy the host, or edit the file and redeploy with `-e secrets_push=true`. To read one: `bao kv get <network>/<host>` (see [Using OpenBao](../roles/openbao/README.md#using-openbao) for `BAO_ADDR` and `BAO_TOKEN`).
 

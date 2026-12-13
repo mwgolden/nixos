@@ -16,6 +16,12 @@
 # this machine can't reach it (an isolated network). The root token and
 # every value stay out of the log.
 
+# Facts outlive a host when a play deploys several, so start clean.
+- name: Forget the last host's secrets made
+  ansible.builtin.set_fact:
+    host_secrets_made: {values: {}, made: []}
+    host_secrets_store_stale: false
+
 - name: Look for the OpenBao root token
   ansible.builtin.stat:
     path: "{{ host_secrets_init_file }}"
@@ -44,8 +50,30 @@
     name: dotenv
   vars:
     dotenv_path: "{{ host_secrets_file }}"
-    dotenv_missing_hint: "{{ host_secrets_missing_hint }}"
-    dotenv_required: "{{ host_secrets_required | bool and not host_secrets_use_store }}"
+    dotenv_required: false
+
+# ---- Making what's missing (roadmap S12.3) ----
+# Each key the host's type needs (host_secrets_spec) that it doesn't have
+# yet is made: a default, or a random value. Without OpenBao, into the
+# file, created if need be; with it, further down, into OpenBao.
+
+- name: Work out the secrets to make
+  ansible.builtin.set_fact:
+    host_secrets_made: "{{ host_secrets_spec | host_secrets_generate(dotenv_values, vm.name, vm.network.name) }}"
+  when: not host_secrets_use_store
+  no_log: true
+
+- name: Add the secrets made to {{ host_secrets_file_short }}
+  ansible.builtin.include_tasks: append.yml
+  when: not host_secrets_use_store and host_secrets_made['values'] | length > 0
+
+- name: Require {{ host_secrets_file_short }}
+  ansible.builtin.assert:
+    that:
+      - dotenv_file.stat.exists
+    fail_msg: "{{ host_secrets_file }} is missing. {{ host_secrets_missing_hint }}"
+    quiet: true
+  when: host_secrets_required | bool and not host_secrets_use_store
 
 - name: Note the secrets come from the file
   ansible.builtin.set_fact:
@@ -190,6 +218,28 @@
         host_secrets_store_values: "{{ host_secrets_read.json.data.data | default({}) if host_secrets_read.status == 200 else {} }}"
       no_log: true
 
+    # What's missing is made into OpenBao, and into the file too when there
+    # is one, so the two still agree; with neither, OpenBao alone.
+    - name: Work out the secrets to make
+      ansible.builtin.set_fact:
+        host_secrets_made: >-
+          {{ host_secrets_spec | host_secrets_generate(
+               (host_secrets_store_values if host_secrets_store_exists else {})
+               | combine(dotenv_values if dotenv_file.stat.exists else {}), vm.name, vm.network.name) }}
+      no_log: true
+
+    - name: Add the secrets made to OpenBao's
+      ansible.builtin.set_fact:
+        host_secrets_store_values: "{{ host_secrets_store_values | combine(host_secrets_made['values']) }}"
+        host_secrets_store_exists: "{{ host_secrets_store_exists or not dotenv_file.stat.exists }}"
+        host_secrets_store_stale: "{{ host_secrets_store_exists or not dotenv_file.stat.exists }}"
+      when: host_secrets_made['values'] | length > 0
+      no_log: true
+
+    - name: Add the secrets made to {{ host_secrets_file_short }}
+      ansible.builtin.include_tasks: append.yml
+      when: host_secrets_made['values'] | length > 0 and dotenv_file.stat.exists
+
     # The decision holds key names at most, never values.
     - name: Decide where the secrets come from
       ansible.builtin.set_fact:
@@ -233,13 +283,13 @@
           X-Vault-Token: "{{ host_secrets_token }}"
         body_format: json
         body:
-          data: "{{ dotenv_values }}"
+          data: "{{ host_secrets_store_values if host_secrets_decision.action == 'read' else dotenv_values }}"
       register: host_secrets_write
       failed_when: false
       changed_when: true
       delegate_to: "{{ host_secrets_via }}"
       no_log: true
-      when: host_secrets_decision.write
+      when: host_secrets_decision.write or (host_secrets_store_stale | bool and host_secrets_decision.action == 'read')
 
     - name: Require the write to succeed
       ansible.builtin.assert:
@@ -250,7 +300,7 @@
           answered {{ 'nothing' if host_secrets_write.status == -1 else 'HTTP ' ~ host_secrets_write.status }}
           writing {{ host_secrets_path }}.
         quiet: true
-      when: host_secrets_decision.write
+      when: host_secrets_write is not skipped
 
     - name: Note the secrets
       ansible.builtin.set_fact:
@@ -280,3 +330,13 @@
           OpenBao on {{ host_secrets_store.name }} ({{ host_secrets_decision.differ | join(', ') }}
           changed), as a new version; bao kv rollback brings the old one back.
       when: host_secrets_source == 'pushed'
+
+- name: Report the secrets made
+  ansible.builtin.debug:
+    msg: >-
+      Made {{ host_secrets_name }}'s
+      {{ host_secrets_made.made | map(attribute='key') | join(', ') }}
+      ({{ host_secrets_made.made | selectattr('how', 'equalto', 'generated') | map(attribute='key') | list | length }}
+      of them random) in {{ host_secrets_where }}, since it had none. They are
+      kept there and never replaced; change one there and deploy again.
+  when: host_secrets_made.made | length > 0
