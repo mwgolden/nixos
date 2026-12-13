@@ -55,6 +55,13 @@ sudo -u nixlab bash -c 'cd /var/lib/nixlab/nixos && find secrets -type f ! -name
 
 The two lists must be the same, every network file included: `agent-developer.yaml` above all, which this migration must not change. Then remove `$B`.
 
+**Public key files the network files name.** Some settings name a file on the machine that deploys, such as a workstation's `settings.ssh_key_files: [~/.ssh/ws_lab.pub]`. On the UI machine `~` is `/var/lib/nixlab`, so copy each such file there, under the same name:
+
+```bash
+grep -rhoE '~/[^ "]*\.pub' networks/*.yaml | sort -u      # the files named
+ssh admin@<ui machine> "sudo -u nixlab bash -c 'mkdir -p ~/.ssh && cat > ~/.ssh/ws_lab.pub'" < ~/.ssh/ws_lab.pub
+```
+
 ## 4. Check OpenBao from the UI machine
 
 Before anything is deployed from the UI machine, `openbao-check.yaml` confirms the copied root token works and that the OpenBao it reaches is the recorded one, with the TLS root and SSH CAs in `secrets/`. As `admin` on the UI machine, with the service's environment:
@@ -75,4 +82,5 @@ Every line of its report must say it works or matches. If it doesn't, stop here:
 ## What was found migrating the first install
 
 - `proxmox/.env` named its keys as `$HOME/.ssh/…`, which the install step didn't read until fixed (it took only `~/`).
+- `home.ws` named its SSH key as `~/.ssh/ws_lab.pub`, which existed only on the workstation; its deploy from the UI machine stopped until the file was copied (above).
 - The UI machine's virtualenv had been made in another folder and moved, so its `ansible-playbook` named the old folder and no run could start. The install step now makes it in place, and remakes one whose `ansible-playbook` doesn't run.
