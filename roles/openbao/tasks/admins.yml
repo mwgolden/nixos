@@ -9,7 +9,7 @@
   ansible.builtin.uri:
     url: "{{ openbao_local_url }}/v1/sys/auth"
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     ca_path: "{{ openbao_uri_ca or omit }}"
   register: openbao_auth
   no_log: true
@@ -33,7 +33,7 @@
   ansible.builtin.uri:
     url: "{{ openbao_local_url }}/v1/sys/auth"
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     ca_path: "{{ openbao_uri_ca or omit }}"
   register: openbao_auth
   no_log: true
@@ -48,7 +48,7 @@
     url: "{{ openbao_local_url }}/v1/sys/policies/acl/ssh-admin-{{ item.name }}"
     method: PUT
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       policy: |
@@ -70,7 +70,7 @@
   ansible.builtin.uri:
     url: "{{ openbao_local_url }}/v1/auth/{{ openbao_userpass_mount }}/users?list=true"
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     ca_path: "{{ openbao_uri_ca or omit }}"
     status_code: [200, 404]
   register: openbao_userpass_users
@@ -87,7 +87,7 @@
     url: "{{ openbao_local_url }}/v1/auth/{{ openbao_userpass_mount }}/users/{{ item.name }}"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       token_policies: ["ssh-admin-{{ item.name }}"]
@@ -107,7 +107,7 @@
     url: "{{ openbao_local_url }}/v1/auth/{{ openbao_userpass_mount }}/users/{{ item }}"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       token_policies: []
@@ -125,7 +125,7 @@
   ansible.builtin.uri:
     url: "{{ openbao_local_url }}/v1/identity/entity/name/admin-{{ item.name }}"
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     ca_path: "{{ openbao_uri_ca or omit }}"
     status_code: [200, 404]
   loop: "{{ openbao_admins }}"
@@ -139,7 +139,7 @@
     url: "{{ openbao_local_url }}/v1/identity/entity"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       name: "admin-{{ item.item.name }}"
@@ -155,7 +155,7 @@
   ansible.builtin.uri:
     url: "{{ openbao_local_url }}/v1/identity/entity/name/admin-{{ item.name }}"
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     ca_path: "{{ openbao_uri_ca or omit }}"
   loop: "{{ openbao_admins }}"
   loop_control:
@@ -178,7 +178,7 @@
     url: "{{ openbao_local_url }}/v1/identity/entity-alias"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       name: "{{ item.name }}"
@@ -209,7 +209,7 @@
   ansible.builtin.uri:
     url: "{{ openbao_local_url }}/v1/identity/mfa/method/totp?list=true"
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     ca_path: "{{ openbao_uri_ca or omit }}"
     status_code: [200, 404]
   register: openbao_totp_methods
@@ -228,7 +228,7 @@
     url: "{{ openbao_local_url }}/v1/identity/mfa/method/totp"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       method_name: "{{ openbao_mfa_method_name }}"
@@ -252,7 +252,7 @@
     url: "{{ openbao_local_url }}/v1/identity/mfa/login-enforcement/{{ openbao_mfa_method_name }}"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       mfa_method_ids: ["{{ openbao_mfa_method_id }}"]
@@ -268,7 +268,7 @@
     url: "{{ openbao_local_url }}/v1/identity/mfa/login-enforcement/{{ openbao_mfa_method_name }}"
     method: DELETE
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     ca_path: "{{ openbao_uri_ca or omit }}"
     status_code: [200, 204, 404]
   register: openbao_mfa_off

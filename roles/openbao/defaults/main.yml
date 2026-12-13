@@ -114,6 +114,12 @@ openbao_pki: "{{ openbao_settings.pki is mapping or openbao_settings.pki | bool 
 openbao_pki_settings: >-
   {{ openbao_pki_defaults | combine(openbao_settings.pki if openbao_settings.pki is mapping else {}) }}
 openbao_pki_root_mount: pki
+# The admin token (admin-token.yml) and the token requests use: token.yml
+# chooses it; the root token until then, as on a host's first deploy.
+openbao_admin_token_file_short: "{{ (vm.network.name | openbao_admin_token(vm.name)).file }}"
+openbao_admin_token_file: "{{ role_path }}/../../{{ openbao_admin_token_file_short }}"
+openbao_token: "{{ openbao_init.root_token }}"
+openbao_token_name: root
 # Names with spaces, so no client mistakes them for host names to check
 # against the name constraints.
 openbao_pki_root_name: "nixlab root on {{ vm.id }}"

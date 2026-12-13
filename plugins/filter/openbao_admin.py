@@ -2,9 +2,10 @@
 S10.1): what deploys do with an OpenBao host's root token today, in one
 policy, nixlab-admin, for a token its own deploy makes and renews.
 
-CALLS lists every request the deploys make with the root token, from the
-tasks themselves (tests/test_openbao_admin.py reads them and requires the
-list to match), and says which the admin token may make:
+CALLS lists every request the deploys make with the root token or the
+admin token, from the tasks themselves (tests/test_openbao_admin.py reads
+them and requires the list, and the token each uses, to match), and says
+which the admin token makes:
 
   admin  in the policy
   root   kept for the root token, which is then needed only to recover:
@@ -24,7 +25,10 @@ tokens.
 What it can't narrow: making tokens (auth/token/create-orphan) needs
 sudo, which lets a token give the tokens it makes any policy, and the
 policies it writes can say anything. So whoever has it can, in the end,
-reach what the policies it manages reach. What it gains: the root token
+reach what the policies it manages reach. For the same reason it may
+write its own policy, which each deploy brings up to date (roadmap
+S10.2): that adds nothing to it, and keeps the root token out of
+deploys after a host's first. What it gains: the root token
 leaves everyday use and goes offline, the audit log names nixlab-admin,
 and the admin token can be revoked and remade without a new root.
 """
@@ -84,6 +88,8 @@ CALLS = [
     # Other hosts' deploys: their certificates
     ("host-cert.yml", "POST", "{{ nixos_base_host_ca.url }}/v1/ssh-host-signer/sign/hosts-{{ vm.network.name }}", "admin"),
     ("tls-cert.yml", "POST", "{{ nixos_base_tls_ca.url }}/v1/{{ nixos_base_pki.mount }}/sign/hosts", "admin"),
+    # Which token a deploy uses (S10.2): the admin token checking itself
+    ("token.yml", "GET", "/v1/auth/token/lookup-self", "admin"),
     # Checking the root token itself, before migration
     ("openbao-check.yaml", "GET", "{{ check_endpoint.url }}/v1/auth/token/lookup-self", "root"),
 ]
@@ -113,7 +119,9 @@ def openbao_admin_policy(kv_mounts, intermediates, token_policies, admins, ssh_u
 
     # Tokens: the deploys' and hosts' (tokens.yml), and the admin token
     # renewing itself (default policy: auth/token/renew-self).
-    for name in sorted(set(token_policies) - {ADMIN_TOKEN}):
+    # Its own as well, so each deploy can bring it up to date without the
+    # root token; it adds nothing to what the sudo below already allows.
+    for name in sorted(set(token_policies) | {ADMIN_TOKEN}):
         add(f"sys/policies/acl/{name}", ["create", "update"])
     add("auth/token/create-orphan", ["create", "update", "sudo"])
     for action in ("lookup", "renew", "revoke"):

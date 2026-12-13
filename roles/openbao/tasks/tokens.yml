@@ -13,7 +13,9 @@
 # when this host keeps its network's secrets. Runs on the VM.
 #
 # With openbao_token_set ([{name, policy, file}]), it makes and renews
-# those tokens instead, the same way: pki.yml does, for the UI's.
+# those tokens instead, the same way: pki.yml does, for the UI's, and
+# admin-token.yml for the admin token. Requests use openbao_token (token.yml),
+# or openbao_tokens_with when given.
 
 - name: Note the tokens
   ansible.builtin.set_fact:
@@ -27,7 +29,7 @@
     url: "{{ openbao_local_url }}/v1/sys/policies/acl/{{ item.name }}"
     method: PUT
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_tokens_with | default(openbao_token) }}"
     body_format: json
     body:
       policy: "{{ item.policy }}"
@@ -45,7 +47,7 @@
     url: "{{ openbao_local_url }}/v1/auth/token/lookup"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_tokens_with | default(openbao_token) }}"
     body_format: json
     body:
       token: "{{ lookup('ansible.builtin.file', role_path ~ '/../../' ~ item.file, errors='ignore') | default('', true) | trim or 'none' }}"
@@ -69,7 +71,7 @@
     url: "{{ openbao_local_url }}/v1/auth/token/renew"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_tokens_with | default(openbao_token) }}"
     body_format: json
     body:
       token: "{{ lookup('ansible.builtin.file', role_path ~ '/../../' ~ item.file) | trim }}"
@@ -86,7 +88,7 @@
     url: "{{ openbao_local_url }}/v1/auth/token/revoke"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_tokens_with | default(openbao_token) }}"
     body_format: json
     body:
       token: "{{ lookup('ansible.builtin.file', role_path ~ '/../../' ~ item.file) | trim }}"
@@ -104,7 +106,7 @@
     url: "{{ openbao_local_url }}/v1/auth/token/create-orphan"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_tokens_with | default(openbao_token) }}"
     body_format: json
     body:
       policies: ["{{ item.name }}"]

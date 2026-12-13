@@ -27,7 +27,7 @@
     url: "{{ openbao_local_url }}/v1/sys/mounts"
     ca_path: "{{ openbao_uri_ca or omit }}"
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
   register: openbao_pki_mounts
   no_log: true
 
@@ -132,7 +132,7 @@
     ca_path: "{{ openbao_uri_ca or omit }}"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       leaf_not_after_behavior: truncate
@@ -147,7 +147,7 @@
     ca_path: "{{ openbao_uri_ca or omit }}"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       type: pki
@@ -199,7 +199,7 @@
     ca_path: "{{ openbao_uri_ca or omit }}"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       common_name: "{{ openbao_pki_intermediate_name | replace('NETWORK', item.network) }}"
@@ -221,7 +221,7 @@
     ca_path: "{{ openbao_uri_ca or omit }}"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       csr: "{{ item.json.data.csr }}"
@@ -243,7 +243,7 @@
     ca_path: "{{ openbao_uri_ca or omit }}"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       certificate: "{{ item.json.data.certificate }}"
@@ -261,7 +261,7 @@
     ca_path: "{{ openbao_uri_ca or omit }}"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       default: "{{ item.json.data.imported_issuers | first }}"
@@ -280,7 +280,7 @@
     ca_path: "{{ openbao_uri_ca or omit }}"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       allowed_domains: ["{{ item.domain }}"]

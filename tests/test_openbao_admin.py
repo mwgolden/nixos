@@ -4,7 +4,8 @@ roles/openbao/tasks/admin-token.yml; roadmap S10.1).
     .venv/bin/python -m unittest tests.test_openbao_admin
 
 First, the list of calls in the filter must be every call the deploys make
-with the root token, read from the tasks themselves. Then the policy runs
+with the root token or the admin token, each with the token the list
+gives it, read from the tasks themselves. Then the policy runs
 against a real OpenBao: a dev server (bao server -dev, in memory, on
 127.0.0.1, removed afterwards) set up as a deploy leaves it, where each
 call the list gives the admin token must work with it, and each one kept
@@ -32,7 +33,7 @@ import openbao_admin  # noqa: E402
 TASK_FILES = [ROOT / "roles" / "openbao" / "tasks" / f for f in (
     "admins.yml", "ssh-host-roles.yml", "ssh-user-roles.yml", "ssh-ca.yml", "pki.yml", "configure.yml",
     "tokens.yml", "backup.yml", "restore.yml", "prepare.yml", "identity.yml", "verify.yml", "tls.yml",
-    "ports.yml", "restart.yml", "admin-token.yml")] + [
+    "ports.yml", "restart.yml", "admin-token.yml", "token.yml")] + [
     ROOT / "roles" / "nixos_base" / "tasks" / "host-cert.yml", ROOT / "roles" / "nixos_base" / "tasks" / "tls-cert.yml",
     ROOT / "roles" / "host_secrets" / "tasks" / "main.yml", ROOT / "playbooks" / "openbao-check.yaml"]
 
@@ -44,9 +45,17 @@ class Loader(yaml.SafeLoader):
 Loader.add_constructor("!unsafe", lambda loader, node: loader.construct_scalar(node))
 
 
-def root_token_calls():
-    """(file, method, url) for each request made with the root token."""
+def token_calls():
+    """(file, method, url, who) for each request made with the root token
+    or the admin token: who is "root" or "admin", from the token it sends."""
     found = []
+
+    def who(text):
+        if re.search(r"openbao_token\b|openbao_tokens_with|admin_file|admin_token", text):
+            return "admin"
+        if re.search(r"root_token|openbao_init\b", text):
+            return "root"
+        return None
 
     def walk(tasks, name):
         for task in tasks or []:
@@ -55,13 +64,14 @@ def root_token_calls():
             for key in ("block", "rescue", "always", "tasks"):
                 walk(task.get(key), name)
             uri = task.get("ansible.builtin.uri")
-            if uri and re.search(r"root_token|openbao_init\b", str(uri.get("headers", ""))):
+            if uri and who(str(uri.get("headers", ""))):
                 url = re.sub(r"\s+", " ", str(uri["url"])).replace("{{ openbao_local_url }}", "")
-                found.append((name, uri.get("method", "GET"), url))
+                found.append((name, uri.get("method", "GET"), url, who(str(uri["headers"]))))
             for key in ("ansible.builtin.shell", "ansible.builtin.command"):
-                if key in task and "root_token" in str(task.get("environment", "")):
+                if key in task and who(str(task.get("environment", ""))):
                     match = re.search(r"bao (operator raft snapshot \w+)", str(task[key]))
-                    found.append((name, "BAO", match.group(1) if match else str(task[key])[:80]))
+                    found.append((name, "BAO", match.group(1) if match else str(task[key])[:80],
+                                  who(str(task["environment"]))))
 
     for path in TASK_FILES:
         data = yaml.load(path.read_text(), Loader=Loader)
@@ -74,11 +84,11 @@ def root_token_calls():
 
 
 class TestTheList(unittest.TestCase):
-    def test_every_root_token_call_is_listed(self):
-        listed = collections.Counter((f, m, u) for f, m, u, _ in openbao_admin.CALLS)
-        found = collections.Counter(root_token_calls())
-        self.assertEqual(found - listed, collections.Counter(), "calls in the tasks missing from CALLS")
-        self.assertEqual(listed - found, collections.Counter(), "calls in CALLS no task makes")
+    def test_every_call_is_listed_with_its_token(self):
+        listed = collections.Counter(openbao_admin.CALLS)
+        found = collections.Counter(token_calls())
+        self.assertEqual(found - listed, collections.Counter(), "calls in the tasks not as in CALLS")
+        self.assertEqual(listed - found, collections.Counter(), "calls in CALLS no task makes that way")
 
     def test_each_is_admin_or_root(self):
         self.assertEqual({who for *_, who in openbao_admin.CALLS}, {"admin", "root"})
@@ -100,8 +110,9 @@ class TestPolicy(unittest.TestCase):
                        'path "pki-home/sign/hosts"', 'path "sys/policies/acl/ssh-admin-alice"',
                        'path "sys/policies/acl/deploy-home"', 'path "ssh-host-signer/sign/hosts-*"'):
             self.assertIn(wanted, text)
-        # Its own policy isn't one it may write; the UI's intermediate isn't signed with.
-        self.assertNotIn('"sys/policies/acl/nixlab-admin"', text)
+        # Its own policy is one it may write (each deploy updates it); the
+        # UI's intermediate isn't signed with.
+        self.assertIn('"sys/policies/acl/nixlab-admin"', text)
         self.assertNotIn('"pki-nixlab/sign/', text)
 
     def test_parts_left_out(self):
@@ -261,6 +272,11 @@ class TestAgainstOpenBao(unittest.TestCase):
         self.admin("POST", "auth/token/revoke", {"token": token})
         self.admin("POST", "auth/token/renew-self")
 
+    def test_its_own_policy(self):
+        # Rewritten by each deploy, with this token.
+        self.admin("PUT", "sys/policies/acl/nixlab-admin", {"policy": policy()})
+        self.admin("POST", "auth/token/renew-self")
+
     def test_snapshots_granted(self):
         # The dev server keeps nothing on disk, so there's no snapshot to
         # take; OpenBao says what the token may do there.
@@ -281,15 +297,83 @@ class TestAgainstOpenBao(unittest.TestCase):
         self.refused("POST", "sys/storage/raft/snapshot-force")
 
     def test_what_it_cant_reach(self):
-        # Secrets themselves, its own policy, and intermediates it wasn't given.
+        # Secrets themselves, policies it doesn't manage, and intermediates
+        # it wasn't given.
         self.refused("GET", "home/data/web")
-        self.refused("PUT", "sys/policies/acl/nixlab-admin", {"policy": 'path "*" { capabilities = ["sudo"] }'})
         self.refused("PUT", "sys/policies/acl/anything", {"policy": 'path "*" { capabilities = ["read"] }'})
         self.refused("POST", "pki-agent-developer/roles/hosts", {"allowed_domains": ["evil.example"]})
         self.refused("POST", "pki-agent-developer/intermediate/generate/internal", {"common_name": "x"})
         self.refused("POST", "pki-agent-developer/sign/hosts", {"csr": "x"})
         self.refused("POST", "sys/mounts/pki-agent-developer/tune", {"max_lease_ttl": "1h"})
         self.refused("POST", "sys/audit/file", {"type": "file"})
+
+
+
+@unittest.skipUnless(shutil.which("bao"), "the bao CLI isn't installed")
+class TestSnapshots(unittest.TestCase):
+    """backup.yml's snapshot with the admin token, against an OpenBao with
+    raft storage (in a temporary folder), as the hosts run it."""
+
+    def setUp(self):
+        import requests
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        port, cluster = free_port(), free_port()
+        self.url = f"http://127.0.0.1:{port}"
+        (self.dir / "data").mkdir()
+        (self.dir / "config.hcl").write_text(f"""
+storage "raft" {{
+  path = "{self.dir / 'data'}"
+  node_id = "test"
+}}
+listener "tcp" {{
+  address = "127.0.0.1:{port}"
+  cluster_address = "127.0.0.1:{cluster}"
+  tls_disable = true
+}}
+api_addr = "{self.url}"
+cluster_addr = "http://127.0.0.1:{cluster}"
+disable_mlock = true
+""")
+        log = open(self.dir / "log", "w")
+        self.addCleanup(log.close)
+        server = subprocess.Popen(["bao", "server", f"-config={self.dir / 'config.hcl'}"], stdout=log,
+                                  stderr=subprocess.STDOUT)
+        self.addCleanup(server.wait, 10)
+        self.addCleanup(server.terminate)
+        for _ in range(100):
+            try:
+                requests.get(f"{self.url}/v1/sys/health", timeout=1)
+                break
+            except requests.RequestException:
+                time.sleep(0.1)
+        init = requests.put(f"{self.url}/v1/sys/init", json={"secret_shares": 1, "secret_threshold": 1},
+                            timeout=10).json()
+        requests.put(f"{self.url}/v1/sys/unseal", json={"key": init["keys"][0]}, timeout=10)
+        root = {"X-Vault-Token": init["root_token"]}
+        for _ in range(100):
+            if requests.get(f"{self.url}/v1/sys/health", timeout=1).status_code == 200:
+                break
+            time.sleep(0.1)
+        requests.put(f"{self.url}/v1/sys/policies/acl/nixlab-admin", json={"policy": policy()}, headers=root,
+                     timeout=10).raise_for_status()
+        made = requests.post(f"{self.url}/v1/auth/token/create-orphan", json={"policies": ["nixlab-admin"]},
+                             headers=root, timeout=10)
+        self.token = made.json()["auth"]["client_token"]
+
+    def bao(self, *args):
+        return subprocess.run(["bao", *args], capture_output=True, text=True, timeout=60,
+                              env={"BAO_TOKEN": self.token, "BAO_ADDR": self.url, "PATH": "/usr/bin:/bin",
+                                   "HOME": str(self.dir)})
+
+    def test_save_but_not_restore(self):
+        snap = self.dir / "backup.snap"
+        saved = self.bao("operator", "raft", "snapshot", "save", str(snap))
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        self.assertGreater(snap.stat().st_size, 0)
+        restored = self.bao("operator", "raft", "snapshot", "restore", "-force", str(snap))
+        self.assertNotEqual(restored.returncode, 0)
+        self.assertIn("permission denied", restored.stderr)
 
 
 if __name__ == "__main__":

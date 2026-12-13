@@ -59,6 +59,7 @@ class FakeOpenBao:
 
     def __init__(self):
         self.requests, self.mounts, self.certs, self.keys = [], {"secret/": {}}, {}, {}
+        self.used = []  # (method, path, token sent)
         self.roles, self.policies, self.tokens = {}, {}, {}
         fake = self
 
@@ -68,6 +69,7 @@ class FakeOpenBao:
                 length = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(length) or b"{}") if length else {}
                 fake.requests.append((method, path, body))
+                fake.used.append((method, path, self.headers.get("X-Vault-Token")))
                 status, reply = fake.answer(method, path, body)
                 self.send_response(status)
                 if isinstance(reply, str):
@@ -131,6 +133,9 @@ class FakeOpenBao:
             token = f"token-{len(self.tokens) + 1}"
             self.tokens[token] = body
             return 200, {"auth": {"client_token": token}}
+        if path == "auth/token/lookup-self":
+            token = self.used[-1][2]
+            return (200, {"data": self.tokens[token]}) if token in self.tokens else (403, {"errors": ["bad token"]})
         if path == "auth/token/lookup":
             return (200, {"data": self.tokens[body["token"]]}) if body.get("token") in self.tokens else (
                 403, {"errors": ["bad token"]})
@@ -275,23 +280,30 @@ class TestPkiTasks(unittest.TestCase):
         self.assertNotIn("pki-nixlab/", self.bao.mounts)
 
     def test_the_admin_token(self):
-        """admin-token.yml after pki.yml (roadmap S10.1): its policy names
-        this host's intermediates, the UI's included, and its token is
-        made once and then kept."""
-        (self.dir / "admin.yaml").write_text(
-            (self.dir / "play.yaml").read_text().replace("tasks_from: pki", "tasks_from: pki\n      vars: &v")
-            .replace("      vars:\n        nixlab:", "        nixlab:", 1)
-            .replace("openbao_settings: {pki: true}",
-                     "openbao_settings: {pki: true, kv_mounts: [], ssh_user_ca: false, ssh_host_ca: false, "
-                     "admins: [], admin_mfa: false}")
-            + """
-    - ansible.builtin.include_role:
-        name: openbao
-        tasks_from: admin-token
-      vars: *v
+        """As configure.yml runs them (roadmap S10.1, S10.2): the token is
+        chosen, the admin token made or renewed, chosen again, then the
+        deploy's work, here pki.yml. Its policy names this host's
+        intermediates, the UI's included; the token is made once and kept;
+        after it exists, only what is kept for the root token uses that."""
+        (self.dir / "admin.yaml").write_text("""
+- hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab: "{{ configs | network_config_inventory }}"
+    vm: {id: uipkitest.openbao, name: openbao, network: {name: uipkitest}}
+    openbao_settings: {pki: true, kv_mounts: [], ssh_user_ca: false, ssh_host_ca: false, admins: [], admin_mfa: false}
+    openbao_local_url: "{{ bao_url }}"
+    openbao_uri_ca: ""
+    openbao_init: {root_token: ROOT}
+  tasks:
+    - {ansible.builtin.include_role: {name: openbao, tasks_from: token}}
+    - {ansible.builtin.include_role: {name: openbao, tasks_from: admin-token}}
+    - {ansible.builtin.include_role: {name: openbao, tasks_from: token}}
+    - {ansible.builtin.include_role: {name: openbao, tasks_from: pki}}
 """)
         result = self.play(play="admin.yaml")
         self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        self.assertIn("This deploy uses the root token", result.stdout)
         sys.path.insert(0, str(ROOT / "plugins" / "filter"))
         import openbao_admin
         expected = openbao_admin.openbao_admin_policy(
@@ -304,11 +316,29 @@ class TestPkiTasks(unittest.TestCase):
         self.assertEqual(self.bao.tokens[token]["policies"], ["nixlab-admin"])
         self.assertEqual(self.bao.tokens[token]["period"], "768h")
         self.assertEqual(token_file.stat().st_mode & 0o777, 0o600)
+        # Once it's made, only making the root uses the root token.
+        made = next(i for i, (m, p, _) in enumerate(self.bao.used) if p == "auth/token/create-orphan")
+        after = [(m, p) for m, p, t in self.bao.used[made + 1:] if t == "ROOT"]
+        self.assertEqual(after, [("POST", "sys/mounts/pki"), ("POST", "pki/root/generate/internal")])
 
+        self.bao.used.clear()
         result = self.play(play="admin.yaml")
         self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        self.assertIn("This deploy uses the admin token (nixlab-admin)", result.stdout)
         self.assertEqual(token_file.read_text().strip(), token)
         self.assertEqual([t["policies"] for t in self.bao.tokens.values()].count(["nixlab-admin"]), 1)
+        # The second deploy sends the root token nowhere.
+        self.assertEqual([(m, p) for m, p, t in self.bao.used if t == "ROOT"], [])
+        self.assertIn(("PUT", "sys/policies/acl/nixlab-admin", token), self.bao.used)
+        self.assertIn(("POST", f"pki-{NETWORK}/roles/hosts", token), self.bao.used)
+
+        # A refused admin token: back to the root token, and a new one made.
+        token_file.write_text("revoked\n")
+        self.bao.used.clear()
+        result = self.play(play="admin.yaml")
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        self.assertIn("was refused (expired or revoked)", result.stdout)
+        self.assertNotEqual(token_file.read_text().strip(), "revoked")
 
 
 class TestFilter(unittest.TestCase):

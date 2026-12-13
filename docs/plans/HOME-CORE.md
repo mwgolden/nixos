@@ -28,6 +28,7 @@ Changes to shared code (where the network files are read from, the pinned identi
 
 What changed for that deploy so far:
 - **S10.1:** every deploy of an `openbao` host makes and renews `nixlab-admin`, so agent-developer's next deploy of `agent-developer.openbao` writes the `nixlab-admin` policy there and makes `secrets/agent-developer/openbao-admin-token`. It adds a policy and a token and changes nothing else ([roles/openbao/README.md](../../roles/openbao/README.md), The admin token).
+- **S10.2:** that deploy, and every later one, uses its admin token instead of the root token, except to make an authority's own keys. The deploys of agent-developer's other hosts sign their TLS certificates (from `home.openbao`'s `pki-agent-developer/`) and SSH host certificates with the admin token of the OpenBao that signs them, once that one has made it. Backups of `agent-developer.openbao` use its admin token too.
 
 [UPSTREAM-REACH.md](UPSTREAM-REACH.md) does modify agent-developer (gitea moves out, `reach:` entries go in). It comes after this plan, and starts by lifting this rule deliberately.
 

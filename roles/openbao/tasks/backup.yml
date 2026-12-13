@@ -20,7 +20,10 @@
       {{ ('-ca-cert=' ~ openbao_uri_ca) if openbao_uri_ca else '' }}
       /root/openbao-backup.snap
   environment:
-    BAO_TOKEN: "{{ (lookup('ansible.builtin.file', openbao_init_file) | from_json).root_token }}"
+    # The admin token once this host has made it (admin-token.yml).
+    BAO_TOKEN: >-
+      {{ (lookup('ansible.builtin.file', openbao_admin_token_file, errors='ignore') | default('', true) | trim)
+         or (lookup('ansible.builtin.file', openbao_init_file) | from_json).root_token }}
   changed_when: true
   no_log: true
 

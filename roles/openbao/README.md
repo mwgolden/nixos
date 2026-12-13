@@ -282,7 +282,9 @@ Every deploy of this host also makes and renews `nixlab-admin` ([docs/plans/HOME
 - removing intermediates (`-e openbao_pki_prune=true`) and restoring a snapshot
 - checking the root token itself
 
-The token can't read secrets or write its own policy. It isn't as narrow as it looks, though: making tokens needs `sudo`, so it can give the tokens it makes any of the policies it writes. Its gain is that the root token leaves everyday use, the audit log names `nixlab-admin`, and the token can be revoked and made again without a new root. Deploys still use the root token until roadmap S10.2.
+The token can't read secrets. It isn't as narrow as it looks, though: making tokens needs `sudo`, so it can give the tokens it makes any of the policies it writes. For the same reason it may write its own policy, which adds nothing to it. Its gain is that the root token leaves everyday use, the audit log names `nixlab-admin`, and the token can be revoked and made again without a new root.
+
+**Which token a deploy uses.** Each deploy of this host starts by checking the admin token. If it exists and OpenBao accepts it, the deploy rewrites the token's policy with it, so the policy already names whatever the deploy adds, such as a new network's intermediate. It then uses the admin token for everything else ([token.yml](tasks/token.yml)). Otherwise, as on the host's first deploy, it uses the root token, makes the admin token, and goes on with that. The root token is used only for the requests kept for it, which happen when an authority is first made, and for replacing the admin token itself (`-e openbao_rotate_tokens=true`). `-e openbao_use_root=true` uses the root token throughout. Other hosts' deploys sign their TLS and SSH host certificates with the admin token when its file is there, and backups use it too. `host_secrets` keeps using the network's deploy token, or the root token before this host has made one.
 
 ## Backups
 

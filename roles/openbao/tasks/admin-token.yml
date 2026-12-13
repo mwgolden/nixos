@@ -4,7 +4,9 @@
 # kept for the root token, and why). Made and renewed like the other
 # tokens (tokens.yml): secrets/<network>/<host>-admin-token. Its policy is
 # written again on every deploy, from the same facts, so it follows new
-# networks, hosts and admins. Included at the end of configure.yml.
+# networks, hosts and admins; the admin token may write it itself, so a
+# deploy needs the root token only on a host's first one (token.yml).
+# Included from configure.yml before the deploy's own work.
 
 - name: Note what the admin token may do
   ansible.builtin.set_fact:
@@ -14,7 +16,7 @@
         policy: >-
           {{ ([openbao_network_mount] + openbao_kv_mounts)
              | openbao_admin_policy(
-                 (openbao_pki_all | default([])) if openbao_pki | bool else [],
+                 (openbao_pki_networks + openbao_pki_ui) if openbao_pki | bool else [],
                  openbao_admin_token_policies,
                  openbao_admins if openbao_ssh_user_ca else [],
                  ssh_user_ca=openbao_ssh_user_ca, ssh_host_ca=openbao_ssh_host_ca, pki=openbao_pki | bool,
@@ -30,7 +32,11 @@
          | map(attribute='name') | list
          + ((openbao_pki_ui | map(attribute='token') | map(attribute='name') | list) if openbao_pki | bool else []) }}
 
+# Replacing it (-e openbao_rotate_tokens=true) revokes the token in use,
+# so that is done with the root token.
 - name: Make and renew the admin token
   ansible.builtin.include_tasks: tokens.yml
   vars:
     openbao_token_set: "{{ openbao_admin_token_set }}"
+    openbao_tokens_with: >-
+      {{ openbao_init.root_token if openbao_rotate_tokens | default(false) | bool else openbao_token }}

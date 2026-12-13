@@ -1798,8 +1798,9 @@ def openbao_ssh_host_roles(inventory, instance):
 
 def openbao_endpoint(inventory, host):
     """How this machine reaches an openbao host's API, by host ID: url, the
-    certificate to trust ("" without TLS) and the init file with its root
-    token, both relative to the repository."""
+    certificate to trust ("" without TLS), the init file with its root
+    token and the admin token's file (roles/openbao, admin-token.yml), all
+    relative to the repository."""
     bao = inventory["hosts"][host]
     settings = bao.get("settings") or {}
     tls = settings.get("tls", "none") != "none"
@@ -1808,6 +1809,7 @@ def openbao_endpoint(inventory, host):
         "url": f"{'https' if tls else 'http'}://{bao['ip']}:{int(settings.get('port', DEFAULT_OPENBAO_PORT))}",
         "ca_file": f"secrets/{net}/{name}-tls.crt" if tls else "",
         "init_file": f"secrets/{net}/{name}-init.json",
+        "admin_file": f"secrets/{net}/{name}-admin-token",
         "via_router": bao["attach"]["via_router"],
     }
 

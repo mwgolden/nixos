@@ -80,8 +80,13 @@
         url: "{{ nixos_base_host_ca.url }}/v1/ssh-host-signer/sign/hosts-{{ vm.network.name }}"
         method: POST
         headers:
+          # The admin token when the OpenBao host has made it, otherwise
+          # the root token (roles/openbao, admin-token.yml).
           X-Vault-Token: >-
-            {{ (lookup('ansible.builtin.file', role_path ~ '/../../' ~ nixos_base_host_ca.init_file) | from_json).root_token }}
+            {{ (lookup('ansible.builtin.file', role_path ~ '/../../' ~ nixos_base_host_ca.admin_file,
+                        errors='ignore') | default('', true) | trim)
+                or ((lookup('ansible.builtin.file', role_path ~ '/../../' ~ nixos_base_host_ca.init_file,
+                            errors='ignore') or '{}') | from_json).root_token | default('') }}
         body_format: json
         body:
           public_key: "{{ nixos_base_host_pub.content | b64decode | trim }}"
