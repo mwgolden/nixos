@@ -14,3 +14,14 @@ storage: local-lvm        # for its disk, a full copy of the template's
 # account resets). Plain keys, so getting in never depends on OpenBao.
 admin_key_files:
   - ~/.ssh/nixlab_admin.pub
+
+# What the UI machine runs from, installed the first time only: afterwards
+# its copies are the real ones and are never replaced (HOME-CORE.md, 2.1).
+#   networks_from   a folder whose *.yaml files become the network
+#                   repository's first commit
+#   bootstrap_from  a folder holding proxmox/.env and secrets/, as this
+#                   checkout does; .env's key files are copied as well
+# Empty leaves that one out. Moving the real ones over is the migration
+# (roadmap E12).
+networks_from: ""
+bootstrap_from: ""

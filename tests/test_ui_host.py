@@ -190,6 +190,172 @@ class TestPlaybook(unittest.TestCase):
         self.assertNotIn("isn't in reserved", result.stdout)
 
 
+class TestEnv(unittest.TestCase):
+    TEXT = ("export PROXMOX_TOKEN_ID=automation\nexport PROXMOX_TOKEN_SECRET=s3cret\n"
+            "export NIXOS_INSTALLER_KEY=~/.ssh/installer\nexport NIXOS_INSTALLER_PUBLIC_KEY=\"~/.ssh/installer.pub\"\n"
+            "export NIXOS_DEPLOYMENT_PUBLIC_KEY=keys/deploy.pub\nexport NIXOS_DEPLOYMENT_PRIVATE_KEY=/k/deploy\n")
+
+    def test_key_files_move_to_keys(self):
+        env = ui_host.ui_host_env(self.TEXT, "/var/lib/nixlab/keys", "/home/m", "/src")
+        self.assertIn("export PROXMOX_TOKEN_SECRET=s3cret\n", env["text"])
+        self.assertIn("export NIXOS_INSTALLER_PUBLIC_KEY=/var/lib/nixlab/keys/installer.pub\n", env["text"])
+        self.assertIn("export NIXOS_DEPLOYMENT_PRIVATE_KEY=/var/lib/nixlab/keys/deploy\n", env["text"])
+        files = {f["variable"]: f for f in env["files"]}
+        self.assertEqual(files["NIXOS_INSTALLER_KEY"]["src"], "/home/m/.ssh/installer")
+        self.assertEqual(files["NIXOS_DEPLOYMENT_PUBLIC_KEY"]["src"], "/src/keys/deploy.pub")
+        self.assertTrue(files["NIXOS_DEPLOYMENT_PRIVATE_KEY"]["private"])
+        self.assertFalse(files["NIXOS_DEPLOYMENT_PUBLIC_KEY"]["private"])
+
+    def test_missing_variables_named_values_not(self):
+        with self.assertRaises(ValueError) as caught:
+            ui_host.ui_host_env("export PROXMOX_TOKEN_SECRET=s3cret\n", "/k")
+        self.assertIn("NIXOS_DEPLOYMENT_PRIVATE_KEY", str(caught.exception))
+        self.assertNotIn("s3cret", str(caught.exception))
+
+    def test_clashing_names(self):
+        text = self.TEXT.replace("/k/deploy", "/other/deploy.pub")
+        with self.assertRaises(ValueError):
+            ui_host.ui_host_env(text, "/k", "/home/m", "/src")
+
+    def test_urls(self):
+        for url in ("https://gitea.home.arpa/me/networks.git", "git@github.com:me/networks.git", "ssh://git@h/x"):
+            self.assertTrue(ui_host.ui_host_is_url(url), url)
+        for path in ("networks", "/home/m/networks", "~/n"):
+            self.assertFalse(ui_host.ui_host_is_url(path), path)
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class TestInstall(unittest.TestCase):
+    """playbooks/tasks/ui-host-install.yml on this machine, into a temporary
+    home, from a temporary code repository: the code, the network repository
+    and the bootstrap set. The virtualenv, front end and service steps are
+    turned off; they need the UI machine."""
+
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.home = self.dir / "home"
+        self.home.mkdir()
+        self.repo = self.dir / "code"
+        self.repo.mkdir()
+        (self.repo / "requirements.txt").write_text("fastapi\n")
+        (self.repo / ".gitignore").write_text("secrets/*\nproxmox/.env\n")
+        (self.repo / "proxmox").mkdir()
+        (self.repo / "proxmox" / "vars.yaml").write_text("x: 1\n")
+        self.git("init", "-q", "-b", "main")
+        self.commit("first")
+        self.nets = self.dir / "nets"
+        self.nets.mkdir()
+        (self.nets / "home.yaml").write_text("network: {name: home}\n")
+        (self.nets / "README.md").write_text("not a network file\n")
+        self.boot = self.dir / "boot"
+        (self.boot / "proxmox").mkdir(parents=True)
+        (self.boot / "secrets" / "home").mkdir(parents=True)
+        (self.boot / "secrets" / "home" / "openbao-init.json").write_text("{}\n")
+        (self.boot / "keys").mkdir()
+        for name in ("installer", "installer.pub", "deploy", "deploy.pub"):
+            (self.boot / "keys" / name).write_text(f"{name}\n")
+        (self.boot / "proxmox" / ".env").write_text(
+            "export PROXMOX_TOKEN_SECRET=test\nexport NIXOS_INSTALLER_KEY=keys/installer\n"
+            "export NIXOS_INSTALLER_PUBLIC_KEY=keys/installer.pub\n"
+            f"export NIXOS_DEPLOYMENT_PUBLIC_KEY={self.boot}/keys/deploy.pub\n"
+            "export NIXOS_DEPLOYMENT_PRIVATE_KEY=keys/deploy\n")
+        self.play = self.dir / "play.yaml"
+        self.play.write_text(yaml.safe_dump([{
+            "hosts": "localhost", "gather_facts": False,
+            "vars": {"ui_host_home": str(self.home), "ui_host_port": 0, "ui_host": {},
+                     "vm": {"name": "nixlab"}, "final": {"ip": "127.0.0.1"}},
+            "tasks": [{"ansible.builtin.import_tasks": str(ROOT / "playbooks" / "tasks" / "ui-host-install.yml")}],
+        }]))
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", "-C", str(cwd or self.repo), *args], check=True, capture_output=True,
+                              text=True, env=dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+                                                  GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")).stdout.strip()
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def install(self, networks_from=None, bootstrap_from=None):
+        user = pathlib.Path.home().owner()
+        extra = {"ui_host_repo": str(self.repo), "ui_host_user": user,
+                 "ui_host_as": ["env", f"HOME={self.home}", f"PATH={os.environ['PATH']}"],
+                 "ui_host_install_venv": False, "ui_host_install_web": False, "ui_host_install_service": False,
+                 "ui_host_networks_from": str(networks_from or ""), "ui_host_bootstrap_from": str(bootstrap_from or "")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_"))}
+        env.update(ANSIBLE_NOCOLOR="1", ANSIBLE_FORCE_COLOR="0", TMPDIR=str(self.dir))
+        return subprocess.run([str(ANSIBLE_PLAYBOOK), str(self.play), "-e", json.dumps(extra)],
+                              cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+
+    def test_installs_then_never_replaces(self):
+        first = self.git("rev-parse", "HEAD")
+        result = self.install(self.nets, self.boot)
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        code = self.home / "nixos"
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=code), first)
+        self.assertFalse((self.dir / f"nixlab-ui-code-{first[:12]}.bundle").exists())
+
+        networks = self.home / "networks"
+        self.assertEqual(sorted(p.name for p in networks.iterdir() if p.name != ".git"), ["home.yaml"])
+        self.assertEqual(self.git("log", "--format=%an %s", cwd=networks),
+                         f"nixlab web UI Network files from {self.nets}")
+
+        env = (code / "proxmox" / ".env").read_text()
+        keys = self.home / "keys"
+        self.assertIn(f"export NIXOS_DEPLOYMENT_PRIVATE_KEY={keys}/deploy\n", env)
+        self.assertIn(f"export NIXOS_DEPLOYMENT_PUBLIC_KEY={keys}/deploy.pub\n", env)
+        self.assertIn("export PROXMOX_TOKEN_SECRET=test\n", env)
+        self.assertEqual((keys / "deploy").read_text(), "deploy\n")
+        self.assertEqual((keys / "deploy").stat().st_mode & 0o777, 0o600)
+        self.assertEqual((keys / "deploy.pub").stat().st_mode & 0o777, 0o644)
+        self.assertEqual((code / "proxmox" / ".env").stat().st_mode & 0o777, 0o600)
+        init = code / "secrets" / "home" / "openbao-init.json"
+        self.assertEqual(init.read_text(), "{}\n")
+        self.assertEqual(init.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("PROXMOX_TOKEN_SECRET=test", result.stdout)
+
+        # A second run: the code moves on; the network repository and the
+        # bootstrap set stay as they were, whatever the sources now hold.
+        (self.repo / "proxmox" / "vars.yaml").write_text("x: 2\n")
+        second = self.commit("second")
+        (self.nets / "lab.yaml").write_text("network: {name: lab}\n")
+        (self.boot / "proxmox" / ".env").write_text("export PROXMOX_TOKEN_SECRET=other\n")
+        (code / "secrets" / "kept").write_text("made on the UI machine\n")
+        result = self.install(self.nets, self.boot)
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=code), second)
+        self.assertEqual((code / "proxmox" / "vars.yaml").read_text(), "x: 2\n")
+        self.assertFalse((networks / "lab.yaml").exists())
+        self.assertEqual(self.git("rev-list", "--count", "HEAD", cwd=networks), "1")
+        self.assertIn("export PROXMOX_TOKEN_SECRET=test\n", (code / "proxmox" / ".env").read_text())
+        self.assertTrue((code / "secrets" / "kept").exists())
+        self.assertIn("is already a repository; it is never replaced", result.stdout)
+        self.assertIn("the bootstrap set is in place; it is never replaced", result.stdout)
+
+    def test_refuses_uncommitted_code(self):
+        (self.repo / "requirements.txt").write_text("changed\n")
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("uncommitted changes to tracked files", result.stdout)
+        self.assertFalse((self.home / "nixos").exists())
+
+    def test_nothing_named_nothing_installed(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        self.assertTrue((self.home / "nixos" / "requirements.txt").exists())
+        self.assertFalse((self.home / "networks").exists())
+        self.assertFalse((self.home / "nixos" / "proxmox" / ".env").exists())
+        self.assertIn("networks_from is empty", result.stdout)
+        self.assertIn("bootstrap_from is empty", result.stdout)
+
+    def test_refuses_a_git_url(self):
+        result = self.install(networks_from="git@github.com:me/networks.git")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("only a folder is supported so far", result.stdout)
+
+
 @unittest.skipUnless(os.environ.get("NIXLAB_TEST_NIX") == "1", "set NIXLAB_TEST_NIX=1 to evaluate with Nix")
 class TestNixConfiguration(unittest.TestCase):
     """Renders the files ui-host.yaml installs in /etc/nixos, with the same

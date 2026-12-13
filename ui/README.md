@@ -83,7 +83,22 @@ To answer browsers on other machines, as on the UI machine ([HOME-CORE.md](../do
 
 ### On the UI machine
 
-The UI machine isn't built yet (roadmap epic E8, [docs/plans/HOME-CORE-ROADMAP.md](../docs/plans/HOME-CORE-ROADMAP.md)). The plan ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), section 2) is that it's NixOS and runs the server as a service from a virtualenv made from `requirements.txt`, not in Docker. What exists today: `bootstrap.sh` can build the installer ISO with the machine's own Nix (`NIXLAB_NATIVE_NIX=1`), as it will there. The project's Docker image is now only the `nix` stage that `bootstrap.sh` builds the ISO in on a workstation without Nix.
+The UI machine ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), section 2) is a NixOS VM of its own, `nixlab`, set up from a workstation by `playbooks/ui-host.yaml` with the settings in [ui-host/settings.yaml](../ui-host/settings.yaml). It isn't in any network file, so no network's deploy or destroy touches it. The playbook has been written and tested here but not yet run against Proxmox (roadmap E8, [docs/plans/HOME-CORE-ROADMAP.md](../docs/plans/HOME-CORE-ROADMAP.md)).
+
+```bash
+source proxmox/.env
+ansible-playbook playbooks/ui-host.yaml -e ui_host_check_only=true   # checks only
+ansible-playbook playbooks/ui-host.yaml                              # creates or updates it
+```
+
+It makes the VM (a full, untagged clone of the template), installs its NixOS configuration ([ui-host/configuration.nix.j2](../ui-host/configuration.nix.j2)), and then installs what the UI runs from in `/var/lib/nixlab`, as user `nixlab`:
+
+- **every time**, the committed code (HEAD of this checkout, which must have no uncommitted changes to tracked files) in `nixos/`, the virtualenv in `venv/` when `requirements.txt` changed, the front end, built there with Node, and a restart of the `nixlab-ui` service;
+- **the first time only**, the network repository in `networks/`, from the folder `networks_from` names, and the bootstrap set (`proxmox/.env` and `secrets/` from the folder `bootstrap_from` names; the key files `.env` names are copied to `keys/`, and the copy names them there). After that the UI machine's copies are the real ones and are never replaced.
+
+The server runs with the machine's own Nix for `bootstrap.sh` (`NIXLAB_NATIVE_NIX=1`), and listens on 127.0.0.1 until it has a certificate (roadmap E9): reach it with `ssh -L 8470:127.0.0.1:8470 admin@<its address>`. Accounts are made there with `nixlab-ui user add <name> --role admin`, kept in `/var/lib/nixlab/ui/users.json`.
+
+The project's Docker image is now only the `nix` stage that `bootstrap.sh` builds the ISO in on a workstation without Nix.
 
 ## Access
 

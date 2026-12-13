@@ -8,7 +8,8 @@ VM ID and address stay clear of the networks' hosts.
 import ipaddress
 import re
 
-KEYS = {"vm_id", "name", "ip", "network", "cores", "memory_mb", "storage", "admin_key_files"}
+KEYS = {"vm_id", "name", "ip", "network", "cores", "memory_mb", "storage", "admin_key_files",
+        "networks_from", "bootstrap_from"}
 REQUIRED = ("vm_id", "name", "ip", "network", "admin_key_files")
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 PUBLIC_KEY = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com"
@@ -72,6 +73,10 @@ def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=No
             elif not text.strip() or not all(PUBLIC_KEY.match(line.strip())
                                              for line in text.strip().splitlines() if line.strip()):
                 errors.append(f"{where}: {path} isn't an SSH public key (a .pub file).")
+
+    for key in ("networks_from", "bootstrap_from"):
+        if settings.get(key) not in (None, "") and not isinstance(settings[key], str):
+            errors.append(f"{where}: {key} must be a folder's path.")
 
     ip = _addr(settings["ip"])
     if ip is None:
@@ -164,7 +169,57 @@ def ui_host_vm(settings, network_files, bridge_default):
     }
 
 
+# The variables in proxmox/.env that name key files, which the UI machine
+# keeps in its own keys/ folder.
+KEY_VARIABLES = ("NIXOS_INSTALLER_KEY", "NIXOS_INSTALLER_PUBLIC_KEY",
+                 "NIXOS_DEPLOYMENT_PUBLIC_KEY", "NIXOS_DEPLOYMENT_PRIVATE_KEY")
+ENV_LINE = re.compile(r"^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+
+
+def _unquote(value):
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
+
+
+def ui_host_env(text, keys_dir, home="~", base=""):
+    """proxmox/.env for the UI machine, from a workstation's: each key file
+    variable points into keys_dir instead (a relative path in it is from
+    base, the folder holding proxmox/). Returns {text, files}, files
+    being [{variable, src, dest, private}] to copy. Other lines are kept as
+    they are. Values are never put in an error message."""
+    lines, files, seen = [], [], set()
+    for line in (text or "").splitlines():
+        match = ENV_LINE.match(line)
+        if match and match.group(2) in KEY_VARIABLES:
+            prefix, name, value = match.groups()
+            src = _unquote(value)
+            if src.startswith("~/"):
+                src = home.rstrip("/") + src[1:]
+            elif base and not src.startswith("/"):
+                src = f"{base.rstrip('/')}/{src}"
+            filename = src.rsplit("/", 1)[-1]
+            dest = f"{keys_dir.rstrip('/')}/{filename}"
+            if dest in {f["dest"] for f in files} and src not in {f["src"] for f in files}:
+                raise ValueError(f"proxmox/.env: two key files are named {filename}; rename one.")
+            files.append({"variable": name, "src": src, "dest": dest, "private": not filename.endswith(".pub")})
+            seen.add(name)
+            line = f"{prefix}{name}={dest}"
+        lines.append(line)
+    missing = [v for v in KEY_VARIABLES if v not in seen]
+    if missing:
+        raise ValueError(f"proxmox/.env doesn't set {', '.join(missing)}.")
+    unique = {f["src"]: f for f in files}
+    return {"text": "\n".join(lines) + "\n", "files": list(unique.values())}
+
+
+def ui_host_is_url(value):
+    return bool(re.match(r"^([a-z+]+://|[^/\s]+@[^/\s]+:)", str(value or "")))
+
+
 class FilterModule:
     def filters(self):
         return {"ui_host_errors": ui_host_errors, "ui_host_proxmox_errors": ui_host_proxmox_errors,
-                "ui_host_places": ui_host_places, "ui_host_vm": ui_host_vm}
+                "ui_host_places": ui_host_places, "ui_host_vm": ui_host_vm, "ui_host_env": ui_host_env,
+                "ui_host_is_url": ui_host_is_url}

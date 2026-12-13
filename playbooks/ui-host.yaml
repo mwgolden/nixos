@@ -16,7 +16,11 @@
 # clone boots at the template's address), checks it is VM vm_id by its MAC
 # address and gives it its own SSH host keys, as deploys do, installs its
 # NixOS configuration (ui-host/configuration.nix.j2) and switches to it,
-# which moves it to its own address.
+# which moves it to its own address. Then it installs what the UI runs
+# from (tasks/ui-host-install.yml): the code, every time, and the network
+# repository and bootstrap set the first time only, from networks_from and
+# bootstrap_from in the settings (or -e ui_host_networks_from=<folder>
+# -e ui_host_bootstrap_from=<folder>).
 #
 # It holds the template lock throughout: no deploy clones onto the
 # template's address meanwhile, and the template isn't rebuilt under it.
@@ -189,6 +193,7 @@
         ui_host_admin_keys: >-
           {{ ui_host_keys.values() | map('trim') | map('split', '\n') | flatten | map('trim') | select | list }}
         ui_host_allow: "{{ ui_host_place.allow }}"
+        ui_host: "{{ ui_host }}"
       changed_when: false
 
 - name: Configure the UI machine
@@ -257,8 +262,5 @@
         - nft list chain inet nixos-fw input-allow
       changed_when: false
 
-    - name: Say how to log in
-      ansible.builtin.debug:
-        msg: >-
-          {{ vm.name }} is at {{ final.ip }}: ssh -i <an admin key> admin@{{ final.ip }}.
-          The UI service waits for its code and virtualenv (roadmap S8.3).
+    - name: Install what the UI runs from
+      ansible.builtin.import_tasks: tasks/ui-host-install.yml
