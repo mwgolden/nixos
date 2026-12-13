@@ -74,6 +74,14 @@ Runs started here then read the selected release's own checkout, so selecting an
 
 On the UI machine, `nixlab-ui release list`, `nixlab-ui release make [--code-name <name>] [--notes <text>] [--select] [--by <account>]` and `nixlab-ui release select <tag>` do the same from a terminal, as the service's user. `./install-home-core.sh` makes the first release this way.
 
+`nixlab-ui remote gitea [--host home.gitea] [--repo networks]` makes gitea on home the network repository's remote ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 3.2), each part only when it's missing:
+- a private repository owned by gitea's admin, whose login comes from gitea's secrets;
+- an SSH key for `nixlab`, added there as a deploy key with write access;
+- trust in gitea's SSH host key through home's SSH host CA;
+- the remote `origin`.
+
+It then pushes the branch and the release tags. The UI pushes there afterwards, as for any remote. `./install-home-core.sh` runs it after deploying gitea.
+
 `nixlab-ui playbook playbooks/<file>.yaml [-e ...]` runs a playbook there the way the UI's runs do (as `nixlab`, from the checkout, with `proxmox/.env` and the network repository), without a record in Runs: for a terminal, `./install-home-core.sh`'s deploys and the migration's checks.
 
 ## Runs

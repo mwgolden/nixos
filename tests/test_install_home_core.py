@@ -259,7 +259,8 @@ class TestStages(unittest.TestCase):
         self.assertEqual(self.ran.remote(), [
             "nixlab-ui playbook playbooks/deploy-host.yaml -e network=home -e host=openbao",
             "nixlab-ui playbook playbooks/deploy-host.yaml -e network=home -e host=openbao",
-            "nixlab-ui playbook playbooks/deploy-host.yaml -e network=home -e host=gitea"])
+            "nixlab-ui playbook playbooks/deploy-host.yaml -e network=home -e host=gitea",
+            "nixlab-ui remote gitea"])
         self.install().stage_core(settings(gitea=False))
         self.assertEqual(len(self.ran.remote()), 2)
 

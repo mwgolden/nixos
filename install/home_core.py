@@ -389,6 +389,10 @@ class Install:
             result = self.ssh(s, f"nixlab-ui playbook playbooks/deploy-host.yaml -e network=home -e host={host}")
             if result.returncode != 0:
                 raise Refused([f"Deploying home.{host} failed (above). Fix that, then run this again."])
+        if s.get("gitea", True):
+            self.out("-- gitea as the network repository's remote")
+            if self.ssh(s, "nixlab-ui remote gitea").returncode != 0:
+                raise Refused(["Making gitea the network repository's remote failed (above)."])
 
     def stage_handover(self, s):
         """Stage 6: what to do next, and the TLS root to trust, copied here."""

@@ -58,6 +58,7 @@ let
     case "''${1:-}" in
       user) module=ui.server.users ;;
       release) module=ui.server.releases ;;
+      remote) module=ui.server.remote ;;
       playbook)
         # A playbook from the checkout, as the UI's runs start one: with
         # proxmox/.env, the network repository and the machine's own Nix.
@@ -72,6 +73,7 @@ let
       *)
         echo "usage: nixlab-ui user add|reset|list|remove ..." >&2
         echo "       nixlab-ui release list|make|select ..." >&2
+        echo "       nixlab-ui remote gitea [--host home.gitea] [--repo networks]" >&2
         echo "       nixlab-ui playbook playbooks/<file>.yaml [-e ...]" >&2
         echo "The service: systemctl status nixlab-ui, journalctl -u nixlab-ui" >&2
         exit 2 ;;
