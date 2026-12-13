@@ -147,11 +147,12 @@ export function RunTable({ runs }: { runs: Run[] }) {
   return (
     <div className="table-wrap">
       <table>
-        <thead><tr><th>Run</th><th>Started</th><th>Took</th><th>Status</th></tr></thead>
+        <thead><tr><th>Run</th><th>By</th><th>Started</th><th>Took</th><th>Status</th></tr></thead>
         <tbody>
           {runs.map((r) => (
             <tr key={r.id}>
               <td><a href={`#/runs/${r.id}`}>{runTitle(r)}</a></td>
+              <td>{r.user ?? <span className="muted">–</span>}</td>
               <td>{when(r.started)}</td>
               <td className="num">{duration(r)}</td>
               <td><StatusBadge status={r.status} /></td>
@@ -270,7 +271,7 @@ export function RunPage({ id }: { id: string }) {
         </div>
       </div>
       <p className="muted small">
-        <code>{run.command.join(" ")}</code> · started {when(run.started)} · {going ? "running for" : "took"} {duration(run)}
+        <code>{run.command.join(" ")}</code>{run.user && <> · by {run.user}</>} · started {when(run.started)} · {going ? "running for" : "took"} {duration(run)}
         {run.rc !== null && <> · exit {run.rc}</>}
       </p>
       {(run.release || run.network_files) && (

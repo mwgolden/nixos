@@ -141,6 +141,7 @@ export interface Run {
   status: "running" | "cancelling" | "succeeded" | "failed" | "cancelled" | "interrupted";
   rc: number | null;
   pid: number | null;
+  user?: string | null; // the account that started it
   // Which network files it read: a release, or a folder that isn't a repository.
   release?: { tag: string; commit: string; code_name: string };
   network_files?: string;

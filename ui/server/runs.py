@@ -239,7 +239,7 @@ class Runs:
             raise RunError(f"Type '{self.template_name}' to confirm.")
         return playbook, extra, flags
 
-    def start(self, action, network=None, host=None, confirm=None, options=None):
+    def start(self, action, network=None, host=None, confirm=None, options=None, user=None):
         if action not in self.actions:
             raise RunError(f"Unknown action '{action}'.")
         files = self.files_for(action)
@@ -265,6 +265,7 @@ class Runs:
                 shown = ["ansible-playbook"] + command[1:]
             run = {
                 "id": run_id, "action": action, "playbook": playbook, "network": network, "host": host,
+                "user": user,
                 "options": {k: v for k, v in (options or {}).items() if v},
                 "command": shown,
                 "started": _now(started), "finished": None, "status": "running", "rc": None, "pid": None,

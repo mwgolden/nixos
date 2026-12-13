@@ -166,6 +166,11 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                                        if not code else "That code is wrong or was already used.",
                              "step_up": True}, status_code=403)
 
+    def who(raw):
+        """The signed-in account, and the identity its git commits and tags use."""
+        name = raw.scope["state"]["session"]["user"]
+        return name, (name, f"{name}@nixlab-ui")
+
     def require_name(name):
         if networks.path(name) is None:
             raise HTTPException(400, "A network name is lowercase letters, digits and '-', "
@@ -212,11 +217,11 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         return releases().listing(fetch=fetch)
 
     @api.post("/api/releases")
-    def make_release(request: ReleaseRequest):
+    def make_release(request: ReleaseRequest, raw: Request):
         """Tags the branch's head as a release, when every file as
         committed passes the checks, and pushes the tag."""
         try:
-            return releases().make(request.code_name, request.notes)
+            return releases().make(request.code_name, request.notes, author=who(raw)[1])
         except (ReleaseError, GitError) as err:
             return JSONResponse({"detail": str(err)}, status_code=409)
 
@@ -233,9 +238,9 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             return JSONResponse({"detail": str(err)}, status_code=409)
 
     @api.post("/api/releases/{tag}/select")
-    def select_release(tag: str):
+    def select_release(tag: str, raw: Request):
         try:
-            return Selection(releases()).select(tag)
+            return Selection(releases()).select(tag, by=who(raw)[0])
         except (ReleaseError, GitError) as err:
             return JSONResponse({"detail": str(err)}, status_code=409)
 
@@ -265,7 +270,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 "diff": editor.diff(disk, text, name), **networks.validate(name, text)}
 
     @api.put("/api/networks/{name}")
-    def save(name: str, request: SaveRequest):
+    def save(name: str, request: SaveRequest, raw: Request):
         require_name(name)
         disk = networks.read_text(name)
         if disk is None:
@@ -287,7 +292,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         repo = Repo(networks.dir)
         if repo.why_not() is None:
             try:
-                result["commit"] = repo.commit_file(f"{name}.yaml", editor.change_summary(name, disk, request.text))
+                result["commit"] = repo.commit_file(f"{name}.yaml", editor.change_summary(name, disk, request.text),
+                                                    author=who(raw)[1])
             except GitError as err:
                 result["commit_error"] = f"Saved, but not committed: {err}"
             if result["commit"]:
@@ -344,7 +350,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 problem = template.guard(bool(request.options.get("force")))
                 if problem:
                     raise RunError(problem, 409)
-            return runs.start(request.action, request.network, request.host, request.confirm, request.options)
+            return runs.start(request.action, request.network, request.host, request.confirm, request.options,
+                              user=session["user"])
         except RunError as err:
             return run_error(err)
 

@@ -543,6 +543,7 @@ class RepoEndpoint(UiTestCase):
         self.assertIsNone(body["commit_error"])
         self.assertEqual(body["commit"], g("rev-parse", "--short", "HEAD").strip())
         self.assertEqual(g("log", "-1", "--format=%s").strip(), "lab: change router")
+        self.assertEqual(g("log", "-1", "--format=%an <%ae>").strip(), "admin <admin@nixlab-ui>")
 
     def test_saving_outside_a_repository_doesnt_commit(self):
         self.sign_in()
@@ -592,6 +593,10 @@ class RepoEndpoint(UiTestCase):
         response = self.client.post("/api/releases", json={"code_name": "first_light", "notes": "x"}, headers=ORIGIN)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["code_name"], "first_light")
+        self.assertEqual(response.json()["made_by"], "admin <admin@nixlab-ui>")
+        selected = self.client.post(f"/api/releases/{response.json()['tag']}/select", headers=ORIGIN)
+        self.assertEqual(selected.status_code, 200, selected.text)
+        self.assertEqual(selected.json()["selected"]["by"], "admin")
         listed = self.client.get("/api/releases").json()["releases"]
         self.assertEqual([r["code_name"] for r in listed], ["first_light"])
         again = self.client.post("/api/releases", json={"code_name": "first_light"}, headers=ORIGIN)

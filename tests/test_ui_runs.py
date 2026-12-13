@@ -245,6 +245,7 @@ class RunsApi(RunsTestCase):
         response = self.client.post("/api/runs", json=body, headers=ORIGIN)
         self.assertEqual(response.status_code, 200, response.text)
         run_id = response.json()["id"]
+        self.assertEqual(response.json()["user"], "admin")
         with self.client.stream("GET", f"/api/runs/{run_id}/stream") as stream:
             text = "".join(stream.iter_text())
         self.assertIn("event: update", text)

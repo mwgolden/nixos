@@ -123,7 +123,7 @@ export function ReleasesPage() {
       <section className="repo-status">
         {selected
           ? <div>Deploys use <strong>{selected.tag}</strong> <span className="code-name">{selected.code_name}</span>{" "}
-              <span className="muted small">selected {when(selected.at)}</span>
+              <span className="muted small">selected {when(selected.at)}{selected.by && ` by ${selected.by}`}</span>
               {status?.branch_ahead ? <div className="muted small">The branch has {status.branch_ahead} commit
                 {status.branch_ahead === 1 ? "" : "s"} not in it.</div> : null}
             </div>
