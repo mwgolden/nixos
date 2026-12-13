@@ -31,7 +31,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 
 ### F1.1 One setting
 
-- [ ] **S1.1.1 `NIXLAB_NETWORKS_DIR` for the playbooks and scripts.** `network_config_dir` defaults to `$NIXLAB_NETWORKS_DIR` when set, else `networks/`; `scripts/ssh-cert` reads the same. *Tests:* `validate-network.yaml` against a fixture folder through the variable; `ssh-cert --config` through it.
+- [x] **S1.1.1 `NIXLAB_NETWORKS_DIR` for the playbooks and scripts.** `network_config_dir` defaults to `$NIXLAB_NETWORKS_DIR` when set, else `networks/`; `scripts/ssh-cert` reads the same. *Tests:* `validate-network.yaml` against a fixture folder through the variable; `ssh-cert --config` through it.
 - [ ] **S1.1.2 The UI server reads it.** `Networks`, the editor's saves and the runs use the same folder; runs pass it on to `ansible-playbook`; the Networks page says which folder it is. *Tests:* the server reads and saves in the folder named, and runs get it in their environment.
 
 ## E2. The network repository

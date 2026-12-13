@@ -1,5 +1,7 @@
-# Folder holding one <name>.yaml file per network.
-network_config_dir: "{{ role_path }}/../../networks"
+# Folder holding one <name>.yaml file per network: $NIXLAB_NETWORKS_DIR
+# when set (relative to the repository root, where playbooks are run),
+# else networks/. The web UI and scripts/ssh-cert read the same variable.
+network_config_dir: "{{ lookup('ansible.builtin.env', 'NIXLAB_NETWORKS_DIR') | default(role_path ~ '/../../networks', true) }}"
 
 # Name of the network to select, or '' to only check them all. When set,
 # the fact network_config holds that network's file.

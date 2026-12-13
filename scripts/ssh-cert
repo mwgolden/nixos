@@ -16,6 +16,8 @@
 #   --instance <id>    the CA's host, as <network>.<host> (default home.openbao)
 #   --addr <url>       OpenBao's address (default: read from networks/<network>.yaml)
 #
+# Network files are read from $NIXLAB_NETWORKS_DIR when set, else networks/.
+#
 # Certificates go to ~/.ssh/nixlab/<role>-cert.pub. Nothing is written to
 # ~/.ssh/config: --config prints blocks to paste there. The OpenBao token is
 # used for these requests only and revoked before the script ends.
@@ -23,6 +25,7 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+networks="${NIXLAB_NETWORKS_DIR:-$repo/networks}"
 dir="$HOME/.ssh/nixlab"
 key="$HOME/.ssh/id_ed25519"
 ttl=""
@@ -45,7 +48,7 @@ while [ $# -gt 0 ]; do
     --clean) mode="clean"; shift ;;
     --config) mode="config"; shift ;;
     --trust-hosts) mode="trust"; shift ;;
-    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,/^$/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1 (see --help)" ;;
     *) args+=("$1"); shift ;;
   esac
@@ -89,7 +92,7 @@ clean() {
 
 # A network's DNS domain and address prefix, from its file in networks/.
 network_facts() {
-  python3 - "$repo/networks/$1.yaml" <<'EOF'
+  python3 - "$networks/$1.yaml" <<'EOF'
 import sys
 try:
     import yaml
@@ -105,7 +108,7 @@ EOF
 config() {
   [ ${#args[@]} -gt 0 ] || die "--config needs one or more network names"
   for net in "${args[@]}"; do
-    [ -f "$repo/networks/$net.yaml" ] || die "no networks/$net.yaml"
+    [ -f "$networks/$net.yaml" ] || die "no $networks/$net.yaml"
     read -r type domain prefix < <(network_facts "$net")
     # A home network's DNS isn't this project's, so its hosts are reached by address.
     local patterns="*.$domain $prefix"
@@ -127,15 +130,15 @@ EOF
 trust_hosts() {
   [ ${#args[@]} -gt 0 ] || die "--trust-hosts needs one or more network names"
   for net in "${args[@]}"; do
-    [ -f "$repo/networks/$net.yaml" ] || die "no networks/$net.yaml"
-    python3 - "$repo" "$net" <<'EOF'
+    [ -f "$networks/$net.yaml" ] || die "no $networks/$net.yaml"
+    python3 - "$repo" "$net" "$networks" <<'EOF'
 import sys, pathlib
 try:
     import yaml
 except ImportError:
     sys.exit("python3 has no yaml module; install PyYAML")
-repo, name = pathlib.Path(sys.argv[1]), sys.argv[2]
-net = yaml.safe_load((repo / "networks" / f"{name}.yaml").read_text())["network"]
+repo, name, networks = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3])
+net = yaml.safe_load((networks / f"{name}.yaml").read_text())["network"]
 ai = (net.get("security") or {}).get("administrative_identity") or {}
 if not ai.get("ssh_host_ca"):
     print(f"# {name}: no SSH host CA (administrative_identity.ssh_host_ca isn't set)", file=sys.stderr)
@@ -156,7 +159,7 @@ openbao_addr() {
   [ -n "$addr" ] && { echo "$addr"; return; }
   [ -n "${BAO_ADDR:-}" ] && { echo "$BAO_ADDR"; return; }
   local net=${instance%%.*} host=${instance#*.}
-  python3 - "$repo/networks/$net.yaml" "$host" <<'EOF'
+  python3 - "$networks/$net.yaml" "$host" <<'EOF'
 import sys
 try:
     import yaml

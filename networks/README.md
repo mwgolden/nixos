@@ -2,6 +2,8 @@
 
 Each `<name>.yaml` here describes one network and the VMs on it. The file's name must match `network.name`. Git ignores these files: they show your addresses, port forwards and users, so they stay out of the repository. Keep them in a private repository of their own if you want their history. [tests/fixtures/networks/](../tests/fixtures/networks/) has small examples of a network on the home LAN (`home.yaml`) and an isolated one behind the router VM (`lab.yaml`).
 
+To keep them somewhere else, such as a repository of their own, set `NIXLAB_NETWORKS_DIR` to that folder. The playbooks, the [web UI](../ui/README.md) and `scripts/ssh-cert` all read the files from there instead of from here; a relative path is relative to the repository's root.
+
 - [examples/](examples/): files that validation and deploys don't read, such as [examples/test.yaml](examples/test.yaml), a throwaway isolated network for trying out changes. Copy one into this folder to use it.
 
 Deploy a whole network with `ansible-playbook playbooks/deploy-network.yaml -e network=<name>`, or one host with `playbooks/deploy-host.yaml -e network=<name> -e host=<host>`. Either one then rewrites the network's diagram in `docs/network-diagrams/`, which git also ignores.
