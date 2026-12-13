@@ -288,6 +288,10 @@ pre.snippet {
 }
 .repo-status details ul { margin: 6px 0 0; padding-left: 18px; }
 .repo-sync { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.repo-sync-tools { display: flex; align-items: center; gap: 10px; }
+
+/* Remote */
+pre.remote-key { white-space: pre-wrap; word-break: break-all; margin: 0; }
 .diverged { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
 .diverged ul { margin: 4px 0 0; padding-left: 18px; }
 

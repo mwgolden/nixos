@@ -260,6 +260,31 @@ export interface RepoState {
 
 export interface Commit { short: string; subject: string; author: string }
 
+export interface RemoteStatus {
+  reason: string | null;
+  name: string;
+  url: string | null;
+  public_key: string | null;
+  gitea_hosts: string[];
+}
+
+export type RemoteChange =
+  | { kind: "gitea"; host: string; repo: string }
+  | { kind: "url"; url: string }
+  | { kind: "none" };
+
+export interface RemoteResult {
+  url: string | null;
+  was?: string;
+  branch?: string;
+  said?: string[];
+  warning?: string | null;
+  error?: string | null;
+  diverged?: { ours: Commit[]; theirs: Commit[] } | null;
+  pulled?: number;
+  pushed?: number;
+}
+
 export interface SyncResult {
   state: RepoState;
   pulled: number;
@@ -390,6 +415,11 @@ export const api = {
   writeSecrets: (id: string, values: Record<string, string>, code: string) =>
     call<SecretValues>(`/api/secrets/${encodeURIComponent(id)}`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values, code }),
+    }),
+  remote: () => call<RemoteStatus>("/api/remote"),
+  changeRemote: (change: RemoteChange, code: string) =>
+    call<RemoteResult>("/api/remote", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...change, code }),
     }),
   openbao: (refresh = false) => call<{ hosts: OpenBaoHost[] }>(`/api/openbao${refresh ? "?refresh=true" : ""}`),
   login: (name: string, password: string, code: string) =>

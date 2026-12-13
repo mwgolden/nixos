@@ -16,16 +16,17 @@ class GitError(Exception):
 
 
 class Repo:
-    def __init__(self, path, git="git", timeout=30):
+    def __init__(self, path, git="git", timeout=30, env=None):
         self.path = pathlib.Path(path)
         self.gitbin = git
         self.timeout = timeout
+        self.env = dict(env or {})  # for every git command, such as GIT_SSH_COMMAND
 
     def git(self, *args, check=True, env=None, strip=True, input_text=None):
         """git's output, stripped unless strip is false. Raises GitError with git's message if it
         fails and check is set."""
         full = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true", "SSH_ASKPASS": "true",
-                "LC_ALL": "C", **(env or {})}
+                "LC_ALL": "C", **self.env, **(env or {})}
         full.pop("GIT_DIR", None)
         full.pop("GIT_WORK_TREE", None)
         try:

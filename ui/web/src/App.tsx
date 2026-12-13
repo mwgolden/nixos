@@ -8,6 +8,7 @@ import { LoginPage } from "./Login";
 import { OpenBaoStatus } from "./OpenBao";
 import { RoleContext, useCan } from "./Role";
 import { ReleasesPage } from "./Releases";
+import { RemotePage } from "./Remote";
 import { SecretsPage } from "./Secrets";
 import { SyncNotice } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
@@ -16,7 +17,7 @@ import { edgeLabel, Topology } from "./Topology";
 
 // Pages are picked from the URL hash: #/ for the list, #/networks/<name>,
 // #/runs, #/runs/<id>, #/releases, #/template, #/ssh, and for admins
-// #/accounts and #/secrets.
+// #/accounts, #/secrets and #/remote (linked from the repository status).
 function useRoute(): string[] {
   const read = () => window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   const [route, setRoute] = useState(read);
@@ -105,6 +106,8 @@ export function App() {
           <AccountsPage />
         ) : route[0] === "secrets" ? (
           <SecretsPage />
+        ) : route[0] === "remote" ? (
+          <RemotePage />
         ) : route[0] === "ssh" ? (
           <CertificatesPage />
         ) : route[0] === "template" ? (
@@ -149,6 +152,7 @@ function RepoStatus({ folder, onSynced }: { folder?: string; onSynced: () => voi
   const { data, error, reload } = useLoad<RepoState>(api.repo, []);
   const [syncing, setSyncing] = useState(false);
   const canOperate = useCan("operator");
+  const isAdmin = useCan("admin");
   const [result, setResult] = useState<SyncResult | null>(null);
   const doSync = () => {
     setSyncing(true);
@@ -177,7 +181,10 @@ function RepoStatus({ folder, onSynced }: { folder?: string; onSynced: () => voi
       </div>
       <div className="muted small repo-sync">
         <span>{sync}{data.remote && <> · <code>{data.remote.url}</code></>}</span>
-        {data.remote && canOperate && <button className="small-button" onClick={doSync} disabled={syncing}>{syncing ? "Syncing…" : "Sync"}</button>}
+        <span className="repo-sync-tools">
+          {isAdmin && <a href="#/remote">{data.remote ? "Change remote" : "Set up a remote"}</a>}
+          {data.remote && canOperate && <button className="small-button" onClick={doSync} disabled={syncing}>{syncing ? "Syncing…" : "Sync"}</button>}
+        </span>
       </div>
       <SyncNotice result={result} />
       {changed.length > 0 && (

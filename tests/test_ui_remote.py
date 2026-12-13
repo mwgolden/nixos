@@ -1,5 +1,5 @@
-"""Gitea as the network repository's remote (ui/server/remote.py; roadmap
-S13.1d).
+"""The network repository's remote (ui/server/remote.py): gitea on home
+(roadmap S13.1d), and choosing the remote in the web UI.
 
     .venv/bin/python -m unittest tests.test_ui_remote
 
@@ -19,13 +19,19 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 try:
+    from fastapi.testclient import TestClient
+    from ui.server import remote as remote_module
+    from ui.server import totp
+    from ui.server.access import local_hosts
+    from ui.server.app import create_app
     from ui.server.networks import Networks
-    from ui.server.remote import GiteaRemote, RemoteError
+    from ui.server.remote import GiteaRemote, RemoteError, check_url
     from ui.server.secrets import HostSecrets
 except ImportError as err:
     raise unittest.SkipTest(f"UI server libraries missing: {err}")
 
-from tests.test_ui_server import make_repo  # noqa: E402
+from tests.test_ui_server import (BASE, ORIGIN, PASSWORD, PORT, SECRET, FakeProxmox, log_in,  # noqa: E402
+                                  make_accounts, make_repo)
 
 IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@t"]
 
@@ -134,6 +140,145 @@ class TestGiteaRemote(unittest.TestCase):
         self.assertTrue(self.remote._trust(vm, inventory))  # not written twice
         known = (self.home / ".ssh" / "known_hosts").read_text()
         self.assertEqual(known, "@cert-authority gitea,gitea.home.arpa,192.168.1.14 ssh-ed25519 AAAAhostca ca\n")
+
+
+class TestCheckUrl(unittest.TestCase):
+    def test_accepted(self):
+        for url in ("gitea@192.168.1.4:gitadmin/networks.git", "git@github.com:me/networks.git",
+                    "ssh://git@git.home.arpa:2222/me/networks.git", "https://git.home.arpa/me/networks.git"):
+            self.assertIsNone(check_url(url), url)
+
+    def test_refused(self):
+        for url, why in (("", "Enter"), ("http://git.home.arpa/me/n.git", "plain http"),
+                         ("https://me:pw@git.home.arpa/me/n.git", "login"), ("/srv/git/networks", "isn't an SSH"),
+                         ("file:///srv/git/networks", "isn't an SSH"), ("me@host:path; rm -rf /", "isn't an SSH"),
+                         ("--upload-pack=x", "isn't an SSH")):
+            self.assertIn(why, check_url(url), url)
+
+
+class TestInTheUI(unittest.TestCase):
+    """/api/remote, admins only, changes with a fresh code."""
+
+    def setUp(self):
+        self.root = make_repo()
+        self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "roles").symlink_to(ROOT / "roles")
+        (self.root / "web").mkdir()
+        (self.root / "web" / "index.html").write_text("<!doctype html>")
+        self.nets = self.root / "networks"
+        git(self.nets, "init", "-q", "-b", "main")
+        git(self.nets, "add", ".")
+        git(self.nets, "commit", "-q", "-m", "Start")
+        git(self.nets, "tag", "-a", "2026-12-13.1", "-m", "Code name: first_light")
+        (self.root / "secrets" / "home").mkdir(parents=True)
+        (self.root / "secrets" / "home" / "gitea.env").write_text(
+            "GITEA_ADMIN_USER=gitadmin\nGITEA_ADMIN_PASSWORD=pw-from-secrets\n")
+        self.home = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home)
+        self.bare = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.bare)
+        git(self.bare, "init", "-q", "--bare")
+        self.gitea = FakeGitea(str(self.bare))
+        self.accounts = make_accounts(self.root)
+        self.accounts.add("olivia", PASSWORD, "operator", SECRET)
+        app = create_app(self.accounts, local_hosts(PORT), root=self.root, web_dist=self.root / "web",
+                         proxmox=FakeProxmox(), gitea_session=self.gitea, home=self.home)
+        self.client = TestClient(app, base_url=BASE)
+        self.assertEqual(log_in(self.client, self.accounts).status_code, 200)
+
+    def code(self):
+        self.accounts._change(lambda data: data["users"]["admin"].__setitem__("totp_last_step", -1))
+        return totp.code_at(SECRET, totp.step_at())
+
+    def post(self, body):
+        return self.client.post("/api/remote", json=body, headers=ORIGIN)
+
+    def log(self):
+        return [json.loads(line) for line in (self.root / "ui-state" / "remote.log").read_text().splitlines()]
+
+    def local_paths_allowed(self):
+        """The tests' remotes are bare repositories in folders, which the UI
+        refuses; allow those here only."""
+        original = remote_module.check_url
+        remote_module.check_url = lambda url: None if url.startswith("/") else original(url)
+        self.addCleanup(setattr, remote_module, "check_url", original)
+
+    def test_status(self):
+        status = self.client.get("/api/remote").json()
+        self.assertEqual(status["url"], None)
+        self.assertEqual(status["public_key"], None)  # not made just by looking
+        self.assertEqual(status["gitea_hosts"], ["home.gitea"])
+
+    def test_admins_only_and_a_fresh_code(self):
+        refused = self.post({"kind": "none"})
+        self.assertEqual(refused.status_code, 403)
+        self.assertTrue(refused.json()["step_up"])
+        self.client.cookies.clear()
+        self.accounts._change(lambda data: data["users"]["olivia"].__setitem__("totp_last_step", -1))
+        self.assertEqual(log_in(self.client, self.accounts, name="olivia").status_code, 200)
+        self.assertEqual(self.client.get("/api/remote").status_code, 403)
+        self.assertEqual(self.post({"kind": "none", "code": "x"}).status_code, 403)
+
+    def test_gitea(self):
+        made = self.post({"kind": "gitea", "host": "home.gitea", "repo": "networks", "code": self.code()})
+        self.assertEqual(made.status_code, 200, made.text)
+        self.assertEqual(made.json()["url"], str(self.bare))
+        self.assertIn("Made gitadmin/networks in gitea, private.", made.json()["said"])
+        self.assertNotIn("pw-from-secrets", made.text)
+        self.assertEqual(git(self.bare, "rev-parse", "main"), git(self.nets, "rev-parse", "main"))
+        status = self.client.get("/api/remote").json()
+        self.assertEqual(status["url"], str(self.bare))
+        self.assertTrue(status["public_key"].startswith("ssh-ed25519 "))
+        self.assertEqual([(e["user"], e["action"]) for e in self.log()], [("admin", "gitea home.gitea")])
+        self.assertEqual(self.post({"kind": "gitea", "host": "home.webserver", "code": self.code()}).status_code, 409)
+        self.assertEqual(self.post({"kind": "gitea", "host": "home.gitea", "repo": "../x"}).status_code, 409)
+
+    def test_another_address(self):
+        self.assertIn("plain http", self.post({"kind": "url", "url": "http://x/y.git", "code": self.code()})
+                      .json()["detail"])
+        self.local_paths_allowed()
+        used = self.post({"kind": "url", "url": str(self.bare), "code": self.code()})
+        self.assertEqual(used.status_code, 200, used.text)
+        self.assertIsNone(used.json()["error"])
+        self.assertEqual(used.json()["pushed"], 1)
+        self.assertEqual(git(self.bare, "rev-parse", "main"), git(self.nets, "rev-parse", "main"))
+        self.assertIn("2026-12-13.1", git(self.bare, "tag"))
+        self.assertEqual(git(self.nets, "rev-parse", "--abbrev-ref", "main@{upstream}"), "origin/main")
+        self.assertTrue((self.home / ".ssh" / "id_ed25519.pub").is_file())
+
+    def test_another_address_with_its_own_history(self):
+        """A remote whose branch has other commits: nothing is merged or
+        pushed, and both sides are listed."""
+        other = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, other)
+        git(other, "init", "-q", "-b", "main")
+        (other / "README").write_text("someone else's\n")
+        git(other, "add", ".")
+        git(other, "commit", "-q", "-m", "Theirs")
+        git(other, "push", "-q", str(self.bare), "main")
+        self.local_paths_allowed()
+        used = self.post({"kind": "url", "url": str(self.bare), "code": self.code()})
+        self.assertEqual(used.status_code, 200, used.text)
+        self.assertIn("both have commits", used.json()["error"])
+        self.assertEqual([c["subject"] for c in used.json()["diverged"]["theirs"]], ["Theirs"])
+        self.assertEqual(git(self.bare, "log", "--format=%s", "main"), "Theirs")
+        self.assertNotIn("2026-12-13.1", git(self.bare, "tag"))
+
+    def test_moving_and_removing(self):
+        self.local_paths_allowed()
+        self.post({"kind": "url", "url": str(self.bare), "code": self.code()})
+        second = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, second)
+        git(second, "init", "-q", "--bare")
+        moved = self.post({"kind": "url", "url": str(second)})  # the code is good for a while
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.assertEqual(moved.json()["pushed"], 1)
+        self.assertEqual(git(second, "rev-parse", "main"), git(self.nets, "rev-parse", "main"))
+        removed = self.post({"kind": "none"})
+        self.assertEqual(removed.json(), {"url": None, "was": str(second)})
+        self.assertIsNone(self.client.get("/api/remote").json()["url"])
+        self.assertEqual(self.client.get("/api/repo").json()["remote"], None)
+        self.assertEqual([e["action"] for e in self.log()], ["url", "url", "remove"])
 
 
 if __name__ == "__main__":

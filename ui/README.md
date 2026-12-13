@@ -82,6 +82,15 @@ On the UI machine, `nixlab-ui release list`, `nixlab-ui release make [--code-nam
 
 It then pushes the branch and the release tags. The UI pushes there afterwards, as for any remote. `./install-home-core.sh` runs it after deploying gitea.
 
+## Remote
+
+Admins choose the remote on the **Remote** page (`#/remote`, linked from the repository status on the Networks page). It shows the remote now and this machine's public key, and changes it, after a fresh code, to one of:
+- **gitea on home**, as `nixlab-ui remote gitea` does, with the host and repository name to use;
+- **another address**: SSH (`user@host:path` or `ssh://`) with this machine's key added there, or HTTPS. Plain `http://`, a login in the address and local paths are refused. The address is fetched, then synced as **Sync** does: fast-forwarded or pushed, never merged, with each side's commits listed when both have some. The release tags are then pushed. A new SSH host's key is accepted on first contact;
+- **none**: the remote is removed here, and nothing is deleted on it.
+
+The remote is always `origin`. Each change is logged to `ui-state/remote.log` with the account and the address.
+
 `nixlab-ui playbook playbooks/<file>.yaml [-e ...]` runs a playbook there the way the UI's runs do (as `nixlab`, from the checkout, with `proxmox/.env` and the network repository), without a record in Runs: for a terminal, `./install-home-core.sh`'s deploys and the migration's checks.
 
 ## Runs

@@ -40,7 +40,7 @@ VIEWER_CHANGES = [re.compile(p) for p in (r"^/api/logout$", r"^/api/validate$", 
                                            r"^/api/ssh/sign$")]
 # Admin only, even to read.
 ADMIN_PATHS = [re.compile(p) for p in (r"^/api/accounts(/.*)?$", r"^/api/openbao/[^/]+/unseal$",
-                                       r"^/api/secrets(/.*)?$")]
+                                       r"^/api/secrets(/.*)?$", r"^/api/remote$")]
 ADMIN_ACTIONS = {"destroy-host", "destroy-network", "template-build"}
 
 

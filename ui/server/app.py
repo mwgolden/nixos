@@ -18,6 +18,7 @@ from .locks import Locks
 from .networks import InvalidNetworks, Networks
 from .openbao import OpenBaoHealth, UnsealError
 from .backup import Backup
+from .remote import RemoteError, Remotes
 from .secrets import HostSecrets, SecretsError
 from .proxmox import Proxmox
 from .releases import ReleaseError, Releases, Selection
@@ -62,6 +63,14 @@ class SecretsRequest(BaseModel):
     values: dict[str, str] = {}
 
 
+class RemoteRequest(BaseModel):
+    code: str = ""
+    kind: str  # "gitea", "url" or "none"
+    host: str = ""
+    repo: str = "networks"
+    url: str = ""
+
+
 class ValidateRequest(BaseModel):
     name: str
     text: str
@@ -102,7 +111,8 @@ class RunRequest(BaseModel):
 
 
 def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None, template=None,
-               bao_session=None, secure=False, sessions=None, logins=None, plain_hosts=()):
+               bao_session=None, secure=False, sessions=None, logins=None, plain_hosts=(), gitea_session=None,
+               home=None):
     """accounts: ui.server.users.Accounts. hosts: the Host headers served
     (access.local_hosts). secure: served over HTTPS, so cookies are too.
     plain_hosts: with secure, Host headers also served over plain HTTP
@@ -122,6 +132,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     openbao = OpenBaoHealth(pathlib.Path(root), networks, session=bao_session)
     host_secrets = HostSecrets(pathlib.Path(root), networks, session=bao_session)
     backup = Backup(pathlib.Path(root), networks, host_secrets, users_file=getattr(accounts, "path", None))
+    remotes = Remotes(pathlib.Path(root), networks, host_secrets, session=gitea_session, home=home)
 
     @contextlib.asynccontextmanager
     async def lifespan(_):
@@ -411,6 +422,33 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             return JSONResponse({"detail": str(err)}, status_code=err.status)
         except InvalidNetworks as err:
             return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+
+    # The network repository's remote (admins only: access.ADMIN_PATHS).
+    # Changing it asks again for a fresh code: it decides where the network
+    # files go.
+
+    @api.get("/api/remote")
+    def remote_status():
+        return remotes.status()
+
+    @api.post("/api/remote")
+    def remote_change(request: RemoteRequest, raw: Request):
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        user = who(raw)[0]
+        try:
+            if request.kind == "gitea":
+                return remotes.use_gitea(request.host, request.repo, user)
+            if request.kind == "url":
+                return remotes.use_url(request.url, user)
+            if request.kind == "none":
+                return remotes.remove(user)
+        except (RemoteError, GitError) as err:
+            return JSONResponse({"detail": str(err)}, status_code=409)
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+        return JSONResponse({"detail": "kind is gitea, url or none."}, status_code=422)
 
     @api.get("/api/schema")
     def schema():
