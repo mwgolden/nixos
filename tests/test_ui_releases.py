@@ -4,6 +4,7 @@
 """
 
 import datetime
+import json
 import pathlib
 import random
 import shutil
@@ -171,6 +172,68 @@ class TestMakeRelease(ReleaseTestCase):
         shutil.rmtree(self.nets / ".git")
         with self.assertRaises(ReleaseError):
             self.releases.make()
+
+
+class TestListing(ReleaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.remote = self.root / "remote.git"
+        git(self.root, "init", "-q", "--bare", str(self.remote))
+        git(self.nets, "remote", "add", "origin", str(self.remote))
+        git(self.nets, "push", "-q", "-u", "origin", "main")
+
+    def commit_more(self, path, text="# more\n"):
+        (path / "lab.yaml").write_text((path / "lab.yaml").read_text() + text)
+        git(path, "-c", "user.name=O", "-c", "user.email=o@x", "commit", "-q", "-am", "More")
+
+    def test_lists_and_records(self):
+        release = self.releases.make(code_name="one")
+        listed = self.releases.listing()
+        self.assertIsNone(listed["error"])
+        (item,) = listed["releases"]
+        self.assertEqual((item["code_name"], item["moved"], item["on_remote"]), ("one", None, True))
+        ledger = json.loads((self.root / "ui-state" / "releases.json").read_text())
+        self.assertEqual(ledger, {release["tag"]: release["commit"]})
+
+    def test_tag_moved_here(self):
+        release = self.releases.make(code_name="one")
+        self.releases.listing()
+        self.commit_more(self.nets)
+        git(self.nets, "-c", "user.name=O", "-c", "user.email=o@x", "tag", "-f", "-a", "-m", "moved",
+            release["tag"], "HEAD")
+        (item,) = self.releases.listing(fetch=False)["releases"]
+        self.assertIn("not " + release["commit"][:12], item["moved"])
+
+    def test_tag_moved_on_the_remote(self):
+        release = self.releases.make(code_name="one")
+        self.releases.listing()
+        other = self.root / "other"
+        git(self.root, "clone", "-q", str(self.remote), str(other))
+        self.commit_more(other)
+        git(other, "-c", "user.name=O", "-c", "user.email=o@x", "tag", "-f", "-a", "-m", "moved",
+            release["tag"], "HEAD")
+        git(other, "push", "-q", "--force", "origin", "main", release["tag"])
+        (item,) = self.releases.listing()["releases"]
+        self.assertIn("on the remote", item["moved"])
+        # This copy's tag wasn't changed by the fetch.
+        self.assertEqual(git(self.nets, "rev-parse", release["tag"] + "^{}").strip(), release["commit"])
+
+    def test_new_tag_from_elsewhere(self):
+        other = self.root / "other"
+        git(self.root, "clone", "-q", str(self.remote), str(other))
+        git(other, "-c", "user.name=O", "-c", "user.email=o@x", "tag", "-a", "-m",
+            "Release 2026-01-01.1 elsewhere\n\nCode name: elsewhere\nMade by: O <o@x>\nCode commit: abc", "2026-01-01.1")
+        git(other, "push", "-q", "origin", "2026-01-01.1")
+        (item,) = self.releases.listing()["releases"]
+        self.assertEqual((item["tag"], item["code_name"], item["on_remote"]), ("2026-01-01.1", "elsewhere", True))
+
+    def test_unreachable_remote(self):
+        self.releases.make(code_name="one")
+        git(self.nets, "remote", "set-url", "origin", str(self.root / "gone.git"))
+        listed = self.releases.listing()
+        self.assertIn("Couldn't read the tags", listed["error"])
+        self.assertEqual(len(listed["releases"]), 1)
+        self.assertIsNone(listed["releases"][0]["on_remote"])
 
 
 if __name__ == "__main__":

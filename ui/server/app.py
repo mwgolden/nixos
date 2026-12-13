@@ -127,8 +127,10 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
         return Releases(Repo(networks.dir), networks, Repo(root))
 
     @api.get("/api/releases")
-    def list_releases():
-        return {"releases": releases().existing()}
+    def list_releases(fetch: bool = True):
+        """Every release, newest first, with whether its tag moved since it
+        was first seen; fetches new tags first unless fetch=false."""
+        return releases().listing(fetch=fetch)
 
     @api.post("/api/releases")
     def make_release(request: ReleaseRequest):

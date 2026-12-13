@@ -6,6 +6,8 @@ listing and selecting releases build on it.
 """
 
 import datetime
+import json
+import pathlib
 import random
 import re
 
@@ -114,10 +116,75 @@ class Releases:
     committed. code: Repo of this code repository, whose commit each
     release records."""
 
-    def __init__(self, repo, networks, code):
+    def __init__(self, repo, networks, code, ledger=None):
         self.repo = repo
         self.networks = networks
         self.code = code
+        # Each tag's commit when first seen, so a tag that moves is noticed.
+        self.ledger = pathlib.Path(ledger) if ledger else pathlib.Path(code.path) / "ui-state" / "releases.json"
+
+    # Listing
+
+    def _read_ledger(self):
+        try:
+            data = json.loads(self.ledger.read_text())
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _write_ledger(self, data):
+        self.ledger.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.ledger.with_name(f".{self.ledger.name}.tmp")
+        tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
+        tmp.replace(self.ledger)
+
+    def remote_tags(self, remote):
+        """tag -> commit on the remote, or None if it can't be read."""
+        out = self.repo.git("ls-remote", "--tags", remote, check=False)
+        if out is None:
+            return None
+        tags, peeled = {}, {}
+        for line in out.splitlines():
+            sha, _, ref = line.partition("\t")
+            name = ref.removeprefix("refs/tags/")
+            if name.endswith("^{}"):
+                peeled[name[:-3]] = sha
+            else:
+                tags[name] = sha
+        return {**tags, **peeled}
+
+    def listing(self, fetch=True):
+        """Every release, newest first, each with "moved": why it can't be
+        trusted (its commit here or on the remote differs from the one
+        recorded when first seen), or None. With fetch, new tags are
+        fetched first. Records tags seen for the first time. Returns
+        {"releases", "error"}."""
+        error = None
+        state = self.repo.state()
+        remote = state.get("remote") if state.get("git") else None
+        remote_tags = None
+        if fetch and remote:
+            # No --force: a tag that moved on the remote isn't changed here.
+            self.repo.git("fetch", "--quiet", "--tags", remote["name"], check=False)
+            remote_tags = self.remote_tags(remote["name"])
+            if remote_tags is None:
+                error = f"Couldn't read the tags on {remote['url']}; listing this copy's."
+        ledger = self._read_ledger()
+        seen = dict(ledger)
+        items = []
+        for release in self.existing():
+            tag, commit = release["tag"], release["commit"]
+            recorded = seen.setdefault(tag, commit)
+            moved = None
+            if commit != recorded:
+                moved = f"{tag} now names {commit[:12]} here, not {recorded[:12]} as when first seen."
+            elif remote_tags is not None and tag in remote_tags and remote_tags[tag] != recorded:
+                moved = f"{tag} names {remote_tags[tag][:12]} on the remote, not {recorded[:12]} as when first seen."
+            on_remote = None if remote_tags is None else tag in remote_tags
+            items.append({**release, "moved": moved, "on_remote": on_remote})
+        if seen != ledger:
+            self._write_ledger(seen)
+        return {"releases": items, "error": error}
 
     def existing(self):
         """Every release tag, newest first: {tag, commit, code_name,
