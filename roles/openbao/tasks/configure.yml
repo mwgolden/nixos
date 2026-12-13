@@ -346,3 +346,8 @@
 - name: Set up the administrators
   ansible.builtin.include_tasks: admins.yml
   when: openbao_ssh_user_ca
+
+# ---- Public outputs into the network repository ----
+
+- name: Publish the public outputs
+  ansible.builtin.include_tasks: publish.yml

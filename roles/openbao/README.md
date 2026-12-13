@@ -286,6 +286,15 @@ The token can't read secrets. It isn't as narrow as it looks, though: making tok
 
 **Which token a deploy uses.** Each deploy of this host starts by checking the admin token. If it exists and OpenBao accepts it, the deploy rewrites the token's policy with it, so the policy already names whatever the deploy adds, such as a new network's intermediate. It then uses the admin token for everything else ([token.yml](tasks/token.yml)). Otherwise, as on the host's first deploy, it uses the root token, makes the admin token, and goes on with that. The root token is used only for the requests kept for it, which happen when an authority is first made, and for replacing the admin token itself (`-e openbao_rotate_tokens=true`). `-e openbao_use_root=true` uses the root token throughout. Other hosts' deploys sign their TLS and SSH host certificates with the admin token when its file is there, and backups use it too. `host_secrets` keeps using the network's deploy token, or the root token before this host has made one.
 
+## Public outputs in the network repository
+
+At the end of every deploy, this host's public outputs are copied into the network repository's `public/<network>/` under the same names, and committed to the branch it has checked out ([scripts/publish-public](../../scripts/publish-public); [docs/plans/HOME-CORE.md](../../docs/plans/HOME-CORE.md), 3.5). They are `<host>-tls.crt`, the PKI root and intermediates (`<host>-pki-*.crt`), the SSH CAs' public keys and `<host>-identity.json`, never a token or `<host>-init.json`.
+- **From a release:** a deploy that runs from a release's checkout commits to the branch that release came from, never to the release.
+- **Only those files** go into the commit, whatever else is changed or staged in the repository. A run that changes nothing makes no commit. The UI pushes the commit with its next push.
+- **When nothing is published:** the network folder isn't a repository of its own (`networks/` in the code repository, as on a workstation), or the repository has no branch checked out. The deploy says why and goes on; it also goes on, with a message, when the commit fails.
+
+The files stay in `secrets/<network>/` too, where deploys still read them.
+
 ## Backups
 
 ```bash
@@ -328,7 +337,7 @@ Edit the host's entry or the files here and redeploy. An existing VM is updated 
 |---|---|
 | `files/configuration.nix` | NixOS configuration: OpenBao with raft storage, its user and the data disk mount |
 | `templates/openbao.nix.j2` | Generated settings: listener (and its TLS), API address, UI, audit log, firewall |
-| `tasks/` | `prepare.yml` (settings, saved keys), `configure.yml` (disk, switch, restart, init, unseal, KV mounts), `tls.yml` (the listener's certificate), `restart.yml` (restart and unseal after a new one), `pki.yml` (the TLS root and intermediates), `tokens.yml` (the network's deploy and read-only tokens), `ssh-ca.yml` (an SSH CA's key), `ssh-user-roles.yml` and `ssh-host-roles.yml` (their signing roles), `admins.yml` (logins, policies, MFA), `backup.yml` (a snapshot), `verify.yml`, `ports.yml` |
+| `tasks/` | `prepare.yml` (settings, saved keys), `configure.yml` (disk, switch, restart, init, unseal, KV mounts), `tls.yml` (the listener's certificate), `restart.yml` (restart and unseal after a new one), `pki.yml` (the TLS root and intermediates), `tokens.yml` (the network's deploy and read-only tokens), `token.yml` and `admin-token.yml` (the admin token, and which token a deploy uses), `publish.yml` (public outputs into the network repository), `ssh-ca.yml` (an SSH CA's key), `ssh-user-roles.yml` and `ssh-host-roles.yml` (their signing roles), `admins.yml` (logins, policies, MFA), `backup.yml` (a snapshot), `verify.yml`, `ports.yml` |
 | [`../host_secrets/`](../host_secrets/tasks/main.yml) | How the other hosts' deploys read their secrets from here (the `network_secrets_store` filter in [plugins/filter/network_config.py](../../plugins/filter/network_config.py) says where) |
 
 ## Removing it

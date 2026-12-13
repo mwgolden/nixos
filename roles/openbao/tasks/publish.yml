@@ -1,0 +1,41 @@
+# This host's public outputs (its CA certificates, public keys and pinned
+# identity) into the network repository, committed to its branch
+# (docs/plans/HOME-CORE.md, 3.5; roadmap S11.1). scripts/publish-public
+# says which files, where they go and when nothing is done. They stay in
+# secrets/<network>/ as well, where deploys read them. Runs on this
+# machine, at the end of configure.yml, once every output is written.
+
+- name: Publish the public outputs to the network repository
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ role_path }}/../../scripts/publish-public"
+      - --networks-dir
+      - "{{ openbao_publish_dir }}"
+      - --network
+      - "{{ vm.network.name }}"
+      - --host
+      - "{{ vm.name }}"
+      - --secrets-dir
+      - "{{ role_path }}/../../secrets/{{ vm.network.name }}"
+  vars:
+    openbao_publish_dir: >-
+      {{ hostvars['localhost'].network_config_dir_used | default(network_config_dir_used | default('')) }}
+  register: openbao_publish
+  changed_when: (openbao_publish.stdout | from_json).status == 'committed'
+  when: openbao_publish_dir | length > 0
+  delegate_to: localhost
+  become: false
+
+- name: Say what was published
+  ansible.builtin.debug:
+    msg: >-
+      {% set p = openbao_publish.stdout | from_json %}
+      {% if p.status == 'committed' %}Committed {{ p.files | join(', ') }} to {{ p.branch }} in {{ p.repository }}
+      ({{ p.commit[:12] }}). The UI pushes it with its next push.
+      {% elif p.status == 'unchanged' %}The public outputs in {{ p.repository }} ({{ p.branch }}) are up to date.
+      {% elif p.status == 'failed' %}Couldn't commit the public outputs to {{ p.repository }}: {{ p.reason }}.
+      They are in secrets/{{ vm.network.name }}/ as always; the next deploy tries again.
+      {% else %}Public outputs not published: {{ p.reason }}. They are in secrets/{{ vm.network.name }}/ as always.
+      {% endif %}
+  when: openbao_publish is not skipped
