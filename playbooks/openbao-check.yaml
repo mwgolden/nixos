@@ -97,6 +97,7 @@
           X-Vault-Token: "{{ (lookup('ansible.builtin.file', check_files ~ '-init.json') | from_json).root_token | default('') }}"
         status_code: [200, 403]
       register: check_token
+      check_mode: false  # only reads
       when: check_init.stat.exists
       no_log: true
 
@@ -113,6 +114,7 @@
       loop_control:
         label: "{{ item.what }}"
       register: check_public
+      check_mode: false  # only reads
 
     - name: Compare them with secrets/
       ansible.builtin.set_fact:

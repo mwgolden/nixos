@@ -24,6 +24,7 @@
     ca_path: "{{ openbao_identity_ca or omit }}"
     status_code: [200, 429, 472, 473, 501, 503]
   register: openbao_identity_health
+  check_mode: false  # only reads
   failed_when: false
   delegate_to: "{{ openbao_identity_via }}"
   become: false
@@ -52,6 +53,7 @@
         status_code: [200, 400, 404, 405, 500, 503]
       loop: [pki/ca/pem, ssh-client-signer/public_key, ssh-host-signer/public_key]
       register: openbao_identity_public
+      check_mode: false  # only reads
       failed_when: false
       delegate_to: "{{ openbao_identity_via }}"
       become: false

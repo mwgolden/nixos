@@ -147,6 +147,8 @@ Every deploy of this host, and every deploy that asks it for secrets or certific
 
 To check it without deploying anything, `ansible-playbook playbooks/openbao-check.yaml -e openbao=home.openbao` confirms the identity (recording it the first time), that the root token in its init file still works, and that the TLS root and SSH CA keys it serves are the ones in `secrets/`. It changes nothing in OpenBao. Unseal keys can only be tried on a sealed OpenBao, so it doesn't check those.
 
+`playbooks/openbao-restore.yaml -e network=<network> -e snapshot=<file>` restores a snapshot over a running OpenBao. It refuses unless OpenBao is initialized and unsealed, and since an active one holds data, also unless you name it again with `-e confirm_restore=<network>.<host>`. It saves a snapshot of what's there first. A wiped (not initialized) OpenBao is restored by hand, below.
+
 ## SSH certificates
 
 With `ssh_user_ca: true` (and `tls`), OpenBao signs short-lived SSH certificates for administrators. Networks whose `security:` block names this host as `administrative_identity.instance` trust it: each of their hosts gets the CA's public key and a list of accepted principals per user, and static keys keep working. The design is in [docs/ARCHITECTURE.md §12.3](../../docs/ARCHITECTURE.md#123-administrative-access); the network side is in [networks/README.md](../../networks/README.md#security).

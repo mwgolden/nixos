@@ -1,0 +1,27 @@
+# Restores restore_snapshot (a file on this machine) over this host's
+# OpenBao, after playbooks/openbao-restore.yaml has checked it may and
+# saved a snapshot of what's there (backup.yml). Uses the root token in
+# the init file; nothing secret is logged.
+
+- name: Copy the snapshot to restore
+  ansible.builtin.copy:
+    src: "{{ restore_snapshot }}"
+    dest: /root/openbao-restore.snap
+    mode: "0600"
+
+- name: Restore it
+  ansible.builtin.shell:
+    cmd: >-
+      /run/current-system/sw/bin/bao operator raft snapshot restore -force
+      -address={{ openbao_local_url }}
+      {{ ('-ca-cert=' ~ openbao_uri_ca) if openbao_uri_ca else '' }}
+      /root/openbao-restore.snap
+  environment:
+    BAO_TOKEN: "{{ (lookup('ansible.builtin.file', openbao_init_file) | from_json).root_token }}"
+  changed_when: true
+  no_log: true
+
+- name: Delete the snapshot on the VM
+  ansible.builtin.file:
+    path: /root/openbao-restore.snap
+    state: absent

@@ -88,6 +88,28 @@ def openbao_check_mismatches(results):
     return [r["what"] for r in results or [] if (r.get("saved") and r.get("served") != r.get("saved"))]
 
 
+def openbao_restore_refusal(status, host, confirm="", snapshot_exists=True):
+    """Why openbao-restore.yaml won't restore, or "" when it will.
+    status: its /v1/sys/health status (-1 for no answer). An active
+    OpenBao is taken to hold data: restoring over it needs the host named
+    again (-e confirm_restore=<host>)."""
+    if not snapshot_exists:
+        return "That snapshot file doesn't exist."
+    if status == -1:
+        return f"{host} doesn't answer, so what would be restored over can't be checked."
+    if status == 501:
+        return (f"{host} isn't initialized: a wiped OpenBao is restored by hand (roles/openbao/README.md, "
+                "Backups), not by this playbook.")
+    if status == 503:
+        return f"{host} is sealed: unseal it first (the Unseal button, or bao operator unseal)."
+    if status != 200:
+        return f"{host} answered HTTP {status}; it must be active to restore over."
+    if confirm != host:
+        return (f"{host} is active, and restoring replaces everything in it with the snapshot. "
+                f"A snapshot of it is taken first. To go ahead, pass -e confirm_restore={host}.")
+    return ""
+
+
 class FilterModule:
     def filters(self):
         return {
@@ -96,4 +118,5 @@ class FilterModule:
             "openbao_identity_added": openbao_identity_added,
             "openbao_check_lines": openbao_check_lines,
             "openbao_check_mismatches": openbao_check_mismatches,
+            "openbao_restore_refusal": openbao_restore_refusal,
         }

@@ -212,5 +212,63 @@ class TestCheckPlaybook(unittest.TestCase):
         self.assertIn("isn't active", result.stdout)
 
 
+class TestRestoreRefusal(unittest.TestCase):
+    def test_each_case(self):
+        r = oi.openbao_restore_refusal
+        self.assertIn("doesn't exist", r(200, "home.openbao", "home.openbao", snapshot_exists=False))
+        self.assertIn("doesn't answer", r(-1, "home.openbao"))
+        self.assertIn("isn't initialized", r(501, "home.openbao"))
+        self.assertIn("is sealed", r(503, "home.openbao"))
+        self.assertIn("HTTP 429", r(429, "home.openbao"))
+        self.assertIn("-e confirm_restore=home.openbao", r(200, "home.openbao"))
+        self.assertIn("-e confirm_restore=home.openbao", r(200, "home.openbao", "home"))
+        self.assertEqual(r(200, "home.openbao", "home.openbao"), "")
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class TestRestorePlaybook(TestCheckPlaybook):
+    """openbao-restore.yaml's refusals, against the fake. Each run is in
+    check mode, without a deployment key, so even a wrong decision couldn't
+    reach a VM; only refusals are tested."""
+
+    def restore(self, *extra, snapshot=True):
+        snap = self.secrets / "backups" / "openbao-x.snap"
+        if snapshot:
+            snap.parent.mkdir(exist_ok=True)
+            snap.write_bytes(b"snapshot")
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("ANSIBLE_", "NIXLAB_", "NIXOS_", "PROXMOX_"))}
+        env.update(ANSIBLE_NOCOLOR="1")
+        return subprocess.run([str(ANSIBLE_PLAYBOOK), "playbooks/openbao-restore.yaml", "--check",
+                               "-e", "network=baotest", "-e", f"snapshot={snap}",
+                               "-e", f"network_config_dir={self.dir / 'networks'}", *extra],
+                              cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+
+    def refused(self, result, words):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Nothing was restored", result.stdout)
+        self.assertIn(words, result.stdout)
+        self.assertNotIn("Restore OpenBao", result.stdout)
+
+    def test_active_needs_the_confirmation(self):
+        self.refused(self.restore(), "-e confirm_restore=baotest.openbao")
+        self.refused(self.restore("-e", "confirm_restore=baotest"), "-e confirm_restore=baotest.openbao")
+
+    def test_sealed_is_refused(self):
+        self.bao.health_status = 503
+        self.refused(self.restore("-e", "confirm_restore=baotest.openbao"), "is sealed")
+
+    def test_wiped_is_refused(self):
+        self.bao.health_status = 501
+        self.refused(self.restore("-e", "confirm_restore=baotest.openbao"), "isn't initialized")
+
+    def test_missing_snapshot_is_refused(self):
+        self.refused(self.restore("-e", "confirm_restore=baotest.openbao", snapshot=False), "doesn't exist")
+
+    # TestCheckPlaybook's own tests aren't repeated here.
+    test_all_good_and_recorded = test_a_ca_that_differs_fails = None
+    test_a_refused_root_token_fails = test_sealed_fails = None
+
+
 if __name__ == "__main__":
     unittest.main()
