@@ -418,3 +418,42 @@ class TestRunsUseTheRelease(ReleaseTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCommandLine(ReleaseTestCase):
+    """nixlab-ui release (ui.server.releases.main), as ./install-home-core.sh
+    uses it on the UI machine for the first release (roadmap S13.1b)."""
+
+    def run_main(self, *argv):
+        import contextlib
+        import io
+        import unittest.mock
+        from ui.server import releases as module
+        lines, err = [], io.StringIO()
+        with unittest.mock.patch.dict("os.environ", {}, clear=False), contextlib.redirect_stderr(err):
+            import os
+            os.environ.pop("NIXLAB_NETWORKS_DIR", None)
+            code = module.main(list(argv), root=self.root, out=lines.append)
+        return code, lines, err.getvalue()
+
+    def test_make_select_list(self):
+        code, lines, _ = self.run_main("list")
+        self.assertEqual((code, lines), (0, ["No releases yet: nixlab-ui release make"]))
+        code, lines, err = self.run_main("make", "--code-name", "first_light", "--select", "--by", "admin")
+        self.assertEqual(code, 0, err)
+        self.assertRegex(lines[0], r"^Made \d{4}-\d{2}-\d{2}\.1 first_light at [0-9a-f]{12}\.$")
+        self.assertRegex(lines[1], r"^Selected \d{4}-\d{2}-\d{2}\.1: deploys use it\.$")
+        self.assertTrue((self.root / "releases" / "selected" / "lab.yaml").is_file())
+        tag = lines[0].split()[1]
+        self.assertIn("admin <admin@nixlab-ui>", git(self.nets, "cat-file", "-p", tag))
+        code, lines, _ = self.run_main("list")
+        self.assertEqual(lines, [f"* {tag} first_light"])
+
+    def test_refusals(self):
+        (self.nets / "lab.yaml").write_text("broken: [")
+        code, _, err = self.run_main("make")
+        self.assertEqual(code, 1)
+        self.assertIn("Commit or remove the changes first", err)
+        code, _, err = self.run_main("select", "2000-01-01.1")
+        self.assertEqual(code, 1)
+        self.assertIn("There is no release 2000-01-01.1.", err)

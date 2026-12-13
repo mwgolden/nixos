@@ -387,3 +387,63 @@ class Selection:
                 if f.is_file():
                     f.chmod(0o644)
             self.repo.git("worktree", "remove", "--force", str(old), check=False)
+
+
+def main(argv=None, root=None, out=print):
+    """The command line, for a terminal on the UI machine (nixlab-ui release
+    ...) and ./install-home-core.sh, which makes the first release there
+    (roadmap S13.1b). The network folder is $NIXLAB_NETWORKS_DIR, as for the
+    UI; releases are checked out under <root>/releases, as the UI does."""
+    import argparse
+    import sys
+
+    from .networks import Networks
+    from .repo import GitError, Repo
+
+    parser = argparse.ArgumentParser(prog="nixlab-ui release", description="The network repository's releases.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("list", help="the releases, newest first, and the one selected")
+    make = sub.add_parser("make", help="tag the branch's head as a new release")
+    make.add_argument("--code-name", default="", help="lowercase letters, digits, _ and -; made up when not given")
+    make.add_argument("--notes", default="")
+    make.add_argument("--select", action="store_true", help="and select it for deploys")
+    make.add_argument("--by", default="", help="the account it's recorded as made and selected by")
+    select = sub.add_parser("select", help="select a release for deploys")
+    select.add_argument("tag")
+    select.add_argument("--by", default="")
+    args = parser.parse_args(argv)
+
+    root = pathlib.Path(root or pathlib.Path(__file__).resolve().parents[2])
+    networks = Networks(root)
+    releases = Releases(Repo(networks.dir), networks, Repo(root))
+    selection = Selection(releases)
+    author = (args.by, f"{args.by}@nixlab-ui") if getattr(args, "by", "") else None
+    try:
+        if args.command == "list":
+            listed = releases.listing(fetch=False)
+            current = selection.current()
+            for r in listed["releases"]:
+                mark = "*" if current and current["tag"] == r["tag"] else " "
+                out(f"{mark} {r['tag']} {r['code_name']}{'  (moved: ' + r['moved'] + ')' if r['moved'] else ''}")
+            if not listed["releases"]:
+                out("No releases yet: nixlab-ui release make")
+        elif args.command == "make":
+            made = releases.make(args.code_name, args.notes, author=author)
+            out(f"Made {made['tag']} {made['code_name']} at {made['commit'][:12]}.")
+            if made.get("push_error"):
+                out(made["push_error"])
+            if args.select:
+                selection.select(made["tag"], by=args.by)
+                out(f"Selected {made['tag']}: deploys use it.")
+        elif args.command == "select":
+            selection.select(args.tag, by=args.by)
+            out(f"Selected {args.tag}: deploys use it.")
+    except (ReleaseError, GitError) as err:
+        print(str(err), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())

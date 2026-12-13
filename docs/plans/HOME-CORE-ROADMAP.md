@@ -196,7 +196,7 @@ Code-only epics come first, so that most of the work is built and tested before 
     - **Resuming:** once stage 2 has started, a rerun accepts the VMs it made itself.
 
     *Tests:* the defaults, the settings' checks, asking; `home.yaml` passing the network checks with its comments kept, and the UI settings passing `ui-host.yaml`'s; each refusal; stage 1 with fakes, resuming included. *Live:* on this workstation it refuses, listing the network files, both init files and every project VM.
-  - [ ] **S13.1b Releases without the UI:** `nixlab-ui release make|select` on the UI machine, for stage 3's first release.
+  - [x] **S13.1b Releases without the UI:** `nixlab-ui release list|make|select` on the UI machine, for stage 3's first release. `ui.server.releases.main` uses the UI's own `Releases` and `Selection`, so it has the same checks, tags and worktrees; `--by` records the account. The `nixlab-ui` wrapper runs it as `nixlab` from the checkout, with the network repository. *Tests:* list, make with `--select` (the tag's message names the account, the release is checked out), and refusals (uncommitted changes, an unknown tag); the UI machine's configuration evaluated with Nix.
   - [ ] **S13.1c Stages 2 to 6**, each skipped when done: the template (`bootstrap.sh`), the UI machine (`ui-host.yaml` with the network repository and an empty bootstrap set), the first account over SSH, the core deployed on the UI machine (OpenBao twice, then gitea), the hand-over.
   - [ ] **S13.1d Gitea as the network repository's remote** (a repository and a deploy key in gitea, the push), with `--no-gitea`.
 

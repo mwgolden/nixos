@@ -72,6 +72,8 @@ When the network folder is a git repository of its own, deploys use a **release*
 
 Runs started here then read the selected release's own checkout, so selecting another release during a run doesn't change the files it reads, and they're refused while nothing is selected. Building the template reads no network files and isn't affected. Each run records the release, its commit and the code's commit, and warns when the code has changed since the release was made. A network folder that isn't a repository of its own (`networks/` on a workstation, today) is read directly, as before.
 
+On the UI machine, `nixlab-ui release list`, `nixlab-ui release make [--code-name <name>] [--notes <text>] [--select] [--by <account>]` and `nixlab-ui release select <tag>` do the same from a terminal, as the service's user. `./install-home-core.sh` makes the first release this way.
+
 ## Runs
 
 The server starts `ansible-playbook` from the repository root with `proxmox/.env` sourced, exactly as you would in a terminal, and the result is the same. Each run is kept in `ui-runs/<time>-<action>-<id>/` (gitignored, newest 100): `run.json`, `output.log`, and `events.jsonl`, which `plugins/callback/nixlab_events.py` writes. Nothing secret is stored there.

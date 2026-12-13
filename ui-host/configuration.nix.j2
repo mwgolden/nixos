@@ -50,20 +50,26 @@ let
   };
 {% endif %}
 
-  # Run as the service's user, from the checkout: nixlab-ui user add <name>.
+  # Run as the service's user: nixlab-ui user add <name>, nixlab-ui release make.
   nixlab-ui = pkgs.writeShellScriptBin "nixlab-ui" ''
     set -eu
-    if [ "''${1:-}" != user ]; then
-      echo "usage: nixlab-ui user add|reset|list|remove ..." >&2
-      echo "The service: systemctl status nixlab-ui, journalctl -u nixlab-ui" >&2
-      exit 2
-    fi
+    case "''${1:-}" in
+      user) module=ui.server.users ;;
+      release) module=ui.server.releases ;;
+      *)
+        echo "usage: nixlab-ui user add|reset|list|remove ..." >&2
+        echo "       nixlab-ui release list|make|select ..." >&2
+        echo "The service: systemctl status nixlab-ui, journalctl -u nixlab-ui" >&2
+        exit 2 ;;
+    esac
     shift
     # Only nixlab may enter ${home}, so not from the caller's folder.
     cd /
-    exec /run/wrappers/bin/sudo -u nixlab -- env NIXLAB_UI_USERS=${home}/ui/users.json \
-      NIXLAB_UI_USER_COMMAND="nixlab-ui user" PYTHONPATH=${home}/nixos \
-      ${home}/venv/bin/python -m ui.server.users "$@"
+    exec /run/wrappers/bin/sudo -u nixlab -- env -C ${home}/nixos HOME=${home} \
+      NIXLAB_UI_USERS=${home}/ui/users.json NIXLAB_UI_USER_COMMAND="nixlab-ui user" \
+      NIXLAB_NETWORKS_DIR=${home}/networks PYTHONPATH=${home}/nixos \
+      LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib pkgs.zlib ]} \
+      ${home}/venv/bin/python -m "$module" "$@"
   '';
 in
 {
