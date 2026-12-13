@@ -4,6 +4,8 @@ Each `<name>.yaml` here describes one network and the VMs on it. The file's name
 
 To keep them somewhere else, such as a repository of their own, set `NIXLAB_NETWORKS_DIR` to that folder. The playbooks, the [web UI](../ui/README.md) and `scripts/ssh-cert` all read the files from there instead of from here; a relative path is relative to the repository's root.
 
+When that folder is a git repository and the web UI has selected a [release](../ui/README.md#releases) of it, the playbooks and `scripts/ssh-cert` read the release instead (`releases/selected`), from a terminal as well, so deploys never use unreleased edits. `-e network_config_dir=<folder>` still points a playbook somewhere else on purpose. Each playbook says which folder it read at its start ("Network files: …").
+
 - [examples/](examples/): files that validation and deploys don't read, such as [examples/test.yaml](examples/test.yaml), a throwaway isolated network for trying out changes. Copy one into this folder to use it.
 
 Deploy a whole network with `ansible-playbook playbooks/deploy-network.yaml -e network=<name>`, or one host with `playbooks/deploy-host.yaml -e network=<name> -e host=<host>`. Either one then rewrites the network's diagram in `docs/network-diagrams/`, which git also ignores.

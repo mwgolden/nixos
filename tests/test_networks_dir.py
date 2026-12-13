@@ -56,6 +56,47 @@ class TestPlaybooks(NetworksDirTestCase):
         self.assertIn(f"No network files found in {self.dir.resolve()}", result.stdout)
 
 
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+@unittest.skipIf((ROOT / "releases").exists(), "releases/ exists here; not touching a real selection")
+class TestSelectedRelease(NetworksDirTestCase):
+    """releases/selected wins over NIXLAB_NETWORKS_DIR, and -e
+    network_config_dir over both. The link is made in this repository,
+    where the playbooks look, and removed after."""
+
+    def setUp(self):
+        super().setUp()
+        self.release = self.dir / "release"
+        self.branch = self.dir / "branch"
+        for folder in (self.release, self.branch):
+            folder.mkdir()
+            for f in FIXTURES.glob("*.yaml"):
+                shutil.copy(f, folder)
+        (ROOT / "releases").mkdir()
+        self.addCleanup(shutil.rmtree, ROOT / "releases")
+        (ROOT / "releases" / "selected").symlink_to(self.release)
+
+    def validate(self, *extra, **env):
+        return subprocess.run(
+            [str(ANSIBLE_PLAYBOOK), "playbooks/validate-network.yaml", "-e", "network_config_check_proxmox=false", *extra],
+            cwd=ROOT, env=clean_env(**env), capture_output=True, text=True, timeout=300)
+
+    def test_selected_wins_over_the_variable(self):
+        result = self.validate(NIXLAB_NETWORKS_DIR=str(self.branch))
+        self.assertEqual(result.returncode, 0, result.stdout[-2000:])
+        self.assertIn(f"Network files: {self.release.resolve()}", result.stdout)
+
+    def test_command_line_wins_over_selected(self):
+        result = self.validate("-e", f"network_config_dir={self.branch}")
+        self.assertIn(f"Network files: {self.branch.resolve()}", result.stdout)
+
+    def test_ssh_cert_reads_the_selected_release(self):
+        (self.release / "zz.yaml").write_text("network:\n  name: zz\n  type: isolated\n  cidr: 10.98.0.0/24\n")
+        result = subprocess.run([str(ROOT / "scripts" / "ssh-cert"), "--config", "zz"],
+                                env=clean_env(NIXLAB_NETWORKS_DIR=str(self.branch)),
+                                capture_output=True, text=True, timeout=60)
+        self.assertIn("10.98.0.*", result.stdout, result.stderr)
+
+
 class TestSshCert(NetworksDirTestCase):
     def test_config_reads_the_folder_named(self):
         (self.dir / "zz.yaml").write_text(

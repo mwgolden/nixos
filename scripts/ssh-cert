@@ -16,7 +16,9 @@
 #   --instance <id>    the CA's host, as <network>.<host> (default home.openbao)
 #   --addr <url>       OpenBao's address (default: read from networks/<network>.yaml)
 #
-# Network files are read from $NIXLAB_NETWORKS_DIR when set, else networks/.
+# Network files are read as the playbooks read them: the web UI's selected
+# release (releases/selected) when there is one, else $NIXLAB_NETWORKS_DIR
+# when set, else networks/.
 #
 # Certificates go to ~/.ssh/nixlab/<role>-cert.pub. Nothing is written to
 # ~/.ssh/config: --config prints blocks to paste there. The OpenBao token is
@@ -25,7 +27,11 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-networks="${NIXLAB_NETWORKS_DIR:-$repo/networks}"
+if [ -e "$repo/releases/selected" ]; then
+  networks="$repo/releases/selected"
+else
+  networks="${NIXLAB_NETWORKS_DIR:-$repo/networks}"
+fi
 dir="$HOME/.ssh/nixlab"
 key="$HOME/.ssh/id_ed25519"
 ttl=""

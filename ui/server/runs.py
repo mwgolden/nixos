@@ -244,6 +244,9 @@ class Runs:
             raise RunError(f"Unknown action '{action}'.")
         files = self.files_for(action)
         playbook, extra, flags = self.check(action, network, host, confirm, options, files)
+        if files and "release" in (files.get("record") or {}):
+            # Pinned explicitly: it wins over releases/selected, which may change during the run.
+            extra["network_config_dir"] = str(files["dir"])
         kind = self.actions[action][3]
         with self.mutex:
             if kind:

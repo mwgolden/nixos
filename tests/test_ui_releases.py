@@ -351,7 +351,7 @@ class TestRunsUseTheRelease(ReleaseTestCase):
         from ui.server.runs import Runs
         self.time = time
         fake = self.root / "fake-ansible-playbook"
-        fake.write_text('#!/bin/sh\necho "DIR=$NIXLAB_NETWORKS_DIR"\n'
+        fake.write_text('#!/bin/sh\necho "DIR=$NIXLAB_NETWORKS_DIR"\necho "ARGS=$*"\n'
                         'grep -m1 "vm_id" "$NIXLAB_NETWORKS_DIR/lab.yaml"\n')
         fake.chmod(0o755)
         (self.root / "build.sh").write_text("#!/bin/sh\necho built\n")
@@ -386,6 +386,7 @@ class TestRunsUseTheRelease(ReleaseTestCase):
         run, output = self.finish(self.runs.start("show", network="lab"))
         self.assertIn(f"DIR={(self.root / 'releases' / release['tag']).resolve()}", output)
         self.assertIn("vm_id: 113", output)
+        self.assertIn(f"-e network_config_dir={(self.root / 'releases' / release['tag']).resolve()}", output)
         self.assertEqual(run["release"], {"tag": release["tag"], "commit": release["commit"], "code_name": "one"})
         self.assertEqual(run["code_commit"], git(self.root, "rev-parse", "HEAD").strip())
         self.assertEqual(run["warnings"], [])
