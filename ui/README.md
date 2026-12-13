@@ -30,6 +30,16 @@ The UI's accounts are its own: not OpenBao logins and not in git ([docs/plans/HO
 ./ui.sh user remove <name>
 ```
 
+Each account has a role, checked by the server on every request:
+
+| Role | May |
+|---|---|
+| viewer | read every page; validate and preview edits; get SSH certificates (OpenBao decides which) |
+| operator | also save network files, sync, make and select releases, validate, verify, deploy, redraw diagrams, cancel runs |
+| admin | also destroy hosts and networks, build the template, and manage accounts |
+
+The page doesn't offer what a role can't do, and the server refuses it anyway.
+
 Adding an account shows a QR code when `qrencode` is installed, and always the secret and `otpauth://` link to type into the app. It asks for a code from the app before saving anything, so an enrolment that didn't work leaves no account. Passwords are at least 12 characters.
 
 ## Releases

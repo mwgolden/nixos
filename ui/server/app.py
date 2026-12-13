@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import editor
-from .access import Access, Logins, Sessions
+from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role
 from .locks import Locks
 from .networks import InvalidNetworks, Networks
 from .proxmox import Proxmox
@@ -306,7 +306,11 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         return {"runs": [r for r in items if network is None or r.get("network") == network]}
 
     @api.post("/api/runs")
-    def start_run(request: RunRequest):
+    def start_run(request: RunRequest, raw: Request):
+        session = raw.scope["state"]["session"]
+        if request.action in ADMIN_ACTIONS and not has_role(session["role"], "admin"):
+            return JSONResponse({"detail": f"{request.action} needs the admin role; {session['user']} is "
+                                           f"{session['role']}."}, status_code=403)
         try:
             if request.action == "template-build":
                 # Arguments first, so a wrong name doesn't read Proxmox.

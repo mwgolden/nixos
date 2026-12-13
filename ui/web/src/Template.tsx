@@ -4,6 +4,7 @@
 import { useContext, useEffect, useState } from "react";
 import { api, type TemplateStatus } from "./api";
 import { DESTROY_OFF_TITLE, DestroyArmed } from "./Destroy";
+import { useCan } from "./Role";
 import { ConfirmDialog, useStartRun } from "./Runs";
 
 export function TemplatePage() {
@@ -13,6 +14,7 @@ export function TemplatePage() {
   const [confirming, setConfirming] = useState(false);
   const { start, error: startError, starting } = useStartRun();
   const { armed, setArmed } = useContext(DestroyArmed);
+  const canBuild = useCan("admin");
 
   const load = (refresh = false) => {
     setLoading(true);
@@ -74,7 +76,7 @@ export function TemplatePage() {
               </div>
             )}
             <div className="actions">
-              {exists ? (
+              {!canBuild ? <span className="muted small">Building the template needs the admin role.</span> : exists ? (
                 <button className="danger" disabled={blocked || starting || !armed} title={armed ? undefined : DESTROY_OFF_TITLE}
                         onClick={() => setConfirming(true)}>
                   Rebuild template…

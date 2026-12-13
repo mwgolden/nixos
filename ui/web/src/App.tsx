@@ -4,6 +4,7 @@ import { CertificatesPage } from "./Certificates";
 import { DESTROY_OFF_TITLE, DestroyArmed, DestroySwitch } from "./Destroy";
 import { EditorPage } from "./Editor";
 import { LoginPage } from "./Login";
+import { RoleContext, useCan } from "./Role";
 import { ReleasesPage } from "./Releases";
 import { SyncNotice } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
@@ -64,6 +65,7 @@ export function App() {
   }
   const logout = () => api.logout().finally(() => { setArmed(false); setSession({ signed_in: false, accounts: true }); });
   return (
+    <RoleContext.Provider value={session.role ?? "viewer"}>
     <DestroyArmed.Provider value={{ armed, setArmed }}>
     <div className="shell">
       <header className="top">
@@ -75,7 +77,7 @@ export function App() {
           <a href="#/runs" aria-current={route[0] === "runs" ? "page" : undefined}>Runs</a>
           <a href="#/ssh" aria-current={route[0] === "ssh" ? "page" : undefined}>SSH certificates</a>
         </nav>
-        <DestroySwitch />
+        {session.role === "admin" ? <DestroySwitch /> : <span className="switch" />}
         <span className="who">
           {session.user} <span className="muted small">{session.role}</span>
           <button className="small-button" onClick={logout}>Log out</button>
@@ -102,6 +104,7 @@ export function App() {
       </main>
     </div>
     </DestroyArmed.Provider>
+    </RoleContext.Provider>
   );
 }
 
@@ -134,6 +137,7 @@ function Messages({ title, items, kind }: { title: string; items: string[]; kind
 function RepoStatus({ folder, onSynced }: { folder?: string; onSynced: () => void }) {
   const { data, error, reload } = useLoad<RepoState>(api.repo, []);
   const [syncing, setSyncing] = useState(false);
+  const canOperate = useCan("operator");
   const [result, setResult] = useState<SyncResult | null>(null);
   const doSync = () => {
     setSyncing(true);
@@ -162,7 +166,7 @@ function RepoStatus({ folder, onSynced }: { folder?: string; onSynced: () => voi
       </div>
       <div className="muted small repo-sync">
         <span>{sync}{data.remote && <> · <code>{data.remote.url}</code></>}</span>
-        {data.remote && <button className="small-button" onClick={doSync} disabled={syncing}>{syncing ? "Syncing…" : "Sync"}</button>}
+        {data.remote && canOperate && <button className="small-button" onClick={doSync} disabled={syncing}>{syncing ? "Syncing…" : "Sync"}</button>}
       </div>
       <SyncNotice result={result} />
       {changed.length > 0 && (
@@ -246,7 +250,9 @@ function NetworkPage({ name }: { name: string }) {
   const [restart, setRestart] = useState(false);
   const [confirm, setConfirm] = useState<null | { kind: "network" } | { kind: "host"; host: string }>(null);
   const [removeBridge, setRemoveBridge] = useState(false);
-  const canRun = !busy && !starting && !!file.data?.valid;
+  const canOperate = useCan("operator");
+  const canDestroy = useCan("admin");
+  const canRun = canOperate && !busy && !starting && !!file.data?.valid;
   const { armed, setArmed } = useContext(DestroyArmed);
   const destroyTitle = armed ? undefined : DESTROY_OFF_TITLE;
 
@@ -274,16 +280,17 @@ function NetworkPage({ name }: { name: string }) {
         {busy && <div className="notice warn">{busy}</div>}
         {startError && <div className="notice error" role="alert">{startError}</div>}
         {file.data && !file.data.valid && <div className="notice warn">Fix the problems above before running anything.</div>}
+        {!canOperate && <p className="muted small">Running anything needs the operator role.</p>}
         <div className="actions">
           <button onClick={() => start({ action: "deploy-network", network: name, options: { restart } })} disabled={!canRun}>
             Deploy network
           </button>
           <button onClick={() => start({ action: "verify", network: name })} disabled={!canRun}>Verify</button>
           <button onClick={() => start({ action: "diagram", network: name })} disabled={!canRun}>Redraw diagram</button>
-          <button className="danger" onClick={() => { clear(); setConfirm({ kind: "network" }); }}
+          {canDestroy && <button className="danger" onClick={() => { clear(); setConfirm({ kind: "network" }); }}
                   disabled={!canRun || !armed} title={destroyTitle}>
             Destroy network…
-          </button>
+          </button>}
           <label className="check small">
             <input type="checkbox" checked={restart} onChange={(e) => setRestart(e.target.checked)} />
             Restart VMs whose CPU or memory changed
@@ -392,10 +399,10 @@ function NetworkPage({ name }: { name: string }) {
                                 onClick={() => start({ action: "deploy-host", network: name, host: h.name, options: { restart } })}>
                           Deploy
                         </button>
-                        <button className="small-button danger" disabled={!canRun || !armed || h.deployed === false} title={destroyTitle}
+                        {canDestroy && <button className="small-button danger" disabled={!canRun || !armed || h.deployed === false} title={destroyTitle}
                                 onClick={() => { clear(); setConfirm({ kind: "host", host: h.name }); }}>
                           Destroy…
-                        </button>
+                        </button>}
                       </td>
                     </tr>
                   );

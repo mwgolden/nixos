@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { api, type Release, type ReleasePreview, type Selected } from "./api";
 import { DiffView } from "./Editor";
+import { useCan } from "./Role";
 
 function when(iso: string) {
   return iso ? new Date(iso).toLocaleString() : "";
@@ -86,6 +87,7 @@ export function ReleasesPage() {
   const [makeError, setMakeError] = useState<string | null>(null);
   const [made, setMade] = useState<Release | null>(null);
   const [selecting, setSelecting] = useState<string | null>(null);
+  const canRelease = useCan("operator");
 
   const load = () => {
     api.releases().then((d) => { setReleases(d.releases); setListError(d.error); }).catch((e: Error) => setListError(e.message));
@@ -128,7 +130,7 @@ export function ReleasesPage() {
           : <div><strong>No release is selected.</strong> Make one below and select it before deploying.</div>}
       </section>
 
-      <section>
+      {canRelease && <section>
         <h2>Make a release</h2>
         <p className="muted small">From the branch's head. It needs everything committed and every file passing the checks.</p>
         <div className="field-grid">
@@ -152,7 +154,7 @@ export function ReleasesPage() {
             Released {made.tag} <span className="code-name">{made.code_name}</span>.{made.push_error && <> {made.push_error}</>}
           </div>
         )}
-      </section>
+      </section>}
 
       <section>
         <h2>All releases</h2>
@@ -174,7 +176,7 @@ export function ReleasesPage() {
                     <td><span className="small">{when(r.date)}</span><div className="muted small">{r.made_by}</div></td>
                     <td className="wrap small">{r.notes}</td>
                     <td className="row-actions">
-                      {selected?.tag !== r.tag && (
+                      {selected?.tag !== r.tag && canRelease && (
                         <button className="small-button" disabled={!!r.moved} onClick={() => setSelecting(r.tag)}>Select…</button>
                       )}
                     </td>

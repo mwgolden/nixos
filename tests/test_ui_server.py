@@ -650,3 +650,59 @@ class NamesAndHttps(unittest.TestCase):
         for argv in (["--tls-cert", "c"], ["--listen", "0.0.0.0"]):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 options(argv, environ={})
+
+
+class Roles(UiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.accounts.add("olivia", PASSWORD, "operator", SECRET)
+        self.accounts.add("victor", PASSWORD, "viewer", SECRET)
+
+    def as_(self, name):
+        self.client.cookies.clear()
+        self.assertEqual(log_in(self.client, self.accounts, name=name).status_code, 200)
+
+    def save(self):
+        opened = self.client.get("/api/networks/lab").json()
+        return self.client.put("/api/networks/lab", json={"base_hash": opened["hash"], "text": opened["text"]},
+                               headers=ORIGIN)
+
+    def start(self, **body):
+        return self.client.post("/api/runs", json=body, headers=ORIGIN)
+
+    def test_viewer_reads_only(self):
+        self.as_("victor")
+        self.assertEqual(self.client.get("/api/networks").status_code, 200)
+        self.assertEqual(self.client.post("/api/validate", json={"name": "lab", "text": ""}, headers=ORIGIN).status_code, 200)
+        self.assertEqual(self.client.post("/api/networks/lab/preview", json={}, headers=ORIGIN).status_code, 200)
+        self.assertEqual(self.save().status_code, 403)
+        self.assertIn("needs the operator role", self.save().json()["detail"])
+        self.assertEqual(self.client.post("/api/repo/sync", headers=ORIGIN).status_code, 403)
+        self.assertEqual(self.client.post("/api/releases", json={}, headers=ORIGIN).status_code, 403)
+        self.assertEqual(self.start(action="verify", network="lab").status_code, 403)
+        # Signing an SSH certificate changes nothing here; OpenBao decides.
+        self.assertNotEqual(self.client.post("/api/ssh/sign", json={}, headers=ORIGIN).status_code, 403)
+        self.assertEqual(self.client.post("/api/logout", headers=ORIGIN).status_code, 200)
+
+    def test_operator_deploys_but_doesnt_destroy(self):
+        self.as_("olivia")
+        self.assertEqual(self.save().status_code, 200)
+        # Arguments that fail their checks: not refused for the role.
+        self.assertEqual(self.start(action="deploy-network", network="nope").status_code, 400)
+        for action in ("destroy-network", "destroy-host", "template-build"):
+            response = self.start(action=action, network="lab", host="router", confirm="x")
+            self.assertEqual(response.status_code, 403, action)
+            self.assertIn("needs the admin role", response.json()["detail"])
+
+    def test_admin_does_everything(self):
+        self.as_("admin")
+        self.assertEqual(self.save().status_code, 200)
+        self.assertEqual(self.start(action="destroy-network", network="lab", confirm="wrong").status_code, 400)
+
+    def test_needed_roles(self):
+        from ui.server.access import needed_role
+        self.assertEqual(needed_role("GET", "/api/anything"), "viewer")
+        self.assertEqual(needed_role("POST", "/api/networks/lab/preview"), "viewer")
+        self.assertEqual(needed_role("PUT", "/api/networks/lab"), "operator")
+        self.assertEqual(needed_role("POST", "/api/accounts"), "admin")
+        self.assertEqual(needed_role("DELETE", "/api/accounts/bob"), "admin")

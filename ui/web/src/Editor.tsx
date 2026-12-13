@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type Change, type Preview, type SchemaProp, type Schemas, type SyncResult } from "./api";
 import { SyncNotice } from "./Repo";
+import { useCan } from "./Role";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -215,6 +216,7 @@ export function EditorPage({ name }: { name: string }) {
   // The file as the server names it, such as networks/lab.yaml.
   const [fileLabel, setFileLabel] = useState(`networks/${name}.yaml`);
   const seq = useRef(0);
+  const canEdit = useCan("operator");
   const timer = useRef<number | undefined>(undefined);
 
   const load = () => {
@@ -285,8 +287,10 @@ export function EditorPage({ name }: { name: string }) {
         <h1>Edit {name}</h1>
         <div className="section-tools">
           {state.valid ? <span className="badge ok">valid</span> : <span className="badge bad">problems</span>}
-          <button onClick={load} disabled={!dirty}>Discard changes</button>
-          <button onClick={save} disabled={!dirty || !state.valid || saving}>{saving ? "Saving…" : "Save"}</button>
+          {canEdit ? <>
+            <button onClick={load} disabled={!dirty}>Discard changes</button>
+            <button onClick={save} disabled={!dirty || !state.valid || saving}>{saving ? "Saving…" : "Save"}</button>
+          </> : <span className="muted small">Saving needs the operator role; you can try changes and see their checks.</span>}
         </div>
       </div>
       <p className="lede">

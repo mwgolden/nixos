@@ -1,6 +1,7 @@
 // Runs: starting playbooks, the history, and one run as it goes.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCan } from "./Role";
 import { api, ApiError, type Run, type RunEvent, type RunRequest } from "./api";
 
 export const ACTION_LABELS: Record<string, string> = {
@@ -104,6 +105,7 @@ export function ConfirmDialog({
 }
 
 export function RunsPage() {
+  const canOperate = useCan("operator");
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const { start, error: startError, starting } = useStartRun();
@@ -122,7 +124,7 @@ export function RunsPage() {
     <>
       <div className="page-head">
         <h1>Runs</h1>
-        <button onClick={() => start({ action: "validate" })} disabled={starting}>Validate all networks</button>
+        {canOperate && <button onClick={() => start({ action: "validate" })} disabled={starting}>Validate all networks</button>}
       </div>
       <p className="lede">Playbooks started from here, newest first. Runs from a terminal aren't listed, but they hold the same locks.</p>
       {startError && <div className="notice error" role="alert">{startError}</div>}
@@ -178,6 +180,7 @@ function grid(events: RunEvent[]) {
 }
 
 export function RunPage({ id }: { id: string }) {
+  const canOperate = useCan("operator");
   const [run, setRun] = useState<Run | null>(null);
   const [output, setOutput] = useState("");
   const [events, setEvents] = useState<RunEvent[]>([]);
@@ -254,8 +257,8 @@ export function RunPage({ id }: { id: string }) {
         <h1>{runTitle(run)}</h1>
         <div className="section-tools">
           <StatusBadge status={run.status} />
-          {going && <button onClick={cancel} disabled={run.status === "cancelling"}>{run.status === "cancelling" ? "Stopping…" : "Cancel"}</button>}
-          {!going && !DESTRUCTIVE.has(run.action) && <button onClick={again} disabled={starting}>Run again</button>}
+          {going && canOperate && <button onClick={cancel} disabled={run.status === "cancelling"}>{run.status === "cancelling" ? "Stopping…" : "Cancel"}</button>}
+          {!going && canOperate && !DESTRUCTIVE.has(run.action) && <button onClick={again} disabled={starting}>Run again</button>}
         </div>
       </div>
       <p className="muted small">

@@ -16,6 +16,7 @@ without a request, after LONGEST in any case, or on logout.
 
 import json
 import math
+import re
 import secrets
 import threading
 import time
@@ -28,6 +29,31 @@ SAFE_METHODS = {"GET", "HEAD"}
 HEADERS = [(b"x-frame-options", b"DENY"), (b"content-security-policy", b"frame-ancestors 'none'"),
            (b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"no-referrer")]
 PUBLIC_API = {"/api/login", "/api/session"}
+
+# Roles, least first (docs/plans/HOME-CORE.md, 2.2). Reading needs a
+# viewer; anything that changes something needs an operator, except the
+# requests below, which only send a body. Some changes need an admin: the
+# routes here, and the run actions in ADMIN_ACTIONS, checked where the
+# action is known (app.py).
+ROLES = ("viewer", "operator", "admin")
+VIEWER_CHANGES = [re.compile(p) for p in (r"^/api/logout$", r"^/api/validate$", r"^/api/networks/[^/]+/preview$",
+                                           r"^/api/ssh/sign$")]
+ADMIN_CHANGES = [re.compile(p) for p in (r"^/api/accounts(/.*)?$",)]
+ADMIN_ACTIONS = {"destroy-host", "destroy-network", "template-build"}
+
+
+def has_role(role, needed):
+    return role in ROLES and ROLES.index(role) >= ROLES.index(needed)
+
+
+def needed_role(method, path):
+    if method in SAFE_METHODS:
+        return "viewer"
+    if any(p.match(path) for p in ADMIN_CHANGES):
+        return "admin"
+    if any(p.match(path) for p in VIEWER_CHANGES):
+        return "viewer"
+    return "operator"
 IDLE = 12 * 3600
 LONGEST = 7 * 24 * 3600
 
@@ -188,8 +214,13 @@ class Access:
         session = self.sessions.get(self.session_id(headers.get("cookie", "")))
         scope.setdefault("state", {})["session"] = session
         path = scope.get("path", "/")
-        if path.startswith("/api/") and path not in PUBLIC_API and session is None:
-            return JSONResponse({"detail": "Not signed in."}, status_code=401)
+        if path.startswith("/api/") and path not in PUBLIC_API:
+            if session is None:
+                return JSONResponse({"detail": "Not signed in."}, status_code=401)
+            needed = needed_role(method, path)
+            if not has_role(session["role"], needed):
+                return JSONResponse({"detail": f"That needs the {needed} role; {session['user']} is "
+                                               f"{session['role']}."}, status_code=403)
         return None
 
     def session_id(self, header):
