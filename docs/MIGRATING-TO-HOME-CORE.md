@@ -77,7 +77,48 @@ Every line of its report must say it works or matches. If it doesn't, stop here:
 
 ## 5. The first account and the first release
 
-<!-- To be written: steps 5 to 8 (first account and release, checks from the UI machine, home's secrets into OpenBao, removing the workstation's copies). -->
+If the UI machine has no account yet, make the first one there, as `admin` on the UI machine:
+
+```bash
+nixlab-ui user add <name> --role admin     # a password, then the authenticator app's QR code
+```
+
+Then sign in at `https://<ui machine>/` (or through the tunnel: `ssh -L 8470:127.0.0.1:8470 admin@<ui machine>`, then `http://127.0.0.1:8470/`), and on the **Releases** page make the first release from the branch and select it. Deploys from the UI machine read only the selected release.
+
+## 6. Check from the UI machine
+
+From the UI, on the selected release:
+
+- **Validate** (Runs, or `validate-network.yaml`): every network file passes.
+- **Verify** each network (`verify-network.yaml -e network=<name>`): it only reads, over SSH, so it is safe for every network. Anything it reports was there before the migration or comes from a host's own services; read each line before going on. A network with no VMs reports its router unreachable.
+- **Deploy one home host** that is already deployed, such as nats. It should succeed and change nothing that matters. It also shows that the copied tokens, keys and secrets work from the UI machine.
+
+Never use an agent-developer host for this check: that network is left alone.
+
+## 7. Home's secrets into OpenBao
+
+Until now home keeps its hosts' secrets in `secrets/home/*.env` (`secrets: provider: files` in `home.yaml`). Moving them into `home.openbao` is done from the UI machine, so the tokens it makes are made where they live:
+
+1. Take a snapshot of OpenBao's state to compare with afterwards (with the root token, read only: every PKI mount's CA, issuers, roles and certificate serials, both SSH CAs and their roles, every policy).
+2. In the UI's editor, remove from `home.yaml`:
+
+   ```yaml
+       secrets:
+         provider: files
+   ```
+
+   then release and select.
+3. Deploy `home.openbao`. It makes the `deploy-home` token and one read-only token per home host in `secrets/home/`. Compare with the snapshot: only those policies, and the admin token's right to write them, are new.
+4. Deploy each home host with secrets. Its deploy imports its `.env` file into OpenBao at `home/<host>`, reads it from there afterwards, and puts its read-only token on the VM. Hosts without secrets just deploy.
+
+The `.env` files stay on the UI machine; the **Secrets** page writes both while they're there. A host deployed from now on that has no secrets gets them made in OpenBao, with no file.
+
+## 8. The workstation's copies
+
+The workstation still has `secrets/`, `proxmox/.env` and `networks/*.yaml`. Don't deploy from it again: its network files and secrets no longer change when the UI machine's do, and a deploy from it could put old values back.
+
+Its `secrets/` is also the one other copy of OpenBao's unseal keys and root token (`secrets/home/openbao-init.json`). Keep it as the backup until there is another one ([HOME-CORE.md](plans/HOME-CORE.md), 4.4: the bootstrap set and OpenBao snapshots, encrypted, somewhere that is neither the UI machine nor OpenBao). After that, remove `secrets/`, `proxmox/.env` and `networks/*.yaml` from the workstation, which then keeps only its SSH keys and a clone of the code repository.
+
 
 ## What was found migrating the first install
 
