@@ -65,7 +65,7 @@ Or in Docker, with nothing installed but Docker, `proxmox/.env` and the SSH keys
 ./ui.sh --docker
 ```
 
-It prints a URL such as `http://127.0.0.1:8470/?token=…`. Open that one: the token is swapped for a cookie, and without it every request is refused. A new token is made each time the server starts.
+It prints the URL, `http://127.0.0.1:8470/`. Log in there with one of the UI's [accounts](#accounts): its password and a code from its authenticator app. When there are none yet, `./ui.sh` offers to make one first. A session ends after 12 hours without use, after 7 days in any case, on **Log out**, or when the server restarts (sessions are only kept in memory). After three failed logins in a row, for one account or from one address, each try waits longer (1 second, then 2, 4, … up to 15 minutes); every attempt is written to `ui-state/logins.log`, without the password or code.
 
 `ui.sh` builds the front end first when `ui/web/dist/` is missing or older than its sources: with npm if it's installed, otherwise in a `node` container. The server runs from `.venv`, from the repository root.
 
@@ -109,6 +109,6 @@ npm install
 npm run dev            # http://127.0.0.1:5173/
 ```
 
-To sign in through it, open `http://127.0.0.1:5173/api/networks?token=<token>` once, with the token `ui.sh` printed; the cookie it sets is then sent to the dev server too. Without npm installed, run the same commands in the `node:22` image, as `ui.sh` does.
+Log in on the dev server's page as usual: the proxy passes the login to the server, and the session cookie works for both. Without npm installed, run the same commands in the `node:22` image, as `ui.sh` does.
 
 `npm run typecheck` checks the TypeScript; `npm run build` checks and builds.

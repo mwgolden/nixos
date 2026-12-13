@@ -77,6 +77,20 @@ run_local() {
     fi
   fi
 
+  # Without an account no one can log in: offer to make the first one.
+  if ! "$python" -I -c 'import sys; sys.path.insert(0, "."); from ui.server.users import Accounts, default_path; sys.exit(0 if Accounts(default_path(".")).names() else 1)'; then
+    if [ -t 0 ]; then
+      local answer name
+      read -r -p "There are no accounts yet. Make an admin account now? [Y/n] " answer
+      if [[ ! "$answer" =~ ^[Nn] ]]; then
+        read -r -p "Account name: " name
+        "$python" -m ui.server.users add "$name" || true
+      fi
+    else
+      echo "There are no accounts yet: make one with ./ui.sh user add <name>" >&2
+    fi
+  fi
+
   exec "$python" -m ui.server --port "$port"
 }
 

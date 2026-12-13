@@ -77,7 +77,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 
 ### F4.2 Logging in
 
-- [ ] **S4.2.1 Login and sessions.** Login page, password and code, server-side sessions with idle and absolute expiry, logout, growing delays on failures, a log of logins; replaces the startup token. `./ui.sh` asks to make the first account when there is none. *Tests:* login, wrong password or code, expiry, logout, delays, every API needing a session.
+- [x] **S4.2.1 Login and sessions.** Login page, password and code, server-side sessions with idle and absolute expiry, logout, growing delays on failures, a log of logins; replaces the startup token. `./ui.sh` asks to make the first account when there is none. *Tests:* login, wrong password or code, expiry, logout, delays, every API needing a session.
 - [ ] **S4.2.2 Names and HTTPS.** The allowed host names (`nixlab.home.arpa`, the address, 127.0.0.1) and Origin checks; serving TLS from a certificate and key when given; `Secure` cookies. *Tests:* Host and Origin rules, cookie flags.
 
 ### F4.3 What accounts may do

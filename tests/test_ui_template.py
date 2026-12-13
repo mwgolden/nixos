@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 try:
     from fastapi.testclient import TestClient
-    from test_ui_server import BASE, ORIGIN, PORT, TOKEN, make_repo
+    from test_ui_server import BASE, ORIGIN, PORT, log_in, make_accounts, make_repo
     from ui.server.access import local_hosts
     from ui.server.app import create_app
     from ui.server.locks import Locks
@@ -200,10 +200,10 @@ class BuildApi(unittest.TestCase):
         web = self.repo / "web"
         web.mkdir()
         (web / "index.html").write_text("<!doctype html>")
-        app = create_app(TOKEN, local_hosts(PORT), root=self.repo, web_dist=web, proxmox=proxmox,
+        app = create_app(make_accounts(self.repo), local_hosts(PORT), root=self.repo, web_dist=web, proxmox=proxmox,
                          runs=self.runs, template=template)
         self.client = TestClient(app, base_url=BASE)
-        self.client.get(f"/?token={TOKEN}", follow_redirects=False)
+        log_in(self.client, make_accounts(self.repo))
 
     def post(self, **body):
         return self.client.post("/api/runs", json={"action": "template-build", **body}, headers=ORIGIN)

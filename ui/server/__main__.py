@@ -11,8 +11,9 @@ import sys
 
 import uvicorn
 
-from .access import local_hosts, new_token
+from .access import local_hosts
 from .app import ROOT, create_app
+from .users import Accounts, default_path
 
 
 def main(argv=None):
@@ -24,9 +25,11 @@ def main(argv=None):
     # directory; runs start from here too.
     os.chdir(ROOT)
 
-    token = new_token()
-    app = create_app(token, local_hosts(args.port))
-    print(f"\nnixlab UI: http://127.0.0.1:{args.port}/?token={token}\n", file=sys.stderr, flush=True)
+    accounts = Accounts(default_path(ROOT))
+    app = create_app(accounts, local_hosts(args.port))
+    print(f"\nnixlab UI: http://127.0.0.1:{args.port}/\n", file=sys.stderr, flush=True)
+    if not accounts.names():
+        print("There are no accounts yet: make one with ./ui.sh user add <name>\n", file=sys.stderr, flush=True)
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
 
 

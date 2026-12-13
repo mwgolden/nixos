@@ -7,13 +7,13 @@ import os
 import pathlib
 
 import yaml
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import editor
-from .access import Access
+from .access import Access, Logins, Sessions
 from .locks import Locks
 from .networks import InvalidNetworks, Networks
 from .proxmox import Proxmox
@@ -22,10 +22,17 @@ from .repo import GitError, Repo
 from .runs import RunError, Runs
 from .sshcert import CertError, Certificates
 from .template import Template
+from .users import Accounts
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 # The built front end: ui/web/dist, or the image's copy in Docker.
 WEB_DIST = pathlib.Path(os.environ.get("NIXLAB_UI_WEB") or ROOT / "ui" / "web" / "dist")
+
+
+class LoginRequest(BaseModel):
+    name: str
+    password: str
+    code: str
 
 
 class ValidateRequest(BaseModel):
@@ -66,8 +73,12 @@ class RunRequest(BaseModel):
     options: dict[str, bool] = {}
 
 
-def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None, template=None,
-               bao_session=None):
+def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None, template=None,
+               bao_session=None, secure=False, sessions=None, logins=None):
+    """accounts: ui.server.users.Accounts. hosts: the Host headers served
+    (access.local_hosts). secure: served over HTTPS, so cookies are too."""
+    sessions = sessions or Sessions()
+    logins = logins or Logins(pathlib.Path(root) / "ui-state" / "logins.log")
     networks = Networks(root)
     settings = yaml.safe_load((pathlib.Path(root) / "proxmox" / "vars.yaml").read_text()) or {}
     if proxmox is None:
@@ -86,6 +97,52 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
         await asyncio.to_thread(runs.stop_all)
 
     api = FastAPI(title="nixlab", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+    # Signing in
+
+    cookie_name = Access(None, sessions, hosts, secure).cookie
+
+    @api.get("/api/session")
+    def session_state(request: Request):
+        """Who is signed in, or whether there are any accounts at all."""
+        session = request.scope.get("state", {}).get("session")
+        if session is None:
+            return {"signed_in": False, "accounts": bool(accounts.names())}
+        return {"signed_in": True, "user": session["user"], "role": session["role"],
+                "idle_seconds": sessions.idle, "ends": session["created"] + sessions.longest}
+
+    @api.post("/api/login")
+    def login(request: LoginRequest, raw: Request):
+        address = raw.client.host if raw.client else "unknown"
+        name = request.name.strip()
+        wait = logins.wait(name, address)
+        if wait:
+            return JSONResponse({"detail": f"Too many failed logins. Try again in {wait} seconds."},
+                                status_code=429, headers={"Retry-After": str(wait)})
+        # The password check costs the same for unknown names (users.check_login), and
+        # the answer doesn't say which part was wrong. A code is only spent once the
+        # password is right.
+        password_ok = accounts.check_login(name, request.password)
+        code_ok = password_ok and accounts.use_code(name, request.code)
+        if not (password_ok and code_ok):
+            logins.failed(name, address, "password" if not password_ok else "code")
+            return JSONResponse({"detail": "Wrong name, password or code."}, status_code=401)
+        logins.succeeded(name, address)
+        user = accounts.get(name)
+        sid = sessions.create(name, user["role"])
+        response = JSONResponse({"signed_in": True, "user": name, "role": user["role"]})
+        response.set_cookie(cookie_name, sid, httponly=True, samesite="strict", secure=secure, path="/",
+                            max_age=sessions.longest)
+        return response
+
+    @api.post("/api/logout")
+    def logout(request: Request):
+        session = request.scope.get("state", {}).get("session")
+        if session:
+            sessions.end(session["id"])
+        response = JSONResponse({"signed_in": False})
+        response.delete_cookie(cookie_name, path="/", httponly=True, samesite="strict", secure=secure)
+        return response
 
     def require_name(name):
         if networks.path(name) is None:
@@ -348,4 +405,4 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
                 "The front end isn't built. Run ./ui.sh, which builds it, "
                 "or build it in ui/web with npm run build.\n", status_code=503)
 
-    return Access(api, token, hosts)
+    return Access(api, sessions, hosts, secure)

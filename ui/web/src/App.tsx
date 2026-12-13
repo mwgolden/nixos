@@ -1,8 +1,9 @@
 import { useCallback, useContext, useEffect, useState } from "react";
-import { api, ApiError, type RepoState, type SyncResult, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
+import { api, ApiError, SIGNED_OUT, type RepoState, type Session, type SyncResult, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
 import { CertificatesPage } from "./Certificates";
 import { DESTROY_OFF_TITLE, DestroyArmed, DestroySwitch } from "./Destroy";
 import { EditorPage } from "./Editor";
+import { LoginPage } from "./Login";
 import { ReleasesPage } from "./Releases";
 import { SyncNotice } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
@@ -44,6 +45,24 @@ function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
 export function App() {
   const route = useRoute();
   const [armed, setArmed] = useState(false);
+  const [session, setSession] = useState<Session | null>(null);
+  useEffect(() => {
+    const check = () => api.session().then(setSession).catch(() => setSession({ signed_in: false }));
+    check();
+    window.addEventListener(SIGNED_OUT, check);
+    return () => window.removeEventListener(SIGNED_OUT, check);
+  }, []);
+
+  if (!session) return <div className="shell"><p className="muted">Loading…</p></div>;
+  if (!session.signed_in) {
+    return (
+      <div className="shell">
+        <header className="top"><span className="brand">nixlab</span></header>
+        <main><LoginPage session={session} onSignedIn={setSession} /></main>
+      </div>
+    );
+  }
+  const logout = () => api.logout().finally(() => { setArmed(false); setSession({ signed_in: false, accounts: true }); });
   return (
     <DestroyArmed.Provider value={{ armed, setArmed }}>
     <div className="shell">
@@ -57,6 +76,10 @@ export function App() {
           <a href="#/ssh" aria-current={route[0] === "ssh" ? "page" : undefined}>SSH certificates</a>
         </nav>
         <DestroySwitch />
+        <span className="who">
+          {session.user} <span className="muted small">{session.role}</span>
+          <button className="small-button" onClick={logout}>Log out</button>
+        </span>
       </header>
       <main>
         {route[0] === "networks" && route[1] && route[2] === "edit" ? (
@@ -86,7 +109,7 @@ function Failure({ error }: { error: Error }) {
   const signedOut = error instanceof ApiError && error.status === 401;
   return (
     <div className="notice error" role="alert">
-      {signedOut ? "Not signed in. Open the URL that ui.sh printed, with its token." : error.message}
+      {signedOut ? "Not signed in." : error.message}
     </div>
   );
 }

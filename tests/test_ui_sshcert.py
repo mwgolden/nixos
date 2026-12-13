@@ -23,10 +23,11 @@ try:
     from ui.server.access import local_hosts
     from ui.server.app import create_app
     from ui.server.sshcert import CertError, certificate_facts, public_key
+    sys.path.insert(0, str(ROOT / "tests"))
+    from test_ui_server import log_in, make_accounts
 except ImportError as err:  # the UI's libraries aren't installed
     raise unittest.SkipTest(f"UI server libraries missing: {err}")
 
-TOKEN = "test-token"
 BASE = "http://127.0.0.1:8470"
 ORIGIN = {"Origin": BASE}
 
@@ -104,9 +105,10 @@ class SshCertTestCase(unittest.TestCase):
         web.mkdir()
         (web / "index.html").write_text("<!doctype html>")
         self.bao = FakeBao()
-        app = create_app(TOKEN, local_hosts(8470), root=self.repo, web_dist=web, bao_session=self.bao)
+        accounts = make_accounts(self.repo)
+        app = create_app(accounts, local_hosts(8470), root=self.repo, web_dist=web, bao_session=self.bao)
         self.client = TestClient(app, base_url=BASE)
-        self.client.cookies.set("nixlab_ui_8470", TOKEN)
+        log_in(self.client, accounts)
 
     def sign(self, **changes):
         body = {"instance": "home.openbao", "user": "admin", "password": "pw",

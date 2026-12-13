@@ -296,8 +296,19 @@ export class ApiError extends Error {
   }
 }
 
+export interface Session {
+  signed_in: boolean;
+  accounts?: boolean;
+  user?: string;
+  role?: "admin" | "operator" | "viewer";
+}
+
+// Sent when a request finds the session gone, so the app shows the login page.
+export const SIGNED_OUT = "nixlab-signed-out";
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { credentials: "same-origin", ...init });
+  if (response.status === 401 && path !== "/api/login") window.dispatchEvent(new Event(SIGNED_OUT));
   if (!response.ok) {
     let message = await response.text();
     let details: string[] = [];
@@ -314,6 +325,14 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  session: () => call<Session>("/api/session"),
+  login: (name: string, password: string, code: string) =>
+    call<Session>("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, password, code }),
+    }),
+  logout: () => call<Session>("/api/logout", { method: "POST" }),
   networks: () => call<Overview>("/api/networks"),
   network: (name: string) => call<NetworkFile>(`/api/networks/${encodeURIComponent(name)}`),
   diagram: (name: string, refresh = false) =>

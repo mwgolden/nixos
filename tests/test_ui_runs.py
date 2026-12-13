@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 try:
     from fastapi.testclient import TestClient
-    from test_ui_server import BASE, ORIGIN, PORT, TOKEN, FakeProxmox, make_repo
+    from test_ui_server import BASE, ORIGIN, PORT, log_in, make_accounts, FakeProxmox, make_repo
     from ui.server.access import local_hosts
     from ui.server.app import create_app
     from ui.server.locks import Locks
@@ -234,10 +234,10 @@ class RunsApi(RunsTestCase):
         web = self.repo / "web"
         web.mkdir()
         (web / "index.html").write_text("<!doctype html>")
-        app = create_app(TOKEN, local_hosts(PORT), root=self.repo, web_dist=web, proxmox=FakeProxmox(),
+        app = create_app(make_accounts(self.repo), local_hosts(PORT), root=self.repo, web_dist=web, proxmox=FakeProxmox(),
                          runs=self.runs)
         self.client = TestClient(app, base_url=BASE)
-        self.client.get(f"/?token={TOKEN}", follow_redirects=False)
+        log_in(self.client, make_accounts(self.repo))
 
     def test_start_and_stream(self):
         body = {"action": "quick", "network": "lab"}

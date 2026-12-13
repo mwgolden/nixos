@@ -304,3 +304,7 @@ pre.snippet {
 }
 .dialog-box h2 { margin-top: 0; }
 .notice.small { padding: 4px 8px; margin-top: 4px; font-size: 0.85em; }
+
+/* Login, and who is signed in */
+.login { max-width: 380px; margin: 8vh auto 0; display: grid; gap: 12px; }
+.who { display: flex; align-items: center; gap: 8px; font-size: 0.9em; }

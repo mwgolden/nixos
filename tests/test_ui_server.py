@@ -19,17 +19,36 @@ sys.path.insert(0, str(ROOT))
 
 try:
     from fastapi.testclient import TestClient
-    from ui.server.access import local_hosts
+    from ui.server import totp
+    from ui.server.access import Logins, Sessions, local_hosts
+    from ui.server.users import Accounts
     from ui.server.app import create_app
     from ui.server.networks import Networks
     from ui.server.proxmox import Proxmox, read_env_file, token_secret
 except ImportError as err:  # the UI's libraries aren't installed
     raise unittest.SkipTest(f"UI server libraries missing: {err}")
 
-TOKEN = "test-token"
+PASSWORD = "a long test password"
+SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 PORT = 8470
 BASE = f"http://127.0.0.1:{PORT}"
 ORIGIN = {"Origin": BASE}
+
+
+def make_accounts(repo):
+    """An admin account, admin / PASSWORD, with TOTP secret SECRET."""
+    accounts = Accounts(pathlib.Path(repo) / "ui-state" / "users.json")
+    if "admin" not in accounts.names():
+        accounts.add("admin", PASSWORD, "admin", SECRET)
+    return accounts
+
+
+def log_in(client, accounts, name="admin", password=PASSWORD, code=None):
+    """Logs in with the current code. Each code can be used once, so the
+    account's record of the last one is cleared first."""
+    accounts._change(lambda data: data["users"].get(name, {}).__setitem__("totp_last_step", -1))
+    code = code or totp.code_at(SECRET, totp.step_at())
+    return client.post("/api/login", json={"name": name, "password": password, "code": code}, headers=ORIGIN)
 
 
 def make_repo():
@@ -68,37 +87,68 @@ class UiTestCase(unittest.TestCase):
         self.web.mkdir()
         (self.web / "index.html").write_text("<!doctype html><title>nixlab</title>")
         self.proxmox = FakeProxmox()
-        app = create_app(TOKEN, local_hosts(PORT), root=self.repo, web_dist=self.web, proxmox=self.proxmox)
+        self.accounts = make_accounts(self.repo)
+        app = create_app(self.accounts, local_hosts(PORT), root=self.repo, web_dist=self.web, proxmox=self.proxmox)
         self.client = TestClient(app, base_url=BASE)
 
     def sign_in(self):
-        response = self.client.get(f"/?token={TOKEN}", follow_redirects=False)
-        self.assertEqual(response.status_code, 303)
+        response = log_in(self.client, self.accounts)
+        self.assertEqual(response.status_code, 200, response.text)
         return response
 
 
 class Access(UiTestCase):
-    def test_no_cookie_is_refused(self):
+    def test_signed_out(self):
         self.assertEqual(self.client.get("/api/networks").status_code, 401)
-        self.assertEqual(self.client.get("/").status_code, 401)
+        self.assertEqual(self.client.get("/").status_code, 200)  # the page, with its login form
+        self.assertEqual(self.client.get("/api/session").json(), {"signed_in": False, "accounts": True})
 
-    def test_token_swaps_for_a_cookie(self):
+    def test_login_sets_a_session_cookie(self):
         response = self.sign_in()
-        self.assertEqual(response.headers["location"], "/")
         cookie = response.headers["set-cookie"]
-        self.assertIn(f"nixlab_ui_{PORT}={TOKEN}", cookie)
+        self.assertIn(f"nixlab_session_{PORT}=", cookie)
         self.assertIn("HttpOnly", cookie)
         self.assertIn("SameSite=strict", cookie)
+        self.assertNotIn("Secure", cookie)
         self.assertEqual(self.client.get("/api/networks").status_code, 200)
-        self.assertEqual(self.client.get("/").status_code, 200)
+        state = self.client.get("/api/session").json()
+        self.assertEqual((state["signed_in"], state["user"], state["role"]), (True, "admin", "admin"))
 
-    def test_redirect_keeps_other_query_parameters(self):
-        response = self.client.get(f"/networks?x=1&token={TOKEN}", follow_redirects=False)
-        self.assertEqual(response.headers["location"], "/networks?x=1")
-
-    def test_wrong_token(self):
-        self.assertEqual(self.client.get("/?token=nope", follow_redirects=False).status_code, 401)
+    def test_wrong_password_or_code(self):
+        self.assertEqual(log_in(self.client, self.accounts, password="not the password").status_code, 401)
+        self.assertEqual(log_in(self.client, self.accounts, code="000000").status_code, 401)
+        self.assertEqual(log_in(self.client, self.accounts, name="nobody").status_code, 401)
         self.assertEqual(self.client.get("/api/networks").status_code, 401)
+
+    def test_a_code_works_once(self):
+        self.sign_in()
+        code = totp.code_at(SECRET, totp.step_at())
+        again = self.client.post("/api/login", json={"name": "admin", "password": PASSWORD, "code": code},
+                                 headers=ORIGIN)
+        self.assertEqual(again.status_code, 401)
+
+    def test_logout(self):
+        self.sign_in()
+        self.assertEqual(self.client.post("/api/logout", headers=ORIGIN).status_code, 200)
+        self.assertEqual(self.client.get("/api/networks").status_code, 401)
+
+    def test_no_accounts_yet(self):
+        self.accounts.remove("admin")
+        self.assertEqual(self.client.get("/api/session").json(), {"signed_in": False, "accounts": False})
+
+    def test_logins_are_logged_without_secrets(self):
+        log_in(self.client, self.accounts, password="not the password")
+        self.sign_in()
+        lines = (self.repo / "ui-state" / "logins.log").read_text().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn('"why": "password"', lines[0])
+        self.assertIn('"ok": true', lines[1])
+        self.assertNotIn(PASSWORD, "".join(lines))
+
+    def test_login_needs_our_origin(self):
+        code = totp.code_at(SECRET, totp.step_at())
+        response = self.client.post("/api/login", json={"name": "admin", "password": PASSWORD, "code": code})
+        self.assertEqual(response.status_code, 403)
 
     def test_foreign_host_is_refused(self):
         # DNS rebinding: the browser sends the attacker's name as Host.
@@ -122,11 +172,64 @@ class Access(UiTestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.client.post("/api/validate", json=body, headers=ORIGIN).status_code, 200)
 
-    def test_token_only_swapped_on_safe_methods(self):
-        response = self.client.post(f"/api/validate?token={TOKEN}", headers=ORIGIN,
-                                    json={"name": "lab", "text": ""})
-        self.assertEqual(response.status_code, 401)
 
+class SessionsAndDelays(unittest.TestCase):
+    def test_idle_and_longest(self):
+        now = [1000.0]
+        sessions = Sessions(idle=60, longest=300, clock=lambda: now[0])
+        sid = sessions.create("admin", "admin")
+        now[0] += 50
+        self.assertIsNotNone(sessions.get(sid))      # seen again: idle restarts
+        now[0] += 50
+        self.assertIsNotNone(sessions.get(sid))
+        now[0] += 61
+        self.assertIsNone(sessions.get(sid))         # idle too long
+        sid = sessions.create("admin", "admin")
+        for _ in range(7):
+            now[0] += 50
+            sessions.get(sid)
+        self.assertIsNone(sessions.get(sid))         # past the longest, however busy
+
+    def test_end_user(self):
+        sessions = Sessions()
+        a, b = sessions.create("admin", "admin"), sessions.create("bob", "viewer")
+        sessions.end_user("admin")
+        self.assertIsNone(sessions.get(a))
+        self.assertIsNotNone(sessions.get(b))
+        self.assertEqual([s["user"] for s in sessions.of()], ["bob"])
+
+    def test_growing_delays(self):
+        now = [1000.0]
+        logins = Logins(clock=lambda: now[0])
+        for _ in range(3):
+            self.assertEqual(logins.wait("admin", "1.2.3.4"), 0)
+            logins.failed("admin", "1.2.3.4", "password")
+        self.assertEqual(logins.wait("admin", "1.2.3.4"), 1)
+        self.assertEqual(logins.wait("admin", "5.6.7.8"), 1)    # per name
+        self.assertEqual(logins.wait("bob", "1.2.3.4"), 1)      # per address
+        self.assertEqual(logins.wait("bob", "5.6.7.8"), 0)
+        now[0] += 2
+        logins.failed("admin", "1.2.3.4", "password")
+        self.assertEqual(logins.wait("admin", "1.2.3.4"), 2)
+        for _ in range(20):
+            logins.failed("admin", "1.2.3.4", "password")
+        self.assertEqual(logins.wait("admin", "1.2.3.4"), Logins.LONGEST_WAIT)
+        logins.succeeded("admin", "1.2.3.4")
+        self.assertEqual(logins.wait("admin", "1.2.3.4"), 0)
+
+    def test_login_is_refused_while_waiting(self):
+        repo = make_repo()
+        self.addCleanup(shutil.rmtree, repo)
+        (repo / "web").mkdir()
+        (repo / "web" / "index.html").write_text("<!doctype html>")
+        accounts = make_accounts(repo)
+        app = create_app(accounts, local_hosts(PORT), root=repo, web_dist=repo / "web", proxmox=FakeProxmox())
+        client = TestClient(app, base_url=BASE)
+        for _ in range(3):
+            log_in(client, accounts, password="not the password")
+        response = log_in(client, accounts)
+        self.assertEqual(response.status_code, 429)
+        self.assertIn("Try again in", response.json()["detail"])
 
 class NetworksApi(UiTestCase):
     def setUp(self):
@@ -371,7 +474,7 @@ class NetworksDir(UiTestCase):
         shutil.move(self.repo / "networks", self.elsewhere)
         (self.repo / "networks").mkdir()
         with unittest.mock.patch.dict("os.environ", {"NIXLAB_NETWORKS_DIR": "elsewhere"}):
-            app = create_app(TOKEN, local_hosts(PORT), root=self.repo, web_dist=self.web, proxmox=self.proxmox)
+            app = create_app(self.accounts, local_hosts(PORT), root=self.repo, web_dist=self.web, proxmox=self.proxmox)
         self.client = TestClient(app, base_url=BASE)
         self.sign_in()
 

@@ -81,7 +81,7 @@ Everything above can also be done from a web page on your machine: see each netw
 ./ui.sh --docker   # or in the project's Docker image, with nothing else installed
 ```
 
-It prints a URL with a token, for `127.0.0.1` only. It's a front end over this repository: the network files stay the source of truth, runs are the same `ansible-playbook` commands, and they share [the locks](#one-run-at-a-time) with runs from a terminal. Details are in [ui/README.md](ui/README.md).
+It prints the URL, for `127.0.0.1` only; you log in with an account of the UI's own (`./ui.sh user add <name>`, which `ui.sh` offers when there's none). It's a front end over this repository: the network files stay the source of truth, runs are the same `ansible-playbook` commands, and they share [the locks](#one-run-at-a-time) with runs from a terminal. Details are in [ui/README.md](ui/README.md).
 
 ## Repository layout
 
