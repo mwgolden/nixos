@@ -233,6 +233,14 @@ class TestEnv(unittest.TestCase):
         self.assertTrue(files["NIXOS_DEPLOYMENT_PRIVATE_KEY"]["private"])
         self.assertFalse(files["NIXOS_DEPLOYMENT_PUBLIC_KEY"]["private"])
 
+    def test_home_as_a_variable(self):
+        # proxmox/.env is sourced by a shell, so $HOME and ${HOME} work there too.
+        text = self.TEXT.replace("~/.ssh/installer", "$HOME/.ssh/installer").replace(
+            "keys/deploy.pub", "${HOME}/.ssh/deploy.pub")
+        files = {f["variable"]: f for f in ui_host.ui_host_env(text, "/k", "/home/m", "/src")["files"]}
+        self.assertEqual(files["NIXOS_INSTALLER_KEY"]["src"], "/home/m/.ssh/installer")
+        self.assertEqual(files["NIXOS_DEPLOYMENT_PUBLIC_KEY"]["src"], "/home/m/.ssh/deploy.pub")
+
     def test_missing_variables_named_values_not(self):
         with self.assertRaises(ValueError) as caught:
             ui_host.ui_host_env("export PROXMOX_TOKEN_SECRET=s3cret\n", "/k")

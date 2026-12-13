@@ -195,10 +195,13 @@ def ui_host_env(text, keys_dir, home="~", base=""):
         if match and match.group(2) in KEY_VARIABLES:
             prefix, name, value = match.groups()
             src = _unquote(value)
-            if src.startswith("~/"):
-                src = home.rstrip("/") + src[1:]
-            elif base and not src.startswith("/"):
-                src = f"{base.rstrip('/')}/{src}"
+            for home_form in ("~/", "$HOME/", "${HOME}/"):
+                if src.startswith(home_form):
+                    src = home.rstrip("/") + "/" + src[len(home_form):]
+                    break
+            else:
+                if base and not src.startswith("/"):
+                    src = f"{base.rstrip('/')}/{src}"
             filename = src.rsplit("/", 1)[-1]
             dest = f"{keys_dir.rstrip('/')}/{filename}"
             if dest in {f["dest"] for f in files} and src not in {f["src"] for f in files}:
