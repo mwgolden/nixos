@@ -91,7 +91,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 
 - [x] **S5.1 Health in the header.** Each OpenBao's state from `/v1/sys/health`. *Tests:* states with a fake; live read of `home.openbao` (read-only).
 - [x] **S5.2 Unseal.** An admin-only Unseal button using the init file's keys, asking again (S4.3.2). *Tests:* with a fake OpenBao only.
-- [ ] **S5.3 Sealed OpenBao in runs.** A run that stops because OpenBao is sealed or down says so and links to Unseal. *Tests:* from recorded run events.
+- [x] **S5.3 Sealed OpenBao in runs.** A run that stops because OpenBao is sealed or down says so and links to Unseal. *Tests:* from recorded run events.
 
 ## E6. Protecting the core
 

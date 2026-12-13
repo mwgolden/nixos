@@ -130,6 +130,21 @@ def run_source(root, networks):
     return {"networks": Networks(root, directory=path), "dir": path, "record": record, "warnings": warnings}
 
 
+# What a failed run's output says when OpenBao stopped it: host_secrets's
+# "Require OpenBao" (roles/host_secrets/tasks/main.yml).
+SEALED_RE = re.compile(r"OpenBao on (\S+) \((https?://[^,)\s]+).*?is sealed or down")
+
+
+def failure_hint(output):
+    """A hint for a failed run, from its output, or None."""
+    match = SEALED_RE.search(output)
+    if not match:
+        return None
+    return {"kind": "openbao", "host": match.group(1),
+            "message": f"OpenBao on {match.group(1)} is sealed or down, and it holds secrets this run needs. "
+                       "If the header shows it sealed, an admin can unseal it there; then run this again."}
+
+
 class Runs:
     def __init__(self, root, networks, locks, ansible_playbook=None, actions=None, keep=KEEP_RUNS,
                  env_file="proxmox/.env", grace=(GRACE_INT, GRACE_TERM), template_name="nixos-template",
@@ -307,6 +322,13 @@ class Runs:
             cancelled = run.get("status") == "cancelling"
             run.update(rc=rc, finished=_now(),
                        status="cancelled" if cancelled else ("succeeded" if rc == 0 else "failed"))
+            if run["status"] == "failed":
+                try:
+                    hint = failure_hint((path / "output.log").read_text(errors="replace")[-200_000:])
+                except OSError:
+                    hint = None
+                if hint:
+                    run["hint"] = hint
             self._write(path, run)
 
     # Stopping

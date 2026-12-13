@@ -284,6 +284,7 @@ export function RunPage({ id }: { id: string }) {
         </p>
       )}
       {(run.warnings ?? []).map((w, i) => <div key={i} className="notice warn">{w}</div>)}
+      {run.hint && <div className="notice error" role="alert">{run.hint.message}</div>}
       {startError && <div className="notice error" role="alert">{startError}</div>}
       {cancelError && <div className="notice error" role="alert">{cancelError}</div>}
       {(run.status === "cancelled" || run.status === "interrupted") && (

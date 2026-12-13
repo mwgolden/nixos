@@ -59,6 +59,20 @@ PLAYBOOKS = {
       ansible.builtin.fail:
         msg: "it broke"
 """,
+    "sealed.yaml": """
+- name: Sealed
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Require OpenBao
+      ansible.builtin.assert:
+        that: [false]
+        fail_msg: >-
+          OpenBao on openbao (https://192.168.1.20:8200)
+          is sealed or down (health check: HTTP 503).
+          It holds postgres's secrets, so deploy it first.
+        quiet: true
+""",
     "slow.yaml": """
 - name: Slow
   hosts: localhost
@@ -72,6 +86,7 @@ PLAYBOOKS = {
 ACTIONS = {
     "quick": ("playbooks/quick.yaml", ("network",), {"restart": "proxmox_vm_restart"}, "network"),
     "fails": ("playbooks/fails.yaml", (), {}, None),
+    "sealed": ("playbooks/sealed.yaml", (), {}, None),
     "slow": ("playbooks/slow.yaml", (), {}, None),
     "destroy-host": ("playbooks/quick.yaml", ("network", "host", "confirm"), {}, "network"),
 }
@@ -116,6 +131,26 @@ class RunsTestCase(unittest.TestCase):
 
     def events(self, run_id):
         return self.runs.read_from(run_id)["events"]
+
+
+class Hints(RunsTestCase):
+    def test_sealed_openbao_gets_a_hint(self):
+        run = self.wait(self.runs.start("sealed")["id"])
+        self.assertEqual(run["status"], "failed")
+        self.assertEqual(run["hint"]["kind"], "openbao")
+        self.assertEqual(run["hint"]["host"], "openbao")
+        self.assertIn("unseal it there", run["hint"]["message"])
+
+    def test_other_failures_get_none(self):
+        run = self.wait(self.runs.start("fails")["id"])
+        self.assertNotIn("hint", run)
+
+    def test_the_pattern(self):
+        from ui.server.runs import failure_hint
+        through = ("OpenBao on openbao (https://10.3.1.5:8200, through agent-developer.router) is sealed or down "
+                   "(health check: unreachable, timed out).")
+        self.assertEqual(failure_hint(through)["host"], "openbao")
+        self.assertIsNone(failure_hint("OpenBao on openbao (https://x:8200) answered nothing reading lab/web."))
 
 
 class Running(RunsTestCase):
