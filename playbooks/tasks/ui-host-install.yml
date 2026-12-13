@@ -121,7 +121,14 @@
 
 - name: Read which requirements the virtualenv was made from
   ansible.builtin.command:
-    argv: "{{ ui_host_as + ['sh', '-c', 'cat ' ~ ui_host_venv ~ '/.nixlab-requirements; sha256sum ' ~ ui_host_code ~ '/requirements.txt'] }}"
+    argv: "{{ ui_host_as + ['sh', '-c', script] }}"
+  vars:
+    # Its scripts must run too: a virtualenv moved after it was made names
+    # its old place in them, which an older install step did.
+    script: >-
+      {{ ui_host_venv }}/bin/ansible-playbook --version > /dev/null 2>&1 &&
+      cat {{ ui_host_venv }}/.nixlab-requirements;
+      sha256sum {{ ui_host_code }}/requirements.txt
   register: ui_host_req
   changed_when: false
   failed_when: false
@@ -133,26 +140,34 @@
       {{ ui_host_req.stdout_lines | length < 2
          or ui_host_req.stdout_lines[0] | trim != (ui_host_req.stdout_lines | last).split() | first }}
 
+# Made where it stays, since its scripts name their own path: the old
+# one is moved aside meanwhile, and back if this fails.
 - name: Make the virtualenv
   ansible.builtin.command:
     argv: "{{ ui_host_as + ['sh', '-ec', script] }}"
   vars:
     script: |
-      rm -rf {{ ui_host_venv }}.new
-      python3.13 -m venv {{ ui_host_venv }}.new
-      {{ ui_host_venv }}.new/bin/pip install -q --disable-pip-version-check -r {{ ui_host_code }}/requirements.txt
-      echo {{ ui_host_req_hash }} > {{ ui_host_venv }}.new/.nixlab-requirements
-      rm -rf {{ ui_host_venv }}.old
+      rm -rf {{ ui_host_venv }}.old {{ ui_host_venv }}.new
       if [ -d {{ ui_host_venv }} ]; then mv {{ ui_host_venv }} {{ ui_host_venv }}.old; fi
-      mv {{ ui_host_venv }}.new {{ ui_host_venv }}
-      rm -rf {{ ui_host_venv }}.old
+      if python3.13 -m venv {{ ui_host_venv }} &&
+         {{ ui_host_venv }}/bin/pip install -q --disable-pip-version-check -r {{ ui_host_code }}/requirements.txt; then
+        echo {{ ui_host_req_hash }} > {{ ui_host_venv }}/.nixlab-requirements
+        rm -rf {{ ui_host_venv }}.old
+      else
+        rm -rf {{ ui_host_venv }}
+        if [ -d {{ ui_host_venv }}.old ]; then mv {{ ui_host_venv }}.old {{ ui_host_venv }}; fi
+        exit 1
+      fi
   when: ui_host_venv_stale | bool and ui_host_install_venv | bool
 
-# A virtualenv's scripts name its own path, so it's made in venv.new and
-# then moved: check it still runs from where it ended up.
+# The libraries, and a script, as runs start ansible-playbook.
 - name: Check the virtualenv
   ansible.builtin.command:
-    argv: "{{ ui_host_as + [ui_host_venv ~ '/bin/python', '-c', 'import fastapi, uvicorn, ansible, ruamel.yaml'] }}"
+    argv: "{{ ui_host_as + ['sh', '-ec', script] }}"
+  vars:
+    script: |
+      {{ ui_host_venv }}/bin/python -c 'import fastapi, uvicorn, ansible, ruamel.yaml'
+      {{ ui_host_venv }}/bin/ansible-playbook --version > /dev/null
   changed_when: false
   when: ui_host_venv_stale | bool and ui_host_install_venv | bool
 
