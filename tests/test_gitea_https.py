@@ -146,6 +146,34 @@ class TestTemplate(unittest.TestCase):
         self.assertTrue({3000, 3080} <= set(got["ports"]))
 
 
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class TestPorts(unittest.TestCase):
+    """roles/gitea/tasks/ports.yml, as network_verify runs it: the redirect
+    listener is expected when it serves HTTPS."""
+
+    def ports(self, **kw):
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        inv = nc.network_config_inventory(configs(**kw))
+        (tmp / "extra.json").write_text(json.dumps({"vm": inv["hosts"]["home.gitea"], "nixlab": inv}))
+        (tmp / "play.yaml").write_text(yaml.safe_dump([{
+            "hosts": "localhost", "gather_facts": False,
+            "tasks": [{"ansible.builtin.include_role": {"name": "gitea", "tasks_from": "ports"}},
+                      {"ansible.builtin.copy": {"content": "{{ verify_expected_ports | to_json }}",
+                                                "dest": str(tmp / "ports.json")}}]}]))
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_"))}
+        env.update(ANSIBLE_NOCOLOR="1", ANSIBLE_CONFIG=str(ROOT / "ansible.cfg"))
+        result = subprocess.run([str(ANSIBLE_PLAYBOOK), str(tmp / "play.yaml"), "-e", f"@{tmp / 'extra.json'}"],
+                                cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:])
+        return json.loads((tmp / "ports.json").read_text())
+
+    def test_ports(self):
+        self.assertEqual(self.ports(), [3000, 3080])
+        self.assertEqual(self.ports(pki_on=False), [3000])
+        self.assertEqual(self.ports(settings={"https": False}), [3000])
+
+
 class TestRunner(unittest.TestCase):
     """The runner reaches an HTTPS gitea at https://<ip>:<port>/."""
 
