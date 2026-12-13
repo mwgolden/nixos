@@ -422,3 +422,30 @@ class RepoEndpoint(UiTestCase):
         self.assertTrue(state["git"])
         self.assertEqual(state["branch"], "main")
         self.assertEqual(len(state["changed"]), 2)  # home.yaml, lab.yaml: not committed yet
+
+    def test_saving_commits(self):
+        import subprocess
+        nets = self.repo / "networks"
+        def g(*a):
+            return subprocess.run(["git", "-c", "init.defaultBranch=main", "-c", "user.name=T", "-c", "user.email=t@x",
+                                   "-c", "commit.gpgsign=false", *a], cwd=nets, check=True,
+                                  capture_output=True, text=True).stdout
+        g("init", "-q"); g("add", "."); g("commit", "-q", "-m", "Start")
+        self.sign_in()
+        opened = self.client.get("/api/networks/lab").json()
+        text = opened["text"].replace("vm_id: 113", "vm_id: 120", 1)
+        response = self.client.put("/api/networks/lab", json={"base_hash": opened["hash"], "text": text}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertIsNone(body["commit_error"])
+        self.assertEqual(body["commit"], g("rev-parse", "--short", "HEAD").strip())
+        self.assertEqual(g("log", "-1", "--format=%s").strip(), "lab: change router")
+
+    def test_saving_outside_a_repository_doesnt_commit(self):
+        self.sign_in()
+        opened = self.client.get("/api/networks/lab").json()
+        response = self.client.put("/api/networks/lab", json={"base_hash": opened["hash"], "text": opened["text"] + "# x\n"},
+                                   headers=ORIGIN)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual((response.json()["commit"], response.json()["commit_error"]), (None, None))
+

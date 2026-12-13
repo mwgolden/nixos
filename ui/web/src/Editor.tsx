@@ -206,7 +206,8 @@ export function EditorPage({ name }: { name: string }) {
   const [yaml, setYaml] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<{ message: string; details: string[] } | null>(null);
-  const [saved, setSaved] = useState(false);
+  // After a save: the commit it made, or why it made none.
+  const [saved, setSaved] = useState<null | { commit: string | null; error: string | null }>(null);
   const [saving, setSaving] = useState(false);
   const [newType, setNewType] = useState("webserver");
   // The file as the server names it, such as networks/lab.yaml.
@@ -230,7 +231,7 @@ export function EditorPage({ name }: { name: string }) {
 
   const preview = (body: { text?: string; changes?: Change[] }) => {
     const mine = ++seq.current;
-    setSaved(false);
+    setSaved(null);
     return api.preview(name, body).then((p) => {
       if (mine !== seq.current) return;
       setState(p);
@@ -254,7 +255,7 @@ export function EditorPage({ name }: { name: string }) {
       const result = await api.save(name, baseHash, state.text);
       setBaseHash(result.hash);
       setState({ ...state, diff: "", hash: result.hash });
-      setSaved(true);
+      setSaved({ commit: result.commit, error: result.commit_error });
     } catch (e) {
       setSaveError({ message: e instanceof Error ? e.message : String(e), details: e instanceof ApiError ? e.details : [] });
     } finally {
@@ -288,7 +289,14 @@ export function EditorPage({ name }: { name: string }) {
         Changes keep the file's comments and layout. Nothing is written until you save, and a file with problems
         can't be saved, since every deploy checks all the network files.
       </p>
-      {saved && <div className="notice ok-notice">Saved <code>{fileLabel}</code>. Commit it when you're ready.</div>}
+      {saved && (
+        saved.error
+          ? <div className="notice warn">{saved.error}</div>
+          : <div className="notice ok-notice">
+              Saved <code>{fileLabel}</code>
+              {saved.commit ? <>, committed as <code>{saved.commit}</code>.</> : "."}
+            </div>
+      )}
       {saveError && (
         <div className="notice error" role="alert">
           {saveError.message}

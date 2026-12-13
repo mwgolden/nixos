@@ -86,6 +86,28 @@ class Repo:
                 "upstream": upstream, "ahead": ahead, "behind": behind}
 
 
+    # Changing
+
+    FALLBACK_IDENTITY = ("nixlab web UI", "nixlab-ui@localhost")
+
+    def commit_file(self, filename, message, author=None):
+        """Commits one file of the folder, and nothing else staged with it.
+        author: (name, email), else the repository's git identity, else the
+        app's own. Returns the commit's short ID, or None when the file
+        hadn't changed."""
+        self.git("add", "--", filename)
+        if not self.git("diff", "--cached", "--name-only", "--", filename):
+            return None
+        identity = []
+        if author:
+            identity = ["-c", f"user.name={author[0]}", "-c", f"user.email={author[1]}"]
+        elif not self.git("config", "user.name", check=False) or not self.git("config", "user.email", check=False):
+            name, email = self.FALLBACK_IDENTITY
+            identity = ["-c", f"user.name={name}", "-c", f"user.email={email}"]
+        self.git(*identity, "commit", "--quiet", "-m", message, "--only", "--", filename)
+        return self.git("rev-parse", "--short", "HEAD")
+
+
 def _without_password(url):
     """A remote URL as shown: any password in it replaced."""
     scheme, sep, rest = url.partition("://")

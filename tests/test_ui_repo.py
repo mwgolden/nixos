@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -100,6 +101,64 @@ class TestState(RepoTestCase):
         self.assertEqual((state["ahead"], state["behind"]), (2, 1))
         self.assertEqual(state["upstream"], "origin/main")
         self.assertEqual(state["remote"], {"name": "origin", "url": str(remote)})
+
+
+class TestCommitFile(RepoTestCase):
+    def setUp(self):
+        super().setUp()
+        git(self.dir, "init", "-q")
+        git(self.dir, "config", "user.name", "Repo Owner")
+        git(self.dir, "config", "user.email", "owner@example.invalid")
+        git(self.dir, "config", "commit.gpgsign", "false")
+        commit(self.dir, "lab.yaml", "a: 1\n", "Add lab")
+        commit(self.dir, "home.yaml", "h: 1\n", "Add home")
+
+    def log(self, *args):
+        return git(self.dir, "log", "-1", *args).strip()
+
+    def test_commits_that_file_only(self):
+        (self.dir / "lab.yaml").write_text("a: 2\n")
+        (self.dir / "home.yaml").write_text("h: 2\n")
+        git(self.dir, "add", "home.yaml")  # staged by someone else: left staged, not committed
+        short = Repo(self.dir).commit_file("lab.yaml", "lab: change x")
+        self.assertEqual(short, self.log("--format=%h"))
+        self.assertEqual(self.log("--format=%s"), "lab: change x")
+        self.assertEqual(self.log("--format=%an"), "Repo Owner")
+        self.assertEqual(git(self.dir, "show", "--name-only", "--format=", "HEAD").split(), ["lab.yaml"])
+        self.assertEqual(git(self.dir, "diff", "--cached", "--name-only").split(), ["home.yaml"])
+
+    def test_unchanged_file_makes_no_commit(self):
+        before = self.log("--format=%H")
+        self.assertIsNone(Repo(self.dir).commit_file("lab.yaml", "nothing"))
+        self.assertEqual(self.log("--format=%H"), before)
+
+    def test_author_given(self):
+        (self.dir / "lab.yaml").write_text("a: 3\n")
+        Repo(self.dir).commit_file("lab.yaml", "lab: change", author=("Alice", "alice@example.invalid"))
+        self.assertEqual(self.log("--format=%an <%ae>"), "Alice <alice@example.invalid>")
+
+    def test_no_identity_anywhere(self):
+        git(self.dir, "config", "--unset", "user.name")
+        git(self.dir, "config", "--unset", "user.email")
+        (self.dir / "lab.yaml").write_text("a: 4\n")
+        isolated = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(self.tmp)}
+        with unittest.mock.patch.dict("os.environ", isolated):
+            Repo(self.dir).commit_file("lab.yaml", "lab: change")
+        self.assertEqual(self.log("--format=%an <%ae>"), "nixlab web UI <nixlab-ui@localhost>")
+
+
+class TestChangeSummary(unittest.TestCase):
+    def test_summaries(self):
+        from ui.server.editor import change_summary
+        base = "network: {cidr: 10.0.0.0/24}\nhosts:\n  - {name: web, ip: 1}\n  - {name: db, ip: 2}\n"
+        self.assertEqual(change_summary("lab", None, base), "Add network lab")
+        self.assertEqual(change_summary("lab", base, base.replace("ip: 1", "ip: 9")), "lab: change web")
+        self.assertEqual(change_summary("lab", base, base + "  - {name: new}\n"), "lab: add new")
+        self.assertEqual(change_summary("lab", base, base.replace("  - {name: db, ip: 2}\n", "")), "lab: remove db")
+        self.assertEqual(change_summary("lab", base, base.replace("10.0.0.0", "10.0.1.0")), "lab: network settings")
+        self.assertEqual(change_summary("lab", base, base + "# a comment\n"), "Edit lab")
+        many = base + "".join(f"  - {{name: host-with-a-long-name-{i}}}\n" for i in range(5))
+        self.assertEqual(change_summary("lab", base, many), "lab: add 5 hosts")
 
 
 class TestUrls(unittest.TestCase):

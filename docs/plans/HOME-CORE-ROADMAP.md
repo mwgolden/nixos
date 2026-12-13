@@ -43,7 +43,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 
 ### F2.2 Saving commits
 
-- [ ] **S2.2.1 Commit on save.** Saving a file commits that file only, with a message from the change; the author is the account once E4 exists, until then the repository's git identity. *Tests:* one commit per save, other files untouched, messages.
+- [x] **S2.2.1 Commit on save.** Saving a file commits that file only, with a message from the change; the author is the account once E4 exists, until then the repository's git identity. *Tests:* one commit per save, other files untouched, messages.
 
 ### F2.3 The remote
 

@@ -285,7 +285,8 @@ export const api = {
       body: JSON.stringify(body),
     }),
   save: (name: string, baseHash: string, text: string) =>
-    call<{ name: string; hash: string; text: string }>(`/api/networks/${encodeURIComponent(name)}`, {
+    call<{ name: string; hash: string; text: string; commit: string | null; commit_error: string | null }>(
+      `/api/networks/${encodeURIComponent(name)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ base_hash: baseHash, text }),

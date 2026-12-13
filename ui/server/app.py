@@ -151,7 +151,15 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
                                            "all the network files.",
                                  "errors": checks["errors"] + checks["other_errors"]}, status_code=422)
         networks.write_text(name, request.text)
-        return {"name": name, "hash": editor.text_hash(request.text), "text": request.text}
+        result = {"name": name, "hash": editor.text_hash(request.text), "text": request.text,
+                  "commit": None, "commit_error": None}
+        repo = Repo(networks.dir)
+        if repo.why_not() is None:
+            try:
+                result["commit"] = repo.commit_file(f"{name}.yaml", editor.change_summary(name, disk, request.text))
+            except GitError as err:
+                result["commit_error"] = f"Saved, but not committed: {err}"
+        return result
 
     @api.get("/api/networks/{name}/diagram")
     def diagram(name: str, refresh: bool = False):
