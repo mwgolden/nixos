@@ -215,3 +215,46 @@ class TestKeys(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeHealth:
+    def __init__(self, status):
+        self.status, self.calls = status, []
+
+    def get(self, url, verify, timeout):
+        self.calls.append((url, verify))
+        if self.status is None:
+            raise ConnectionError("down")
+        return FakeResponse(self.status, {"version": "2.6.2"})
+
+    def post(self, *a, **k):
+        raise AssertionError("health reads only")
+
+
+class TestOpenBaoHealth(SshCertTestCase):
+    def health(self, status):
+        from ui.server.networks import Networks
+        from ui.server.openbao import OpenBaoHealth
+        fake = FakeHealth(status)
+        return OpenBaoHealth(self.repo, Networks(self.repo), session=fake).state(), fake
+
+    def test_states(self):
+        for status, state in ((200, "active"), (503, "sealed"), (501, "not initialized"), (None, "unreachable")):
+            result, fake = self.health(status)
+            home = next(h for h in result["hosts"] if h["id"] == "home.openbao")
+            self.assertEqual(home["state"], state)
+        url, verify = fake.calls[0]
+        self.assertIn("/v1/sys/health", url)
+        self.assertEqual(verify, str(self.repo / "secrets" / "home" / "openbao-tls.crt"))
+
+    def test_isolated_ones_arent_checked(self):
+        result, fake = self.health(200)
+        behind = [h for h in result["hosts"] if h["error"] and "Behind" in h["error"]]
+        self.assertTrue(behind, result)  # agent-developer's own OpenBao, behind its router
+        self.assertTrue(all(h["state"] == "unknown" for h in behind))
+        self.assertEqual(len(fake.calls), 1)  # only home.openbao was asked
+
+    def test_api(self):
+        response = self.client.get("/api/openbao")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("home.openbao", [h["id"] for h in response.json()["hosts"]])

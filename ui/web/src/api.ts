@@ -298,6 +298,8 @@ export interface AccountsState {
   roles: string[];
 }
 
+export interface OpenBaoHost { id: string; url: string; state: string; version: string | null; error: string | null }
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details: string[] = []) {
     super(message);
@@ -334,6 +336,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   session: () => call<Session>("/api/session"),
+  openbao: (refresh = false) => call<{ hosts: OpenBaoHost[] }>(`/api/openbao${refresh ? "?refresh=true" : ""}`),
   login: (name: string, password: string, code: string) =>
     call<Session>("/api/login", {
       method: "POST",

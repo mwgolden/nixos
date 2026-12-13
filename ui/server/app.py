@@ -16,6 +16,7 @@ from . import editor
 from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role, step_up_needed
 from .locks import Locks
 from .networks import InvalidNetworks, Networks
+from .openbao import OpenBaoHealth
 from .proxmox import Proxmox
 from .releases import ReleaseError, Releases, Selection
 from .repo import GitError, Repo
@@ -109,6 +110,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     if runs is None:
         runs = Runs(root, networks, locks, template_name=template.name)
     certificates = Certificates(root, networks, session=bao_session)
+    openbao = OpenBaoHealth(pathlib.Path(root), networks, session=bao_session)
 
     @contextlib.asynccontextmanager
     async def lifespan(_):
@@ -327,6 +329,14 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             return Selection(releases()).select(tag, by=who(raw)[0])
         except (ReleaseError, GitError) as err:
             return JSONResponse({"detail": str(err)}, status_code=409)
+
+    @api.get("/api/openbao")
+    def openbao_state(refresh: bool = False):
+        """Each OpenBao's health: active, sealed, not initialized, unreachable."""
+        try:
+            return openbao.state(refresh)
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
 
     @api.get("/api/schema")
     def schema():

@@ -5,6 +5,7 @@ import { CertificatesPage } from "./Certificates";
 import { DESTROY_OFF_TITLE, DestroyArmed, DestroySwitch } from "./Destroy";
 import { EditorPage } from "./Editor";
 import { LoginPage } from "./Login";
+import { OpenBaoStatus } from "./OpenBao";
 import { RoleContext, useCan } from "./Role";
 import { ReleasesPage } from "./Releases";
 import { SyncNotice } from "./Repo";
@@ -79,6 +80,7 @@ export function App() {
           <a href="#/ssh" aria-current={route[0] === "ssh" ? "page" : undefined}>SSH certificates</a>
           {session.role === "admin" && <a href="#/accounts" aria-current={route[0] === "accounts" ? "page" : undefined}>Accounts</a>}
         </nav>
+        <OpenBaoStatus />
         {session.role === "admin" ? <DestroySwitch /> : <span className="switch" />}
         <span className="who">
           {session.user} <span className="muted small">{session.role}</span>

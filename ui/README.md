@@ -19,6 +19,10 @@ Nothing is written where the app runs, which needn't be the machine you SSH from
 
 The page also shows the `~/.ssh/config` blocks and `known_hosts` lines that `scripts/ssh-cert --config` and `--trust-hosts` print, for your key's path, with copy buttons.
 
+## OpenBao
+
+The header shows each OpenBao's state (active, sealed, not initialized, unreachable), from its `/v1/sys/health`, which needs no token, read every 30 seconds. Deploys need it active ([HOME-CORE.md](../docs/plans/HOME-CORE.md), section 5). An OpenBao on an isolated network is behind its router, which this machine doesn't reach directly, so it isn't checked.
+
 ## Accounts
 
 The UI's accounts are its own: not OpenBao logins and not in git ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 2.2). They're kept in `ui-state/users.json` (or `$NIXLAB_UI_USERS`), readable only by its owner, with scrypt password hashes and TOTP secrets. There is no sign-up page; on the machine the UI runs on:
