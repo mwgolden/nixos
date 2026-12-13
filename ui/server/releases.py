@@ -83,3 +83,116 @@ def make_code_name(used, rng=random):
     while f"{base}{n}" in used:
         n += 1
     return f"{base}{n}"
+
+
+def _message(tag, code_name, made_by, code_commit, notes):
+    lines = [f"Release {tag} {code_name}", "", f"Code name: {code_name}", f"Made by: {made_by}",
+             f"Code commit: {code_commit}"]
+    if notes.strip():
+        lines += ["", notes.strip()]
+    return "\n".join(lines) + "\n"
+
+
+def _field(contents, name):
+    for line in contents.splitlines():
+        if line.startswith(f"{name}: "):
+            return line[len(name) + 2:].strip()
+    return ""
+
+
+def _notes(contents):
+    """The notes: whatever follows the fields' block."""
+    parts = contents.split("\n\n", 2)
+    return parts[2].strip() if len(parts) > 2 else ""
+
+
+class Releases:
+    """Making releases of the network repository.
+
+    repo: ui.server.repo.Repo of the network folder. networks:
+    ui.server.networks.Networks, whose checks are used on the files as
+    committed. code: Repo of this code repository, whose commit each
+    release records."""
+
+    def __init__(self, repo, networks, code):
+        self.repo = repo
+        self.networks = networks
+        self.code = code
+
+    def existing(self):
+        """Every release tag, newest first: {tag, commit, code_name,
+        made_by, code_commit, notes, date}."""
+        out = self.repo.git("for-each-ref", "--sort=-creatordate", "refs/tags",
+                            "--format=%(refname:short)%00%(objecttype)%00%(*objectname)%00%(objectname)%00"
+                            "%(creatordate:iso-strict)%00%(contents)%01", check=False) or ""
+        items = []
+        for record in out.split("\x01"):
+            fields = record.strip("\n").split("\0")
+            if len(fields) != 6 or not TAG_RE.match(fields[0]):
+                continue
+            tag, kind, target, obj, date, contents = fields
+            items.append({"tag": tag, "commit": target if kind == "tag" else obj,
+                          "code_name": _field(contents, "Code name"), "made_by": _field(contents, "Made by"),
+                          "code_commit": _field(contents, "Code commit"), "notes": _notes(contents),
+                          "date": date})
+        return items
+
+    def committed_texts(self, commit="HEAD"):
+        """name -> text of each network file at commit: the top-level *.yaml."""
+        names = self.repo.git("ls-tree", "--name-only", commit) or ""
+        return {n[:-5]: self.repo.git("show", f"{commit}:{n}", strip=False)
+                for n in names.splitlines() if n.endswith(".yaml")}
+
+    def check(self, commit="HEAD"):
+        """The checks on the files at commit, as validate-network does
+        them: (errors, warnings)."""
+        texts = self.committed_texts(commit)
+        if not texts:
+            return ["There are no network files in this commit."], []
+        _, parse_errors, errors, warnings = self.networks._check(texts)
+        return list(parse_errors.values()) + errors, warnings
+
+    def make(self, code_name="", notes="", author=None):
+        """Tags the branch's head as a new release and pushes the tag.
+        author: (name, email), else the repository's identity, else the
+        app's. Raises ReleaseError, saying why, when it can't. Returns the
+        release, with push_error."""
+        reason = self.repo.why_not()
+        if reason:
+            raise ReleaseError(reason)
+        state = self.repo.state()
+        if not state["head"]:
+            raise ReleaseError("The network repository has no commits yet.")
+        if state["changed"]:
+            raise ReleaseError("Commit or remove the changes first: " +
+                               ", ".join(c["path"] for c in state["changed"]) + ".")
+        if state["behind"]:
+            raise ReleaseError(f"{state['upstream']} has {state['behind']} commit(s) this copy doesn't. Sync first.")
+        errors, _ = self.check()
+        if errors:
+            raise ReleaseError("The network files as committed have problems, so they can't be released: "
+                               + " ".join(errors))
+        existing = self.existing()
+        name = check_code_name(code_name, [r["code_name"] for r in existing]) if (code_name or "").strip() \
+            else make_code_name({r["code_name"] for r in existing})
+        tag = tag_name([r["tag"] for r in existing] + (self.repo.git("tag", "--list", check=False) or "").split())
+        identity = list(author) if author else self._identity()
+        code_commit = self.code.git("rev-parse", "HEAD", check=False) or "unknown"
+        if self.code.git("status", "--porcelain", "--untracked-files=no", check=False):
+            code_commit += " (with uncommitted changes)"
+        message = _message(tag, name, f"{identity[0]} <{identity[1]}>", code_commit, notes or "")
+        self.repo.git("-c", f"user.name={identity[0]}", "-c", f"user.email={identity[1]}",
+                      "tag", "--annotate", "--no-sign", "--file=-", tag, "HEAD", input_text=message)
+        push_error = None
+        if state["remote"]:
+            try:
+                self.repo.git("push", "--quiet", state["remote"]["name"], f"refs/tags/{tag}")
+            except Exception as err:  # GitError: the tag stays here, pushed on a later sync
+                push_error = f"Released, but the tag wasn't pushed: {err}"
+        release = next(r for r in self.existing() if r["tag"] == tag)
+        return {**release, "push_error": push_error}
+
+    def _identity(self):
+        name = self.repo.git("config", "user.name", check=False)
+        email = self.repo.git("config", "user.email", check=False)
+        return [name, email] if name and email else list(self.repo.FALLBACK_IDENTITY)

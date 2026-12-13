@@ -17,6 +17,7 @@ from .access import Access
 from .locks import Locks
 from .networks import InvalidNetworks, Networks
 from .proxmox import Proxmox
+from .releases import ReleaseError, Releases
 from .repo import GitError, Repo
 from .runs import RunError, Runs
 from .sshcert import CertError, Certificates
@@ -50,6 +51,11 @@ class SignRequest(BaseModel):
     roles: list[str]
     public_key: str
     ttl: str = ""
+
+
+class ReleaseRequest(BaseModel):
+    code_name: str = ""
+    notes: str = ""
 
 
 class RunRequest(BaseModel):
@@ -116,6 +122,22 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
             return Repo(networks.dir).sync()
         except GitError as err:
             return JSONResponse({"detail": str(err)}, status_code=500)
+
+    def releases():
+        return Releases(Repo(networks.dir), networks, Repo(root))
+
+    @api.get("/api/releases")
+    def list_releases():
+        return {"releases": releases().existing()}
+
+    @api.post("/api/releases")
+    def make_release(request: ReleaseRequest):
+        """Tags the branch's head as a release, when every file as
+        committed passes the checks, and pushes the tag."""
+        try:
+            return releases().make(request.code_name, request.notes)
+        except (ReleaseError, GitError) as err:
+            return JSONResponse({"detail": str(err)}, status_code=409)
 
     @api.get("/api/schema")
     def schema():

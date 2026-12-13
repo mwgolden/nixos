@@ -21,7 +21,7 @@ class Repo:
         self.gitbin = git
         self.timeout = timeout
 
-    def git(self, *args, check=True, env=None, strip=True):
+    def git(self, *args, check=True, env=None, strip=True, input_text=None):
         """git's output, stripped unless strip is false. Raises GitError with git's message if it
         fails and check is set."""
         full = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true", "SSH_ASKPASS": "true",
@@ -30,7 +30,9 @@ class Repo:
         full.pop("GIT_WORK_TREE", None)
         try:
             result = subprocess.run([self.gitbin, *args], cwd=self.path, env=full, capture_output=True,
-                                    text=True, timeout=self.timeout, check=False, stdin=subprocess.DEVNULL)
+                                    text=True, timeout=self.timeout, check=False,
+                                    **({"input": input_text} if input_text is not None
+                                       else {"stdin": subprocess.DEVNULL}))
         except subprocess.TimeoutExpired:
             raise GitError(f"git {args[0]} took longer than {self.timeout} seconds.")
         except FileNotFoundError:

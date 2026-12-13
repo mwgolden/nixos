@@ -476,3 +476,21 @@ class RepoEndpoint(UiTestCase):
         synced = self.client.post("/api/repo/sync", headers=ORIGIN).json()
         self.assertEqual((synced["pulled"], synced["error"]), (1, None))
         self.assertIn("# from elsewhere", (nets / "home.yaml").read_text())
+
+    def test_making_a_release(self):
+        import subprocess
+        nets = self.repo / "networks"
+        def g(*a):
+            return subprocess.run(["git", "-c", "init.defaultBranch=main", "-c", "user.name=T", "-c", "user.email=t@x",
+                                   "-c", "commit.gpgsign=false", *a], cwd=nets, check=True,
+                                  capture_output=True, text=True).stdout
+        g("init", "-q"); g("add", "."); g("commit", "-q", "-m", "Start")
+        self.sign_in()
+        response = self.client.post("/api/releases", json={"code_name": "first_light", "notes": "x"}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["code_name"], "first_light")
+        listed = self.client.get("/api/releases").json()["releases"]
+        self.assertEqual([r["code_name"] for r in listed], ["first_light"])
+        again = self.client.post("/api/releases", json={"code_name": "first_light"}, headers=ORIGIN)
+        self.assertEqual(again.status_code, 409)
+        self.assertIn("already", again.json()["detail"])

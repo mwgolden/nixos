@@ -55,7 +55,7 @@ Code-only epics come first, so that most of the work is built and tested before 
 ### F3.1 Making releases
 
 - [x] **S3.1.1 Names.** Tag names (`2026-12-12.1`, counted per day), code names (typed, checked and unique, or generated Docker-style from word lists until unused). *Tests:* names, counters, collisions, validation.
-- [ ] **S3.1.2 Making one.** From the branch's head with no uncommitted changes: every file validated as committed (read from git, not the working tree), an annotated tag with the code name, notes, author and code commit, pushed. *Tests:* refused with errors or uncommitted changes; the tag's message; push.
+- [x] **S3.1.2 Making one.** From the branch's head with no uncommitted changes: every file validated as committed (read from git, not the working tree), an annotated tag with the code name, notes, author and code commit, pushed. *Tests:* refused with errors or uncommitted changes; the tag's message; push.
 
 ### F3.2 Listing and selecting
 
