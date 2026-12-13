@@ -22,6 +22,7 @@ export interface NetworkSummary {
 }
 
 export interface Overview {
+  folder: string;
   networks: NetworkSummary[];
   errors: string[];
   warnings: string[];

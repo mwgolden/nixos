@@ -168,7 +168,7 @@ class Runs:
         if "host" in needs:
             hosts = self.networks.host_names(network)
             if host not in hosts:
-                raise RunError(f"There is no host '{host or ''}' in networks/{network}.yaml.")
+                raise RunError(f"There is no host '{host or ''}' in {self.networks.label(network)}.")
             extra["host"] = host
         if "confirm" in needs:
             target = host if "host" in needs else network
@@ -228,6 +228,8 @@ class Runs:
         env.update(load_env_file(self.env_file, env))
         env.update({
             "NIXLAB_EVENTS_FILE": str(path / "events.jsonl"),
+            # The folder the app read, so the playbook checks the same files.
+            "NIXLAB_NETWORKS_DIR": str(self.networks.dir.resolve()),
             "NIXLAB_RUN_SOURCE": "the app",
             "ANSIBLE_FORCE_COLOR": "0",
             "ANSIBLE_NOCOLOR": "1",

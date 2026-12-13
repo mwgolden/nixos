@@ -209,6 +209,8 @@ export function EditorPage({ name }: { name: string }) {
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [newType, setNewType] = useState("webserver");
+  // The file as the server names it, such as networks/lab.yaml.
+  const [fileLabel, setFileLabel] = useState(`networks/${name}.yaml`);
   const seq = useRef(0);
   const timer = useRef<number | undefined>(undefined);
 
@@ -218,6 +220,7 @@ export function EditorPage({ name }: { name: string }) {
       .then(([file, s]) => {
         setSchemas(s);
         setBaseHash(file.hash);
+        setFileLabel(file.file);
         setYaml(file.text);
         setState({ ...file, diff: "" });
       })
@@ -285,7 +288,7 @@ export function EditorPage({ name }: { name: string }) {
         Changes keep the file's comments and layout. Nothing is written until you save, and a file with problems
         can't be saved, since every deploy checks all the network files.
       </p>
-      {saved && <div className="notice ok-notice">Saved <code>networks/{name}.yaml</code>. Commit it when you're ready.</div>}
+      {saved && <div className="notice ok-notice">Saved <code>{fileLabel}</code>. Commit it when you're ready.</div>}
       {saveError && (
         <div className="notice error" role="alert">
           {saveError.message}
@@ -328,7 +331,7 @@ export function EditorPage({ name }: { name: string }) {
               <HostCard key={`${i}-${h?.name}`} index={i} host={h} schemas={schemas}
                         problems={forHost(state.errors, h)} warnings={forHost(state.warnings, h)}
                         onChange={change}
-                        onRemove={() => window.confirm(`Remove ${h?.name ?? "this host"} from networks/${name}.yaml? Its VM isn't touched.`)
+                        onRemove={() => window.confirm(`Remove ${h?.name ?? "this host"} from ${fileLabel}? Its VM isn't touched.`)
                           && change([{ op: "delete", path: ["hosts", i] }])} />
             ))}
             <div className="actions">
@@ -347,7 +350,7 @@ export function EditorPage({ name }: { name: string }) {
       {tab === "yaml" && (
         <section>
           <textarea className="yaml-editor" value={yaml} onChange={(e) => onYaml(e.target.value)} spellCheck={false}
-                    rows={Math.min(40, Math.max(12, yaml.split("\n").length + 1))} aria-label={`networks/${name}.yaml`} />
+                    rows={Math.min(40, Math.max(12, yaml.split("\n").length + 1))} aria-label={fileLabel} />
         </section>
       )}
 

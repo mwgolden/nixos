@@ -359,3 +359,49 @@ class SplitMessages(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NetworksDir(UiTestCase):
+    """NIXLAB_NETWORKS_DIR: the app reads and saves the network files in the
+    folder it names, and its runs read the same folder."""
+
+    def setUp(self):
+        super().setUp()
+        self.elsewhere = self.repo / "elsewhere"
+        shutil.move(self.repo / "networks", self.elsewhere)
+        (self.repo / "networks").mkdir()
+        with unittest.mock.patch.dict("os.environ", {"NIXLAB_NETWORKS_DIR": "elsewhere"}):
+            app = create_app(TOKEN, local_hosts(PORT), root=self.repo, web_dist=self.web, proxmox=self.proxmox)
+        self.client = TestClient(app, base_url=BASE)
+        self.sign_in()
+
+    def test_networks_dir(self):
+        from ui.server.networks import networks_dir
+        root = self.repo.resolve()
+        self.assertEqual(networks_dir(root, {}), root / "networks")
+        self.assertEqual(networks_dir(root, {"NIXLAB_NETWORKS_DIR": "elsewhere"}), root / "elsewhere")
+        self.assertEqual(networks_dir(root, {"NIXLAB_NETWORKS_DIR": "/srv/n"}), pathlib.Path("/srv/n"))
+        self.assertEqual(networks_dir(root, {"NIXLAB_NETWORKS_DIR": ""}), root / "networks")
+
+    def test_lists_and_reads_the_folder_named(self):
+        overview = self.client.get("/api/networks").json()
+        self.assertEqual(overview["folder"], "elsewhere/")
+        self.assertEqual(sorted(n["name"] for n in overview["networks"]), ["home", "lab"])
+        self.assertEqual(overview["networks"][0]["file"], "elsewhere/home.yaml")
+        self.assertEqual(self.client.get("/api/networks/lab").json()["file"], "elsewhere/lab.yaml")
+
+    def test_saves_in_the_folder_named(self):
+        opened = self.client.get("/api/networks/lab").json()
+        text = opened["text"] + "# saved\n"
+        response = self.client.put("/api/networks/lab", json={"base_hash": opened["hash"], "text": text},
+                                   headers=ORIGIN)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((self.elsewhere / "lab.yaml").read_text(), text)
+        self.assertEqual(list((self.repo / "networks").iterdir()), [])
+
+    def test_runs_read_the_same_folder(self):
+        from ui.server.locks import Locks
+        from ui.server.runs import Runs
+        runs = Runs(self.repo, Networks(self.repo, environ={"NIXLAB_NETWORKS_DIR": "elsewhere"}), Locks(self.repo))
+        env = runs._env(self.repo / "ui-runs" / "x")
+        self.assertEqual(env["NIXLAB_NETWORKS_DIR"], str(self.elsewhere.resolve()))

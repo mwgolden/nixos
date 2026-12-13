@@ -111,7 +111,7 @@ function NetworksPage() {
         <button onClick={reload} disabled={loading}>{loading ? "Checking…" : "Check again"}</button>
       </div>
       <p className="lede">
-        One entry per file in <code>networks/</code>, checked together with the same rules as{" "}
+        One entry per file in <code>{data?.folder ?? "networks/"}</code>, checked together with the same rules as{" "}
         <code>validate-network.yaml</code>. Nothing here changes a file or talks to Proxmox.
       </p>
       {error && <Failure error={error} />}

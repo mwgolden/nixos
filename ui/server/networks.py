@@ -6,12 +6,23 @@ Validation is read-only: nothing here writes a file or talks to Proxmox.
 """
 
 import importlib.util
+import os
 import pathlib
 import re
 
 import yaml
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+
+
+def networks_dir(root, environ=os.environ):
+    """The folder the network files are read from: $NIXLAB_NETWORKS_DIR
+    when set (relative to root, as for the playbooks, which run there),
+    else <root>/networks. The playbooks and scripts/ssh-cert read the same
+    variable (roles/network_config/defaults/main.yml)."""
+    root = pathlib.Path(root).resolve()
+    chosen = environ.get("NIXLAB_NETWORKS_DIR")
+    return (root / chosen).resolve() if chosen else root / "networks"
 
 
 def load_filter(root, name):
@@ -26,14 +37,25 @@ def load_filter(root, name):
 class Networks:
     """The network files in <root>/networks, and the checks on them."""
 
-    def __init__(self, root):
+    def __init__(self, root, directory=None, environ=os.environ):
         self.root = pathlib.Path(root)
-        self.dir = self.root / "networks"
+        self.dir = pathlib.Path(directory) if directory else networks_dir(root, environ)
         self.nc = load_filter(self.root, "network_config")
         self.nd = load_filter(self.root, "network_diagram")
         self.vars = yaml.safe_load((self.root / "proxmox" / "vars.yaml").read_text()) or {}
 
     # Files
+
+    @property
+    def folder(self):
+        """The folder as shown: relative to the repository when inside it."""
+        try:
+            return f"{self.dir.resolve().relative_to(self.root.resolve())}/"
+        except ValueError:
+            return f"{self.dir}/"
+
+    def label(self, name):
+        return f"{self.folder}{name}.yaml"
 
     def names(self):
         return sorted(p.stem for p in self.dir.glob("*.yaml"))
@@ -95,7 +117,7 @@ class Networks:
             try:
                 config = yaml.safe_load(text)
             except yaml.YAMLError as err:
-                parse_errors[name] = f"networks/{name}.yaml is not valid YAML: {err}"
+                parse_errors[name] = f"{self.label(name)} is not valid YAML: {err}"
                 continue
             files.append({"file": name, "config": config})
         return files, parse_errors
@@ -171,13 +193,14 @@ class Networks:
             file_errors = ([parse_errors[name]] if name in parse_errors else []) + errors_by[name]
             networks.append({
                 "name": name,
-                "file": f"networks/{name}.yaml",
+                "file": self.label(name),
                 "valid": not file_errors,
                 "errors": file_errors,
                 "warnings": warnings_by[name],
                 **self._summary(configs.get(name)),
             })
         return {
+            "folder": self.folder,
             "networks": networks,
             "errors": errors_by[None],
             "warnings": warnings_by[None],

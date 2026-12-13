@@ -4,7 +4,7 @@ A web front end over this repository. The plan it was built from, step by step, 
 
 It:
 
-- lists the network files and checks them, with the same code as `playbooks/validate-network.yaml`.
+- lists the network files and checks them, with the same code as `playbooks/validate-network.yaml`. They're read from `networks/`, or from `$NIXLAB_NETWORKS_DIR` when it's set (see [networks/README.md](../networks/README.md)); the page says which, and runs started here read the same folder.
 - shows each network's topology, with which hosts are deployed and running. Its own call to Proxmox only reads the node's VM list, with the playbooks' settings (`proxmox/vars.yaml`, and `PROXMOX_TOKEN_SECRET` from the environment or `proxmox/.env`).
 - runs the playbooks: validate, verify, deploy a network or a host, destroy a host or a network (only while the **Allow destroy** switch at the top right is on, and you type the name to confirm; the switch is off on every page load and turns off again once a destroy starts, and it gates rebuilding the template too), and redraw diagrams. Each run shows a live grid of tasks and hosts and the full output, and can be cancelled.
 - edits network files: forms for the network and each host (its type's settings come from [networks/schema/](../networks/schema/)), or the raw YAML, checked as you type, with the diff before saving. Comments and layout are kept, and only the edited lines change. A file with errors can't be saved, nor one changed on disk since you opened it, nor one whose network a run is using.

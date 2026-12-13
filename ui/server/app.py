@@ -94,8 +94,8 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
         require_name(name)
         text = networks.read_text(name)
         if text is None:
-            raise HTTPException(404, f"There is no networks/{name}.yaml.")
-        return {"name": name, "file": f"networks/{name}.yaml", "text": text, "hash": editor.text_hash(text),
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
+        return {"name": name, "file": networks.label(name), "text": text, "hash": editor.text_hash(text),
                 "data": editor.data(text), **networks.validate(name, text)}
 
     @api.get("/api/schema")
@@ -113,7 +113,7 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
         require_name(name)
         disk = networks.read_text(name)
         if disk is None:
-            raise HTTPException(404, f"There is no networks/{name}.yaml.")
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
         text = disk if request.text is None else request.text
         try:
             if request.changes:
@@ -128,9 +128,9 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
         require_name(name)
         disk = networks.read_text(name)
         if disk is None:
-            raise HTTPException(404, f"There is no networks/{name}.yaml.")
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
         if editor.text_hash(disk) != request.base_hash:
-            return JSONResponse({"detail": f"networks/{name}.yaml changed on disk since you opened it. "
+            return JSONResponse({"detail": f"{networks.label(name)} changed on disk since you opened it. "
                                            "Reload it, then make your changes again."}, status_code=409)
         busy = locks.busy("network", name)
         if busy:
@@ -154,7 +154,7 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
                                            "the way the playbooks see them.", "errors": err.errors},
                                 status_code=409)
         if data is None:
-            raise HTTPException(404, f"There is no networks/{name}.yaml.")
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
         return {**data, "proxmox": {k: state[k] for k in ("available", "error", "age")}}
 
     @api.get("/api/proxmox")
