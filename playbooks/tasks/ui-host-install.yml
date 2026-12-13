@@ -3,8 +3,9 @@
 # machine, with become: true, once its configuration is switched to.
 #
 # Every time: the code checkout, the virtualenv (when requirements.txt
-# changed), the front end, and a restart of the service when any of them
-# changed.
+# changed), the front end, a restart of the service when any of them
+# changed, and, when the UI gets a certificate (ui_host_tls), one run of
+# its renewal (roadmap S9.2).
 #
 # First time only, and never again afterwards, since from then on the UI
 # machine's copies are the real ones:
@@ -344,10 +345,57 @@
       delay: 2
       check_mode: false
 
+    - name: Get the UI's certificate
+      when: ui_host_tls | default({}) | length > 0
+      block:
+        # A oneshot: this waits for it, then shows what it said.
+        - name: Run the certificate's renewal once
+          ansible.builtin.shell:
+            cmd: |
+              rc=0
+              systemctl start nixlab-ui-cert || rc=$?
+              id=$(systemctl show -p InvocationID --value nixlab-ui-cert)
+              journalctl -q -o cat _SYSTEMD_INVOCATION_ID="$id"
+              exit $rc
+          register: ui_host_cert_run
+          changed_when: "'New certificate' in ui_host_cert_run.stdout"
+          failed_when: false
+
+        - name: Say what the renewal said
+          ansible.builtin.debug:
+            msg: "{{ ui_host_cert_run.stdout_lines + ui_host_cert_run.stderr_lines }}"
+
+        - name: Look for the UI's certificate
+          ansible.builtin.stat:
+            path: "{{ ui_host_home }}/tls/cert.pem"
+          register: ui_host_cert
+
+        # The UI looks for its certificate every 30 seconds.
+        - name: Wait for HTTPS
+          ansible.builtin.uri:
+            url: "https://{{ final.ip }}/api/session"
+            ca_path: /etc/nixlab/openbao-ca.crt
+            status_code: [200, 401]
+          register: ui_host_https
+          until: ui_host_https.status in [200, 401]
+          retries: 30
+          delay: 2
+          check_mode: false
+          when: ui_host_cert.stat.exists
+
     - name: Say how to reach it
       ansible.builtin.debug:
         msg: >-
-          The UI runs {{ ui_host_git.results[0].stdout[:12] }} on {{ vm.name }}, on 127.0.0.1:{{ ui_host_port }}
-          until it has its certificate (roadmap E9): ssh -L {{ ui_host_port }}:127.0.0.1:{{ ui_host_port }}
-          admin@{{ final.ip }}, then http://127.0.0.1:{{ ui_host_port }}/. Make the first account there with
+          The UI runs {{ ui_host_git.results[0].stdout[:12] }} on {{ vm.name }}.
+          {% if ui_host_tls | default({}) and ui_host_cert.stat.exists | default(false) %}
+          It is at https://{{ ui_host_tls.names[0] }}/ (with a DNS record for it to {{ final.ip }} on the
+          home router) and https://{{ final.ip }}/; browsers trust it once they trust home's root.
+          {% elif ui_host_tls | default({}) %}
+          It has no certificate yet ({{ (ui_host_cert_run.stdout_lines | default(['']) | last) or 'see journalctl -u nixlab-ui-cert' }}),
+          so it is on 127.0.0.1:{{ ui_host_port }} only.
+          {% else %}
+          It has no certificate to get, so it is on 127.0.0.1:{{ ui_host_port }} only.
+          {% endif %}
+          Through the SSH tunnel: ssh -L {{ ui_host_port }}:127.0.0.1:{{ ui_host_port }} admin@{{ final.ip }},
+          then http://127.0.0.1:{{ ui_host_port }}/. Make the first account with
           nixlab-ui user add <name> --role admin.

@@ -11,14 +11,44 @@
 #   venv/       the virtualenv, made from nixos/requirements.txt
 #   keys/       the deployment key pair proxmox/.env names
 #   ui/         the accounts (users.json)
+#   tls/        the UI's certificate and key, from nixlab-ui-cert
 #
 # Until the checkout and virtualenv are there, the service doesn't start.
+{% if ui_host_tls %}
+#
+# HTTPS (roadmap S9.2): nixlab-ui-cert, daily, renews the UI's token and
+# gets the certificate for {{ ui_host_tls.names | join(' and ') }} from
+# {{ ui_host_tls.url }} ({{ ui_host_tls.issue }}). The UI serves it on
+# {{ final.ip }}:443 once it exists, picking up renewals by itself, and
+# plain HTTP on 127.0.0.1:{{ ui_host_port }} throughout, for the SSH tunnel.
+{% else %}
+#
+# No certificate to get (its network's OpenBao has none for it), so the
+# UI is on 127.0.0.1:{{ ui_host_port }} only, through the SSH tunnel.
+{% endif %}
 
 { config, lib, pkgs, ... }:
 
 let
   home = "{{ ui_host_home }}";
   python = pkgs.python313;
+  runsFrom = [
+    "${home}/venv/bin/python"
+    "${home}/nixos/ui/server/__main__.py"
+  ];
+{% if ui_host_tls %}
+
+  # What the UI and its certificate's renewal share (ui/server/tlscert.py).
+  tls = {
+    NIXLAB_UI_NAMES = "{{ ui_host_tls.names | join(',') }}";
+    NIXLAB_UI_TLS_CERT = "${home}/tls/cert.pem";
+    NIXLAB_UI_TLS_KEY = "${home}/tls/key.pem";
+    NIXLAB_UI_PKI_URL = "{{ ui_host_tls.url }}";
+    NIXLAB_UI_PKI_CA = "/etc/nixlab/openbao-ca.crt";
+    NIXLAB_UI_PKI_ISSUE = "{{ ui_host_tls.issue }}";
+    NIXLAB_UI_PKI_TOKEN = "${home}/nixos/{{ ui_host_tls.token_file }}";
+  };
+{% endif %}
 
   # Run as the service's user, from the checkout: nixlab-ui user add <name>.
   nixlab-ui = pkgs.writeShellScriptBin "nixlab-ui" ''
@@ -66,6 +96,9 @@ in
   systemd.tmpfiles.rules = [
     "d ${home}/ui 0700 nixlab nixlab -"
     "d ${home}/keys 0700 nixlab nixlab -"
+{% if ui_host_tls %}
+    "d ${home}/tls 0700 nixlab nixlab -"
+{% endif %}
   ];
 
   # Prebuilt binaries the virtualenv's and the front end's packages bring
@@ -88,10 +121,7 @@ in
     wantedBy = [ "multi-user.target" ];
     wants = [ "network-online.target" ];
     after = [ "network-online.target" ];
-    unitConfig.ConditionPathExists = [
-      "${home}/venv/bin/python"
-      "${home}/nixos/ui/server/__main__.py"
-    ];
+    unitConfig.ConditionPathExists = runsFrom;
 
     # What the playbooks it runs call.
     path = with pkgs; [ bash coreutils findutils gnugrep gnused gawk git openssh iputils procps util-linux nix ];
@@ -102,10 +132,16 @@ in
       NIXLAB_UI_USERS = "${home}/ui/users.json";
       NIXLAB_UI_USER_COMMAND = "nixlab-ui user";
       NIXLAB_NATIVE_NIX = "1";
+{% if ui_host_tls %}
+      NIXLAB_UI_LISTEN = "{{ final.ip }}";
+      NIXLAB_UI_PORT = "443";
+      NIXLAB_UI_LOCAL_PORT = "{{ ui_host_port }}";
+{% else %}
       NIXLAB_UI_PORT = "{{ ui_host_port }}";
+{% endif %}
       # The virtualenv's compiled libraries need the C++ runtime and zlib.
       LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib pkgs.zlib ];
-    };
+    }{% if ui_host_tls %} // tls{% endif %};
 
     serviceConfig = {
       User = "nixlab";
@@ -117,12 +153,50 @@ in
       # It stops its runs first, giving each 20 seconds (ui/README.md, Runs).
       TimeoutStopSec = 90;
       UMask = "0077";
+{% if ui_host_tls %}
+      # Port 443, as its own user.
+      AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+{% endif %}
     };
   };
+{% if ui_host_tls %}
+
+  environment.etc."nixlab/openbao-ca.crt".source = ./nixlab-openbao-ca.crt;
+
+  # The UI's certificate: kept while it has more than 30 days, asked for
+  # again otherwise; the token renewed each time. ui-host.yaml runs it
+  # once after installing, so the first certificate doesn't wait a day.
+  systemd.services.nixlab-ui-cert = {
+    description = "Renew the nixlab web UI's TLS certificate";
+    wants = [ "network-online.target" ];
+    after = [ "network-online.target" ];
+    unitConfig.ConditionPathExists = runsFrom;
+    environment = tls // {
+      PYTHONPATH = "${home}/nixos";
+      LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib pkgs.zlib ];
+    };
+    serviceConfig = {
+      Type = "oneshot";
+      User = "nixlab";
+      Group = "nixlab";
+      WorkingDirectory = "${home}/nixos";
+      ExecStart = "${home}/venv/bin/python -m ui.server.tlscert";
+      UMask = "0077";
+    };
+  };
+  systemd.timers.nixlab-ui-cert = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "5min";
+      OnCalendar = "daily";
+      Persistent = true;
+      RandomizedDelaySec = "1h";
+    };
+  };
+{% endif %}
 
   # SSH from anywhere it can be reached (services.openssh opens it); HTTPS
-  # only from {{ ui_host_allow | join(', ') }}. Nothing listens on 443 until the UI has
-  # its certificate (roadmap E9).
+  # only from {{ ui_host_allow | join(', ') }}.
   networking.nftables.enable = true;
   networking.firewall.extraInputRules = ''
 {% for cidr in ui_host_allow %}

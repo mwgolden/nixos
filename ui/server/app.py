@@ -95,9 +95,11 @@ class RunRequest(BaseModel):
 
 
 def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None, template=None,
-               bao_session=None, secure=False, sessions=None, logins=None):
+               bao_session=None, secure=False, sessions=None, logins=None, plain_hosts=()):
     """accounts: ui.server.users.Accounts. hosts: the Host headers served
-    (access.local_hosts). secure: served over HTTPS, so cookies are too."""
+    (access.local_hosts). secure: served over HTTPS, so cookies are too.
+    plain_hosts: with secure, Host headers also served over plain HTTP
+    (127.0.0.1, for the SSH tunnel), whose cookies aren't marked Secure."""
     sessions = sessions or Sessions()
     logins = logins or Logins(pathlib.Path(root) / "ui-state" / "logins.log")
     networks = Networks(root)
@@ -122,7 +124,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
 
     # Signing in
 
-    cookie_name = Access(None, sessions, hosts, secure).cookie
+    cookie_name = Access(None, sessions, hosts, secure, plain_hosts).cookie
 
     @api.get("/api/session")
     def session_state(request: Request):
@@ -153,7 +155,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         user = accounts.get(name)
         sid = sessions.create(name, user["role"])
         response = JSONResponse({"signed_in": True, "user": name, "role": user["role"]})
-        response.set_cookie(cookie_name, sid, httponly=True, samesite="strict", secure=secure, path="/",
+        response.set_cookie(cookie_name, sid, httponly=True, samesite="strict", secure=raw.url.scheme == "https", path="/",
                             max_age=sessions.longest)
         return response
 
@@ -163,7 +165,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         if session:
             sessions.end(session["id"])
         response = JSONResponse({"signed_in": False})
-        response.delete_cookie(cookie_name, path="/", httponly=True, samesite="strict", secure=secure)
+        response.delete_cookie(cookie_name, path="/", httponly=True, samesite="strict",
+                               secure=request.url.scheme == "https")
         return response
 
     def step_up(raw, code):
@@ -549,4 +552,4 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 "The front end isn't built. Run ./ui.sh, which builds it, "
                 "or build it in ui/web with npm run build.\n", status_code=503)
 
-    return Access(api, sessions, hosts, secure)
+    return Access(api, sessions, hosts, secure, plain_hosts)

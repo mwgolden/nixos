@@ -77,13 +77,13 @@ uv pip install --python .venv/bin/python -r requirements.txt   # once
 
 It prints the URL, `http://127.0.0.1:8470/`. Log in there with one of the UI's [accounts](#accounts): its password and a code from its authenticator app. When there are none yet, `./ui.sh` offers to make one first. A session ends after 12 hours without use, after 7 days in any case, on **Log out**, or when the server restarts (sessions are only kept in memory). After three failed logins in a row, for one account or from one address, each try waits longer (1 second, then 2, 4, … up to 15 minutes); every attempt is written to `ui-state/logins.log`, without the password or code.
 
-To answer browsers on other machines, as on the UI machine ([HOME-CORE.md](../docs/plans/HOME-CORE.md), 2.2), the server needs a certificate: `python -m ui.server --listen 0.0.0.0 --port 443 --name nixlab.home.arpa --name <its address> --tls-cert cert.pem --tls-key key.pem` (or `NIXLAB_UI_LISTEN`, `NIXLAB_UI_PORT`, `NIXLAB_UI_NAMES`, `NIXLAB_UI_TLS_CERT`, `NIXLAB_UI_TLS_KEY`). It refuses to listen beyond this machine without one. It then answers only to those names (and 127.0.0.1 and localhost), its cookie is `Secure`, and it sends `Strict-Transport-Security`. Every response forbids framing by other sites.
+To answer browsers on other machines, as on the UI machine ([HOME-CORE.md](../docs/plans/HOME-CORE.md), 2.2), the server needs a certificate: `python -m ui.server --listen <its address> --port 443 --name nixlab.home.arpa --name <its address> --tls-cert cert.pem --tls-key key.pem` (or `NIXLAB_UI_LISTEN`, `NIXLAB_UI_PORT`, `NIXLAB_UI_NAMES`, `NIXLAB_UI_TLS_CERT`, `NIXLAB_UI_TLS_KEY`). It refuses to listen beyond this machine without one. Over HTTPS it answers only to those names, its cookie is `Secure`, and it sends `Strict-Transport-Security`. `--local-port 8470` (`NIXLAB_UI_LOCAL_PORT`) adds plain HTTP on 127.0.0.1, answering only to `127.0.0.1:8470` and `localhost:8470`, for an SSH tunnel. Until the certificate's files exist only that local port is served; HTTPS starts once they do, and replaced files are loaded for new connections without a restart. Every response forbids framing by other sites.
 
 `ui.sh` builds the front end first when `ui/web/dist/` is missing or older than its sources: with npm if it's installed, otherwise in a `node` container. The server runs from `.venv`, from the repository root.
 
 ### On the UI machine
 
-The UI machine ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), section 2) is a NixOS VM of its own, `nixlab`, set up from a workstation by `playbooks/ui-host.yaml` with the settings in [ui-host/settings.yaml](../ui-host/settings.yaml). It isn't in any network file, so no network's deploy or destroy touches it. The playbook has been written and tested here but not yet run against Proxmox (roadmap E8, [docs/plans/HOME-CORE-ROADMAP.md](../docs/plans/HOME-CORE-ROADMAP.md)).
+The UI machine ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), section 2) is a NixOS VM of its own, `nixlab`, set up from a workstation by `playbooks/ui-host.yaml` with the settings in [ui-host/settings.yaml](../ui-host/settings.yaml). It isn't in any network file, so no network's deploy or destroy touches it. It runs as VM 101 at 192.168.1.2, with test data in place of the real bootstrap set until migration (roadmap E8 and E12, [docs/plans/HOME-CORE-ROADMAP.md](../docs/plans/HOME-CORE-ROADMAP.md)).
 
 ```bash
 source proxmox/.env
@@ -96,7 +96,15 @@ It makes the VM (a full, untagged clone of the template), installs its NixOS con
 - **every time**, the committed code (HEAD of this checkout, which must have no uncommitted changes to tracked files) in `nixos/`, the virtualenv in `venv/` when `requirements.txt` changed, the front end, built there with Node, and a restart of the `nixlab-ui` service;
 - **the first time only**, the network repository in `networks/`, from the folder `networks_from` names, and the bootstrap set (`proxmox/.env` and `secrets/` from the folder `bootstrap_from` names; the key files `.env` names are copied to `keys/`, and the copy names them there). After that the UI machine's copies are the real ones and are never replaced.
 
-The server runs with the machine's own Nix for `bootstrap.sh` (`NIXLAB_NATIVE_NIX=1`), and listens on 127.0.0.1 until it has a certificate (roadmap E9): reach it with `ssh -L 8470:127.0.0.1:8470 admin@<its address>`. Accounts are made there with `nixlab-ui user add <name> --role admin`, kept in `/var/lib/nixlab/ui/users.json`.
+The server runs with the machine's own Nix for `bootstrap.sh` (`NIXLAB_NATIVE_NIX=1`).
+
+**HTTPS** (roadmap S9.2). When home's OpenBao keeps the UI's intermediate, `pki-nixlab/` (S9.1), the UI serves HTTPS on its address, port 443, as `nixlab.home.arpa` and the address itself. Browsers trust it once they trust home's root, `secrets/home/openbao-pki-root.crt`. The name needs a DNS record on the home router, made by hand. The certificate comes from `nixlab-ui-cert` (`ui/server/tlscert.py`), a daily timer:
+- It renews the UI's token, `secrets/home/openbao-nixlab-ui-pki-token` in the checkout. The token comes with the bootstrap set and may only ask `pki-nixlab/issue/ui` for a certificate.
+- It keeps the certificate while it is for those names, chains to the root and has more than 30 days left. Otherwise it gets a new one, into `/var/lib/nixlab/tls/`.
+
+`ui-host.yaml` runs it once after installing. `journalctl -u nixlab-ui-cert` says what it did; without the token it says so, and the UI stays local.
+
+**The SSH tunnel** works throughout, without TLS or the DNS name: `ssh -L 8470:127.0.0.1:8470 admin@<its address>`, then `http://127.0.0.1:8470/`. Accounts are made there with `nixlab-ui user add <name> --role admin`, kept in `/var/lib/nixlab/ui/users.json`.
 
 The project's Docker image is now only the `nix` stage that `bootstrap.sh` builds the ISO in on a workstation without Nix.
 
@@ -104,7 +112,7 @@ The project's Docker image is now only the `nix` stage that `bootstrap.sh` build
 
 The server runs playbooks with the Proxmox token, so it only accepts:
 
-- connections to `127.0.0.1`, unless it's given a certificate and told to listen further (above);
+- connections to `127.0.0.1`, unless it's given a certificate and told to listen further (above), as on the UI machine;
 - requests whose `Host` is one of its names (`127.0.0.1:<port>`, `localhost:<port>`, and the names it was given), so a website can't reach it by pointing its own name at your machine (DNS rebinding);
 - under `/api/`, requests with a session from logging in (except the login itself), from an account whose role allows the request ([Accounts](#accounts));
 - for anything but `GET` and `HEAD`, an `Origin` that is the server's own, so another site's page can't send it requests (CSRF).
@@ -113,7 +121,7 @@ The server runs playbooks with the Proxmox token, so it only accepts:
 
 | Path | What |
 |---|---|
-| `server/` | Python: the FastAPI app (`app.py`), sessions, roles and the access rules (`access.py`), accounts and `./ui.sh user` (`users.py`, `totp.py`), the network files and their diagrams (`networks.py`, which imports `plugins/filter/network_config.py` and `network_diagram.py`), the network repository and its releases (`repo.py`, `releases.py`), reading Proxmox (`proxmox.py`), OpenBao's state and unsealing (`openbao.py`), SSH certificates (`sshcert.py`), runs (`runs.py`), lock status (`locks.py`), the template page (`template.py`) and editing files (`editor.py`) |
+| `server/` | Python: the FastAPI app (`app.py`), sessions, roles and the access rules (`access.py`), accounts and `./ui.sh user` (`users.py`, `totp.py`), the network files and their diagrams (`networks.py`, which imports `plugins/filter/network_config.py` and `network_diagram.py`), the network repository and its releases (`repo.py`, `releases.py`), reading Proxmox (`proxmox.py`), OpenBao's state and unsealing (`openbao.py`), SSH certificates (`sshcert.py`), the UI machine's own TLS certificate (`tlscert.py`), runs (`runs.py`), lock status (`locks.py`), the template page (`template.py`) and editing files (`editor.py`) |
 | `web/` | React and TypeScript, built with Vite into `web/dist/`. The topology view is `src/Topology.tsx`, drawn with React Flow from `network_diagram_model` |
 | `../ui.sh` | Builds the front end if needed and starts the server |
 | `../tests/test_ui_*.py`, `../tests/test_run_lock.py` | The server's and the locks' tests, run with the others: `.venv/bin/python -m unittest discover -s tests`. Runs are tested with throwaway playbooks on localhost |

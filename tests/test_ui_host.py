@@ -190,6 +190,33 @@ class TestPlaybook(unittest.TestCase):
         self.assertNotIn("isn't in reserved", result.stdout)
 
 
+    def reserve(self, openbao=False):
+        home = self.nets / "home.yaml"
+        data = yaml.safe_load(home.read_text())
+        data["network"]["reserved"] = ["192.168.1.2"]
+        if openbao:
+            data["hosts"].append({"name": "openbao", "type": "openbao", "vm_id": 120, "ip": "192.168.1.20",
+                                  "data_disk": {"size_gb": 10, "storage": "local-lvm"},
+                                  "settings": {"tls": "pki", "pki": True}})
+            data["network"]["security"] = {"pki": {"provider": "openbao", "instance": "home.openbao"}}
+        home.write_text(yaml.safe_dump(data))
+
+    def test_no_certificate_without_an_openbao(self):
+        self.reserve()
+        result = self.run_playbook(changed(admin_key_files=[str(self.key)]))
+        self.assertIn("No certificate: network home gets none from an OpenBao with TLS", result.stdout)
+
+    def test_certificate_from_home_openbao(self):
+        self.reserve(openbao=True)
+        result = self.run_playbook(changed(admin_key_files=[str(self.key)]))
+        if (ROOT / "secrets" / "home" / "openbao-tls.crt").is_file():
+            self.assertIn("It asks https://192.168.1.20:8200 (pki-nixlab/issue/ui) for a certificate for "
+                          "nixlab.home.arpa and 192.168.1.2, with the token in "
+                          "secrets/home/openbao-nixlab-ui-pki-token", " ".join(result.stdout.split()))
+        else:
+            self.assertIn("secrets/home/openbao-tls.crt isn't here yet", result.stdout)
+
+
 class TestEnv(unittest.TestCase):
     TEXT = ("export PROXMOX_TOKEN_ID=automation\nexport PROXMOX_TOKEN_SECRET=s3cret\n"
             "export NIXOS_INSTALLER_KEY=~/.ssh/installer\nexport NIXOS_INSTALLER_PUBLIC_KEY=\"~/.ssh/installer.pub\"\n"
@@ -356,36 +383,88 @@ class TestInstall(unittest.TestCase):
         self.assertIn("only a folder is supported so far", result.stdout)
 
 
+TLS = {"url": "https://192.168.1.20:8200", "ca_file": "secrets/home/openbao-tls.crt",
+       "issue": "pki-nixlab/issue/ui", "token_file": "secrets/home/openbao-nixlab-ui-pki-token",
+       "names": ["nixlab.home.arpa", "192.168.1.2"]}
+
+
+def render_configuration(out, tls):
+    """The files ui-host.yaml installs in /etc/nixos, with the same variables."""
+    import jinja2
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
+    env.globals["lookup"] = lambda *a, **k: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDEPLOY deploy"
+    values = dict(ui_host_home="/var/lib/nixlab", ui_host_port=8470, ui_host_allow=["192.168.1.0/24"],
+                  ui_host_admin_keys=[KEY.strip()], host_name="nixlab", host_ip="192.168.1.2",
+                  host_prefix_length=24, host_gateway="192.168.1.1", host_nameserver="192.168.1.1",
+                  final={"ip": "192.168.1.2"}, ui_host_tls=tls)
+    for src, dst in (("ui-host/configuration.nix.j2", "configuration.nix"), ("modules/common.nix", "common.nix"),
+                     ("modules/network.nix.j2", "network.nix")):
+        (out / dst).write_text(env.from_string((ROOT / src).read_text()).render(**values))
+    for name in ("ssh-trust.nix", "openbao-client.nix", "pki-trust.nix"):
+        (out / name).write_text("{ }\n")
+    (out / "hardware-configuration.nix").write_text(
+        '{ fileSystems."/" = { device = "/dev/sda1"; fsType = "ext4"; }; }\n')
+    if tls:
+        (out / "nixlab-openbao-ca.crt").write_text("-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n")
+
+
+class TestTls(unittest.TestCase):
+    """Where the UI machine's certificate comes from (roadmap S9.2)."""
+
+    def entry(self):
+        return [{"mount": "pki-nixlab", "role": "ui", "domain": "nixlab.home.arpa", "ip_cidrs": ["192.168.1.2/32"],
+                 "token": {"file": "secrets/home/openbao-nixlab-ui-pki-token"}}]
+
+    def test_from_pki_nixlab(self):
+        endpoint = {"url": "https://192.168.1.20:8200", "ca_file": "secrets/home/openbao-tls.crt",
+                    "init_file": "x", "via_router": ""}
+        self.assertEqual(ui_host.ui_host_tls(self.entry(), endpoint), TLS)
+
+    def test_none(self):
+        plain = {"url": "http://192.168.1.20:8200", "ca_file": "", "init_file": "x", "via_router": ""}
+        self.assertEqual(ui_host.ui_host_tls([], {"url": "https://x", "ca_file": "c"}), {})
+        self.assertEqual(ui_host.ui_host_tls(self.entry(), plain), {})
+        self.assertEqual(ui_host.ui_host_tls(self.entry(), {}), {})
+
+    def test_configuration_renders(self):
+        out = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        render_configuration(out, TLS)
+        text = (out / "configuration.nix").read_text()
+        for wanted in ('NIXLAB_UI_LISTEN = "192.168.1.2";', 'NIXLAB_UI_PORT = "443";',
+                       'NIXLAB_UI_LOCAL_PORT = "8470";', 'NIXLAB_UI_NAMES = "nixlab.home.arpa,192.168.1.2";',
+                       'NIXLAB_UI_PKI_TOKEN = "${home}/nixos/secrets/home/openbao-nixlab-ui-pki-token";',
+                       "systemd.timers.nixlab-ui-cert", '"CAP_NET_BIND_SERVICE"', "} // tls;"):
+            self.assertIn(wanted, text)
+        render_configuration(out, {})
+        text = (out / "configuration.nix").read_text()
+        self.assertIn('NIXLAB_UI_PORT = "8470";', text)
+        for unwanted in ("NIXLAB_UI_LISTEN", "systemd.services.nixlab-ui-cert", "CAP_NET_BIND_SERVICE", "// tls", "openbao-ca"):
+            self.assertNotIn(unwanted, text)
+
+
 @unittest.skipUnless(os.environ.get("NIXLAB_TEST_NIX") == "1", "set NIXLAB_TEST_NIX=1 to evaluate with Nix")
 class TestNixConfiguration(unittest.TestCase):
     """Renders the files ui-host.yaml installs in /etc/nixos, with the same
-    variables, and evaluates the system they make."""
+    variables, and evaluates the system they make, with and without a
+    certificate to get."""
 
-    def render(self, out):
-        import jinja2
-        env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
-        env.globals["lookup"] = lambda *a, **k: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDEPLOY deploy"
-        values = dict(ui_host_home="/var/lib/nixlab", ui_host_port=8470, ui_host_allow=["192.168.1.0/24"],
-                      ui_host_admin_keys=[KEY.strip()], host_name="nixlab", host_ip="192.168.1.2",
-                      host_prefix_length=24, host_gateway="192.168.1.1", host_nameserver="192.168.1.1")
-        for src, dst in (("ui-host/configuration.nix.j2", "configuration.nix"), ("modules/common.nix", "common.nix"),
-                         ("modules/network.nix.j2", "network.nix")):
-            (out / dst).write_text(env.from_string((ROOT / src).read_text()).render(**values))
-        for name in ("ssh-trust.nix", "openbao-client.nix", "pki-trust.nix"):
-            (out / name).write_text("{ }\n")
-        (out / "hardware-configuration.nix").write_text(
-            '{ fileSystems."/" = { device = "/dev/sda1"; fsType = "ext4"; }; }\n')
-
-    def test_evaluates(self):
+    def evaluate(self, tls):
         out = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, out)
-        self.render(out)
+        render_configuration(out, tls)
         system = ('(f.inputs.nixpkgs.lib.nixosSystem { system = "x86_64-linux"; '
                   'modules = [ /cfg/configuration.nix ]; }).config')
         expr = (f'let f = builtins.getFlake "path:/repo"; c = {system}; in {{ '
                 'drv = c.system.build.toplevel.drvPath; user = c.users.users.nixlab.home; '
                 'keys = c.users.users.admin.openssh.authorizedKeys.keys; '
                 'exec = c.systemd.services.nixlab-ui.serviceConfig.ExecStart; '
+                'env = c.systemd.services.nixlab-ui.environment; '
+                'caps = c.systemd.services.nixlab-ui.serviceConfig.AmbientCapabilities or []; '
+                'cert = c.systemd.services.nixlab-ui-cert.environment or {}; '
+                'certExec = c.systemd.services.nixlab-ui-cert.serviceConfig.ExecStart or ""; '
+                'timer = c.systemd.timers.nixlab-ui-cert.wantedBy or []; '
+                'ca = builtins.hasAttr "nixlab/openbao-ca.crt" c.environment.etc; '
                 'rules = c.networking.firewall.extraInputRules; nixld = c.programs.nix-ld.enable; }')
         result = subprocess.run(
             ["docker", "run", "--rm", "-v", f"{ROOT}:/repo:ro", "-v", f"{out}:/cfg:ro", "nixos-lab:nix",
@@ -400,6 +479,26 @@ class TestNixConfiguration(unittest.TestCase):
         self.assertEqual(got["exec"], "/var/lib/nixlab/venv/bin/python -m ui.server")
         self.assertIn("ip saddr 192.168.1.0/24 tcp dport 443 accept", got["rules"])
         self.assertTrue(got["nixld"])
+        return got
+
+    def test_evaluates(self):
+        got = self.evaluate({})
+        self.assertEqual(got["env"]["NIXLAB_UI_PORT"], "8470")
+        self.assertNotIn("NIXLAB_UI_LISTEN", got["env"])
+        self.assertEqual((got["caps"], got["cert"], got["timer"], got["ca"]), ([], {}, [], False))
+
+    def test_evaluates_with_a_certificate(self):
+        got = self.evaluate(TLS)
+        env = got["env"]
+        self.assertEqual((env["NIXLAB_UI_LISTEN"], env["NIXLAB_UI_PORT"], env["NIXLAB_UI_LOCAL_PORT"]),
+                         ("192.168.1.2", "443", "8470"))
+        self.assertEqual(env["NIXLAB_UI_TLS_CERT"], "/var/lib/nixlab/tls/cert.pem")
+        self.assertEqual(got["caps"], ["CAP_NET_BIND_SERVICE"])
+        self.assertEqual(got["cert"]["NIXLAB_UI_PKI_ISSUE"], "pki-nixlab/issue/ui")
+        self.assertEqual(got["cert"]["NIXLAB_UI_PKI_CA"], "/etc/nixlab/openbao-ca.crt")
+        self.assertEqual(got["certExec"], "/var/lib/nixlab/venv/bin/python -m ui.server.tlscert")
+        self.assertEqual(got["timer"], ["timers.target"])
+        self.assertTrue(got["ca"])
 
 
 if __name__ == "__main__":

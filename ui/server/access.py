@@ -198,23 +198,34 @@ class Access:
     """ASGI middleware enforcing the rules above. Puts the session, when
     there is one, in scope["state"]["session"]."""
 
-    def __init__(self, app, sessions, hosts, secure=False):
+    def __init__(self, app, sessions, hosts, secure=False, plain_hosts=()):
+        """hosts: the Host headers served, over HTTPS when secure. plain_hosts:
+        with secure, the ones also served over plain HTTP (127.0.0.1 on the
+        UI machine, for the SSH tunnel). Each request is checked against
+        those of its own scheme."""
         self.app = app
         self.sessions = sessions
         self.hosts = set(hosts)
-        scheme = "https" if secure else "http"
-        self.origins = {f"{scheme}://{h}" for h in self.hosts}
+        self.secure = secure
+        self.sites = {"https": set(), "http": set()}
+        self.sites["https" if secure else "http"] |= self.hosts
         if secure:
-            # A browser omits the default port from Origin.
-            self.origins |= {f"https://{h.rsplit(':', 1)[0]}" for h in self.hosts if h.endswith(":443")}
+            self.sites["http"] |= set(plain_hosts)
+        self.origins = {scheme: {f"{scheme}://{h}" for h in hosts} for scheme, hosts in self.sites.items()}
+        # A browser omits the default port from Origin.
+        self.origins["https"] |= {f"https://{h.rsplit(':', 1)[0]}" for h in self.sites["https"] if h.endswith(":443")}
         port = sorted(self.hosts)[0].rpartition(":")[2] or "0"
         self.cookie = f"nixlab_session_{port}"
-        self.secure = secure
+
+    @staticmethod
+    def scheme(scope):
+        return "https" if scope.get("scheme") in ("https", "wss") else "http"
 
     async def __call__(self, scope, receive, send):
         if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
-        extra = HEADERS + ([(b"strict-transport-security", b"max-age=31536000")] if self.secure else [])
+        https = self.scheme(scope) == "https"
+        extra = HEADERS + ([(b"strict-transport-security", b"max-age=31536000")] if https else [])
 
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
@@ -228,11 +239,12 @@ class Access:
 
     def check(self, scope):
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
-        if headers.get("host", "") not in self.hosts:
+        scheme = self.scheme(scope)
+        if headers.get("host", "") not in self.sites[scheme]:
             return PlainTextResponse("Unknown host.\n", status_code=421)
 
         method = scope.get("method", "GET")
-        if method not in SAFE_METHODS and headers.get("origin") not in self.origins:
+        if method not in SAFE_METHODS and headers.get("origin") not in self.origins[scheme]:
             return PlainTextResponse("Cross-origin request refused.\n", status_code=403)
 
         session = self.sessions.get(self.session_id(headers.get("cookie", "")))

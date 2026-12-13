@@ -70,6 +70,41 @@
         msg: "{{ ['The UI machine\\'s settings have problems:'] + ui_host_errors }}"
       when: ui_host_errors | length > 0
 
+    - name: Build the inventory from the network files
+      ansible.builtin.set_fact:
+        nixlab: "{{ network_configs | network_config_inventory }}"
+
+    # From pki-nixlab/ on its network's OpenBao (roadmap S9.1, S9.2), when
+    # that network gets its certificates from one.
+    - name: Note how the UI machine gets its certificate
+      ansible.builtin.set_fact:
+        ui_host_tls: >-
+          {{ (ui_host | pki_ui_host(nixlab, ui_host_pki_instance) if ui_host_pki_instance else [])
+             | ui_host_tls(nixlab | openbao_endpoint(ui_host_pki_instance) if ui_host_pki_instance else {}) }}
+      vars:
+        ui_host_pki: "{{ nixlab.networks[ui_host.network].security.pki }}"
+        ui_host_pki_instance: >-
+          {{ ui_host_pki.instance if ui_host_pki.provider == 'openbao' and ui_host_pki.instance in nixlab.hosts
+             else '' }}
+
+    - name: Read the root the UI machine trusts for it
+      ansible.builtin.set_fact:
+        ui_host_tls_ca: >-
+          {{ lookup('ansible.builtin.file', playbook_dir ~ '/../' ~ ui_host_tls.ca_file, errors='ignore') or ''
+             if ui_host_tls else '' }}
+
+    - name: Say how the UI machine gets its certificate
+      ansible.builtin.debug:
+        msg: >-
+          {{ ('It asks ' ~ ui_host_tls.url ~ ' (' ~ ui_host_tls.issue ~ ') for a certificate for '
+              ~ ui_host_tls.names | join(' and ') ~ ', with the token in ' ~ ui_host_tls.token_file
+              ~ ' from the bootstrap set, and serves HTTPS on ' ~ ui_host.ip ~ ':443.')
+             if ui_host_tls and ui_host_tls_ca else
+             ('No certificate: ' ~ ui_host_tls.ca_file ~ ' isn\'t here yet; deploy the OpenBao first.')
+             if ui_host_tls else
+             ('No certificate: network ' ~ ui_host.network ~ ' gets none from an OpenBao with TLS,'
+              ~ ' so the UI stays on 127.0.0.1 (the SSH tunnel).') }}
+
     - name: Read the VMs in Proxmox
       community.proxmox.proxmox_vm_info:
         api_host: "{{ proxmox_api_host }}"
@@ -193,6 +228,8 @@
         ui_host_admin_keys: >-
           {{ ui_host_keys.values() | map('trim') | map('split', '\n') | flatten | map('trim') | select | list }}
         ui_host_allow: "{{ ui_host_place.allow }}"
+        ui_host_tls: "{{ ui_host_tls if ui_host_tls_ca else {} }}"
+        ui_host_tls_ca: "{{ ui_host_tls_ca }}"
         ui_host: "{{ ui_host }}"
       changed_when: false
 
@@ -232,7 +269,8 @@
         host_nameserver: "{{ final.nameserver }}"
 
     # common.nix imports these; the network files' SSH CA, OpenBao client
-    # and TLS root don't apply to this machine (roadmap E9 adds its TLS).
+    # and TLS root don't apply to this machine, which gets its own
+    # certificate (configuration.nix.j2, roadmap S9.2).
     - name: Install the parts of the shared configuration this machine doesn't use
       ansible.builtin.copy:
         content: |
@@ -241,6 +279,21 @@
         dest: "/etc/nixos/{{ item }}"
         mode: "0644"
       loop: [ssh-trust.nix, openbao-client.nix, pki-trust.nix]
+
+    # The root that home's OpenBao and the UI's own certificate chain to,
+    # for the renewal's requests and its check of what it gets back.
+    - name: Install the root the UI's certificate comes from
+      ansible.builtin.copy:
+        content: "{{ ui_host_tls_ca | trim }}\n"
+        dest: /etc/nixos/nixlab-openbao-ca.crt
+        mode: "0644"
+      when: ui_host_tls | length > 0
+
+    - name: Remove it when there's no certificate to get
+      ansible.builtin.file:
+        path: /etc/nixos/nixlab-openbao-ca.crt
+        state: absent
+      when: ui_host_tls | length == 0
 
     - name: Install the UI machine's configuration
       ansible.builtin.template:

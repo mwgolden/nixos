@@ -218,8 +218,29 @@ def ui_host_is_url(value):
     return bool(re.match(r"^([a-z+]+://|[^/\s]+@[^/\s]+:)", str(value or "")))
 
 
+def ui_host_tls(pki, endpoint):
+    """How the UI machine gets its certificate (roadmap S9.2), from
+    pki_ui_host's result (a list, [] when home's OpenBao keeps no
+    intermediate for it) and openbao_endpoint's for that OpenBao. {} when
+    there's none, or when OpenBao has no TLS: the token and the key would
+    cross the network in the clear. Otherwise: url, ca_file (the root to
+    trust, relative to this repository), issue (the path to ask),
+    token_file (relative to the code's checkout on the UI machine, where
+    the bootstrap set puts secrets/) and names (the DNS name first)."""
+    if not pki or not endpoint or not endpoint.get("ca_file") or not endpoint["url"].startswith("https://"):
+        return {}
+    entry = pki[0]
+    return {
+        "url": endpoint["url"],
+        "ca_file": endpoint["ca_file"],
+        "issue": f"{entry['mount']}/issue/{entry['role']}",
+        "token_file": entry["token"]["file"],
+        "names": [entry["domain"]] + [c.split("/")[0] for c in entry["ip_cidrs"]],
+    }
+
+
 class FilterModule:
     def filters(self):
         return {"ui_host_errors": ui_host_errors, "ui_host_proxmox_errors": ui_host_proxmox_errors,
                 "ui_host_places": ui_host_places, "ui_host_vm": ui_host_vm, "ui_host_env": ui_host_env,
-                "ui_host_is_url": ui_host_is_url}
+                "ui_host_is_url": ui_host_is_url, "ui_host_tls": ui_host_tls}
