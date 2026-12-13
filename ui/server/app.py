@@ -108,6 +108,15 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
         except GitError as err:
             return JSONResponse({"detail": str(err)}, status_code=500)
 
+    @api.post("/api/repo/sync")
+    def repo_sync():
+        """Fetch, fast-forward if only the remote moved, push if only this
+        copy did; never a merge."""
+        try:
+            return Repo(networks.dir).sync()
+        except GitError as err:
+            return JSONResponse({"detail": str(err)}, status_code=500)
+
     @api.get("/api/schema")
     def schema():
         """Each host type's settings, for the editor's forms."""
@@ -152,13 +161,15 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
                                  "errors": checks["errors"] + checks["other_errors"]}, status_code=422)
         networks.write_text(name, request.text)
         result = {"name": name, "hash": editor.text_hash(request.text), "text": request.text,
-                  "commit": None, "commit_error": None}
+                  "commit": None, "commit_error": None, "push_error": None}
         repo = Repo(networks.dir)
         if repo.why_not() is None:
             try:
                 result["commit"] = repo.commit_file(f"{name}.yaml", editor.change_summary(name, disk, request.text))
             except GitError as err:
                 result["commit_error"] = f"Saved, but not committed: {err}"
+            if result["commit"]:
+                result["push_error"] = repo.push()
         return result
 
     @api.get("/api/networks/{name}/diagram")

@@ -449,3 +449,30 @@ class RepoEndpoint(UiTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual((response.json()["commit"], response.json()["commit_error"]), (None, None))
 
+
+    def test_saving_pushes_and_sync_pulls(self):
+        import subprocess
+        nets = self.repo / "networks"
+        remote = self.repo / "remote.git"
+        def g(*a, cwd=nets):
+            return subprocess.run(["git", "-c", "init.defaultBranch=main", "-c", "user.name=T", "-c", "user.email=t@x",
+                                   "-c", "commit.gpgsign=false", *a], cwd=cwd, check=True,
+                                  capture_output=True, text=True).stdout
+        g("init", "-q", "--bare", str(remote), cwd=self.repo)
+        g("init", "-q"); g("add", "."); g("commit", "-q", "-m", "Start")
+        g("remote", "add", "origin", str(remote)); g("push", "-q", "-u", "origin", "main")
+        self.sign_in()
+        opened = self.client.get("/api/networks/lab").json()
+        text = opened["text"] + "# pushed\n"
+        body = self.client.put("/api/networks/lab", json={"base_hash": opened["hash"], "text": text},
+                               headers=ORIGIN).json()
+        self.assertIsNone(body["push_error"])
+        self.assertEqual(g("log", "-1", "--format=%s", "main", cwd=remote).strip(), "Edit lab")
+
+        other = self.repo / "other"
+        g("clone", "-q", str(remote), str(other), cwd=self.repo)
+        (other / "home.yaml").write_text((other / "home.yaml").read_text() + "# from elsewhere\n")
+        g("commit", "-q", "-am", "Elsewhere", cwd=other); g("push", "-q", cwd=other)
+        synced = self.client.post("/api/repo/sync", headers=ORIGIN).json()
+        self.assertEqual((synced["pulled"], synced["error"]), (1, None))
+        self.assertIn("# from elsewhere", (nets / "home.yaml").read_text())

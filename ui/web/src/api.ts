@@ -248,6 +248,16 @@ export interface RepoState {
   behind?: number | null;
 }
 
+export interface Commit { short: string; subject: string; author: string }
+
+export interface SyncResult {
+  state: RepoState;
+  pulled: number;
+  pushed: number;
+  diverged: { ours: Commit[]; theirs: Commit[] } | null;
+  error: string | null;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details: string[] = []) {
     super(message);
@@ -278,6 +288,7 @@ export const api = {
     call<Diagram>(`/api/networks/${encodeURIComponent(name)}/diagram${refresh ? "?refresh=true" : ""}`),
   schema: () => call<Schemas>("/api/schema"),
   repo: () => call<RepoState>("/api/repo"),
+  sync: () => call<SyncResult>("/api/repo/sync", { method: "POST" }),
   preview: (name: string, body: { text?: string; changes?: Change[] }) =>
     call<Preview>(`/api/networks/${encodeURIComponent(name)}/preview`, {
       method: "POST",
@@ -285,7 +296,7 @@ export const api = {
       body: JSON.stringify(body),
     }),
   save: (name: string, baseHash: string, text: string) =>
-    call<{ name: string; hash: string; text: string; commit: string | null; commit_error: string | null }>(
+    call<{ name: string; hash: string; text: string; commit: string | null; commit_error: string | null; push_error: string | null }>(
       `/api/networks/${encodeURIComponent(name)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },

@@ -108,6 +108,72 @@ class Repo:
         return self.git("rev-parse", "--short", "HEAD")
 
 
+    # The remote
+
+    def _commits(self, spec):
+        out = self.git("log", "--format=%h%x00%s%x00%an", spec, check=False) or ""
+        return [dict(zip(("short", "subject", "author"), line.split("\0"))) for line in out.splitlines() if line]
+
+    def push(self):
+        """Pushes the branch to its upstream, setting one on the first remote
+        if there's none yet. Returns an error message, or None. Without a
+        remote there's nothing to do."""
+        state = self.state()
+        if not state["git"] or not state["head"] or not state["branch"]:
+            return None
+        if state["upstream"]:
+            if not state["ahead"]:
+                return None
+            args = ["push", "--quiet"]
+        elif state["remote"]:
+            args = ["push", "--quiet", "--set-upstream", state["remote"]["name"], state["branch"]]
+        else:
+            return None
+        try:
+            self.git(*args)
+        except GitError as err:
+            return f"Not pushed to {state['remote']['url'] if state['remote'] else 'the remote'}: {err}"
+        return None
+
+    def sync(self):
+        """Fetches, fast-forwards when only the remote has new commits, and
+        pushes when only this one does. Never merges: when both have, it
+        stops and lists each side's commits. Returns {"state", "pulled",
+        "pushed", "diverged", "error"}."""
+        result = {"pulled": 0, "pushed": 0, "diverged": None, "error": None}
+        reason = self.why_not()
+        if reason:
+            return {**result, "state": {"git": False, "reason": reason}}
+        before = self.state()
+        if before["remote"] is None:
+            return {**result, "state": before}
+        try:
+            self.git("fetch", "--quiet", "--prune", "--tags", before["remote"]["name"])
+        except GitError as err:
+            return {**result, "state": before, "error": f"Couldn't fetch from {before['remote']['url']}: {err}"}
+        state = self.state()
+        if state["upstream"] and state["ahead"] and state["behind"]:
+            result["diverged"] = {"ours": self._commits(f"{state['upstream']}..HEAD"),
+                                  "theirs": self._commits(f"HEAD..{state['upstream']}")}
+            result["error"] = (f"This copy and {state['upstream']} both have commits the other doesn't. "
+                               "Nothing was merged: sort it out with git on this machine, then sync again.")
+            return {**result, "state": state}
+        if state["upstream"] and state["behind"]:
+            try:
+                self.git("merge", "--ff-only", "--quiet", state["upstream"])
+                result["pulled"] = state["behind"]
+            except GitError as err:
+                return {**result, "state": self.state(), "error": f"Couldn't fast-forward to {state['upstream']}: {err}"}
+        result["error"], result["pushed"] = self._push_counted(state["remote"]["name"])
+        return {**result, "state": self.state()}
+
+    def _push_counted(self, remote):
+        """(error or None, how many commits the push sent)."""
+        waiting = int(self.git("rev-list", "--count", "HEAD", "--not", f"--remotes={remote}", check=False) or 0)
+        error = self.push() if waiting else None
+        return error, 0 if error else waiting
+
+
 def _without_password(url):
     """A remote URL as shown: any password in it replaced."""
     scheme, sep, rest = url.partition("://")

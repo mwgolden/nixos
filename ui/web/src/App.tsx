@@ -1,8 +1,9 @@
 import { useCallback, useContext, useEffect, useState } from "react";
-import { api, ApiError, type RepoState, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
+import { api, ApiError, type RepoState, type SyncResult, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
 import { CertificatesPage } from "./Certificates";
 import { DESTROY_OFF_TITLE, DestroyArmed, DestroySwitch } from "./Destroy";
 import { EditorPage } from "./Editor";
+import { SyncNotice } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { TemplatePage } from "./Template";
 import { edgeLabel, Topology } from "./Topology";
@@ -103,8 +104,17 @@ function Messages({ title, items, kind }: { title: string; items: string[]; kind
 }
 
 /** The network folder's git state, or why it isn't a repository. */
-function RepoStatus({ folder }: { folder?: string }) {
-  const { data, error } = useLoad<RepoState>(api.repo, []);
+function RepoStatus({ folder, onSynced }: { folder?: string; onSynced: () => void }) {
+  const { data, error, reload } = useLoad<RepoState>(api.repo, []);
+  const [syncing, setSyncing] = useState(false);
+  const [result, setResult] = useState<SyncResult | null>(null);
+  const doSync = () => {
+    setSyncing(true);
+    api.sync()
+      .then((r) => { setResult(r); reload(); if (r.pulled) onSynced(); })
+      .catch((e: Error) => setResult({ state: data!, pulled: 0, pushed: 0, diverged: null, error: e.message }))
+      .finally(() => setSyncing(false));
+  };
   if (error) return <div className="notice warn">Couldn't read the network repository: {error.message}</div>;
   if (!data) return null;
   if (!data.git) return <p className="muted small">{data.reason}</p>;
@@ -123,7 +133,11 @@ function RepoStatus({ folder }: { folder?: string }) {
               <span className="muted small">{data.head.author}, {new Date(data.head.date).toLocaleString()}</span></>
           : <> · <span className="muted">no commits yet</span></>}
       </div>
-      <div className="muted small">{sync}{data.remote && <> · <code>{data.remote.url}</code></>}</div>
+      <div className="muted small repo-sync">
+        <span>{sync}{data.remote && <> · <code>{data.remote.url}</code></>}</span>
+        {data.remote && <button className="small-button" onClick={doSync} disabled={syncing}>{syncing ? "Syncing…" : "Sync"}</button>}
+      </div>
+      <SyncNotice result={result} />
       {changed.length > 0 && (
         <details>
           <summary>{changed.length} file{changed.length === 1 ? "" : "s"} not committed</summary>
@@ -146,7 +160,7 @@ function NetworksPage() {
         One entry per file in <code>{data?.folder ?? "networks/"}</code>, checked together with the same rules as{" "}
         <code>validate-network.yaml</code>. Nothing here changes a file or talks to Proxmox.
       </p>
-      <RepoStatus folder={data?.folder} />
+      <RepoStatus folder={data?.folder} onSynced={reload} />
       {error && <Failure error={error} />}
       {data && (
         <>

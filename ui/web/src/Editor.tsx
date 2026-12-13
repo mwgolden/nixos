@@ -5,7 +5,8 @@
 // written until Save.
 
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError, type Change, type Preview, type SchemaProp, type Schemas } from "./api";
+import { api, ApiError, type Change, type Preview, type SchemaProp, type Schemas, type SyncResult } from "./api";
+import { SyncNotice } from "./Repo";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -207,7 +208,8 @@ export function EditorPage({ name }: { name: string }) {
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<{ message: string; details: string[] } | null>(null);
   // After a save: the commit it made, or why it made none.
-  const [saved, setSaved] = useState<null | { commit: string | null; error: string | null }>(null);
+  const [saved, setSaved] = useState<null | { commit: string | null; error: string | null; pushError: string | null }>(null);
+  const [synced, setSynced] = useState<SyncResult | null>(null);
   const [saving, setSaving] = useState(false);
   const [newType, setNewType] = useState("webserver");
   // The file as the server names it, such as networks/lab.yaml.
@@ -217,7 +219,9 @@ export function EditorPage({ name }: { name: string }) {
 
   const load = () => {
     setError(null);
-    Promise.all([api.network(name), api.schema()])
+    // Pull first (fast-forward only), so edits start from the remote's latest.
+    api.sync().then(setSynced).catch(() => setSynced(null))
+      .then(() => Promise.all([api.network(name), api.schema()]))
       .then(([file, s]) => {
         setSchemas(s);
         setBaseHash(file.hash);
@@ -255,7 +259,7 @@ export function EditorPage({ name }: { name: string }) {
       const result = await api.save(name, baseHash, state.text);
       setBaseHash(result.hash);
       setState({ ...state, diff: "", hash: result.hash });
-      setSaved({ commit: result.commit, error: result.commit_error });
+      setSaved({ commit: result.commit, error: result.commit_error, pushError: result.push_error });
     } catch (e) {
       setSaveError({ message: e instanceof Error ? e.message : String(e), details: e instanceof ApiError ? e.details : [] });
     } finally {
@@ -289,12 +293,14 @@ export function EditorPage({ name }: { name: string }) {
         Changes keep the file's comments and layout. Nothing is written until you save, and a file with problems
         can't be saved, since every deploy checks all the network files.
       </p>
+      <SyncNotice result={synced} />
       {saved && (
         saved.error
           ? <div className="notice warn">{saved.error}</div>
           : <div className="notice ok-notice">
               Saved <code>{fileLabel}</code>
               {saved.commit ? <>, committed as <code>{saved.commit}</code>.</> : "."}
+              {saved.pushError && <div className="muted small">{saved.pushError} It waits here until a sync can push it.</div>}
             </div>
       )}
       {saveError && (

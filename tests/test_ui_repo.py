@@ -147,6 +147,78 @@ class TestCommitFile(RepoTestCase):
         self.assertEqual(self.log("--format=%an <%ae>"), "nixlab web UI <nixlab-ui@localhost>")
 
 
+class TestSync(RepoTestCase):
+    """A bare remote, this copy (self.dir) and someone else's clone."""
+
+    def setUp(self):
+        super().setUp()
+        self.remote = self.tmp / "remote.git"
+        git(self.tmp, "init", "-q", "--bare", str(self.remote))
+        git(self.dir, "init", "-q")
+        for key, value in (("user.name", "Me"), ("user.email", "me@example.invalid"), ("commit.gpgsign", "false")):
+            git(self.dir, "config", key, value)
+        commit(self.dir, "lab.yaml", "a: 1\n", "Add lab")
+        git(self.dir, "remote", "add", "origin", str(self.remote))
+
+    def other(self):
+        other = self.tmp / "other"
+        if not other.exists():
+            git(self.tmp, "clone", "-q", str(self.remote), str(other))
+        return other
+
+    def test_no_remote(self):
+        git(self.dir, "remote", "remove", "origin")
+        result = Repo(self.dir).sync()
+        self.assertEqual((result["pulled"], result["pushed"], result["error"]), (0, 0, None))
+
+    def test_first_push_sets_the_upstream(self):
+        result = Repo(self.dir).sync()
+        self.assertIsNone(result["error"])
+        self.assertEqual(result["pushed"], 1)
+        self.assertEqual(result["state"]["upstream"], "origin/main")
+        self.assertEqual(git(self.remote, "log", "--format=%s", "main").strip(), "Add lab")
+
+    def test_pulls_fast_forward(self):
+        Repo(self.dir).sync()
+        commit(self.other(), "home.yaml", "h: 1\n", "Add home")
+        git(self.other(), "push", "-q")
+        result = Repo(self.dir).sync()
+        self.assertEqual((result["pulled"], result["pushed"], result["error"]), (1, 0, None))
+        self.assertTrue((self.dir / "home.yaml").exists())
+
+    def test_pushes_after_commit(self):
+        Repo(self.dir).sync()
+        (self.dir / "lab.yaml").write_text("a: 2\n")
+        repo = Repo(self.dir)
+        repo.commit_file("lab.yaml", "lab: change")
+        self.assertIsNone(repo.push())
+        self.assertEqual(git(self.remote, "log", "-1", "--format=%s", "main").strip(), "lab: change")
+
+    def test_diverged_stops_and_shows_both(self):
+        Repo(self.dir).sync()
+        commit(self.other(), "home.yaml", "h: 1\n", "Theirs")
+        git(self.other(), "push", "-q")
+        commit(self.dir, "lab.yaml", "a: 9\n", "Ours")
+        before = git(self.dir, "rev-parse", "HEAD")
+        result = Repo(self.dir).sync()
+        self.assertIn("Nothing was merged", result["error"])
+        self.assertEqual([c["subject"] for c in result["diverged"]["ours"]], ["Ours"])
+        self.assertEqual([c["subject"] for c in result["diverged"]["theirs"]], ["Theirs"])
+        self.assertEqual(git(self.dir, "rev-parse", "HEAD"), before)
+        self.assertFalse((self.dir / "home.yaml").exists())
+
+    def test_unreachable_remote(self):
+        Repo(self.dir).sync()
+        git(self.dir, "remote", "set-url", "origin", str(self.tmp / "gone.git"))
+        result = Repo(self.dir).sync()
+        self.assertIn("Couldn't fetch", result["error"])
+        (self.dir / "lab.yaml").write_text("a: 5\n")
+        repo = Repo(self.dir)
+        repo.commit_file("lab.yaml", "lab: offline change")
+        self.assertIn("Not pushed", repo.push())
+        self.assertEqual(repo.state()["ahead"], 1)  # waits, counted against the last fetch
+
+
 class TestChangeSummary(unittest.TestCase):
     def test_summaries(self):
         from ui.server.editor import change_summary
