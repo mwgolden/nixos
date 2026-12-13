@@ -171,7 +171,23 @@ Code-only epics come first, so that most of the work is built and tested before 
 
 ## E13. Fresh installs
 
-- [ ] **S13.1 `./install-home-core.sh`.** The six stages, their checks, rerunning, refusing an existing install, `--no-gitea`. *Tests:* the checks and the refusal; **live** with VM IDs and addresses nothing uses.
+- [ ] **S13.1 `./install-home-core.sh`.** The six stages, their checks, rerunning, refusing an existing install, `--no-gitea`. *Tests:* the checks and the refusal; **live** with VM IDs and addresses nothing uses. Split into four parts (2026-12-13):
+  - [x] **S13.1a Settings and stage 1.** [install/home_core.py](../../install/home_core.py), run by `./install-home-core.sh` with `--check`, `--defaults` and `--set KEY=VALUE`.
+    - **Settings:** asked once, with defaults worked out from the subnet: the UI machine, OpenBao and gitea at `.40`, `.41` and `.42`, VM IDs 140 to 142. That's clear of the example's (and the first install's) OpenBao at 120 and `.20`. They're kept in `ui-state/install-home-core/settings.json`.
+    - **What it writes:** `home.yaml` from `networks/examples/home-core.yaml`, comments kept, and `ui-host/settings.yaml`. Neither is written by `--check`.
+    - **Stage 1 refuses:**
+      - network files or an OpenBao init file on this machine;
+      - project VMs (tagged `nixlab` or `net-*`), or VMs named `openbao` or after the UI;
+      - a planned VM ID taken;
+      - anything answering at a planned address (ping, ARP, OpenBao's port).
+
+      It then points to the migration guide, and runs `bootstrap.sh --check`.
+    - **Resuming:** once stage 2 has started, a rerun accepts the VMs it made itself.
+
+    *Tests:* the defaults, the settings' checks, asking; `home.yaml` passing the network checks with its comments kept, and the UI settings passing `ui-host.yaml`'s; each refusal; stage 1 with fakes, resuming included. *Live:* on this workstation it refuses, listing the network files, both init files and every project VM.
+  - [ ] **S13.1b Releases without the UI:** `nixlab-ui release make|select` on the UI machine, for stage 3's first release.
+  - [ ] **S13.1c Stages 2 to 6**, each skipped when done: the template (`bootstrap.sh`), the UI machine (`ui-host.yaml` with the network repository and an empty bootstrap set), the first account over SSH, the core deployed on the UI machine (OpenBao twice, then gitea), the hand-over.
+  - [ ] **S13.1d Gitea as the network repository's remote** (a repository and a deploy key in gitea, the push), with `--no-gitea`.
 
 ## E14. Documentation
 
