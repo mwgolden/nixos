@@ -127,6 +127,44 @@ def ui_host_proxmox_errors(settings, vms):
     return errors
 
 
+def ui_host_places(settings, description, new_clone, template_ip, timeout=240):
+    """Where to look for the UI machine over SSH, in order: [{ip, timeout}].
+
+    A new clone boots at the template's address. An existing one is at its
+    own, or still at the template's if a first setup stopped before moving
+    it; an address recorded in its notes by an earlier setup comes first.
+    """
+    if new_clone:
+        return [{"ip": str(template_ip), "timeout": timeout}]
+    recorded = re.search(r"^nixlab-address: (\S+) on \S+$", description or "", re.M)
+    order = [recorded.group(1)] if recorded else []
+    order += [str(settings["ip"]), str(template_ip)]
+    seen, places = set(), []
+    for ip in order:
+        if ip not in seen:
+            seen.add(ip)
+            places.append({"ip": ip, "timeout": 60 if not places else 10})
+    return places
+
+
+def ui_host_vm(settings, network_files, bridge_default):
+    """What nixos_base's identity.yml and switch.yml need, as a deploy's
+    host would have it: vm (name, vm_id, dns_name) and final (where it ends
+    up on the home LAN)."""
+    net = next(f["config"]["network"] for f in network_files if f["file"] == settings["network"])
+    prefix = ipaddress.IPv4Network(str(net["cidr"]), strict=False).prefixlen
+    return {
+        "vm": {"name": settings["name"], "vm_id": int(settings["vm_id"]),
+               "dns_name": f"{settings['name']}.home.arpa"},
+        "final": {"ip": str(settings["ip"]), "bridge": net.get("bridge") or bridge_default,
+                  "via_router": "", "network": settings["network"], "prefix_length": prefix,
+                  "gateway": str(net["gateway"]), "nameserver": str(net.get("nameserver") or net["gateway"]),
+                  "ssh_args": "-o StrictHostKeyChecking=accept-new"},
+        "allow": [str(ipaddress.IPv4Network(str(net["cidr"]), strict=False))],
+    }
+
+
 class FilterModule:
     def filters(self):
-        return {"ui_host_errors": ui_host_errors, "ui_host_proxmox_errors": ui_host_proxmox_errors}
+        return {"ui_host_errors": ui_host_errors, "ui_host_proxmox_errors": ui_host_proxmox_errors,
+                "ui_host_places": ui_host_places, "ui_host_vm": ui_host_vm}

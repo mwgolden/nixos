@@ -5,16 +5,21 @@
 #   ansible-playbook playbooks/ui-host.yaml
 #   ansible-playbook playbooks/ui-host.yaml -e ui_host_check_only=true   # checks, changes nothing
 #
-# So far (roadmap S8.1) it checks the settings and creates the VM: a full
-# clone of the template, so a template rebuild can't break it, with no
-# project tags, so destroy-network and pruning never touch it. A new clone
-# is left stopped, since it would boot at the template's address; its
-# configuration (S8.2) starts it and moves it to its own.
-#
 # Before anything changes it checks that the address is in reserved: in the
 # home network's file, that no network file's host has the VM ID or the
 # address, that the VM ID is free in Proxmox or already this machine's, and,
 # for a new VM, that nothing answers at the address.
+#
+# Then it creates the VM if it doesn't exist: a full clone of the template,
+# so a template rebuild can't break it, with no project tags, so
+# destroy-network and pruning never touch it. It starts it, finds it (a new
+# clone boots at the template's address), checks it is VM vm_id by its MAC
+# address and gives it its own SSH host keys, as deploys do, installs its
+# NixOS configuration (ui-host/configuration.nix.j2) and switches to it,
+# which moves it to its own address.
+#
+# It holds the template lock throughout: no deploy clones onto the
+# template's address meanwhile, and the template isn't rebuilt under it.
 
 - name: Set up the UI machine
   hosts: localhost
@@ -95,14 +100,19 @@
     - name: Say what would be done
       ansible.builtin.debug:
         msg: >-
-          {{ 'VM ' ~ ui_host.vm_id ~ ' (' ~ ui_host.name ~ ') exists; it would be checked and updated.'
+          {{ 'VM ' ~ ui_host.vm_id ~ ' (' ~ ui_host.name ~ ') exists; it would be checked and its configuration installed.'
              if ui_host_exists else
-             'VM ' ~ ui_host.vm_id ~ ' (' ~ ui_host.name ~ ') would be created at ' ~ ui_host.ip
-             ~ ': a full clone of VM ' ~ template_vm_id ~ ' on ' ~ (ui_host.storage | default("the template's storage"))
+             'VM ' ~ ui_host.vm_id ~ ' (' ~ ui_host.name ~ ') would be created: a full clone of VM ' ~ template_vm_id
+             ~ ' on ' ~ (ui_host.storage | default("the template's storage"))
              ~ ', untagged, with ' ~ (ui_host.cores | default(template_cores)) ~ ' cores and '
-             ~ (ui_host.memory_mb | default(template_memory_mb)) ~ ' MB, left stopped.' }}
+             ~ (ui_host.memory_mb | default(template_memory_mb)) ~ ' MB, then configured and moved to '
+             ~ ui_host.ip ~ '.' }}
 
-    - name: Create or update the UI machine's VM
+    - name: Stop here (ui_host_check_only)
+      ansible.builtin.meta: end_play
+      when: ui_host_check_only | bool
+
+    - name: Create or update the UI machine's VM, and start it
       ansible.builtin.include_role:
         name: proxmox_vm
       vars:
@@ -111,8 +121,144 @@
         proxmox_vm_full_clone: true
         proxmox_vm_clone_storage: "{{ ui_host.storage | default('') }}"
         proxmox_vm_tags: []
-        proxmox_vm_start: false
         proxmox_vm_cpu_type: "{{ vm_cpu_type }}"
         proxmox_vm_cores: "{{ ui_host.cores | default(template_cores) }}"
         proxmox_vm_memory_mb: "{{ ui_host.memory_mb | default(template_memory_mb) }}"
-      when: not ui_host_check_only | bool
+
+    - name: Note where the UI machine goes
+      ansible.builtin.set_fact:
+        ui_host_place: "{{ ui_host | ui_host_vm(network_config_files, network_bridge) }}"
+        ui_host_places: >-
+          {{ ui_host | ui_host_places(proxmox_vm_config.description | default(''),
+                                      proxmox_vm_new_clone, template_ip) }}
+
+    # A new clone has the template's host key, as did the last clone at the
+    # template's address, which got its own before it moved on.
+    - name: Forget old SSH host keys
+      ansible.builtin.known_hosts:
+        name: "{{ item }}"
+        state: absent
+      loop: "{{ [ui_host.ip, template_ip] }}"
+      when: proxmox_vm_new_clone
+
+    - name: Look for the UI machine
+      ansible.builtin.wait_for:
+        host: "{{ item.ip }}"
+        port: 22
+        timeout: "{{ item.timeout }}"
+      loop: "{{ ui_host_places }}"
+      loop_control:
+        label: "{{ item.ip }}"
+      register: ui_host_found
+      ignore_errors: true
+
+    - name: Note where it was found
+      ansible.builtin.set_fact:
+        ui_host_connect_ip: >-
+          {{ (ui_host_found.results | rejectattr('failed') | map(attribute='item.ip') | list + ['']) | first }}
+
+    - name: Require the UI machine to be found
+      ansible.builtin.assert:
+        that:
+          - ui_host_connect_ip | length > 0
+        fail_msg: >-
+          VM {{ ui_host.vm_id }} ({{ ui_host.name }}) didn't answer SSH at
+          {{ ui_host_places | map(attribute='ip') | join(', ') }}. Check in Proxmox that it is running.
+        quiet: true
+
+    - name: Add the UI machine to the inventory
+      ansible.builtin.add_host:
+        name: "{{ ui_host.name }}"
+        groups: [ui_host]
+        ansible_host: "{{ ui_host_connect_ip }}"
+        ansible_user: admin
+        ansible_ssh_private_key_file: "{{ lookup('env', 'NIXOS_DEPLOYMENT_PRIVATE_KEY') }}"
+        ansible_ssh_common_args: "{{ ui_host_place.final.ssh_args }}"
+        ansible_python_interpreter: auto_silent
+        vm: "{{ ui_host_place.vm }}"
+        vm_id: "{{ ui_host.vm_id }}"
+        vm_mac: >-
+          {{ (proxmox_vm_config.net0 | default('') | regex_search('=([0-9A-Fa-f:]{17})', '\1') or ['']) | first | lower }}
+        connect:
+          ip: "{{ ui_host_connect_ip }}"
+          bridge: "{{ (proxmox_vm_config.net0 | default('') | regex_search('bridge=([^,]+)', '\\1') or [network_bridge]) | first }}"
+          via_router: ""
+          ssh_args: "{{ ui_host_place.final.ssh_args }}"
+        final: "{{ ui_host_place.final }}"
+        proxmox_vm_config: "{{ proxmox_vm_config }}"
+        ui_host_admin_keys: >-
+          {{ ui_host_keys.values() | map('trim') | map('split', '\n') | flatten | map('trim') | select | list }}
+        ui_host_allow: "{{ ui_host_place.allow }}"
+      changed_when: false
+
+- name: Configure the UI machine
+  hosts: ui_host
+  gather_facts: false
+  become: true
+  vars:
+    ui_host_home: /var/lib/nixlab
+    ui_host_port: 8470
+  vars_files:
+    - ../proxmox/vars.yaml
+
+  tasks:
+    # The MAC check and its own SSH host keys, as for every deployed VM.
+    - name: Check it is VM {{ vm_id }}
+      ansible.builtin.include_role:
+        name: nixos_base
+        tasks_from: identity
+
+    - name: Install the shared NixOS configuration
+      ansible.builtin.template:
+        src: ../modules/common.nix
+        dest: /etc/nixos/common.nix
+        mode: "0644"
+
+    - name: Install the network configuration
+      ansible.builtin.template:
+        src: ../modules/network.nix.j2
+        dest: /etc/nixos/network.nix
+        mode: "0644"
+      vars:
+        host_name: "{{ vm.name }}"
+        host_ip: "{{ final.ip }}"
+        host_prefix_length: "{{ final.prefix_length }}"
+        host_gateway: "{{ final.gateway }}"
+        host_nameserver: "{{ final.nameserver }}"
+
+    # common.nix imports these; the network files' SSH CA, OpenBao client
+    # and TLS root don't apply to this machine (roadmap E9 adds its TLS).
+    - name: Install the parts of the shared configuration this machine doesn't use
+      ansible.builtin.copy:
+        content: |
+          # Written by playbooks/ui-host.yaml: not used on the UI machine.
+          { }
+        dest: "/etc/nixos/{{ item }}"
+        mode: "0644"
+      loop: [ssh-trust.nix, openbao-client.nix, pki-trust.nix]
+
+    - name: Install the UI machine's configuration
+      ansible.builtin.template:
+        src: ../ui-host/configuration.nix.j2
+        dest: /etc/nixos/configuration.nix
+        mode: "0644"
+
+    - name: Switch to it, and move to {{ final.ip }}
+      ansible.builtin.include_role:
+        name: nixos_base
+        tasks_from: switch
+
+    - name: Check the UI machine
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - systemctl is-active sshd
+        - systemctl cat nixlab-ui
+        - id nixlab
+        - nft list chain inet nixos-fw input-allow
+      changed_when: false
+
+    - name: Say how to log in
+      ansible.builtin.debug:
+        msg: >-
+          {{ vm.name }} is at {{ final.ip }}: ssh -i <an admin key> admin@{{ final.ip }}.
+          The UI service waits for its code and virtualenv (roadmap S8.3).

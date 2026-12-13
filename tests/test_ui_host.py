@@ -7,9 +7,14 @@ playbooks/ui-host.yaml up to the point it would read Proxmox
 The playbook runs against fixture network files and a temporary settings
 file, and with no Proxmox token, so it can't reach Proxmox: each case stops
 at the settings check, before anything is read or changed there.
+
+With NIXLAB_TEST_NIX=1, the UI machine's NixOS configuration is also
+rendered and evaluated with the flake's nixpkgs, in the project image's nix
+stage (nixos-lab:nix, which bootstrap.sh builds). It downloads nixpkgs.
 """
 
 import copy
+import json
 import os
 import pathlib
 import shutil
@@ -122,6 +127,30 @@ class TestProxmox(unittest.TestCase):
         self.assertIn("untagged", e)
 
 
+class TestPlaces(unittest.TestCase):
+    def test_new_clone_is_at_the_template_address(self):
+        self.assertEqual(ui_host.ui_host_places(SETTINGS, "", True, "192.168.1.10"),
+                         [{"ip": "192.168.1.10", "timeout": 240}])
+
+    def test_existing_vm_own_address_first(self):
+        places = ui_host.ui_host_places(SETTINGS, "", False, "192.168.1.10")
+        self.assertEqual([p["ip"] for p in places], ["192.168.1.2", "192.168.1.10"])
+        self.assertEqual(places[0]["timeout"], 60)
+
+    def test_recorded_address_first(self):
+        notes = "kept line\nnixlab-address: 192.168.1.3 on vmbr0\n"
+        places = ui_host.ui_host_places(SETTINGS, notes, False, "192.168.1.10")
+        self.assertEqual([p["ip"] for p in places], ["192.168.1.3", "192.168.1.2", "192.168.1.10"])
+
+    def test_final_place_from_the_home_network(self):
+        place = ui_host.ui_host_vm(SETTINGS, network_files(), "vmbr0")
+        self.assertEqual(place["vm"], {"name": "nixlab", "vm_id": 101, "dns_name": "nixlab.home.arpa"})
+        final = place["final"]
+        self.assertEqual((final["ip"], final["prefix_length"], final["gateway"], final["via_router"]),
+                         ("192.168.1.2", 24, "192.168.1.1", ""))
+        self.assertEqual(place["allow"], ["192.168.1.0/24"])
+
+
 @unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
 class TestPlaybook(unittest.TestCase):
     def setUp(self):
@@ -159,6 +188,52 @@ class TestPlaybook(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing.pub can't be read", result.stdout)
         self.assertNotIn("isn't in reserved", result.stdout)
+
+
+@unittest.skipUnless(os.environ.get("NIXLAB_TEST_NIX") == "1", "set NIXLAB_TEST_NIX=1 to evaluate with Nix")
+class TestNixConfiguration(unittest.TestCase):
+    """Renders the files ui-host.yaml installs in /etc/nixos, with the same
+    variables, and evaluates the system they make."""
+
+    def render(self, out):
+        import jinja2
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
+        env.globals["lookup"] = lambda *a, **k: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDEPLOY deploy"
+        values = dict(ui_host_home="/var/lib/nixlab", ui_host_port=8470, ui_host_allow=["192.168.1.0/24"],
+                      ui_host_admin_keys=[KEY.strip()], host_name="nixlab", host_ip="192.168.1.2",
+                      host_prefix_length=24, host_gateway="192.168.1.1", host_nameserver="192.168.1.1")
+        for src, dst in (("ui-host/configuration.nix.j2", "configuration.nix"), ("modules/common.nix", "common.nix"),
+                         ("modules/network.nix.j2", "network.nix")):
+            (out / dst).write_text(env.from_string((ROOT / src).read_text()).render(**values))
+        for name in ("ssh-trust.nix", "openbao-client.nix", "pki-trust.nix"):
+            (out / name).write_text("{ }\n")
+        (out / "hardware-configuration.nix").write_text(
+            '{ fileSystems."/" = { device = "/dev/sda1"; fsType = "ext4"; }; }\n')
+
+    def test_evaluates(self):
+        out = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        self.render(out)
+        system = ('(f.inputs.nixpkgs.lib.nixosSystem { system = "x86_64-linux"; '
+                  'modules = [ /cfg/configuration.nix ]; }).config')
+        expr = (f'let f = builtins.getFlake "path:/repo"; c = {system}; in {{ '
+                'drv = c.system.build.toplevel.drvPath; user = c.users.users.nixlab.home; '
+                'keys = c.users.users.admin.openssh.authorizedKeys.keys; '
+                'exec = c.systemd.services.nixlab-ui.serviceConfig.ExecStart; '
+                'rules = c.networking.firewall.extraInputRules; nixld = c.programs.nix-ld.enable; }')
+        result = subprocess.run(
+            ["docker", "run", "--rm", "-v", f"{ROOT}:/repo:ro", "-v", f"{out}:/cfg:ro", "nixos-lab:nix",
+             "nix", "--extra-experimental-features", "nix-command flakes", "eval", "--json", "--impure",
+             "--expr", expr], capture_output=True, text=True, timeout=1200)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        got = json.loads(result.stdout)
+        self.assertIn("-nixos-system-nixlab-", got["drv"])
+        self.assertEqual(got["user"], "/var/lib/nixlab")
+        self.assertIn(KEY.strip(), got["keys"])
+        self.assertIn("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDEPLOY deploy", got["keys"])
+        self.assertEqual(got["exec"], "/var/lib/nixlab/venv/bin/python -m ui.server")
+        self.assertIn("ip saddr 192.168.1.0/24 tcp dport 443 accept", got["rules"])
+        self.assertTrue(got["nixld"])
 
 
 if __name__ == "__main__":

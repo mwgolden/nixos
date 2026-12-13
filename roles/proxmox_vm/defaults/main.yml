@@ -9,10 +9,6 @@ proxmox_vm_full_clone: false
 # Proxmox storage for a full clone's disk. Empty keeps the template's.
 proxmox_vm_clone_storage: ""
 
-# false leaves a new clone stopped (it would boot at the template's
-# address), and an existing VM as it is. ui-host.yaml uses it.
-proxmox_vm_start: true
-
 # Environment variables that must be set before anything changes.
 proxmox_vm_required_env:
   - PROXMOX_TOKEN_SECRET

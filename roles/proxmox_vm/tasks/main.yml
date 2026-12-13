@@ -119,7 +119,6 @@
         node: "{{ proxmox_node }}"
         vmid: "{{ proxmox_vm_id }}"
         state: started
-      when: proxmox_vm_start | bool
 
     # A new clone's network card and the notes a deploy records are only
     # known once the VM exists.
