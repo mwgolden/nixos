@@ -61,6 +61,30 @@ class TestChecks(unittest.TestCase):
         self.assertTrue(any("core is only for hosts on a home network" in e for e in errors), errors)
 
 
+class TestExample(unittest.TestCase):
+    """networks/examples/home-core.yaml, the default home network."""
+
+    def setUp(self):
+        self.doc = yaml.safe_load((ROOT / "networks" / "examples" / "home-core.yaml").read_text())
+        vars_ = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
+        self.template = (vars_["template_vm_id"], vars_["template_ip"])
+
+    def test_validates_on_its_own(self):
+        files = [{"file": "home", "config": self.doc}]
+        self.assertEqual(nc.network_config_errors(files, *self.template), [])
+        self.assertEqual(nc.network_config_warnings(files, *self.template), [])
+
+    def test_openbao_and_gitea_are_core(self):
+        inventory = nc.network_config_inventory({"home": self.doc})
+        self.assertEqual(sorted(h["name"] for h in inventory["hosts"].values() if h["core"]), ["gitea", "openbao"])
+        self.assertEqual(inventory["hosts"]["home.openbao"]["type"], "openbao")
+
+    def test_reserves_an_address_for_the_ui(self):
+        self.assertEqual(len(self.doc["network"]["reserved"]), 1)
+        ips = [h["ip"] for h in self.doc["hosts"]]
+        self.assertNotIn(self.doc["network"]["reserved"][0], ips)
+
+
 class TestReservedName(unittest.TestCase):
     def errors(self, name, domain=None):
         doc = coretest(core=False)

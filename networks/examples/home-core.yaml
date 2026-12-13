@@ -1,0 +1,68 @@
+# The default home network: the core every other network builds on
+# (docs/plans/HOME-CORE.md, section 6). OpenBao holds the secrets and is
+# the TLS and SSH certificate authority for every network; gitea holds the
+# network repository. The web UI runs on a machine of its own, nixlab,
+# set up by playbooks/ui-host.yaml and kept out of every network file, so
+# no run can delete it; its address is reserved below so no host here is
+# given it.
+#
+# Files in networks/examples/ are not read by validation or deploys. A
+# fresh install (./install-home-core.sh) starts from this one; to use it by
+# hand, change the addresses and VM IDs to free ones on your LAN, then
+#   cp networks/examples/home-core.yaml networks/home.yaml
+#
+# Both hosts are core: true, so destroy-network refuses this network, and
+# destroy-host asks twice for them.
+
+network:
+  name: home
+  type: home
+  bridge: vmbr0
+  cidr: 192.168.1.0/24
+  gateway: 192.168.1.1
+  nameserver: 192.168.1.1
+
+  # The web UI's machine (nixlab.home.arpa), which no network file holds.
+  reserved: [192.168.1.40]
+
+  security:
+    strategy: centralized
+    administrative_identity:
+      instance: home.openbao
+      ssh_host_ca: true
+    pki:
+      provider: openbao
+      instance: home.openbao
+
+hosts:
+  - name: openbao
+    type: openbao
+    core: true
+    vm_id: 120
+    ip: 192.168.1.20
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+    settings:
+      tls: pki               # its own certificate from pki: below
+      pki: true              # the TLS CA: a root, and an intermediate per network
+      ssh_user_ca: true      # signs short-lived SSH certificates for admins
+      ssh_host_ca: true      # signs the hosts' own SSH keys
+      ssh_cert_max_ttl: 24h
+      admin_mfa: true
+      # Logins are made by hand; see roles/openbao/README.md, "Adding an administrator".
+      admins:
+        - name: admin
+          roles: [homelab-admin, home-admin]
+
+  - name: gitea
+    type: gitea
+    core: true
+    vm_id: 121
+    ip: 192.168.1.21
+    data_disk:
+      size_gb: 40
+      storage: local-lvm
+    settings:
+      http_port: 3000
+      allow_registration: false
