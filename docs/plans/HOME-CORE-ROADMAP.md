@@ -130,11 +130,12 @@ Code-only epics come first, so that most of the work is built and tested before 
 ## E11. Home's secrets in OpenBao (live)
 
 - [x] **S11.1 Public outputs in the repository.** Deploys write CA certificates and public keys to `public/<network>/` in the network repository and commit them to the branch. *Tests:* with a temporary repository. *Done:* [scripts/publish-public](../../scripts/publish-public), run at the end of every OpenBao host's deploy ([publish.yml](../../roles/openbao/tasks/publish.yml)), copies the host's public outputs into `public/<network>/` under the names they have in `secrets/`: `<host>-tls.crt`, `<host>-pki-*.crt`, the SSH CAs' public keys and `<host>-identity.json`. Tokens and `init.json` are never copied. The identity file keeps its name from `secrets/` rather than the design's `public/home/openbao.json`, so a later move of the readers is only a change of folder. It commits only those files, to the branch the repository has checked out. From a release's worktree that is the release's repository, never the release itself. Nothing is published when the network folder isn't a repository of its own, as on this workstation, or no branch is checked out; a failed commit is reported and the deploy goes on. Deploys still read the files from `secrets/`. *Tests:* with temporary repositories: only the listed files are taken; only they are committed, whatever else is edited or staged; a run with no changes makes no commit, and a changed file is committed alone; from a release's worktree the branch gets the commit and the worktree stays clean; the cases where nothing is done; a locked index; the Ansible task end to end.
-- [ ] **S11.2 Home's secrets.** `secrets.provider: files` removed from home, the import, the bootstrap set. **Live**: home hosts deployed, their secrets read from OpenBao.
+- **S11.2 moved to E12 (S12.2)**, decided 2026-12-13: home's secrets go into OpenBao after the UI machine takes over deploying, as the migration guide orders it (HOME-CORE.md 6.3, step 7). The deploy token, read-only tokens and the import are then made on the UI machine, where they will live, not made here and copied over.
 
 ## E12. Migration (live)
 
 - [ ] **S12.1 The guide and the migration.** `docs/MIGRATING-TO-HOME-CORE.md`, written while migrating the current install (HOME-CORE.md 6.3).
+- [ ] **S12.2 Home's secrets** (was S11.2). `secrets.provider: files` removed from home, the import, the bootstrap set, run from the UI machine as migration step 7. **Live**: home hosts deployed from the UI machine, their secrets read from OpenBao; `home.openbao` checked before and after as in S9.1.
 
 ## E13. Fresh installs
 

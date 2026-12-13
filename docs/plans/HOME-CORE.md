@@ -12,7 +12,7 @@ Workstations, and phones, become clients: they open the UI over HTTPS and log in
 
 ## Progress
 
-Decisions made (2026-12-12): every recommendation in section 8 is taken. The UI work (this plan) comes before [UPSTREAM-REACH.md](UPSTREAM-REACH.md). Only one person uses the UI for now, and not from a phone. The work is split into stories in [HOME-CORE-ROADMAP.md](HOME-CORE-ROADMAP.md), which tracks progress.
+Decisions made (2026-12-12): every recommendation in section 8 is taken. The UI work (this plan) comes before [UPSTREAM-REACH.md](UPSTREAM-REACH.md). Only one person uses the UI for now, and not from a phone. The work is split into stories in [HOME-CORE-ROADMAP.md](HOME-CORE-ROADMAP.md), which tracks progress. Home's secrets move into OpenBao after migration, from the UI machine (6.3, step 7), not before it (decided 2026-12-13).
 
 ## Ground rule: agent-developer is left alone
 
