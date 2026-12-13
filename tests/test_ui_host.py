@@ -434,7 +434,8 @@ class TestTls(unittest.TestCase):
         for wanted in ('NIXLAB_UI_LISTEN = "192.168.1.2";', 'NIXLAB_UI_PORT = "443";',
                        'NIXLAB_UI_LOCAL_PORT = "8470";', 'NIXLAB_UI_NAMES = "nixlab.home.arpa,192.168.1.2";',
                        'NIXLAB_UI_PKI_TOKEN = "${home}/nixos/secrets/home/openbao-nixlab-ui-pki-token";',
-                       "systemd.timers.nixlab-ui-cert", '"CAP_NET_BIND_SERVICE"', "} // tls;"):
+                       "systemd.timers.nixlab-ui-cert", '"CAP_NET_BIND_SERVICE"', "} // tls;",
+                       'runsFrom ++ [ "${home}/nixos/ui/server/tlscert.py" ]'):
             self.assertIn(wanted, text)
         render_configuration(out, {})
         text = (out / "configuration.nix").read_text()

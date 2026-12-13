@@ -170,7 +170,9 @@ in
     description = "Renew the nixlab web UI's TLS certificate";
     wants = [ "network-online.target" ];
     after = [ "network-online.target" ];
-    unitConfig.ConditionPathExists = runsFrom;
+    # The switch comes before the install step brings new code, and the
+    # timer may fire at once: skipped, not failed, until the code has it.
+    unitConfig.ConditionPathExists = runsFrom ++ [ "${home}/nixos/ui/server/tlscert.py" ];
     environment = tls // {
       PYTHONPATH = "${home}/nixos";
       LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib pkgs.zlib ];
