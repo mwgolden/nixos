@@ -23,6 +23,10 @@ import time
 from starlette.responses import JSONResponse, PlainTextResponse
 
 SAFE_METHODS = {"GET", "HEAD"}
+# On every response: the pages can't be framed by another site, types
+# aren't guessed, and no URL leaks in a Referer.
+HEADERS = [(b"x-frame-options", b"DENY"), (b"content-security-policy", b"frame-ancestors 'none'"),
+           (b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"no-referrer")]
 PUBLIC_API = {"/api/login", "/api/session"}
 IDLE = 12 * 3600
 LONGEST = 7 * 24 * 3600
@@ -160,10 +164,17 @@ class Access:
     async def __call__(self, scope, receive, send):
         if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
+        extra = HEADERS + ([(b"strict-transport-security", b"max-age=31536000")] if self.secure else [])
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                message = {**message, "headers": list(message.get("headers", [])) + extra}
+            await send(message)
+
         response = self.check(scope)
         if response is not None:
-            return await response(scope, receive, send)
-        return await self.app(scope, receive, send)
+            return await response(scope, receive, send_with_headers)
+        return await self.app(scope, receive, send_with_headers)
 
     def check(self, scope):
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}

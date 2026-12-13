@@ -597,3 +597,56 @@ class RepoEndpoint(UiTestCase):
         again = self.client.post("/api/releases", json={"code_name": "first_light"}, headers=ORIGIN)
         self.assertEqual(again.status_code, 409)
         self.assertIn("already", again.json()["detail"])
+
+
+class NamesAndHttps(unittest.TestCase):
+    def setUp(self):
+        self.repo = make_repo()
+        self.addCleanup(shutil.rmtree, self.repo)
+        (self.repo / "web").mkdir()
+        (self.repo / "web" / "index.html").write_text("<!doctype html>")
+        self.accounts = make_accounts(self.repo)
+
+    def client(self, port, names, secure, base):
+        app = create_app(self.accounts, local_hosts(port, names), root=self.repo, web_dist=self.repo / "web",
+                         proxmox=FakeProxmox(), secure=secure)
+        return TestClient(app, base_url=base)
+
+    def test_https_on_443_with_a_name(self):
+        base = "https://nixlab.home.arpa"
+        client = self.client(443, ["nixlab.home.arpa", "192.168.1.40"], True, base)
+        code = totp.code_at(SECRET, totp.step_at())
+        response = client.post("/api/login", json={"name": "admin", "password": PASSWORD, "code": code},
+                               headers={"Origin": base})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("Secure", response.headers["set-cookie"])
+        self.assertEqual(response.headers["strict-transport-security"], "max-age=31536000")
+        self.assertEqual(client.get("/api/networks").status_code, 200)
+        # The address works as a name; plain http origins and other names don't.
+        self.assertEqual(client.get("/api/networks", headers={"Host": "192.168.1.40"}).status_code, 200)
+        self.assertEqual(client.get("/api/networks", headers={"Host": "other.home.arpa"}).status_code, 421)
+        refused = client.post("/api/logout", headers={"Origin": "http://nixlab.home.arpa"})
+        self.assertEqual(refused.status_code, 403)
+
+    def test_headers_on_every_response(self):
+        client = self.client(PORT, [], False, BASE)
+        for response in (client.get("/"), client.get("/api/networks"), client.get("/api/session")):
+            self.assertEqual(response.headers["x-frame-options"], "DENY")
+            self.assertEqual(response.headers["x-content-type-options"], "nosniff")
+            self.assertEqual(response.headers["referrer-policy"], "no-referrer")
+            self.assertNotIn("strict-transport-security", response.headers)
+
+    def test_options(self):
+        from ui.server.__main__ import options
+        args = options([], environ={})
+        self.assertEqual((args.port, args.listen, args.names, args.tls_cert), (8470, "127.0.0.1", [], None))
+        args = options(["--name", "a.home.arpa"], environ={"NIXLAB_UI_NAMES": "nixlab.home.arpa, 10.0.0.5",
+                                                           "NIXLAB_UI_TLS_CERT": "c", "NIXLAB_UI_TLS_KEY": "k",
+                                                           "NIXLAB_UI_LISTEN": "0.0.0.0", "NIXLAB_UI_PORT": "443"})
+        self.assertEqual(args.names, ["nixlab.home.arpa", "10.0.0.5", "a.home.arpa"])
+        self.assertEqual((args.port, args.listen, args.tls_cert, args.tls_key), (443, "0.0.0.0", "c", "k"))
+        import contextlib
+        import io
+        for argv in (["--tls-cert", "c"], ["--listen", "0.0.0.0"]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                options(argv, environ={})

@@ -67,6 +67,8 @@ Or in Docker, with nothing installed but Docker, `proxmox/.env` and the SSH keys
 
 It prints the URL, `http://127.0.0.1:8470/`. Log in there with one of the UI's [accounts](#accounts): its password and a code from its authenticator app. When there are none yet, `./ui.sh` offers to make one first. A session ends after 12 hours without use, after 7 days in any case, on **Log out**, or when the server restarts (sessions are only kept in memory). After three failed logins in a row, for one account or from one address, each try waits longer (1 second, then 2, 4, … up to 15 minutes); every attempt is written to `ui-state/logins.log`, without the password or code.
 
+To answer browsers on other machines, as on the UI machine ([HOME-CORE.md](../docs/plans/HOME-CORE.md), 2.2), the server needs a certificate: `python -m ui.server --listen 0.0.0.0 --port 443 --name nixlab.home.arpa --name <its address> --tls-cert cert.pem --tls-key key.pem` (or `NIXLAB_UI_LISTEN`, `NIXLAB_UI_PORT`, `NIXLAB_UI_NAMES`, `NIXLAB_UI_TLS_CERT`, `NIXLAB_UI_TLS_KEY`). It refuses to listen beyond this machine without one. It then answers only to those names (and 127.0.0.1 and localhost), its cookie is `Secure`, and it sends `Strict-Transport-Security`. Every response forbids framing by other sites.
+
 `ui.sh` builds the front end first when `ui/web/dist/` is missing or older than its sources: with npm if it's installed, otherwise in a `node` container. The server runs from `.venv`, from the repository root.
 
 ### In Docker
