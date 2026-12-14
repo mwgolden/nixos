@@ -14,6 +14,8 @@ import { SyncNotice } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { TemplatePage } from "./Template";
 import { Workbench } from "./diagram/Workbench";
+import type { Pins } from "./diagram/layout";
+import type { LastDeploy, MenuItem } from "./diagram/NetworkGraph";
 import { RunConsoleProvider, useRunConsole } from "./RunConsole";
 import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
 import { ReviewDrawer, type DeployTarget } from "./Review";
@@ -314,11 +316,16 @@ function useDraftDiagram(name: string, draft: Draft) {
   return { diagram: text ? diagram : null, note, marks };
 }
 
-/** Which topology view the network page draws, kept in this browser. */
-function useTopologyView(): ["graph" | "classic", (v: "graph" | "classic") => void] {
-  const key = "nixlab.topologyView";
-  const [view, setView] = useState<"graph" | "classic">(() => (localStorage.getItem(key) === "classic" ? "classic" : "graph"));
-  return [view, (v) => { localStorage.setItem(key, v); setView(v); }];
+/** Each host's last deploy from this UI, from the network's run history: its own deploys and the network's. */
+function lastDeployOf(network: string, runs: Run[], hosts: HostState[]): Map<string, LastDeploy> {
+  const out = new Map<string, LastDeploy>();
+  for (const r of runs) { // newest first
+    if (r.network !== network || r.status === "running" || r.status === "cancelling") continue;
+    const ok = r.status === "succeeded";
+    if (r.action === "deploy-host" && r.host && !out.has(`${network}.${r.host}`)) out.set(`${network}.${r.host}`, { ok, when: r.started });
+    if (r.action === "deploy-network") for (const h of hosts) if (!out.has(h.id)) out.set(h.id, { ok, when: r.started });
+  }
+  return out;
 }
 
 function NetworkPage({ name }: { name: string }) {
@@ -326,10 +333,18 @@ function NetworkPage({ name }: { name: string }) {
   const [refresh, setRefresh] = useState(0);
   const diagram = useLoad<Diagram>(() => api.diagram(name, refresh > 0), [name, refresh]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [view, setView] = useTopologyView();
   const draft = useDraft(name);
   const activity = useRunConsole()?.activity;
   const draftView = useDraftDiagram(name, draft);
+  // Where hosts were dragged to on the diagram, kept (and committed) in <name>.layout.json.
+  const [pins, setPins] = useState<Pins>({});
+  const [layoutError, setLayoutError] = useState<string | null>(null);
+  useEffect(() => { api.layout(name).then((l) => setPins(l.positions)).catch(() => setPins({})); }, [name]);
+  const savePins = (next: Pins) => {
+    setPins(next);
+    setLayoutError(null);
+    api.saveLayout(name, next).then((r) => setLayoutError(r.commit_error)).catch((e: Error) => setLayoutError(e.message));
+  };
   const d = diagram.data;
   const nodeNames = new Map(d?.model.nodes.map((n) => [n.id, n.lines[0]]) ?? []);
   const groupNames = new Map(d?.model.groups.map((g) => [g.id, g.lines[0]]) ?? []);
@@ -339,6 +354,8 @@ function NetworkPage({ name }: { name: string }) {
   const locks = useLoad<LockStatus>(api.locks, [name]);
   const history = useLoad<{ runs: Run[] }>(() => api.runs(name), [name]);
   const busy = locks.data?.networks[name] ?? null;
+  const lastDeploy = useMemo(() => lastDeployOf(name, history.data?.runs ?? [], diagram.data?.hosts ?? []),
+                             [name, history.data, diagram.data]);
   const { start, error: startError, starting, clear } = useStartRun();
   const [restart, setRestart] = useState(false);
   const [confirm, setConfirm] = useState<null | { kind: "network" } | { kind: "host"; host: string }>(null);
@@ -363,6 +380,23 @@ function NetworkPage({ name }: { name: string }) {
   // With unsaved edits a deploy goes through the review: save first, then deploy.
   const deployOrReview = (t: DeployTarget) => (draft.dirty ? setReview({ focus: t }) : deploy(t));
   const deployHost = (host: string) => deployOrReview({ kind: "host", host });
+  const menuFor = (hostId: string): MenuItem[] => {
+    const host = hostId.slice(name.length + 1);
+    const items: MenuItem[] = [{ label: "Show its settings", onSelect: () => setSelected(hostId) }];
+    if (canOperate) {
+      items.push({ label: draft.dirty ? "Save and deploy host…" : "Deploy host", onSelect: () => deployHost(host),
+                   disabled: !canRun && !draft.dirty });
+      items.push({ label: "Verify network", onSelect: () => start({ action: "verify", network: name }), disabled: !canRun });
+    }
+    if (draftView.marks.has(hostId)) items.push({ label: "View the changes…", onSelect: () => setReview({ focus: null }) });
+    items.push({ label: "Open in editor", onSelect: () => { window.location.hash = `#/networks/${name}/edit/${encodeURIComponent(host)}`; } });
+    if (canDestroy) {
+      const state = d?.hosts.find((h) => h.id === hostId);
+      items.push({ label: "Destroy host…", danger: true, onSelect: () => { clear(); setConfirm({ kind: "host", host }); },
+                   disabled: !canRun || !armed || state?.deployed === false, title: armed ? undefined : DESTROY_OFF_TITLE });
+    }
+    return items;
+  };
 
   return (
     <>
@@ -474,10 +508,7 @@ function NetworkPage({ name }: { name: string }) {
             <button onClick={() => setRefresh((r) => r + 1)} disabled={diagram.loading}>
               {diagram.loading ? "Reading…" : "Read Proxmox again"}
             </button>
-            <button className="small-button" onClick={() => setView(view === "graph" ? "classic" : "graph")}
-                    title="The classic view goes away once the new one does everything it does">
-              {view === "graph" ? "Classic view" : "New view"}
-            </button>
+
           </div>
         </div>
         {diagram.error && (
@@ -500,9 +531,12 @@ function NetworkPage({ name }: { name: string }) {
         {d && (
           <>
             {draftView.note && <p className="muted small">{draftView.note}</p>}
-            <Workbench network={name} diagram={draftView.diagram ?? d} view={view} draft={draft} selected={selected}
+            {layoutError && <div className="notice warn">Where the hosts were moved to wasn't saved: {layoutError}</div>}
+            <Workbench network={name} diagram={draftView.diagram ?? d} draft={draft} selected={selected}
                        onSelect={setSelected} activity={activity} marks={draftView.marks} runs={history.data?.runs ?? []}
-                       canEdit={canOperate} canRun={canRun} onDeploy={deployHost} />
+                       canEdit={canOperate} canRun={canRun} onDeploy={deployHost}
+                       pins={pins} onPinsChange={canOperate ? savePins : undefined}
+                       lastDeploy={lastDeploy} menuFor={menuFor} />
             <ul className="legend">
               <li><span className="dot state-running" /> running</li>
               <li><span className="dot state-stopped" /> deployed, not running</li>

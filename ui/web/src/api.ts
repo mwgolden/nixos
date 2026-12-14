@@ -470,6 +470,14 @@ export const api = {
   diagram: (name: string, refresh = false) =>
     call<Diagram>(`/api/networks/${encodeURIComponent(name)}/diagram${refresh ? "?refresh=true" : ""}`),
   schema: () => call<Schemas>("/api/schema"),
+  layout: (name: string) => call<{ positions: Record<string, { x: number; y: number }> }>(`/api/networks/${encodeURIComponent(name)}/layout`),
+  saveLayout: (name: string, positions: Record<string, { x: number; y: number }>) =>
+    call<{ positions: Record<string, { x: number; y: number }>; commit: string | null; commit_error: string | null }>(
+      `/api/networks/${encodeURIComponent(name)}/layout`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ positions }),
+    }),
   diagramPreview: (name: string, text: string) =>
     call<Diagram>(`/api/networks/${encodeURIComponent(name)}/diagram/preview`, {
       method: "POST",

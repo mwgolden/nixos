@@ -5,6 +5,7 @@ import contextlib
 import json
 import os
 import pathlib
+import re
 
 import yaml
 from fastapi import FastAPI, HTTPException, Request
@@ -74,6 +75,10 @@ class RemoteRequest(BaseModel):
 class ValidateRequest(BaseModel):
     name: str
     text: str
+
+
+class LayoutRequest(BaseModel):
+    positions: dict[str, dict[str, float]]  # diagram node id -> {"x", "y"}
 
 
 class PreviewRequest(BaseModel):
@@ -531,6 +536,48 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             c["hosts"] = {verb: names for verb, names in changes if names}
             commits.append(c)
         return {"commits": commits, "repository": True}
+
+    # Where hosts were dragged to on a network's diagram, in
+    # <name>.layout.json beside its file, committed like a save.
+
+    def layout_path(name):
+        return networks.dir / f"{name}.layout.json"
+
+    @api.get("/api/networks/{name}/layout")
+    def get_layout(name: str):
+        require_name(name)
+        if networks.read_text(name) is None:
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
+        try:
+            data = json.loads(layout_path(name).read_text())
+        except (OSError, ValueError):
+            data = {}
+        positions = data.get("positions") if isinstance(data, dict) else None
+        return {"positions": positions if isinstance(positions, dict) else {}}
+
+    @api.put("/api/networks/{name}/layout")
+    def put_layout(name: str, request: LayoutRequest, raw: Request):
+        require_name(name)
+        if networks.read_text(name) is None:
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
+        positions = {k: {"x": round(v.get("x", 0)), "y": round(v.get("y", 0))}
+                     for k, v in sorted(request.positions.items()) if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", k)}
+        path = layout_path(name)
+        if positions:
+            path.write_text(json.dumps({"positions": positions}, indent=2) + "\n")
+        elif path.exists():
+            path.unlink()
+        result = {"positions": positions, "commit": None, "commit_error": None}
+        repo = Repo(networks.dir)
+        if repo.why_not() is None:
+            try:
+                result["commit"] = repo.commit_file(path.name, f"{name}: {'arrange' if positions else 'reset'} the diagram",
+                                                    author=who(raw)[1])
+            except GitError as err:
+                result["commit_error"] = f"Saved, but not committed: {err}"
+            if result["commit"]:
+                repo.push()
+        return result
 
     @api.post("/api/networks/{name}/diagram/preview")
     def diagram_preview(name: str, request: PreviewRequest):

@@ -589,6 +589,28 @@ class RepoEndpoint(UiTestCase):
         self.assertEqual(self.client.get("/api/networks/lab/history").json(), {"commits": [], "repository": False})
         self.assertEqual(self.client.get("/api/networks/nope/history").status_code, 404)
 
+    def test_layout_is_saved_and_committed(self):
+        import subprocess
+        nets = self.repo / "networks"
+        def g(*a):
+            return subprocess.run(["git", "-c", "init.defaultBranch=main", "-c", "user.name=T", "-c", "user.email=t@x",
+                                   "-c", "commit.gpgsign=false", *a], cwd=nets, check=True,
+                                  capture_output=True, text=True).stdout
+        g("init", "-q"); g("add", "."); g("commit", "-q", "-m", "Start")
+        self.sign_in()
+        self.assertEqual(self.client.get("/api/networks/lab/layout").json(), {"positions": {}})
+        body = self.client.put("/api/networks/lab/layout", headers=ORIGIN, json={"positions": {
+            "h_postgres": {"x": 10.4, "y": 20}, "../bad": {"x": 1, "y": 1}}}).json()
+        self.assertEqual(body["positions"], {"h_postgres": {"x": 10, "y": 20}})
+        self.assertEqual(self.client.get("/api/networks/lab/layout").json()["positions"], body["positions"])
+        self.assertEqual(g("log", "-1", "--format=%s").strip(), "lab: arrange the diagram")
+        self.client.put("/api/networks/lab/layout", headers=ORIGIN, json={"positions": {}})
+        self.assertFalse((nets / "lab.layout.json").exists())
+        self.assertEqual(g("log", "-1", "--format=%s").strip(), "lab: reset the diagram")
+        self.assertEqual(g("status", "--porcelain").strip(), "")
+        # The layout file isn't a network.
+        self.assertEqual(sorted(n["name"] for n in self.client.get("/api/networks").json()["networks"]), ["home", "lab"])
+
     def test_saving_outside_a_repository_doesnt_commit(self):
         self.sign_in()
         opened = self.client.get("/api/networks/lab").json()
@@ -753,6 +775,8 @@ class Roles(UiTestCase):
         from ui.server.access import needed_role
         self.assertEqual(needed_role("GET", "/api/anything"), "viewer")
         self.assertEqual(needed_role("POST", "/api/networks/lab/preview"), "viewer")
+        self.assertEqual(needed_role("POST", "/api/networks/lab/diagram/preview"), "viewer")
+        self.assertEqual(needed_role("PUT", "/api/networks/lab/layout"), "operator")
         self.assertEqual(needed_role("PUT", "/api/networks/lab"), "operator")
         self.assertEqual(needed_role("POST", "/api/accounts"), "admin")
         self.assertEqual(needed_role("DELETE", "/api/accounts/bob"), "admin")

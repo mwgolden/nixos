@@ -116,3 +116,21 @@ export function bounds(boxes: Iterable<Box>): Box | null {
 }
 
 export const edgeLabel = (e: DiagramEdge) => e.lines.join(" · ");
+
+export type Pins = Record<string, { x: number; y: number }>;
+
+/** The layout with dragged nodes where they were left, and each group's box
+ * grown or shrunk around its members wherever one of them was moved. */
+export function applyPins(boxes: Map<string, Box>, model: DiagramModel, pins: Pins): Map<string, Box> {
+  const ids = Object.keys(pins).filter((id) => boxes.has(id) && !model.groups.some((g) => g.id === id));
+  if (!ids.length) return boxes;
+  const out = new Map(boxes);
+  for (const id of ids) out.set(id, { ...out.get(id)!, x: pins[id].x, y: pins[id].y });
+  for (const g of model.groups) {
+    const members = model.nodes.filter((n) => n.group === g.id && out.has(n.id));
+    if (!members.some((n) => ids.includes(n.id))) continue;
+    const b = bounds(members.map((n) => out.get(n.id)!))!;
+    out.set(g.id, { x: b.x - PAD, y: b.y - GROUP_HEAD, w: Math.max(b.w, NODE_W) + 2 * PAD, h: b.h + GROUP_HEAD + PAD });
+  }
+  return out;
+}

@@ -8,18 +8,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Diagram, Run } from "../api";
 import type { Draft } from "../draft";
 import type { HostActivity } from "../RunConsole";
-import { Topology } from "../Topology";
 import { changesFor, itemLabel, targetsFor, type PaletteItem, type Target } from "./drop";
 import { HostPanel } from "./HostPanel";
-import { NetworkGraph, type HitTest } from "./NetworkGraph";
+import type { Pins } from "./layout";
+import { NetworkGraph, type HitTest, type LastDeploy, type MenuItem } from "./NetworkGraph";
 import { DropDialog, Palette } from "./Palette";
 
 interface Drag { item: PaletteItem; x: number; y: number; over: Target | null; moved: boolean }
 
-export function Workbench({ network, diagram, view, draft, selected, onSelect, activity, marks, runs, canEdit, canRun, onDeploy }: {
+export function Workbench({ network, diagram, draft, selected, onSelect, activity, marks, runs, canEdit, canRun, onDeploy,
+                            pins, onPinsChange, lastDeploy, menuFor }: {
+  pins?: Pins;
+  onPinsChange?: (pins: Pins) => void;
+  lastDeploy?: Map<string, LastDeploy>;
+  menuFor?: (hostId: string) => MenuItem[];
   network: string;
   diagram: Diagram; // the draft's diagram when there is one, else the saved file's
-  view: "graph" | "classic";
   draft: Draft;
   selected: string | null;
   onSelect: (id: string | null) => void;
@@ -36,7 +40,7 @@ export function Workbench({ network, diagram, view, draft, selected, onSelect, a
   const [dialog, setDialog] = useState<{ item: PaletteItem; target: Target | null } | null>(null);
   const data = draft.state?.data;
   const schemas = draft.schemas;
-  const editable = canEdit && view === "graph" && !!schemas && !!data;
+  const editable = canEdit && !!schemas && !!data;
 
   // Worked out when the dragged item changes, not on every pointer move.
   const dragged = drag?.item ?? null;
@@ -81,10 +85,9 @@ export function Workbench({ network, diagram, view, draft, selected, onSelect, a
     <>
       <div className={`network-work${selected ? " with-panel" : ""}${editable ? " with-palette" : ""}${drag?.moved ? " dragging" : ""}`}>
         {editable && <Palette schemas={schemas!} onPointerDown={startDrag} onAdd={(item) => setDialog({ item, target: null })} />}
-        {view === "graph"
-          ? <NetworkGraph model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={onSelect}
-                          activity={activity} marks={marks} drop={dropState} hitRef={hit} />
-          : <Topology model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={onSelect} />}
+        <NetworkGraph model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={onSelect}
+                      activity={activity} marks={marks} drop={dropState} hitRef={hit}
+                      pins={pins} onPinsChange={onPinsChange} lastDeploy={lastDeploy} menuFor={menuFor} />
         {selected && (
           <HostPanel network={network} hostId={selected} host={d.hosts.find((h) => h.id === selected)} known={d.deployed_known}
                      model={d.model} draft={draft} runs={runs} canEdit={canEdit} canRun={canRun}

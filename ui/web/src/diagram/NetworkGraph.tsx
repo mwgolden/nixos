@@ -1,14 +1,17 @@
-// The topology view drawn as SVG, with d3 for zoom and pan: the same
-// network_diagram_model and props as Topology.tsx (React Flow), which it
-// replaces. React renders every element; d3-zoom only owns the pointer and
-// wheel events on the <svg> and reports the transform.
+// The topology view: network_diagram_model (plugins/filter/network_diagram.py)
+// drawn as SVG in its fixed layout (layout.ts), with d3 for zoom and pan.
+// React renders every element; d3-zoom only owns the pointer and wheel
+// events on the <svg> and reports the transform. Operators can drag hosts
+// to new places, kept in the network's <name>.layout.json; / searches;
+// the overlay colours hosts by their last deploy; right-click (or Shift+F10)
+// opens a host's menu.
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { select } from "d3-selection";
 import { zoom as d3zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from "d3-zoom";
 import { linkHorizontal, linkVertical } from "d3-shape";
 import type { DiagramEdge, DiagramModel, DiagramNode, HostState } from "../api";
-import { anchor, bounds, edgeLabel, layout, LINE_H, sides, type Box } from "./layout";
+import { anchor, applyPins, bounds, edgeLabel, layout, LINE_H, sides, type Box, type Pins } from "./layout";
 import { STATE_LABEL, stateOf } from "./state";
 import type { HostActivity } from "../RunConsole";
 
@@ -32,7 +35,14 @@ const selectable = (n: DiagramNode) => !!n.host && n.kind !== "ca";
 /** The drop target under a point on the screen, among candidate node or group ids; null if none. */
 export type HitTest = (clientX: number, clientY: number, candidates: Set<string>) => string | null;
 
+export interface MenuItem { label: string; onSelect: () => void; disabled?: boolean; title?: string; danger?: boolean }
+export interface LastDeploy { ok: boolean; when: string }
+
 interface Props {
+  pins?: Pins; // where hosts were dragged to
+  onPinsChange?: (pins: Pins) => void; // given: hosts can be dragged (operators)
+  lastDeploy?: Map<string, LastDeploy>; // by host id, for tooltips and the overlay
+  menuFor?: (hostId: string) => MenuItem[]; // a host's context menu
   activity?: Map<string, HostActivity>; // hosts a run is touching (RunConsole), by host id
   marks?: Map<string, "added" | "changed">; // hosts the draft adds or changes, by host id
   drop?: { targets: Map<string, { ok: boolean }>; over: string | null } | null; // while a palette item is dragged
@@ -44,7 +54,8 @@ interface Props {
   onSelect: (hostId: string | null) => void;
 }
 
-export function NetworkGraph({ model, hosts, known, selected, onSelect, activity, marks, drop, hitRef }: Props) {
+export function NetworkGraph({ model, hosts, known, selected, onSelect, activity, marks, drop, hitRef,
+                              pins = {}, onPinsChange, lastDeploy, menuFor }: Props) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const boxRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -58,8 +69,18 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [hoverNode, setHoverNode] = useState<string | null>(null);
   const [hoverEdge, setHoverEdge] = useState<number | null>(null);
+  const [dragPin, setDragPin] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [query, setQuery] = useState("");
+  const [overlay, setOverlay] = useState(false);
+  const [menu, setMenu] = useState<{ hostId: string; x: number; y: number } | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const justDragged = useRef(false);
+  const movable = useRef(false);
+  movable.current = !!onPinsChange;
+  const hasMenu = !!menuFor;
 
-  const boxes = useMemo(() => layout(model), [model]);
+  const placed = useMemo(() => (dragPin ? { ...pins, [dragPin.id]: { x: dragPin.x, y: dragPin.y } } : pins), [pins, dragPin]);
+  const boxes = useMemo(() => applyPins(layout(model), model, placed), [model, placed]);
   const all = useMemo(() => bounds(boxes.values()), [boxes]);
   const byHost = useMemo(() => new Map(hosts.map((h) => [h.id, h])), [hosts]);
 
@@ -104,6 +125,9 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
     const svg = svgRef.current!;
     const z = d3zoom<SVGSVGElement, unknown>()
       .scaleExtent(SCALE)
+      // A press on a host drags the host, for operators; the wheel still zooms anywhere.
+      .filter((e: MouseEvent) => (!e.ctrlKey || e.type === "wheel") && !e.button
+        && !(e.type !== "wheel" && movable.current && (e.target as Element | null)?.closest?.(".g-node")))
       .on("zoom", (e: { transform: ZoomTransform; sourceEvent: unknown }) => {
         if (e.sourceEvent) moved.current = true;
         setTransform(e.transform);
@@ -136,6 +160,55 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
     }
   }, [model.network, size, all, fit]);
 
+  // "/" anywhere on the page, outside a field, goes to the search box.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key !== "/" || (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable))) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return null;
+    return new Set(model.nodes.filter((n) => [...n.lines, n.type ?? "", n.name ?? ""].join(" ").toLowerCase().includes(q)).map((n) => n.id));
+  }, [query, model.nodes]);
+
+  // Dragging a host: follows the pointer in diagram units, saved on release.
+  const startNodeDrag = (n: DiagramNode, e: React.PointerEvent) => {
+    if (!onPinsChange || e.button !== 0) return;
+    const b = boxes.get(n.id);
+    if (!b) return;
+    const x0 = e.clientX, y0 = e.clientY, k = transformRef.current.k;
+    let last: { x: number; y: number } | null = null;
+    const move = (ev: PointerEvent) => {
+      if (!last && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
+      last = { x: Math.round(b.x + (ev.clientX - x0) / k), y: Math.round(b.y + (ev.clientY - y0) / k) };
+      moved.current = true;
+      setDragPin({ id: n.id, ...last });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setDragPin(null);
+      if (last) {
+        justDragged.current = true;
+        setTimeout(() => { justDragged.current = false; }, 0);
+        onPinsChange({ ...pins, [n.id]: last });
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  const openMenu = (hostId: string, clientX: number, clientY: number) => {
+    const r = boxRef.current!.getBoundingClientRect();
+    setMenu({ hostId, x: clientX - r.left, y: clientY - r.top });
+  };
+
   const zoomBy = (k: number) => {
     moved.current = true;
     if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.scaleBy, k);
@@ -161,7 +234,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
       "=": () => zoomBy(1.25),
       "-": () => zoomBy(0.8),
       "0": fit,
-      Escape: () => { setHoverNode(null); onSelect(null); },
+      Escape: () => { setHoverNode(null); setMenu(null); onSelect(null); },
     };
     const act = keys[e.key];
     if (act && !e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -171,6 +244,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   };
 
   const activate = (n: DiagramNode) => {
+    if (justDragged.current) return;
     if (opensNetwork(n)) window.location.hash = `#/networks/${n.network}`;
     else onSelect(selectable(n) ? n.host! : null);
   };
@@ -235,8 +309,13 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
           return (
             <GraphNode key={n.id} node={n} box={b} host={n.host ? byHost.get(n.host) : undefined} known={known}
                        activity={n.host ? activity?.get(n.host) : undefined}
-                       mark={n.host ? marks?.get(n.host) : undefined} extra={dropClass(n.id)}
-                       selected={!!n.host && n.host === selected} dim={!!near && !near.nodes.has(n.id)}
+                       mark={n.host ? marks?.get(n.host) : undefined}
+                       extra={`${dropClass(n.id)}${matches?.has(n.id) ? " match" : ""}${dragPin?.id === n.id ? " moving" : ""}${
+                         overlay && n.kind === "host" && n.host ? ` ov-${lastDeploy?.get(n.host) ? (lastDeploy.get(n.host)!.ok ? "ok" : "failed") : "never"}` : ""}`}
+                       last={n.host ? lastDeploy?.get(n.host) : undefined}
+                       onDragStart={onPinsChange ? startNodeDrag : undefined}
+                       onMenu={hasMenu && n.host && selectable(n) ? (x, y) => openMenu(n.host!, x, y) : undefined}
+                       selected={!!n.host && n.host === selected} dim={(!!near && !near.nodes.has(n.id)) || (!!matches && !matches.has(n.id))}
                        onActivate={activate} onHover={setHoverNode} />
           );
         })}
@@ -257,7 +336,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
       </>
     );
     // activate only closes over onSelect, a state setter on the page.
-  }, [model, boxes, byHost, known, selected, near, hoverEdge, uid, activity, marks, drop]);
+  }, [model, boxes, byHost, known, selected, near, hoverEdge, uid, activity, marks, drop, matches, dragPin, overlay, lastDeploy, hasMenu, onPinsChange, pins]);
 
   return (
     <div className="graph" ref={boxRef}>
@@ -281,7 +360,34 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
         <button type="button" onClick={() => zoomBy(1.25)} title="Zoom in (+)" aria-label="Zoom in">+</button>
         <button type="button" onClick={() => zoomBy(0.8)} title="Zoom out (−)" aria-label="Zoom out">−</button>
         <button type="button" onClick={fit} title="Fit the whole network (0)">Fit</button>
+        {lastDeploy && (
+          <button type="button" aria-pressed={overlay} onClick={() => setOverlay(!overlay)}
+                  title="Colour hosts by their last deploy from this UI: green succeeded, red failed, grey none">Last deploy</button>
+        )}
+        {onPinsChange && Object.keys(pins).length > 0 && (
+          <button type="button" onClick={() => { onPinsChange({}); moved.current = false; }}
+                  title="Put every host back in its place in the grid">Re-layout</button>
+        )}
       </div>
+      <div className="graph-search">
+        <input ref={searchRef} type="search" placeholder="Search ( / )" value={query} aria-label="Search the hosts"
+               onChange={(e) => setQuery(e.target.value)}
+               onKeyDown={(e) => {
+                 if (e.key === "Escape") { setQuery(""); e.currentTarget.blur(); }
+                 if (e.key === "Enter" && matches?.size) {
+                   const first = model.nodes.find((n) => matches.has(n.id) && (selectable(n) || opensNetwork(n)));
+                   if (first) activate(first);
+                 }
+               }} />
+        {matches && <span className="muted small">{matches.size} match{matches.size === 1 ? "" : "es"}</span>}
+      </div>
+      {overlay && (
+        <ul className="legend graph-legend" aria-label="Last deploy">
+          <li><span className="swatch ov-ok" /> succeeded</li><li><span className="swatch ov-failed" /> failed</li>
+          <li><span className="swatch ov-never" /> none from this UI</li>
+        </ul>
+      )}
+      {menu && menuFor && <HostMenu at={menu} items={menuFor(menu.hostId)} onClose={() => setMenu(null)} />}
       {all && view && !contains(view, all) && (
         <Minimap boxes={boxes} model={model} all={all} view={view}
                  onPick={(x, y) => zoomRef.current && select(svgRef.current!).call(zoomRef.current.translateTo, x, y)} />
@@ -290,7 +396,10 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   );
 }
 
-function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover, activity, mark, extra = "" }: {
+function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover, activity, mark, extra = "", last, onDragStart, onMenu }: {
+  last?: LastDeploy;
+  onDragStart?: (n: DiagramNode, e: React.PointerEvent) => void;
+  onMenu?: (clientX: number, clientY: number) => void;
   activity?: HostActivity;
   mark?: "added" | "changed";
   extra?: string;
@@ -311,6 +420,7 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
   const hasDot = node.deployed !== undefined;
   const textX = centre ? box.w / 2 : 12;
   const label = [...node.lines, STATE_LABEL[state], mark === "added" ? "unsaved" : mark === "changed" ? "edited, unsaved" : null,
+    last && `last deploy ${last.ok ? "succeeded" : "failed"} ${new Date(last.when).toLocaleString()}`,
     activity && (activity === "running" ? "a run is working on it" : activity === "ok" ? "its last run succeeded" : "its last run failed")]
     .filter((x, i, all) => x && all.indexOf(x) === i).join(", ");
   const cls = `g-node kind-${node.kind} shape-${node.shape} state-${state}${selected ? " selected" : ""}${dim ? " dim" : ""}${live ? " live" : ""}${activity ? ` act-${activity}` : ""}${mark ? ` mark-${mark}` : ""}${extra}`;
@@ -319,8 +429,15 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
        tabIndex={live ? 0 : undefined} role={live ? "button" : undefined}
        aria-label={live ? label : undefined} aria-pressed={live && selectable(node) ? selected : undefined}
        onClick={(e) => { e.stopPropagation(); onActivate(node); }}
+       onPointerDown={onDragStart ? (e) => onDragStart(node, e) : undefined}
+       onContextMenu={onMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onMenu(e.clientX, e.clientY); } : undefined}
        onKeyDown={(e) => {
          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); onActivate(node); }
+         if (onMenu && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) {
+           e.preventDefault(); e.stopPropagation();
+           const r = e.currentTarget.getBoundingClientRect();
+           onMenu(r.left + 16, r.bottom - 4);
+         }
        }}
        onMouseEnter={() => onHover(node.id)} onMouseLeave={() => onHover(null)}
        onFocus={() => onHover(node.id)} onBlur={() => onHover(null)}>
@@ -342,6 +459,34 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
         </text>
       ))}
     </g>
+  );
+}
+
+/** A host's context menu. Arrow keys move, Enter picks, Esc or a click elsewhere closes. */
+function HostMenu({ at, items, onClose }: { at: { x: number; y: number }; items: MenuItem[]; onClose: () => void }) {
+  const ref = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
+    window.addEventListener("mousedown", away);
+    return () => window.removeEventListener("mousedown", away);
+  }, [onClose]);
+  const move = (e: React.KeyboardEvent) => {
+    const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+    const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowDown") { e.preventDefault(); buttons[(i + 1) % buttons.length]?.focus(); }
+    if (e.key === "ArrowUp") { e.preventDefault(); buttons[(i - 1 + buttons.length) % buttons.length]?.focus(); }
+    if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); onClose(); }
+  };
+  return (
+    <ul ref={ref} className="host-menu" role="menu" style={{ left: at.x, top: at.y }} onKeyDown={move}>
+      {items.map((it) => (
+        <li key={it.label} role="none">
+          <button role="menuitem" className={it.danger ? "danger" : undefined} disabled={it.disabled} title={it.title}
+                  onClick={() => { onClose(); it.onSelect(); }}>{it.label}</button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
