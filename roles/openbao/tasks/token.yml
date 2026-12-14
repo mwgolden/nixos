@@ -1,0 +1,43 @@
+# Which token this deploy uses (docs/plans/HOME-CORE.md, 4.3; roadmap
+# S10.2): the admin token, nixlab-admin (admin-token.yml), when its file
+# exists and OpenBao accepts it, otherwise the root token, as on the
+# host's first deploy, which makes the admin token at its end. Requests
+# only the root token may make (plugins/filter/openbao_admin.py) use it
+# whichever this is. -e openbao_use_root=true uses the root token
+# throughout. Sets openbao_token and openbao_token_name.
+
+- name: Read the admin token
+  ansible.builtin.set_fact:
+    openbao_admin_token_value: >-
+      {{ lookup('ansible.builtin.file', openbao_admin_token_file, errors='ignore') | default('', true) | trim }}
+  no_log: true
+
+- name: Check OpenBao accepts the admin token
+  ansible.builtin.uri:
+    url: "{{ openbao_local_url }}/v1/auth/token/lookup-self"
+    ca_path: "{{ openbao_uri_ca or omit }}"
+    headers:
+      X-Vault-Token: "{{ openbao_admin_token_value }}"
+    status_code: [200, 400, 403]
+  register: openbao_admin_token_lookup
+  when: openbao_admin_token_value | length > 0 and not openbao_use_root | default(false) | bool
+  no_log: true
+
+- name: Choose the token
+  ansible.builtin.set_fact:
+    openbao_token: >-
+      {{ openbao_admin_token_value if openbao_admin_token_lookup.status | default(0) == 200
+         else openbao_init.root_token }}
+    openbao_token_name: "{{ 'nixlab-admin' if openbao_admin_token_lookup.status | default(0) == 200 else 'root' }}"
+  no_log: true
+
+- name: Say which token this deploy uses
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'This deploy uses the admin token (nixlab-admin); the root token only for '
+         ~ 'making an authority\'s own keys, which already exist unless this host is new to them.'
+         if openbao_token_name == 'nixlab-admin' else
+         'This deploy uses the root token: ' ~ openbao_admin_token_file_short ~ ' '
+         ~ ('isn\'t used (openbao_use_root)' if openbao_use_root | default(false) | bool
+            else 'was refused (expired or revoked)' if openbao_admin_token_value else 'doesn\'t exist yet')
+         ~ '.' }}

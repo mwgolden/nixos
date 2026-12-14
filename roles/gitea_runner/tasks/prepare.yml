@@ -48,6 +48,10 @@
 - name: Get a runner registration token from Gitea
   ansible.builtin.uri:
     url: "{{ gitea_runner_gitea_url }}api/v1/admin/actions/runners/registration-token"
+    # Over HTTPS, its certificate chains to the network's root.
+    ca_path: >-
+      {{ (role_path ~ '/../../' ~ (nixlab | host_pki(vm)).root_file)
+         if gitea_runner_gitea_url is match('https:') else omit }}
     method: POST
     user: "{{ gitea_runner_admin_user }}"
     password: "{{ gitea_runner_admin_password }}"

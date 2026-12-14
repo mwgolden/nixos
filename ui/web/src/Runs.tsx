@@ -1,7 +1,9 @@
 // Runs: starting playbooks, the history, and one run as it goes.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCan } from "./Role";
 import { api, ApiError, type Run, type RunEvent, type RunRequest } from "./api";
+import { duration, RunDetails, useRunConsole, useRunStream } from "./RunConsole";
 
 export const ACTION_LABELS: Record<string, string> = {
   validate: "Validate",
@@ -12,6 +14,8 @@ export const ACTION_LABELS: Record<string, string> = {
   "destroy-host": "Destroy host",
   "destroy-network": "Destroy network",
   "template-build": "Build template",
+  "test-unit": "Unit tests",
+  "test-flake": "Nix flake check",
 };
 
 const DESTRUCTIVE = new Set(["destroy-host", "destroy-network", "template-build"]);
@@ -33,22 +37,18 @@ function when(iso: string | null) {
   return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
-function duration(r: Run) {
-  const end = r.finished ? new Date(r.finished).getTime() : Date.now();
-  const s = Math.max(0, Math.round((end - new Date(r.started).getTime()) / 1000));
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
-}
-
-/** Starts a run and opens its page; shows why if it can't start. */
+/** Starts a run and shows it in the run console (or its page, outside one); shows why if it can't start. */
 export function useStartRun() {
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const runConsole = useRunConsole();
   const start = async (request: RunRequest) => {
     setStarting(true);
     setError(null);
     try {
       const run = await api.startRun(request);
-      window.location.hash = `#/runs/${run.id}`;
+      if (runConsole) runConsole.open(run.id);
+      else window.location.hash = `#/runs/${run.id}`;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -58,7 +58,8 @@ export function useStartRun() {
   return { start, error, starting, clear: () => setError(null) };
 }
 
-/** Asks for the name of what's about to be destroyed, as GitHub does. */
+/** Asks for the name of what's about to be destroyed, as GitHub does, and a
+ * fresh code from the authenticator app (the server asks again for these). */
 export function ConfirmDialog({
   title,
   name,
@@ -71,10 +72,12 @@ export function ConfirmDialog({
   name: string;
   children?: ReactNode;
   action: string;
-  onConfirm: (typed: string) => void;
+  onConfirm: (typed: string, code: string) => void;
   onClose: () => void;
 }) {
   const [typed, setTyped] = useState("");
+  const [code, setCode] = useState("");
+  const ready = typed === name && code.trim().length >= 6;
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     ref.current?.showModal();
@@ -85,7 +88,7 @@ export function ConfirmDialog({
         method="dialog"
         onSubmit={(e) => {
           e.preventDefault();
-          if (typed === name) onConfirm(typed);
+          if (ready) onConfirm(typed, code.trim());
         }}
       >
         <h2>{title}</h2>
@@ -94,9 +97,14 @@ export function ConfirmDialog({
           Type <code>{name}</code> to confirm
           <input autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} spellCheck={false} autoComplete="off" />
         </label>
+        <label>
+          A fresh code from your authenticator app
+          <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={8}
+                 autoComplete="one-time-code" />
+        </label>
         <div className="dialog-buttons">
           <button type="button" onClick={onClose}>Keep it</button>
-          <button type="submit" className="danger" disabled={typed !== name}>{action}</button>
+          <button type="submit" className="danger" disabled={!ready}>{action}</button>
         </div>
       </form>
     </dialog>
@@ -104,6 +112,7 @@ export function ConfirmDialog({
 }
 
 export function RunsPage() {
+  const canOperate = useCan("operator");
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const { start, error: startError, starting } = useStartRun();
@@ -122,7 +131,7 @@ export function RunsPage() {
     <>
       <div className="page-head">
         <h1>Runs</h1>
-        <button onClick={() => start({ action: "validate" })} disabled={starting}>Validate all networks</button>
+        {canOperate && <button onClick={() => start({ action: "validate" })} disabled={starting}>Validate all networks</button>}
       </div>
       <p className="lede">Playbooks started from here, newest first. Runs from a terminal aren't listed, but they hold the same locks.</p>
       {startError && <div className="notice error" role="alert">{startError}</div>}
@@ -137,11 +146,12 @@ export function RunTable({ runs }: { runs: Run[] }) {
   return (
     <div className="table-wrap">
       <table>
-        <thead><tr><th>Run</th><th>Started</th><th>Took</th><th>Status</th></tr></thead>
+        <thead><tr><th>Run</th><th>By</th><th>Started</th><th>Took</th><th>Status</th></tr></thead>
         <tbody>
           {runs.map((r) => (
             <tr key={r.id}>
               <td><a href={`#/runs/${r.id}`}>{runTitle(r)}</a></td>
+              <td>{r.user ?? <span className="muted">–</span>}</td>
               <td>{when(r.started)}</td>
               <td className="num">{duration(r)}</td>
               <td><StatusBadge status={r.status} /></td>
@@ -178,47 +188,11 @@ function grid(events: RunEvent[]) {
 }
 
 export function RunPage({ id }: { id: string }) {
-  const [run, setRun] = useState<Run | null>(null);
-  const [output, setOutput] = useState("");
-  const [events, setEvents] = useState<RunEvent[]>([]);
-  const [error, setError] = useState<Error | null>(null);
+  const canOperate = useCan("operator");
+  const { run, output, events, error, setRun } = useRunStream(id);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [showDone, setShowDone] = useState(false);
-  const outRef = useRef<HTMLPreElement>(null);
-  const stick = useRef(true);
   const { start, error: startError, starting } = useStartRun();
-
-  useEffect(() => {
-    setRun(null);
-    setOutput("");
-    setEvents([]);
-    setError(null);
-    api.run(id).then(setRun).catch(setError);
-    const source = new EventSource(api.streamUrl(id));
-    source.addEventListener("update", (msg) => {
-      const data = JSON.parse((msg as MessageEvent).data);
-      if (data.output) setOutput((o) => o + data.output);
-      if (data.events?.length) setEvents((ev) => ev.concat(data.events));
-      if (data.run) setRun(data.run);
-    });
-    source.addEventListener("end", () => source.close());
-    source.onerror = () => {
-      // The browser retries on its own; once the run is over there's nothing more.
-      api.run(id).then((r) => {
-        setRun(r);
-        if (r.finished) source.close();
-      }).catch((e) => {
-        setError(e);
-        source.close();
-      });
-    };
-    return () => source.close();
-  }, [id]);
-
-  useEffect(() => {
-    const el = outRef.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [output]);
 
   const g = useMemo(() => grid(events), [events]);
   const failures = events.filter((e) => e.type === "result" && (e.status === "failed" || e.status === "unreachable") && !e.ignored);
@@ -254,14 +228,25 @@ export function RunPage({ id }: { id: string }) {
         <h1>{runTitle(run)}</h1>
         <div className="section-tools">
           <StatusBadge status={run.status} />
-          {going && <button onClick={cancel} disabled={run.status === "cancelling"}>{run.status === "cancelling" ? "Stopping…" : "Cancel"}</button>}
-          {!going && !DESTRUCTIVE.has(run.action) && <button onClick={again} disabled={starting}>Run again</button>}
+          {going && canOperate && <button onClick={cancel} disabled={run.status === "cancelling"}>{run.status === "cancelling" ? "Stopping…" : "Cancel"}</button>}
+          {!going && canOperate && !DESTRUCTIVE.has(run.action) && <button onClick={again} disabled={starting}>Run again</button>}
         </div>
       </div>
       <p className="muted small">
-        <code>{run.command.join(" ")}</code> · started {when(run.started)} · {going ? "running for" : "took"} {duration(run)}
+        <code>{run.command.join(" ")}</code>{run.user && <> · by {run.user}</>} · started {when(run.started)} · {going ? "running for" : "took"} {duration(run)}
         {run.rc !== null && <> · exit {run.rc}</>}
       </p>
+      {(run.release || run.network_files) && (
+        <p className="muted small">
+          {run.release
+            ? <>Network files: release <code>{run.release.tag}</code> <span className="code-name">{run.release.code_name}</span>{" "}
+                (<code>{run.release.commit.slice(0, 12)}</code>) · code <code>{(run.code_commit ?? "").slice(0, 12)}</code>
+                {run.code_dirty && " with uncommitted changes"}</>
+            : <>Network files: <code>{run.network_files}</code>, not a repository</>}
+        </p>
+      )}
+      {(run.warnings ?? []).map((w, i) => <div key={i} className="notice warn">{w}</div>)}
+      {run.hint && <div className="notice error" role="alert">{run.hint.message}</div>}
       {startError && <div className="notice error" role="alert">{startError}</div>}
       {cancelError && <div className="notice error" role="alert">{cancelError}</div>}
       {(run.status === "cancelled" || run.status === "interrupted") && (
@@ -317,16 +302,7 @@ export function RunPage({ id }: { id: string }) {
 
       <section>
         <h2>Output</h2>
-        <pre
-          className="yaml output"
-          ref={outRef}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            stick.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
-          }}
-        >
-          {output || (going ? "Starting…" : "(no output)")}
-        </pre>
+        <RunDetails run={run} output={output} events={events} setRun={setRun} head={false} />
       </section>
     </>
   );

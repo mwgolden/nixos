@@ -2,9 +2,9 @@
 # Build the NixOS installer ISO, upload it to Proxmox and turn VM 110 into
 # a NixOS template.
 #
-# On a workstation the ISO is built in the project's Docker image. Inside
-# that image (NIXLAB_IN_CONTAINER=1, as with ./ui.sh --docker) it is built
-# with Nix directly.
+# On a workstation the ISO is built in the project's Docker image (its nix
+# stage). With NIXLAB_NATIVE_NIX=1, as on the UI machine, which is NixOS, it
+# is built with the machine's own Nix instead.
 #
 # Usage: ./bootstrap.sh [--force] [--check | --iso-only] [-- <extra ansible-playbook args>]
 set -euo pipefail
@@ -43,17 +43,16 @@ done
 repo_root="$(cd "$(dirname "$0")" && pwd)"
 cd "$repo_root"
 
-in_container=false
-[ "${NIXLAB_IN_CONTAINER:-}" = 1 ] && in_container=true
+native_nix=false
+[ "${NIXLAB_NATIVE_NIX:-}" = 1 ] && native_nix=true
 
 if [ -f proxmox/.env ]; then
   # shellcheck disable=SC1091
   source proxmox/.env
 fi
 
-# Prefer the project's Ansible install when there is one. In the image,
-# its own (on PATH) is used: the checkout's .venv was built for the host.
-if ! $in_container && [ -x .venv/bin/ansible-playbook ]; then
+# Prefer the project's Ansible install when there is one.
+if [ -x .venv/bin/ansible-playbook ]; then
   PATH="$repo_root/.venv/bin:$PATH"
 fi
 
@@ -64,8 +63,8 @@ ok() { echo "ok: $*"; }
 missing() { echo "missing: $*"; problems=$((problems + 1)); }
 
 step "Checking prerequisites"
-if $in_container; then
-  command -v nix >/dev/null && ok "nix" || missing "nix, which the project's image has"
+if $native_nix; then
+  command -v nix >/dev/null && ok "nix" || missing "nix (NIXLAB_NATIVE_NIX=1 builds with this machine's own)"
 else
   if command -v docker >/dev/null; then
     ok "docker"
@@ -114,7 +113,7 @@ fi
 [ "$mode" = check ] && { echo "All prerequisites are present."; exit 0; }
 
 installer_key="$(cat "$NIXOS_INSTALLER_PUBLIC_KEY")"
-if $in_container; then
+if $native_nix; then
   step "Building the installer ISO"
   iso_name="$(NIXOS_INSTALLER_AUTHORIZED_KEY="$installer_key" scripts/build-iso | tail -n 1)"
 else
@@ -127,7 +126,7 @@ else
 
   # Keep the Nix store in a volume so later builds reuse it. /nix also
   # holds the Nix install, so the volume is tied to the nix stage's image
-  # ID; ./ui.sh --docker mounts the same one.
+  # ID.
   image_id="$(docker image inspect -f '{{.Id}}' nixos-lab:nix | cut -d: -f2 | cut -c1-12)"
   nix_volume="nixos-lab-nix-$image_id"
 

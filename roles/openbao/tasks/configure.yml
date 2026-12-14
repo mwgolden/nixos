@@ -202,6 +202,30 @@
   delay: 3
   until: openbao_health is succeeded
 
+# The OpenBao answering is the one recorded (first deploy: record it), so
+# nothing below is done to a different one (docs/plans/HOME-CORE.md, 6.5).
+- name: Check it's the recorded OpenBao
+  ansible.builtin.include_tasks: identity.yml
+  vars:
+    openbao_identity_url: "{{ openbao_local_url }}"
+    openbao_identity_ca: "{{ openbao_uri_ca }}"
+    openbao_identity_via: "{{ inventory_hostname }}"
+    openbao_identity_file: "{{ role_path }}/../../secrets/{{ vm.network.name }}/{{ vm.name }}-identity.json"
+    openbao_identity_record: true
+    openbao_identity_name: "{{ vm.id }}"
+
+- name: Choose the token this deploy uses
+  ansible.builtin.include_tasks: token.yml
+
+# Before anything it does, so its policy already names what this deploy
+# adds (a new network's intermediate). Then chosen again: a first deploy,
+# or one replacing the admin token, goes on with the new one.
+- name: Make and renew the admin token
+  ansible.builtin.include_tasks: admin-token.yml
+
+- name: Choose the token again
+  ansible.builtin.include_tasks: token.yml
+
 # ---- KV secrets engines ----
 # The network's mount (openbao_network_mount) always, then kv_mounts.
 
@@ -210,22 +234,21 @@
     url: "{{ openbao_local_url }}/v1/sys/mounts"
     ca_path: "{{ openbao_uri_ca or omit }}"
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     status_code: [200, 403]
   register: openbao_mounts
   no_log: true
 
-# The deploys of the other hosts on this network use the same token to
-# read their secrets, so it can't be done without.
-- name: Check the root token still works
+- name: Check the token works
   ansible.builtin.assert:
     that: openbao_mounts.status == 200
     fail_msg: >-
-      The root token in secrets/{{ vm.network.name }}/{{ vm.name }}-init.json
-      was refused, so it has been revoked. This deploy needs it for the
-      {{ openbao_network_mount }}/ mount, and the deploys of the other hosts
-      on {{ vm.network.name }} need it to read their secrets there. Make a
-      new one (bao operator generate-root) and put it in root_token there.
+      OpenBao refused the {{ openbao_token_name }} token
+      ({{ 'secrets/' ~ vm.network.name ~ '/' ~ vm.name ~ '-init.json' if openbao_token_name == 'root'
+          else openbao_admin_token_file_short }}).
+      {{ 'The root token has been revoked: make a new one (bao operator generate-root) and put it in root_token there.'
+         if openbao_token_name == 'root' else
+         'Deploy with -e openbao_use_root=true to use the root token this once.' }}
     quiet: true
 
 - name: Mount KV secrets engines
@@ -234,7 +257,7 @@
     ca_path: "{{ openbao_uri_ca or omit }}"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       type: kv
@@ -290,6 +313,31 @@
           The VM's own trusted certificates get the root on its next deploy.
       when: openbao_tls_source == 'pki'
 
+# Its own certificate is asked for early in the deploy, before pki.yml
+# writes this run's intermediate and role. When that was refused, as when
+# a home network's names changed (roadmap S12.5), ask again now, and
+# restart the listener if it uses the certificate.
+- name: Ask again for this host's TLS certificate, now its role is written
+  when:
+    - openbao_pki | bool
+    - (nixos_base_pki.instance | default('')) == vm.id
+    - not openbao_tls_late | default(false)
+    - nixos_base_tls_state | default('keep') != 'keep'
+    - (nixos_base_tls_signed.status | default(-1)) != 200
+  block:
+    - name: Get this host's TLS certificate again
+      ansible.builtin.include_role:
+        name: nixos_base
+        tasks_from: tls-cert
+
+    - name: Use the new certificate for the listener
+      ansible.builtin.include_tasks: tls.yml
+      when: openbao_tls == 'pki'
+
+    - name: Restart OpenBao to use it
+      ansible.builtin.include_tasks: restart.yml
+      when: openbao_tls == 'pki' and openbao_tls_changed | bool
+
 # ---- SSH user CA and its administrators ----
 
 - name: Set up the SSH user CA
@@ -323,3 +371,8 @@
 - name: Set up the administrators
   ansible.builtin.include_tasks: admins.yml
   when: openbao_ssh_user_ca
+
+# ---- Public outputs into the network repository ----
+
+- name: Publish the public outputs
+  ansible.builtin.include_tasks: publish.yml

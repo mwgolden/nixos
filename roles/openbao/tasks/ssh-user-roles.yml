@@ -10,7 +10,7 @@
     url: "{{ openbao_local_url }}/v1/{{ openbao_ssh_user_mount }}/roles/{{ item }}"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       key_type: ca
@@ -37,7 +37,7 @@
   ansible.builtin.uri:
     url: "{{ openbao_local_url }}/v1/{{ openbao_ssh_user_mount }}/roles?list=true"
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     ca_path: "{{ openbao_uri_ca or omit }}"
     status_code: [200, 404]
   register: openbao_ssh_role_list

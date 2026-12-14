@@ -1,0 +1,25 @@
+# Appends the secrets made (host_secrets_made) to the host's .env file,
+# creating it, readable only by you, when it isn't there; what the file
+# already holds, comments included, stays as it is. Then dotenv_values and
+# dotenv_file say what the file now has. Included from main.yml.
+
+- name: Make the network's secrets folder
+  ansible.builtin.file:
+    path: "{{ host_secrets_file | dirname }}"
+    state: directory
+    mode: "0700"
+
+- name: Write the secrets made
+  ansible.builtin.copy:
+    content: >-
+      {{ (lookup('ansible.builtin.file', host_secrets_file, rstrip=false) if dotenv_file.stat.exists else '')
+         | host_secrets_appended(host_secrets_made['values'], vm.type) }}
+    dest: "{{ host_secrets_file }}"
+    mode: "0600"
+  no_log: true
+
+- name: Note what the file has now
+  ansible.builtin.set_fact:
+    dotenv_values: "{{ (dotenv_values if dotenv_file.stat.exists else {}) | combine(host_secrets_made['values']) }}"
+    dotenv_file: {stat: {exists: true}}
+  no_log: true

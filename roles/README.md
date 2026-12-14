@@ -19,7 +19,7 @@ Two kinds of role live here:
 
 ## Adding a host
 
-A new VM of an existing type needs no new code. Add an entry under `hosts:` in its network file, with a `name`, `type`, `vm_id` and `ip` (and a `data_disk` for the types that need one), add its secrets file if the type has one, then check and deploy it:
+A new VM of an existing type needs no new code. Add an entry under `hosts:` in its network file, with a `name`, `type`, `vm_id` and `ip` (and a `data_disk` for the types that need one), then check and deploy it. Its deploy makes the secrets the type needs (from `roles/<type>/secrets.yaml`); write them yourself first only to choose the values ([secrets/README.md](../secrets/README.md)):
 
 ```bash
 source proxmox/.env
@@ -27,7 +27,7 @@ ansible-playbook playbooks/validate-network.yaml
 ansible-playbook playbooks/deploy-host.yaml -e network=lab -e host=<name>
 ```
 
-[networks/README.md](../networks/README.md#hosts) lists every setting, and the type's README lists its `settings:` and its secrets file.
+[networks/README.md](../networks/README.md#hosts) lists every setting, and the type's README lists its `settings:` and its secrets.
 
 ## Adding a host type
 
@@ -42,6 +42,7 @@ roles/<type>/
   README.md                 what it runs, its settings, its secrets, how to reach it
   defaults/main.yml         settings and their defaults
   env.example               the secrets file, if it needs one
+  secrets.yaml              how a deploy makes each of those secrets (required with env.example)
   files/configuration.nix   the VM's NixOS configuration
   templates/<type>.nix.j2   parts of the configuration made from settings, if any
   tasks/prepare.yml         required
@@ -138,6 +139,8 @@ Read the host's secrets in `prepare.yml` with the `host_secrets` role, which rea
 ```
 
 The values are in `dotenv_values`, and `host_secrets_where` says where they came from, for messages. Add `no_log: true` to any task that handles the values. Ship an `env.example` with placeholder values, and have `prepare.yml` refuse the placeholders. `host_secrets_required: false` makes them optional (see workstation).
+
+Also ship `secrets.yaml`, with the same keys as `env.example`. `host_secrets` uses it to make whatever a host is missing before reading, so a new host's deploy doesn't stop for want of a file. Each key is either a `default:` value (`{host}` and `{network}` are filled in) or `generate: password` or `hex` with a `length:`. See [gitea's](gitea/secrets.yaml). `tests/test_host_secrets_made.py` requires one for every type with an `env.example`, and checks that its values pass the type's own checks. Leave it out only where the values must be your own choice, as the workstation does.
 
 ### Data disk
 

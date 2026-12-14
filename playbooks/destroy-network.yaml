@@ -63,6 +63,23 @@
         network_config_name: "{{ network }}"
         network_config_check_proxmox: false
 
+    # Core hosts (core: true, on the home network: OpenBao, the git server)
+    # are never deleted with their network. Before anything reads Proxmox.
+    - name: Refuse a network with core hosts
+      ansible.builtin.assert:
+        that:
+          - destroy_core | length == 0
+        fail_msg: >-
+          {{ network }} has core hosts ({{ destroy_core | join(', ') }}), which
+          destroy-network never deletes. Nothing was deleted. Remove core: true
+          from them in networks/{{ network }}.yaml first if you really mean it,
+          or destroy other hosts one at a time with destroy-host.
+        quiet: true
+      vars:
+        destroy_core: >-
+          {{ network_config.hosts | default([]) | selectattr('core', 'defined')
+             | selectattr('core') | map(attribute='name') | list }}
+
     - name: Look up VMs on the node
       community.proxmox.proxmox_vm_info:
         node: "{{ proxmox_node }}"

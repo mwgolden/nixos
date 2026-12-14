@@ -46,7 +46,7 @@ There's no secrets file to write. On the first deploy, OpenBao is initialized an
 
 The keys are written to a root-only file on the VM first, then copied here and deleted from the VM, so a deploy that fails halfway doesn't lose them. The deploy never overwrites this file. If it finds OpenBao uninitialized while the file exists (a new or wiped data disk), it stops rather than start over; move the file away to accept that.
 
-Each deploy uses the keys to unseal OpenBao if it is sealed, and the root token to mount the network's engine and `kv_mounts` and to make the network's [tokens](#the-networks-tokens). The deploys of the network's other hosts use the deploy token, and the root token only until that exists.
+Each deploy uses the keys to unseal OpenBao if it is sealed. It then mounts the network's engine and `kv_mounts` and makes the network's [tokens](#the-networks-tokens) with the [admin token](#the-admin-token). It uses the root token only for the few requests kept for it, and for a first deploy, until the admin token exists. The deploys of the network's other hosts use the deploy token, and the root token only until that exists.
 
 `key_shares` and `key_threshold` only matter on the first deploy. Splitting the key gains nothing while all the shares are in one file; if you want that, hand them out and remove them from the file, and unseal by hand after a restart (below). Change them later with `bao operator rekey`.
 
@@ -141,6 +141,14 @@ Without `tls`, OpenBao listens on plain HTTP, so tokens and secrets cross the ne
 
 Clients then use `https://bao.<domain>`, trusting the proxy's root certificate.
 
+## Its identity
+
+Every deploy of this host, and every deploy that asks it for secrets or certificates, first checks that the OpenBao answering is the one it was before: its `cluster_id` (from `/v1/sys/health`, which stays the same for as long as its storage does) and the fingerprints of its TLS root and SSH CA keys, all read without a token, against `secrets/<network>/<host>-identity.json`. This host's first deploy writes that file, and later ones add a CA made since. A different OpenBao at the address (reinstalled, its data disk wiped, or another server on the address) stops the deploy before anything is asked of it, and the message says what differs. To accept a new one on purpose, restore a [snapshot](#backups) or move the file away, then redeploy every host that trusts it. While OpenBao is sealed the check is skipped, with a note; the deploys that need it stop anyway.
+
+To check it without deploying anything, `ansible-playbook playbooks/openbao-check.yaml -e openbao=home.openbao` confirms the identity (recording it the first time), that the root token in its init file still works, and that the TLS root and SSH CA keys it serves are the ones in `secrets/`. It changes nothing in OpenBao. Unseal keys can only be tried on a sealed OpenBao, so it doesn't check those.
+
+`playbooks/openbao-restore.yaml -e network=<network> -e snapshot=<file>` restores a snapshot over a running OpenBao. It refuses unless OpenBao is initialized and unsealed, and since an active one holds data, also unless you name it again with `-e confirm_restore=<network>.<host>`. It saves a snapshot of what's there first. A wiped (not initialized) OpenBao is restored by hand, below.
+
 ## SSH certificates
 
 With `ssh_user_ca: true` (and `tls`), OpenBao signs short-lived SSH certificates for administrators. Networks whose `security:` block names this host as `administrative_identity.instance` trust it: each of their hosts gets the CA's public key and a list of accepted principals per user, and static keys keep working. The design is in [docs/ARCHITECTURE.md §12.3](../../docs/ARCHITECTURE.md#123-administrative-access); the network side is in [networks/README.md](../../networks/README.md#security).
@@ -186,7 +194,7 @@ To reach a host on an isolated network, jump through its router with an admin ce
 
 With `ssh_host_ca: true` as well, this host also runs an SSH host CA (`ssh-host-signer/`, its public key in `secrets/<network>/<host>-ssh-host-ca.pub`), with one signing role per network that sets `administrative_identity.ssh_host_ca: true`. That role, `hosts-<network>`, may only sign that network's hosts' names and addresses.
 
-Each such host's deploy then gets it a certificate for its own host key, valid for `ssh_host_cert_ttl` (a year), for its name, `<name>.<domain>` and its address (and a router's WAN address). The deploy keeps a certificate while it is for the same key, CA and names with more than 30 days left, and otherwise asks this host for a new one, from the machine you deploy from. If this host is down, it warns and keeps the old one.
+Each such host's deploy then gets it a certificate for its own host key, valid for `ssh_host_cert_ttl` (a year), for its name, `<name>.<domain>` and its address (and a router's WAN address). A home host's names are `<name>.home.arpa` and its `aliases`. The deploy keeps a certificate while it is for the same key, CA and names with more than 30 days left, and otherwise asks this host for a new one, from the machine you deploy from. If this host is down, it warns and keeps the old one.
 
 Your SSH client then trusts every such host without asking, and refuses one whose certificate doesn't name the address or name you used:
 
@@ -214,6 +222,7 @@ Every deploy of this host:
 3. For each network that uses it, mounts `pki-<network>/` with an intermediate (P-256, valid for `intermediate_ttl`, 5 years) signed by the root and limited to that network's domain, such as `lab.home.arpa`. It is signed again when fewer than 400 days are left, when the network's domain changes, or with `-e openbao_pki_rotate=<network>`. Its certificate goes to `secrets/<network>/<host>-pki-<network>.crt`.
 4. Writes each intermediate's signing role, `hosts`: names under the network's domain and addresses in its subnets only, server certificates, valid for `cert_ttl` (a year).
 5. Lists intermediates that no network uses any more. `-e openbao_pki_prune=true` removes them.
+6. When [ui-host/settings.yaml](../../ui-host/settings.yaml) puts the UI machine on a network that uses this host, keeps one more intermediate for it, `pki-nixlab/`, limited to its own name (`nixlab.home.arpa`), with one role, `ui`, for that name and its address alone. A token whose policy allows only `pki-nixlab/issue/ui` goes to `secrets/<network>/<host>-nixlab-ui-pki-token`, made and renewed like [the network's tokens](#the-networks-tokens); it is for the UI machine, which gets its own certificate with it ([docs/plans/HOME-CORE.md](../../docs/plans/HOME-CORE.md), 2.2). Pruning leaves `pki-nixlab/` alone.
 
 Each host on a network that uses it gets a certificate from its deploy ([roles/nixos_base, tls-cert.yml](../nixos_base/tasks/tls-cert.yml)), for `<name>.<domain>`, its addresses and, on a proxy, every route's name. The key is made on the VM; only the signing request leaves it, and this machine, not the VM, sends it here. The certificate is kept while it has more than 30 days left and the same names; `-e pki_renew=true` replaces it and its key. If this host can't be reached, the old one stays. The files are in `/etc/nixlab/tls` on the VM: `key.pem`, `cert.pem` and `fullchain.pem`. Every such VM also trusts the root (`security.pki.certificateFiles`). The [proxy](../proxy/README.md#https) serves the certificate for its routes, and an openbao host with `tls: pki` for its listener.
 
@@ -237,7 +246,7 @@ bao write pki-lab/revoke serial_number=<serial>         # recorded, but clients 
 
 Clients don't check revocation for a private root, and isolated hosts couldn't reach this host to fetch a list. For a key that leaked, redeploy the host with `-e pki_renew=true`; the old certificate stays usable by whoever has its key until it expires. For a network you no longer trust, `-e openbao_pki_rotate=<network>` and redeploy that network.
 
-The audit log records every certificate issued. The deploys use the root token to ask for certificates, as they do for SSH host certificates.
+The audit log records every certificate issued. The deploys ask for certificates with the [admin token](#the-admin-token) (`token-nixlab-admin` in the log), as they do for SSH host certificates, and with the root token only while there's no admin token yet.
 
 ## The network's tokens
 
@@ -258,6 +267,33 @@ BAO_TOKEN=$(cat /etc/openbao/postgres.token) bao kv get lab/postgres
 A host in the DMZ can't reach this host, so its timer fails; its deploys still renew it.
 
 A token that is missing, expired or revoked is made again on the next deploy of this host; `-e openbao_rotate_tokens=true` replaces them all and revokes the old ones. Destroying a host revokes its read-only token (its secret stays). The root token is then needed only by this host's own deploy.
+
+### The admin token
+
+Every deploy of this host also makes and renews `nixlab-admin` ([docs/plans/HOME-CORE.md](../../docs/plans/HOME-CORE.md), 4.3), in `secrets/<network>/<host>-admin-token`, the same way. Its policy covers what deploys do with this OpenBao after its first deploy, by exact mount, role and policy name, and is written again on every deploy, so it follows new networks, hosts and admins:
+- the KV mounts and this host's intermediates: mounting, signing, roles, and signing hosts' certificates
+- the SSH CAs' roles, and signing host keys
+- the administrators' logins, policies and TOTP
+- the tokens above: their policies, making, renewing and revoking them
+- snapshots, for backups
+
+[plugins/filter/openbao_admin.py](../../plugins/filter/openbao_admin.py) lists every request deploys make with the root token, and which ones stay with it:
+- making an authority's own keys and mounts (the PKI root, the SSH CA keys, enabling userpass), done on the first deploy
+- removing intermediates (`-e openbao_pki_prune=true`) and restoring a snapshot
+- checking the root token itself
+
+The token can't read secrets. It isn't as narrow as it looks, though: making tokens needs `sudo`, so it can give the tokens it makes any of the policies it writes. For the same reason it may write its own policy, which adds nothing to it. Its gain is that the root token leaves everyday use, the audit log names `nixlab-admin`, and the token can be revoked and made again without a new root.
+
+**Which token a deploy uses.** Each deploy of this host starts by checking the admin token. If it exists and OpenBao accepts it, the deploy rewrites the token's policy with it, so the policy already names whatever the deploy adds, such as a new network's intermediate. It then uses the admin token for everything else ([token.yml](tasks/token.yml)). Otherwise, as on the host's first deploy, it uses the root token, makes the admin token, and goes on with that. The root token is used only for the requests kept for it, which happen when an authority is first made, and for replacing the admin token itself (`-e openbao_rotate_tokens=true`). `-e openbao_use_root=true` uses the root token throughout. Other hosts' deploys sign their TLS and SSH host certificates with the admin token when its file is there, and backups use it too. `host_secrets` keeps using the network's deploy token, or the root token before this host has made one.
+
+## Public outputs in the network repository
+
+At the end of every deploy, this host's public outputs are copied into the network repository's `public/<network>/` under the same names, and committed to the branch it has checked out ([scripts/publish-public](../../scripts/publish-public); [docs/plans/HOME-CORE.md](../../docs/plans/HOME-CORE.md), 3.5). They are `<host>-tls.crt`, the PKI root and intermediates (`<host>-pki-*.crt`), the SSH CAs' public keys and `<host>-identity.json`, never a token or `<host>-init.json`.
+- **From a release:** a deploy that runs from a release's checkout commits to the branch that release came from, never to the release.
+- **Only those files** go into the commit, whatever else is changed or staged in the repository. A run that changes nothing makes no commit. The UI pushes the commit with its next push.
+- **When nothing is published:** the network folder isn't a repository of its own (`networks/` in the code repository, as on a workstation), or the repository has no branch checked out. The deploy says why and goes on; it also goes on, with a message, when the commit fails.
+
+The files stay in `secrets/<network>/` too, where deploys still read them.
 
 ## Backups
 
@@ -301,7 +337,7 @@ Edit the host's entry or the files here and redeploy. An existing VM is updated 
 |---|---|
 | `files/configuration.nix` | NixOS configuration: OpenBao with raft storage, its user and the data disk mount |
 | `templates/openbao.nix.j2` | Generated settings: listener (and its TLS), API address, UI, audit log, firewall |
-| `tasks/` | `prepare.yml` (settings, saved keys), `configure.yml` (disk, switch, restart, init, unseal, KV mounts), `tls.yml` (the listener's certificate), `restart.yml` (restart and unseal after a new one), `pki.yml` (the TLS root and intermediates), `tokens.yml` (the network's deploy and read-only tokens), `ssh-ca.yml` (an SSH CA's key), `ssh-user-roles.yml` and `ssh-host-roles.yml` (their signing roles), `admins.yml` (logins, policies, MFA), `backup.yml` (a snapshot), `verify.yml`, `ports.yml` |
+| `tasks/` | `prepare.yml` (settings, saved keys), `configure.yml` (disk, switch, restart, init, unseal, KV mounts), `tls.yml` (the listener's certificate), `restart.yml` (restart and unseal after a new one), `pki.yml` (the TLS root and intermediates), `tokens.yml` (the network's deploy and read-only tokens), `token.yml` and `admin-token.yml` (the admin token, and which token a deploy uses), `publish.yml` (public outputs into the network repository), `ssh-ca.yml` (an SSH CA's key), `ssh-user-roles.yml` and `ssh-host-roles.yml` (their signing roles), `admins.yml` (logins, policies, MFA), `backup.yml` (a snapshot), `verify.yml`, `ports.yml` |
 | [`../host_secrets/`](../host_secrets/tasks/main.yml) | How the other hosts' deploys read their secrets from here (the `network_secrets_store` filter in [plugins/filter/network_config.py](../../plugins/filter/network_config.py) says where) |
 
 ## Removing it

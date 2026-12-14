@@ -52,9 +52,59 @@ def host_secrets_decide(file_values, store_values, file_exists, store_exists, pu
     return {"action": "conflict", "source": "", "write": False, "differ": differ}
 
 
+ALPHABETS = {"password": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+             "hex": "0123456789abcdef"}
+
+
+def host_secrets_generate(spec, existing, host="", network=""):
+    """The secrets to make for a host (roadmap S12.3): {"values": {key:
+    value}, "made": [{"key", "how"}]} for each key in spec (its type's
+    secrets.yaml) that existing doesn't have, "how" being default or
+    generated. existing: the values the host has now, wherever they are.
+    Values never go into "made", which is for messages."""
+    import secrets as random_source
+
+    values, made = {}, []
+    for key, rule in (spec or {}).items():
+        if key in (existing or {}):
+            continue
+        rule = rule or {}
+        if "default" in rule:
+            values[key] = str(rule["default"]).replace("{host}", host).replace("{network}", network)
+            made.append({"key": key, "how": "default"})
+        elif rule.get("generate") in ALPHABETS:
+            alphabet = ALPHABETS[rule["generate"]]
+            length = int(rule.get("length", 32))
+            values[key] = str(rule.get("prefix", "")) + "".join(
+                random_source.choice(alphabet) for _ in range(length))
+            made.append({"key": key, "how": "generated"})
+        else:
+            raise ValueError(f"secrets.yaml: {key} needs default: or generate: password or hex")
+    return {"values": values, "made": made}
+
+
+def host_secrets_lines(values):
+    """KEY=value lines for a .env file, one per key."""
+    return "".join(f"{k}={v}\n" for k, v in values.items())
+
+
+def host_secrets_appended(existing, values, kind=""):
+    """A .env file's text with values added at its end: existing as it is
+    (None or "" for a new file, which gets a line saying where it came
+    from), on a line of its own, then a KEY=value line per value."""
+    if existing:
+        head = existing if existing.endswith("\n") else existing + "\n"
+    else:
+        head = f"# Made by a deploy (roles/host_secrets); see roles/{kind}/secrets.yaml.\n"
+    return head + host_secrets_lines(values)
+
+
 class FilterModule:
     def filters(self):
         return {
             "host_secrets_diff": host_secrets_diff,
             "host_secrets_decide": host_secrets_decide,
+            "host_secrets_generate": host_secrets_generate,
+            "host_secrets_lines": host_secrets_lines,
+            "host_secrets_appended": host_secrets_appended,
         }

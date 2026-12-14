@@ -22,6 +22,7 @@ export interface NetworkSummary {
 }
 
 export interface Overview {
+  folder: string;
   networks: NetworkSummary[];
   errors: string[];
   warnings: string[];
@@ -48,6 +49,8 @@ export interface Preview extends Validation {
   hash: string;
   diff: string;
   data: any;
+  summary?: string | null; // the commit message saving would use; null when nothing changed
+  changes?: { network: boolean; hosts: { add?: string[]; remove?: string[]; change?: string[] } };
 }
 
 export interface Change {
@@ -64,12 +67,31 @@ export interface SchemaProp {
   minimum?: number;
   maximum?: number;
   items?: SchemaProp;
+  properties?: Record<string, SchemaProp>;
+  additionalProperties?: boolean | SchemaProp;
+  // Read by the forms only (networks/README.md, "Form hints"; checked by tests/test_schema.py):
+  "x-advanced"?: boolean; // behind "Show advanced settings"
+  "x-visible-if"?: Record<string, unknown>; // shown only when these settings have these values
+  "x-format"?: "duration"; // a number and a unit, such as 30d
+  "x-units"?: string[];
+  "x-host-ref"?: string; // the name of a host of this type on the network
 }
 
 export interface Schemas {
   host_types: string[];
+  data_disk_types?: string[]; // types that must have a data_disk
   settings: Record<string, { description: string; properties: Record<string, SchemaProp> }>;
   next_vm_id: number;
+}
+
+export interface FileCommit {
+  commit: string;
+  short: string;
+  subject: string;
+  author: string;
+  date: string;
+  network: boolean; // whether the network: block changed
+  hosts: { add?: string[]; remove?: string[]; change?: string[] };
 }
 
 export interface DiagramNode {
@@ -111,6 +133,7 @@ export interface HostState {
   zone: string;
   deployed: boolean | null;
   status: string | null;
+  core?: boolean; // core: true, on the home network: never deleted with its network
 }
 
 export interface ProxmoxState {
@@ -140,6 +163,17 @@ export interface Run {
   status: "running" | "cancelling" | "succeeded" | "failed" | "cancelled" | "interrupted";
   rc: number | null;
   pid: number | null;
+  user?: string | null; // the account that started it
+  hint?: { kind: string; host: string; message: string }; // why a failed run stopped, when it's known
+  then?: string; // what's done once it succeeds, such as deleting a network's file
+  then_result?: string;
+  then_error?: string;
+  // Which network files it read: a release, or a folder that isn't a repository.
+  release?: { tag: string; commit: string; code_name: string };
+  network_files?: string;
+  code_commit?: string;
+  code_dirty?: boolean;
+  warnings?: string[];
 }
 
 export interface RunEvent {
@@ -176,6 +210,7 @@ export interface RunRequest {
   host?: string;
   confirm?: string;
   options?: Record<string, boolean>;
+  code?: string; // a fresh code from the authenticator app, for destroys and rebuilds
 }
 
 export interface TemplateStatus {
@@ -235,14 +270,124 @@ export interface SignResult {
   directory: string;
 }
 
+export interface RepoState {
+  git: boolean;
+  reason?: string;
+  branch?: string | null;
+  head?: { commit: string; short: string; subject: string; author: string; date: string } | null;
+  changed?: { status: string; path: string }[];
+  remote?: { name: string; url: string } | null;
+  upstream?: string | null;
+  ahead?: number | null;
+  behind?: number | null;
+}
+
+export interface Commit { short: string; subject: string; author: string }
+
+export interface RemoteStatus {
+  reason: string | null;
+  name: string;
+  url: string | null;
+  public_key: string | null;
+  gitea_hosts: string[];
+}
+
+export type RemoteChange =
+  | { kind: "gitea"; host: string; repo: string }
+  | { kind: "url"; url: string }
+  | { kind: "none" };
+
+export interface RemoteResult {
+  url: string | null;
+  was?: string;
+  branch?: string;
+  said?: string[];
+  warning?: string | null;
+  error?: string | null;
+  diverged?: { ours: Commit[]; theirs: Commit[] } | null;
+  pulled?: number;
+  pushed?: number;
+}
+
+export interface SyncResult {
+  state: RepoState;
+  pulled: number;
+  pushed: number;
+  diverged: { ours: Commit[]; theirs: Commit[] } | null;
+  error: string | null;
+  warning: string | null;
+}
+
+export interface Release {
+  tag: string;
+  commit: string;
+  code_name: string;
+  made_by: string;
+  code_commit: string;
+  notes: string;
+  date: string;
+  moved?: string | null;
+  on_remote?: boolean | null;
+  push_error?: string | null;
+}
+
+export interface Selected { tag: string; commit: string; code_name: string; by: string; at: string; path: string }
+
+export interface ReleasePreview {
+  release: Release;
+  errors: string[];
+  warnings: string[];
+  current: Selected | null;
+  diff: string;
+  older: boolean;
+  dropped_hosts: string[];
+}
+
+export interface AccountsState {
+  accounts: { name: string; role: string; created: string; password_changed: string }[];
+  sessions: { id: string; user: string; role: string; created: number; seen: number }[];
+  roles: string[];
+}
+
+export interface OpenBaoHost { id: string; url: string; state: string; version: string | null; error: string | null }
+
+// Hosts' secrets (ui/server/secrets.py). The listing never holds values.
+export interface SecretsHost {
+  id: string;
+  network: string;
+  name: string;
+  type: string;
+  where: string;
+  keys: { key: string; set: boolean; made: boolean }[];
+  error: string | null;
+}
+
+export interface SecretValues {
+  id: string;
+  where: string;
+  values: Record<string, string>;
+  changed?: string[];
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details: string[] = []) {
     super(message);
   }
 }
 
+export interface Session {
+  signed_in: boolean;
+  accounts?: boolean;
+  user?: string;
+  role?: "admin" | "operator" | "viewer";
+}
+
+// Sent when a request finds the session gone, so the app shows the login page.
+export const SIGNED_OUT = "nixlab-signed-out";
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { credentials: "same-origin", ...init });
+  if (response.status === 401 && path !== "/api/login") window.dispatchEvent(new Event(SIGNED_OUT));
   if (!response.ok) {
     let message = await response.text();
     let details: string[] = [];
@@ -258,12 +403,122 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+// A file from the server, for a download: its name and contents. Errors as call() has them.
+async function download(path: string, init: RequestInit): Promise<{ name: string; blob: Blob }> {
+  const response = await fetch(path, { credentials: "same-origin", ...init });
+  if (response.status === 401) window.dispatchEvent(new Event(SIGNED_OUT));
+  if (!response.ok) {
+    let message = await response.text();
+    try {
+      message = JSON.parse(message).detail ?? message;
+    } catch {
+      // plain text
+    }
+    throw new ApiError(response.status, message.trim());
+  }
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "nixlab-backup.tar.gz";
+  return { name, blob: await response.blob() };
+}
+
 export const api = {
+  session: () => call<Session>("/api/session"),
+  unseal: (id: string, code: string) =>
+    call<{ id: string; state: string }>(`/api/openbao/${encodeURIComponent(id)}/unseal`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+    }),
+  secrets: () => call<{ hosts: SecretsHost[] }>("/api/secrets"),
+  secretsBackup: (code: string) =>
+    download("/api/secrets/backup", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+    }),
+  readSecrets: (id: string, code: string) =>
+    call<SecretValues>(`/api/secrets/${encodeURIComponent(id)}/read`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+    }),
+  writeSecrets: (id: string, values: Record<string, string>, code: string) =>
+    call<SecretValues>(`/api/secrets/${encodeURIComponent(id)}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values, code }),
+    }),
+  remote: () => call<RemoteStatus>("/api/remote"),
+  changeRemote: (change: RemoteChange, code: string) =>
+    call<RemoteResult>("/api/remote", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...change, code }),
+    }),
+  openbao: (refresh = false) => call<{ hosts: OpenBaoHost[] }>(`/api/openbao${refresh ? "?refresh=true" : ""}`),
+  login: (name: string, password: string, code: string) =>
+    call<Session>("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, password, code }),
+    }),
+  logout: () => call<Session>("/api/logout", { method: "POST" }),
+  accounts: () => call<AccountsState>("/api/accounts"),
+  enrolAccount: () => call<{ secret: string; uri: string; qr_svg: string | null }>("/api/accounts/enrol", { method: "POST" }),
+  addAccount: (body: { name: string; role: string; password: string; secret: string; app_code: string; code: string }) =>
+    call<AccountsState>("/api/accounts", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }),
+  removeAccount: (name: string, code: string) =>
+    call<AccountsState>(`/api/accounts/${encodeURIComponent(name)}/remove`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+    }),
+  setRole: (name: string, role: string, code: string) =>
+    call<AccountsState>(`/api/accounts/${encodeURIComponent(name)}/role`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role, code }),
+    }),
+  endSession: (id: string) => call<AccountsState>(`/api/accounts/sessions/${encodeURIComponent(id)}/end`, { method: "POST" }),
   networks: () => call<Overview>("/api/networks"),
   network: (name: string) => call<NetworkFile>(`/api/networks/${encodeURIComponent(name)}`),
   diagram: (name: string, refresh = false) =>
     call<Diagram>(`/api/networks/${encodeURIComponent(name)}/diagram${refresh ? "?refresh=true" : ""}`),
   schema: () => call<Schemas>("/api/schema"),
+  layout: (name: string) => call<{ positions: Record<string, { x: number; y: number }> }>(`/api/networks/${encodeURIComponent(name)}/layout`),
+  saveLayout: (name: string, positions: Record<string, { x: number; y: number }>) =>
+    call<{ positions: Record<string, { x: number; y: number }>; commit: string | null; commit_error: string | null }>(
+      `/api/networks/${encodeURIComponent(name)}/layout`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ positions }),
+    }),
+  suggestNetwork: (type: string, upstream?: string) =>
+    call<{ type: string; bridge: string; homes: string[]; router_vm_id: number; cidr?: string; gateway?: string; nameserver?: string;
+           dhcp_start?: string; dhcp_end?: string; upstream?: string | null; wan_ip?: string }>(
+      `/api/new-network/suggest?type=${encodeURIComponent(type)}${upstream ? `&upstream=${encodeURIComponent(upstream)}` : ""}`),
+  newNetwork: (body: Record<string, unknown>) =>
+    call<{ name: string; valid: boolean; errors: string[]; warnings: string[]; other_errors: string[]; text: string }>("/api/new-network", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteNetwork: (name: string, confirm: string, code: string, removeBridge: boolean) =>
+    call<{ run: Run | null; deleted: boolean; message?: string; destroying?: string[] }>(
+      `/api/networks/${encodeURIComponent(name)}/delete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm, code, remove_bridge: removeBridge }),
+    }),
+  diagramPreview: (name: string, text: string) =>
+    call<Diagram>(`/api/networks/${encodeURIComponent(name)}/diagram/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    }),
+  history: (name: string) =>
+    call<{ commits: FileCommit[]; repository: boolean }>(`/api/networks/${encodeURIComponent(name)}/history`),
+  repo: () => call<RepoState>("/api/repo"),
+  sync: () => call<SyncResult>("/api/repo/sync", { method: "POST" }),
+  releases: (fetch = true) => call<{ releases: Release[]; error: string | null }>(`/api/releases?fetch=${fetch}`),
+  makeRelease: (codeName: string, notes: string) =>
+    call<Release>("/api/releases", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code_name: codeName, notes }),
+    }),
+  selected: () => call<{ selected: Selected | null; branch_ahead: number | null }>("/api/releases/selected"),
+  previewRelease: (tag: string) => call<ReleasePreview>(`/api/releases/${encodeURIComponent(tag)}/preview`),
+  selectRelease: (tag: string) =>
+    call<ReleasePreview & { selected: Selected }>(`/api/releases/${encodeURIComponent(tag)}/select`, { method: "POST" }),
   preview: (name: string, body: { text?: string; changes?: Change[] }) =>
     call<Preview>(`/api/networks/${encodeURIComponent(name)}/preview`, {
       method: "POST",
@@ -271,7 +526,8 @@ export const api = {
       body: JSON.stringify(body),
     }),
   save: (name: string, baseHash: string, text: string) =>
-    call<{ name: string; hash: string; text: string }>(`/api/networks/${encodeURIComponent(name)}`, {
+    call<{ name: string; hash: string; text: string; commit: string | null; commit_error: string | null; push_error: string | null }>(
+      `/api/networks/${encodeURIComponent(name)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ base_hash: baseHash, text }),

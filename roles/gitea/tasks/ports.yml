@@ -1,6 +1,10 @@
 # Ports a gitea host may listen on, besides SSH (22). Used by
-# roles/network_verify to find unexpected services.
+# roles/network_verify to find unexpected services. Serving HTTPS itself
+# (pki.gitea_serves_https), it also has the listener that redirects port
+# 80 (gitea_redirect_port); 443 and 80 are forwarded by its firewall.
 
 - name: Note the ports gitea listens on
   ansible.builtin.set_fact:
-    verify_expected_ports: ["{{ gitea_http_port | int }}"]
+    verify_expected_ports: >-
+      {{ [gitea_http_port | int]
+         + ([gitea_redirect_port | int] if vm | gitea_serves_https else []) }}

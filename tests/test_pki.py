@@ -113,7 +113,7 @@ class Names(unittest.TestCase):
 
     def test_openbao_has_loopback(self):
         self.assertEqual(pki.tls_cert_names(self.inv["hosts"]["home.openbao"]),
-                         {"common_name": "openbao.home.home.arpa", "dns": ["openbao.home.home.arpa"],
+                         {"common_name": "openbao.home.arpa", "dns": ["openbao.home.arpa"],
                           "ip": ["192.168.1.20", "127.0.0.1"]})
 
 
@@ -129,7 +129,13 @@ class Networks(unittest.TestCase):
         self.assertEqual([n["network"] for n in nets], ["home", "lab"])
         lab = nets[1]
         self.assertEqual(lab["mount"], "pki-lab")
-        self.assertEqual(lab["domain"], "lab.home.arpa")
+        self.assertEqual((lab["domains"], lab["bare"]), (["lab.home.arpa"], False))
+        # Home: its hosts' exact names, directly under home.arpa (roadmap S12.5).
+        home_names = sorted(n for vm in self.inv["hosts"].values() if vm["network"]["name"] == "home"
+                            for n in vm["names"])
+        self.assertEqual((nets[0]["domains"], nets[0]["bare"]), (home_names, True))
+        self.assertIn("openbao.home.arpa", home_names)
+        self.assertTrue(all(n.endswith(".home.arpa") and n.count(".") == 2 for n in home_names))
         self.assertEqual(lab["file"], "secrets/home/openbao-pki-lab.crt")
         self.assertEqual(lab["ip_cidrs"], ["10.1.0.0/24", "10.1.1.0/24", "192.168.1.13/32"])
         self.assertEqual(nets[0]["ip_cidrs"], ["192.168.1.0/24", "127.0.0.1/32"])

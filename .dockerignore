@@ -2,10 +2,3 @@
 # credentials, keys and ISOs out of what's sent to the Docker daemon.
 *
 !docker-entrypoint.sh
-!requirements.txt
-!ui/web/package.json
-!ui/web/package-lock.json
-!ui/web/index.html
-!ui/web/tsconfig.json
-!ui/web/vite.config.ts
-!ui/web/src/

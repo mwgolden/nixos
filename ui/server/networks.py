@@ -6,12 +6,24 @@ Validation is read-only: nothing here writes a file or talks to Proxmox.
 """
 
 import importlib.util
+import ipaddress
+import os
 import pathlib
 import re
 
 import yaml
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+
+
+def networks_dir(root, environ=os.environ):
+    """The folder the network files are read from: $NIXLAB_NETWORKS_DIR
+    when set (relative to root, as for the playbooks, which run there),
+    else <root>/networks. The playbooks and scripts/ssh-cert read the same
+    variable (roles/network_config/defaults/main.yml)."""
+    root = pathlib.Path(root).resolve()
+    chosen = environ.get("NIXLAB_NETWORKS_DIR")
+    return (root / chosen).resolve() if chosen else root / "networks"
 
 
 def load_filter(root, name):
@@ -26,14 +38,25 @@ def load_filter(root, name):
 class Networks:
     """The network files in <root>/networks, and the checks on them."""
 
-    def __init__(self, root):
+    def __init__(self, root, directory=None, environ=os.environ):
         self.root = pathlib.Path(root)
-        self.dir = self.root / "networks"
+        self.dir = pathlib.Path(directory) if directory else networks_dir(root, environ)
         self.nc = load_filter(self.root, "network_config")
         self.nd = load_filter(self.root, "network_diagram")
         self.vars = yaml.safe_load((self.root / "proxmox" / "vars.yaml").read_text()) or {}
 
     # Files
+
+    @property
+    def folder(self):
+        """The folder as shown: relative to the repository when inside it."""
+        try:
+            return f"{self.dir.resolve().relative_to(self.root.resolve())}/"
+        except ValueError:
+            return f"{self.dir}/"
+
+    def label(self, name):
+        return f"{self.folder}{name}.yaml"
 
     def names(self):
         return sorted(p.stem for p in self.dir.glob("*.yaml"))
@@ -84,6 +107,83 @@ class Networks:
         hosts = config.get("hosts") if isinstance(config, dict) else None
         return [h["name"] for h in hosts or [] if isinstance(h, dict) and isinstance(h.get("name"), str)]
 
+    def core_hosts(self, name):
+        """The names of the network's hosts with core: true, from its file
+        as written (empty when it can't be read)."""
+        try:
+            doc = yaml.safe_load(self.read_text(name) or "")
+        except yaml.YAMLError:
+            return []
+        hosts = doc.get("hosts") if isinstance(doc, dict) else None
+        return [h["name"] for h in hosts or [] if isinstance(h, dict) and h.get("core") is True
+                and isinstance(h.get("name"), str)]
+
+    # New networks
+
+    def _configs(self):
+        """Every network file as data, skipping ones that don't parse."""
+        out = {}
+        for name in self.names():
+            try:
+                doc = yaml.safe_load(self.read_text(name) or "")
+            except yaml.YAMLError:
+                continue
+            if isinstance(doc, dict):
+                out[name] = doc
+        return out
+
+    def upstream_of(self, name):
+        """The networks whose upstream is this one: it can't go while they use it."""
+        return sorted(n for n, doc in self._configs().items()
+                      if n != name and isinstance(doc.get("network"), dict) and doc["network"].get("upstream") == name)
+
+    def suggest_new(self, kind="isolated", upstream=None):
+        """Values for a new network that no file uses yet: a bridge, a /24
+        under 10.0.0.0/8, its gateway and DHCP range, the router's VM ID and
+        a free WAN address on the upstream network. Only suggestions; the
+        checks decide."""
+        configs = self._configs()
+        nets = {n: doc.get("network") or {} for n, doc in configs.items()}
+        bridges = {v for net in nets.values() for v in (net.get("bridge"), (net.get("dmz") or {}).get("bridge")) if v}
+        bridge = next(f"vmbr{i}" for i in range(1, 1000) if f"vmbr{i}" not in bridges)
+        homes = sorted(n for n, net in nets.items() if net.get("type") == "home")
+        out = {"type": kind, "bridge": bridge, "homes": homes, "router_vm_id": self.next_vm_id()}
+        if kind != "isolated":
+            return out
+        subnets = []
+        for net in nets.values():
+            for c in (net.get("cidr"), (net.get("dmz") or {}).get("cidr")):
+                try:
+                    subnets.append(ipaddress.ip_network(c, strict=False))
+                except (TypeError, ValueError):
+                    pass
+        # A /24 at the start of a 10.N.0.0/16 no network touches, so networks stay apart.
+        cidr = next((ipaddress.ip_network(f"10.{i}.0.0/24") for i in range(1, 255)
+                     if not any(ipaddress.ip_network(f"10.{i}.0.0/16").overlaps(o) for o in subnets)), None)
+        if cidr:
+            hosts = list(cidr.hosts())
+            out.update(cidr=str(cidr), gateway=str(hosts[0]), nameserver=str(hosts[0]),
+                       dhcp_start=str(hosts[99]), dhcp_end=str(hosts[198]))
+        upstream = upstream or (homes[0] if homes else None)
+        out["upstream"] = upstream
+        up = nets.get(upstream) or {}
+        try:
+            up_net = ipaddress.ip_network(up.get("cidr"), strict=False)
+        except (TypeError, ValueError):
+            return out
+        used = {str(v) for doc in configs.values() for h in doc.get("hosts") or [] if isinstance(h, dict)
+                for v in (h.get("ip"), h.get("wan_ip")) if v}
+        used |= {str(v) for v in (up.get("gateway"), up.get("nameserver"), *(up.get("reserved") or []),
+                                  self.vars.get("template_ip")) if v}
+        dhcp = up.get("dhcp") or {}
+        def in_dhcp(a):
+            try:
+                return ipaddress.ip_address(dhcp["start"]) <= a <= ipaddress.ip_address(dhcp["end"])
+            except (KeyError, TypeError, ValueError):
+                return False
+        out["wan_ip"] = next((str(a) for a in list(up_net.hosts())[9:] if str(a) not in used and not in_dhcp(a)), "")
+        return out
+
     # Checks
 
     def _parse(self, texts):
@@ -95,7 +195,7 @@ class Networks:
             try:
                 config = yaml.safe_load(text)
             except yaml.YAMLError as err:
-                parse_errors[name] = f"networks/{name}.yaml is not valid YAML: {err}"
+                parse_errors[name] = f"{self.label(name)} is not valid YAML: {err}"
                 continue
             files.append({"file": name, "config": config})
         return files, parse_errors
@@ -171,13 +271,14 @@ class Networks:
             file_errors = ([parse_errors[name]] if name in parse_errors else []) + errors_by[name]
             networks.append({
                 "name": name,
-                "file": f"networks/{name}.yaml",
+                "file": self.label(name),
                 "valid": not file_errors,
                 "errors": file_errors,
                 "warnings": warnings_by[name],
                 **self._summary(configs.get(name)),
             })
         return {
+            "folder": self.folder,
             "networks": networks,
             "errors": errors_by[None],
             "warnings": warnings_by[None],
@@ -206,11 +307,13 @@ class Networks:
             "other_errors": others + errors_by[None],
         }
 
-    def inventory(self):
+    def inventory(self, drafts=None):
         """The playbooks' inventory of every network file
-        (network_config_inventory). Raises InvalidNetworks if the files
-        have errors, since the inventory needs valid files."""
+        (network_config_inventory). drafts: {name: text} read in place of
+        those files. Raises InvalidNetworks if the files have errors, since
+        the inventory needs valid files."""
         texts = {n: (self.dir / f"{n}.yaml").read_text() for n in self.names()}
+        texts.update(drafts or {})
         files, parse_errors, errors, _ = self._check(texts)
         if parse_errors or errors:
             raise InvalidNetworks(list(parse_errors.values()) + errors)
@@ -218,20 +321,21 @@ class Networks:
 
     # Topology
 
-    def diagram(self, name, vms=None):
+    def diagram(self, name, vms=None, text=None):
         """The diagram model of a network (network_diagram_model) and its
         hosts with their state, or None if there's no such network.
 
         vms: the node's VMs ({"vmid", "name", "status"}), or None when
         Proxmox couldn't be read; then deployed is unknown (None) for
         every host, and the model draws them all as deployed, as the
-        playbooks do with network_config_check_proxmox=false.
+        playbooks do with network_config_check_proxmox=false. text: an
+        unsaved draft of the file, drawn instead of the file on disk.
 
         Raises InvalidNetworks if the files have errors, since the model
         is built from the playbooks' inventory, which needs valid files."""
         if name not in self.names():
             return None
-        inventory = self.inventory()
+        inventory = self.inventory({name: text} if text is not None else None)
         known = vms is not None
         deployed = self.nd.network_diagram_deployed(inventory, vms if known else None)
         model = self.nd.network_diagram_model(inventory, name, deployed)
@@ -243,6 +347,7 @@ class Networks:
             hosts.append({
                 "id": host["id"], "name": host["name"], "type": host["type"], "vm_id": host["vm_id"],
                 "ip": host["ip"], "zone": "router" if host["type"] == "router" else host["zone"],
+                "core": host.get("core", False),
                 "deployed": (host["id"] in deployed) if known else None,
                 "status": status.get((host["vm_id"], host["name"])) if known else None,
             })

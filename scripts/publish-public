@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Copies an OpenBao host's public outputs into the network repository and
+commits them to its branch (docs/plans/HOME-CORE.md, 3.5; roadmap S11.1):
+
+    scripts/publish-public --networks-dir <folder> --network home --host openbao \\
+        [--secrets-dir secrets/home]
+
+The outputs are what its deploys write to secrets/<network>/ that isn't
+secret, and that workstations need (trusting the TLS root, known_hosts):
+
+    <host>-tls.crt           what clients of its API trust
+    <host>-pki-*.crt         the TLS root and the intermediates it keeps
+    <host>-ssh-user-ca.pub   the SSH user CA
+    <host>-ssh-host-ca.pub   the SSH host CA
+    <host>-identity.json     its pinned identity (cluster ID, fingerprints)
+
+Only these names, never a token or <host>-init.json. They go to
+public/<network>/ under the same names, and are committed to the branch
+the repository has checked out, never to a release: when the network
+folder is a release's checkout (a worktree), the repository it belongs to
+gets them. Only those files are committed, whatever else is changed or
+staged there. Nothing is done when the network folder isn't a repository
+of its own (networks/ inside the code repository), or the repository has
+no branch checked out.
+
+Prints one line of JSON: {"status": "committed" | "unchanged" | "skipped"
+| "failed", "reason", "files", "commit", "repository", "branch"}. Exits 0
+unless the arguments are wrong: the files stay in secrets/ in any case.
+"""
+
+import argparse
+import fnmatch
+import json
+import os
+import pathlib
+import subprocess
+import sys
+
+PATTERNS = ("{host}-tls.crt", "{host}-pki-*.crt", "{host}-ssh-user-ca.pub", "{host}-ssh-host-ca.pub",
+            "{host}-identity.json")
+AUTHOR = ("nixlab deploy", "deploy@nixlab")
+
+
+class Failed(Exception):
+    pass
+
+
+def git(cwd, *args, check=True):
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+    env.pop("GIT_DIR", None)
+    env.pop("GIT_WORK_TREE", None)
+    result = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True,
+                            stdin=subprocess.DEVNULL, timeout=60)
+    if check and result.returncode != 0:
+        raise Failed((result.stderr or result.stdout).strip() or f"git {args[0]} failed")
+    return result
+
+
+def public_files(secrets_dir, host):
+    """The host's public outputs in secrets_dir, sorted by name."""
+    folder = pathlib.Path(secrets_dir)
+    if not folder.is_dir():
+        return []
+    patterns = [p.format(host=host) for p in PATTERNS]
+    return sorted((f for f in folder.iterdir()
+                   if f.is_file() and any(fnmatch.fnmatchcase(f.name, p) for p in patterns)),
+                  key=lambda f: f.name)
+
+
+def branch_repository(networks_dir):
+    """(repository, branch) the network folder's files are committed to,
+    or raises Failed with why there is none."""
+    folder = pathlib.Path(networks_dir).resolve()
+    top = git(folder, "rev-parse", "--show-toplevel", check=False)
+    if top.returncode != 0:
+        raise Failed("the network folder isn't a git repository")
+    if pathlib.Path(top.stdout.strip()).resolve() != folder:
+        raise Failed("the network folder isn't a repository of its own")
+    common = pathlib.Path(git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
+    if common.name != ".git":
+        raise Failed("the network repository has no working tree")
+    repo = common.parent
+    branch = git(repo, "symbolic-ref", "-q", "--short", "HEAD", check=False)
+    if branch.returncode != 0:
+        raise Failed("the network repository has no branch checked out")
+    return repo, branch.stdout.strip()
+
+
+def publish(networks_dir, network, host, secrets_dir):
+    result = {"status": "skipped", "reason": "", "files": [], "commit": "", "repository": "", "branch": ""}
+    files = public_files(secrets_dir, host)
+    if not files:
+        result["reason"] = f"{secrets_dir} has no public outputs for {host}"
+        return result
+    try:
+        repo, branch = branch_repository(networks_dir)
+    except Failed as err:
+        result["reason"] = str(err)
+        return result
+    result.update(repository=str(repo), branch=branch)
+    dest = repo / "public" / network
+    names = []
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+        for source in files:
+            target = dest / source.name
+            content = source.read_bytes()
+            if not target.is_file() or target.read_bytes() != content:
+                target.write_bytes(content)
+            target.chmod(0o644)
+            names.append(f"public/{network}/{source.name}")
+        result["files"] = names
+        git(repo, "add", "--", *names)
+        if git(repo, "diff", "--cached", "--quiet", "--", *names, check=False).returncode == 0:
+            result["status"] = "unchanged"
+            return result
+        message = (f"Public outputs of {network}.{host}\n\n"
+                   "Written by a deploy (scripts/publish-public): " + ", ".join(f.name for f in files) + ".")
+        git(repo, "-c", f"user.name={AUTHOR[0]}", "-c", f"user.email={AUTHOR[1]}",
+            "commit", "-q", "-m", message, "--only", "--", *names)
+        result["commit"] = git(repo, "rev-parse", "HEAD").stdout.strip()
+        result["status"] = "committed"
+    except (Failed, OSError) as err:
+        result.update(status="failed", reason=str(err))
+    return result
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="scripts/publish-public")
+    parser.add_argument("--networks-dir", required=True)
+    parser.add_argument("--network", required=True)
+    parser.add_argument("--host", required=True)
+    parser.add_argument("--secrets-dir", help="default: secrets/<network>")
+    args = parser.parse_args(argv)
+    secrets_dir = args.secrets_dir or str(pathlib.Path(__file__).resolve().parent.parent / "secrets" / args.network)
+    print(json.dumps(publish(args.networks_dir, args.network, args.host, secrets_dir)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -49,11 +49,22 @@ def second_lab(lab):
     return yaml.safe_load(text)
 
 
+def with_example(files, path):
+    """files plus the example. An example named for another network (such
+    as home-core.yaml, network home) replaces that network instead: it's a
+    starting point for it, not an extra network."""
+    config = yaml.safe_load(path.read_text())
+    name = config["network"]["name"]
+    if name == path.stem:
+        return files + [{"file": name, "config": config}], False
+    return [f for f in files if f["file"] != name] + [{"file": name, "config": config}], True
+
+
 class Examples(unittest.TestCase):
     def test_examples_are_valid_next_to_the_fixtures(self):
         for path in sorted((ROOT / "networks" / "examples").glob("*.yaml")):
             with self.subTest(example=path.name):
-                files = load_networks() + [{"file": path.stem, "config": yaml.safe_load(path.read_text())}]
+                files, _ = with_example(load_networks(), path)
                 self.assertEqual(errors(files), [])
 
     def test_examples_are_valid_next_to_your_networks(self):
@@ -64,7 +75,9 @@ class Examples(unittest.TestCase):
             self.skipTest("no network files in networks/")
         for path in sorted((ROOT / "networks" / "examples").glob("*.yaml")):
             with self.subTest(example=path.name):
-                files = repo + [{"file": path.stem, "config": yaml.safe_load(path.read_text())}]
+                files, replaces = with_example(repo, path)
+                if replaces:
+                    self.skipTest(f"{path.name} replaces a network: its addresses and VM IDs are placeholders")
                 self.assertEqual(errors(files), [])
 
 

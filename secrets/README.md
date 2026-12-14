@@ -1,6 +1,6 @@
 # Secrets
 
-Credentials for each host, one folder per network:
+Credentials for each host, one folder per network. On the [home core](../README.md#the-home-core) this folder is on the UI machine, at `/var/lib/nixlab/nixos/secrets/`, as part of its bootstrap set, and a workstation has none ([below](#on-the-home-core)).
 
 ```text
 secrets/<network>/<host>.env           # read by the host's deploy, or imported into the network's OpenBao (below)
@@ -12,6 +12,9 @@ secrets/<network>/<openbao>-pki-<net>.crt      # written by deploys: its interme
 secrets/<network>/<openbao>-ssh-user-ca.pub  # written by deploys: its SSH user CA's public key
 secrets/<network>/<openbao>-ssh-host-ca.pub  # written by deploys: its SSH host CA's public key
 secrets/<network>/<openbao>-deploy-token     # written by deploys: the token other deploys read secrets with
+secrets/<network>/<openbao>-admin-token      # written by deploys: the nixlab-admin token deploys use in place of the root token
+secrets/<network>/<openbao>-nixlab-ui-pki-token  # written by deploys: the UI machine's token for its own HTTPS certificate
+secrets/<network>/<openbao>-identity.json    # written by deploys: the OpenBao deploys expect (cluster ID, CA fingerprints)
 secrets/<network>/<host>-read-token          # written by deploys: a host's read-only token, also on the VM
 secrets/<network>/backups/                   # written by backups: OpenBao snapshots
 secrets/<network>/<proxy>-ca.crt       # written by deploys: the proxy's own root certificate (pki: proxy-internal)
@@ -19,6 +22,8 @@ secrets/<network>/vpn/                 # written by deploys: WireGuard keys and 
 ```
 
 Everything here except this README is gitignored. Each file holds `KEY=value` lines. `export ` and quotes around values are optional.
+
+**You don't have to write them.** For host types with a `roles/<type>/secrets.yaml` (all in the table but workstation), a deploy makes each secret the host is missing: a default such as the admin's user name, or a random password or key. It puts them where the host's secrets live: this folder, with `<host>.env` created readable only by you, or OpenBao when the network keeps its secrets there, without a file. It never replaces a value that exists, and a key a type gains later is added alone. The deploy names the keys it made, never their values. To choose your own, write the file, or change the value in OpenBao, before the first deploy or afterwards, then deploy the host again. The `env.example` files show the same keys, for writing them by hand. Postgres' `<host>-users.env` and the workstation's file are never made: they hold your own choices.
 
 | Host type | File | Example |
 |---|---|---|
@@ -42,10 +47,15 @@ These files are written by deploys, not by you:
 - `<openbao>-ssh-user-ca.pub`: the public key of an OpenBao host's [SSH user CA](../roles/openbao/README.md#ssh-certificates). Not secret, but the deploys of every network that trusts the CA write it onto their hosts, so it is never overwritten: a deploy stops if the CA's key no longer matches it.
 - `<openbao>-ssh-host-ca.pub`: the public key of an OpenBao host's [SSH host CA](../roles/openbao/README.md#ssh-host-certificates), which your SSH client trusts through `scripts/ssh-cert --trust-hosts`. Guarded the same way.
 - `<openbao>-deploy-token` and `<host>-read-token`: an OpenBao host's [tokens](../roles/openbao/README.md#the-networks-tokens) for its network's deploys, and for each host to read its own secrets. Secret. Made again when missing or revoked.
+- `<openbao>-admin-token`: the [`nixlab-admin` token](../roles/openbao/README.md#the-admin-token). Deploys use it for everything they used the root token for, except the few requests kept for root. Secret. Made again when missing or refused.
+- `<openbao>-nixlab-ui-pki-token`: the UI machine's token, which may only ask `pki-nixlab/issue/ui` for the UI's HTTPS certificate. Secret. Renewed by the UI machine's daily `nixlab-ui-cert` timer.
+- `<openbao>-identity.json`: the [identity](../roles/openbao/README.md#its-identity) of the OpenBao that deploys expect, its `cluster_id` and its CAs' fingerprints. A different OpenBao at the address stops every deploy that would use it. Not secret. Move it away only to accept a new OpenBao on purpose.
 - `backups/<openbao>-<time>.snap`: [snapshots](../roles/openbao/README.md#backups) of an OpenBao. Encrypted, but restoring one needs `<openbao>-init.json`; keep both, off this machine.
 - `vpn/`: the router's [VPN](../roles/router/README.md#vpn) keys, made on the first deploy and kept after that. `<name>.key` files are private keys. `<peer>.conf` files are ready-to-use client configurations, and contain the peer's private key. Deleting `<router>.key` makes a new router key on the next deploy, and every client file has to be handed out again.
 
 Proxmox and SSH key settings are still in `proxmox/.env`.
+
+The files that aren't secret (`-pki-` certificates, `-tls.crt`, the SSH CA keys and `-identity.json`) are also committed by each OpenBao deploy to `public/<network>/` in the network repository, for workstations that have no `secrets/`.
 
 ## Networks with an OpenBao host
 
@@ -58,7 +68,8 @@ On every deploy of a host, [roles/host_secrets](../roles/host_secrets/tasks/main
 | exists | nothing yet | **Imported:** the file's values are written to OpenBao, and the deploy says you can delete the file. |
 | any | has the secret, same as the file or no file | **Read from OpenBao.** |
 | differs | has the secret | **Stops**, naming the keys that differ (never the values). `-e secrets_push=true` makes the file win: it is written as a new version, and `bao kv rollback` brings the old one back. |
-| missing | nothing | Stops, with the usual hint to copy `env.example`. |
+| missing | nothing | **Made in OpenBao** from the type's `secrets.yaml`, without a file. For a type without one, it stops, with the usual hint to copy `env.example`. |
+| exists, or OpenBao has some | with keys missing | The missing ones are made and added to both, so they still agree. |
 
 To change a secret afterwards, either `bao kv patch <network>/<host> KEY=value` and redeploy the host, or edit the file and redeploy with `-e secrets_push=true`. To read one: `bao kv get <network>/<host>` (see [Using OpenBao](../roles/openbao/README.md#using-openbao) for `BAO_ADDR` and `BAO_TOKEN`).
 
@@ -74,3 +85,17 @@ The deploy reaches OpenBao with the network's deploy token (`<openbao>-deploy-to
 What stays a file, on purpose: `<openbao>-init.json` (it unlocks OpenBao, so it can't live in it), `<proxy>-ca.crt`, the `-pki-` certificates and `vpn/` (written by deploys, handed to your own machines), and `proxmox/.env`.
 
 Destroying the openbao host deletes every secret in it: any host whose `.env` file you deleted after the import then has no secrets anywhere. Destroying a host leaves its `<network>/<host>` secret, as it leaves the file. Moving a host to another network, or renaming a network, means its secrets are looked up in the new network's store, as with files; see [MOVING-HOSTS.md](../docs/MOVING-HOSTS.md#secrets-are-found-by-name).
+
+## On the home core
+
+The UI machine holds this folder and runs every deploy, so the files above are made there. Home's hosts keep their secrets in `home.openbao` (`home/<host>`), and their `.env` files are only a way to put values in.
+
+- **Seeing and changing secrets:** on the UI's **Secrets** page (admins only). It lists where each host's secrets are and which keys are set, never the values. Showing or changing a host's values asks for a fresh code from your authenticator app, and is logged to `ui-state/secrets.log` with the account and the keys, never the values. After a change, deploy the host to use it.
+- **Backup:** **Download backup…** on the same page gives one `.tar.gz` holding all of the following:
+  - this folder, including OpenBao's unseal keys and root token;
+  - `proxmox/.env` and its key files;
+  - the UI's accounts;
+  - each host's secrets as OpenBao holds them.
+
+  It isn't encrypted. Keep it somewhere that is neither the UI machine nor OpenBao, and take a new one after changes. It includes the OpenBao snapshots in `secrets/<network>/backups/`, so run `openbao-backup.yaml` first for a current one.
+- **A workstation** keeps no `secrets/` once it has moved to the core ([MIGRATING-TO-HOME-CORE.md](../docs/MIGRATING-TO-HOME-CORE.md), step 8). It trusts home's TLS root and SSH host CA from `public/home/` in a clone of the network repository.

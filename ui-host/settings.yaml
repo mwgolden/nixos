@@ -1,0 +1,31 @@
+# The UI machine: the VM the web UI runs on, at nixlab.home.arpa. It isn't
+# in any network file, so no network's deploy or destroy touches it; it is
+# set up by playbooks/ui-host.yaml alone. See docs/plans/HOME-CORE.md, 2.1.
+
+vm_id: 101                # outside the IDs the network files use
+name: nixlab
+ip: 192.168.1.2           # must be in reserved: in networks/<network>.yaml
+network: home             # the home network whose LAN it sits on
+cores: 2
+memory_mb: 4096
+storage: local-lvm        # for its disk, a full copy of the template's
+
+# Public keys for admin SSH logins (setup, updates, terminal deploys,
+# account resets). Plain keys, so getting in never depends on OpenBao.
+admin_key_files:
+  - ~/.ssh/nixlab_admin.pub
+
+# What the UI machine runs from, installed the first time only: afterwards
+# its copies are the real ones and are never replaced (HOME-CORE.md, 2.1).
+#   networks_from   a git repository (a clone's folder, or a URL, cloned
+#                   on the workstation), installed with its history and
+#                   remote; or a folder whose *.yaml files become the
+#                   network repository's first commit
+#   bootstrap_from  a folder holding proxmox/.env and secrets/, as this
+#                   checkout does, or an unpacked backup from the UI's
+#                   Secrets page (with its accounts); .env's key files are
+#                   copied as well
+# Empty leaves that one out. Moving the real ones over is the migration
+# (roadmap E12).
+networks_from: ""
+bootstrap_from: ""

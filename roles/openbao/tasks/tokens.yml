@@ -11,11 +11,17 @@
 # missing, expired or revoked is made again. -e openbao_rotate_tokens=true
 # replaces them all and revokes the old ones. Included from configure.yml
 # when this host keeps its network's secrets. Runs on the VM.
+#
+# With openbao_token_set ([{name, policy, file}]), it makes and renews
+# those tokens instead, the same way: pki.yml does, for the UI's, and
+# admin-token.yml for the admin token. Requests use openbao_token (token.yml),
+# or openbao_tokens_with when given.
 
 - name: Note the tokens
   ansible.builtin.set_fact:
     openbao_tokens: >-
-      {{ [openbao_network_mount | openbao_deploy_token(vm.name)]
+      {{ openbao_token_set if openbao_token_set is defined else
+         [openbao_network_mount | openbao_deploy_token(vm.name)]
          + (nixlab | openbao_read_tokens(vm.network.name)) }}
 
 - name: Write the tokens' policies
@@ -23,7 +29,7 @@
     url: "{{ openbao_local_url }}/v1/sys/policies/acl/{{ item.name }}"
     method: PUT
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_tokens_with | default(openbao_token) }}"
     body_format: json
     body:
       policy: "{{ item.policy }}"
@@ -41,7 +47,7 @@
     url: "{{ openbao_local_url }}/v1/auth/token/lookup"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_tokens_with | default(openbao_token) }}"
     body_format: json
     body:
       token: "{{ lookup('ansible.builtin.file', role_path ~ '/../../' ~ item.file, errors='ignore') | default('', true) | trim or 'none' }}"
@@ -65,7 +71,7 @@
     url: "{{ openbao_local_url }}/v1/auth/token/renew"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_tokens_with | default(openbao_token) }}"
     body_format: json
     body:
       token: "{{ lookup('ansible.builtin.file', role_path ~ '/../../' ~ item.file) | trim }}"
@@ -82,7 +88,7 @@
     url: "{{ openbao_local_url }}/v1/auth/token/revoke"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_tokens_with | default(openbao_token) }}"
     body_format: json
     body:
       token: "{{ lookup('ansible.builtin.file', role_path ~ '/../../' ~ item.file) | trim }}"
@@ -100,7 +106,7 @@
     url: "{{ openbao_local_url }}/v1/auth/token/create-orphan"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_tokens_with | default(openbao_token) }}"
     body_format: json
     body:
       policies: ["{{ item.name }}"]
@@ -136,4 +142,11 @@
       in secrets/{{ vm.network.name }}/. The deploys of {{ vm.network.name }}'s
       hosts now use deploy-{{ openbao_network_mount }} instead of the root token,
       and each host gets its read-only token on its next deploy.
-  when: openbao_tokens_made.results | length > 0
+  when: openbao_tokens_made.results | length > 0 and openbao_token_set is not defined
+
+- name: Report the new tokens
+  ansible.builtin.debug:
+    msg: >-
+      Made {{ openbao_tokens_made.results | map(attribute='item.name') | join(', ') }}:
+      {{ openbao_tokens_made.results | map(attribute='item.file') | join(', ') }}.
+  when: openbao_tokens_made.results | length > 0 and openbao_token_set is defined

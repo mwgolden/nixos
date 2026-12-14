@@ -5,30 +5,101 @@ import contextlib
 import json
 import os
 import pathlib
+import re
 
 import yaml
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import editor
-from .access import Access
+from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role, step_up_needed
 from .locks import Locks
 from .networks import InvalidNetworks, Networks
+from .openbao import OpenBaoHealth, UnsealError
+from .backup import Backup
+from .remote import RemoteError, Remotes
+from .secrets import HostSecrets, SecretsError
 from .proxmox import Proxmox
+from .releases import ReleaseError, Releases, Selection
+from .repo import GitError, Repo
 from .runs import RunError, Runs
 from .sshcert import CertError, Certificates
 from .template import Template
+from . import totp
+from .users import ROLES, AccountError, Accounts
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 # The built front end: ui/web/dist, or the image's copy in Docker.
 WEB_DIST = pathlib.Path(os.environ.get("NIXLAB_UI_WEB") or ROOT / "ui" / "web" / "dist")
 
 
+class LoginRequest(BaseModel):
+    name: str
+    password: str
+    code: str
+
+
+class AccountRequest(BaseModel):
+    name: str
+    role: str
+    password: str
+    secret: str      # from /api/accounts/enrol
+    app_code: str    # from the new account's authenticator app, proving it's enrolled
+    code: str = ""   # a fresh code of the admin's own (asking again)
+
+
+class RoleRequest(BaseModel):
+    role: str
+    code: str = ""
+
+
+class StepUpRequest(BaseModel):
+    code: str = ""
+
+
+class SecretsRequest(BaseModel):
+    code: str = ""
+    values: dict[str, str] = {}
+
+
+class RemoteRequest(BaseModel):
+    code: str = ""
+    kind: str  # "gitea", "url" or "none"
+    host: str = ""
+    repo: str = "networks"
+    url: str = ""
+
+
 class ValidateRequest(BaseModel):
     name: str
     text: str
+
+
+class NewNetworkRequest(BaseModel):
+    name: str
+    type: str = "isolated"
+    bridge: str = ""
+    cidr: str = ""
+    gateway: str = ""
+    nameserver: str = ""
+    upstream: str = ""  # isolated
+    dhcp_start: str = ""  # isolated: required; home: the home router's pool, optional
+    dhcp_end: str = ""
+    router_vm_id: int | None = None  # isolated
+    wan_ip: str = ""  # isolated: the router's address on the upstream network
+    dry_run: bool = False
+
+
+class DeleteNetworkRequest(BaseModel):
+    confirm: str
+    code: str | None = None
+    remove_bridge: bool = False
+
+
+class LayoutRequest(BaseModel):
+    positions: dict[str, dict[str, float]]  # diagram node id -> {"x", "y"}
 
 
 class PreviewRequest(BaseModel):
@@ -51,16 +122,29 @@ class SignRequest(BaseModel):
     ttl: str = ""
 
 
+class ReleaseRequest(BaseModel):
+    code_name: str = ""
+    notes: str = ""
+
+
 class RunRequest(BaseModel):
     action: str
     network: str | None = None
     host: str | None = None
     confirm: str | None = None
     options: dict[str, bool] = {}
+    code: str = ""  # a fresh TOTP code, for actions that ask again
 
 
-def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None, template=None,
-               bao_session=None):
+def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None, template=None,
+               bao_session=None, secure=False, sessions=None, logins=None, plain_hosts=(), gitea_session=None,
+               home=None):
+    """accounts: ui.server.users.Accounts. hosts: the Host headers served
+    (access.local_hosts). secure: served over HTTPS, so cookies are too.
+    plain_hosts: with secure, Host headers also served over plain HTTP
+    (127.0.0.1, for the SSH tunnel), whose cookies aren't marked Secure."""
+    sessions = sessions or Sessions()
+    logins = logins or Logins(pathlib.Path(root) / "ui-state" / "logins.log")
     networks = Networks(root)
     settings = yaml.safe_load((pathlib.Path(root) / "proxmox" / "vars.yaml").read_text()) or {}
     if proxmox is None:
@@ -71,6 +155,10 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
     if runs is None:
         runs = Runs(root, networks, locks, template_name=template.name)
     certificates = Certificates(root, networks, session=bao_session)
+    openbao = OpenBaoHealth(pathlib.Path(root), networks, session=bao_session)
+    host_secrets = HostSecrets(pathlib.Path(root), networks, session=bao_session)
+    backup = Backup(pathlib.Path(root), networks, host_secrets, users_file=getattr(accounts, "path", None))
+    remotes = Remotes(pathlib.Path(root), networks, host_secrets, session=gitea_session, home=home)
 
     @contextlib.asynccontextmanager
     async def lifespan(_):
@@ -79,6 +167,144 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
         await asyncio.to_thread(runs.stop_all)
 
     api = FastAPI(title="nixlab", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+    # Signing in
+
+    cookie_name = Access(None, sessions, hosts, secure, plain_hosts).cookie
+
+    @api.get("/api/session")
+    def session_state(request: Request):
+        """Who is signed in, or whether there are any accounts at all."""
+        session = request.scope.get("state", {}).get("session")
+        if session is None:
+            return {"signed_in": False, "accounts": bool(accounts.names())}
+        return {"signed_in": True, "user": session["user"], "role": session["role"],
+                "idle_seconds": sessions.idle, "ends": session["created"] + sessions.longest}
+
+    @api.post("/api/login")
+    def login(request: LoginRequest, raw: Request):
+        address = raw.client.host if raw.client else "unknown"
+        name = request.name.strip()
+        wait = logins.wait(name, address)
+        if wait:
+            return JSONResponse({"detail": f"Too many failed logins. Try again in {wait} seconds."},
+                                status_code=429, headers={"Retry-After": str(wait)})
+        # The password check costs the same for unknown names (users.check_login), and
+        # the answer doesn't say which part was wrong. A code is only spent once the
+        # password is right.
+        password_ok = accounts.check_login(name, request.password)
+        code_ok = password_ok and accounts.use_code(name, request.code)
+        if not (password_ok and code_ok):
+            logins.failed(name, address, "password" if not password_ok else "code")
+            return JSONResponse({"detail": "Wrong name, password or code."}, status_code=401)
+        logins.succeeded(name, address)
+        user = accounts.get(name)
+        sid = sessions.create(name, user["role"])
+        response = JSONResponse({"signed_in": True, "user": name, "role": user["role"]})
+        response.set_cookie(cookie_name, sid, httponly=True, samesite="strict", secure=raw.url.scheme == "https", path="/",
+                            max_age=sessions.longest)
+        return response
+
+    @api.post("/api/logout")
+    def logout(request: Request):
+        session = request.scope.get("state", {}).get("session")
+        if session:
+            sessions.end(session["id"])
+        response = JSONResponse({"signed_in": False})
+        response.delete_cookie(cookie_name, path="/", httponly=True, samesite="strict",
+                               secure=request.url.scheme == "https")
+        return response
+
+    def step_up(raw, code):
+        """None when the session may go ahead with a destructive action (it
+        gave a fresh code within the window, or gives one now), else the
+        refusal."""
+        session = raw.scope["state"]["session"]
+        if sessions.stepped_up(session["id"]):
+            return None
+        address = raw.client.host if raw.client else "unknown"
+        wait = logins.wait(session["user"], address)
+        if wait:
+            return JSONResponse({"detail": f"Too many wrong codes. Try again in {wait} seconds.", "step_up": True},
+                                status_code=429)
+        if code and accounts.use_code(session["user"], code):
+            sessions.update(session["id"], stepped_up=sessions.clock())
+            return None
+        if code:
+            logins.failed(session["user"], address, "step-up code")
+        return JSONResponse({"detail": "Enter a fresh code from your authenticator app to do this."
+                                       if not code else "That code is wrong or was already used.",
+                             "step_up": True}, status_code=403)
+
+    def who(raw):
+        """The signed-in account, and the identity its git commits and tags use."""
+        name = raw.scope["state"]["session"]["user"]
+        return name, (name, f"{name}@nixlab-ui")
+
+    # Accounts (admins only: access.ADMIN_PATHS)
+
+    def admins():
+        return [u for u in accounts.summary() if u["role"] == "admin"]
+
+    @api.get("/api/accounts")
+    def list_accounts():
+        return {"accounts": accounts.summary(), "sessions": sessions.of(), "roles": list(ROLES)}
+
+    @api.post("/api/accounts/enrol")
+    def enrol():
+        """A new TOTP secret for an account about to be made, with its QR
+        code when qrencode is installed. Nothing is saved yet."""
+        secret = totp.new_secret()
+        return {"secret": secret, "uri": totp.uri(secret, "new account"), "qr_svg": totp.qr(
+            totp.uri(secret, "new account"), "SVG")}
+
+    @api.post("/api/accounts")
+    def add_account(request: AccountRequest, raw: Request):
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        if totp.verify(request.secret, request.app_code) is None:
+            return JSONResponse({"detail": "The code from the new account's app doesn't match: scan the QR code "
+                                           "again, check the phone's clock, and use the next code."}, status_code=400)
+        try:
+            accounts.add(request.name.strip(), request.password, request.role, request.secret)
+        except AccountError as err:
+            return JSONResponse({"detail": str(err)}, status_code=400)
+        return list_accounts()
+
+    @api.post("/api/accounts/{name}/remove")
+    def remove_account(name: str, request: StepUpRequest, raw: Request):
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        if [a["name"] for a in admins()] == [name]:
+            return JSONResponse({"detail": f"{name} is the only admin: make another admin first."}, status_code=409)
+        try:
+            accounts.remove(name)
+        except AccountError as err:
+            return JSONResponse({"detail": str(err)}, status_code=404)
+        sessions.end_user(name)
+        return list_accounts()
+
+    @api.post("/api/accounts/{name}/role")
+    def change_role(name: str, request: RoleRequest, raw: Request):
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        if request.role != "admin" and [a["name"] for a in admins()] == [name]:
+            return JSONResponse({"detail": f"{name} is the only admin: make another admin first."}, status_code=409)
+        try:
+            accounts.set_role(name, request.role)
+        except AccountError as err:
+            return JSONResponse({"detail": str(err)}, status_code=400)
+        sessions.end_user(name)  # its sessions carry the old role
+        return list_accounts()
+
+    @api.post("/api/accounts/sessions/{short}/end")
+    def end_session(short: str):
+        if not sessions.end_short(short):
+            return JSONResponse({"detail": "No such session."}, status_code=404)
+        return list_accounts()
 
     def require_name(name):
         if networks.path(name) is None:
@@ -94,14 +320,166 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
         require_name(name)
         text = networks.read_text(name)
         if text is None:
-            raise HTTPException(404, f"There is no networks/{name}.yaml.")
-        return {"name": name, "file": f"networks/{name}.yaml", "text": text, "hash": editor.text_hash(text),
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
+        return {"name": name, "file": networks.label(name), "text": text, "hash": editor.text_hash(text),
                 "data": editor.data(text), **networks.validate(name, text)}
+
+    @api.get("/api/repo")
+    def repo_state():
+        """The network folder's git state: branch, last commit, changed
+        files, remote, ahead and behind (against the last fetch)."""
+        try:
+            return Repo(networks.dir).state()
+        except GitError as err:
+            return JSONResponse({"detail": str(err)}, status_code=500)
+
+    @api.post("/api/repo/sync")
+    def repo_sync():
+        """Fetch, fast-forward if only the remote moved, push if only this
+        copy did; never a merge."""
+        try:
+            return Repo(networks.dir).sync()
+        except GitError as err:
+            return JSONResponse({"detail": str(err)}, status_code=500)
+
+    def releases():
+        return Releases(Repo(networks.dir), networks, Repo(root))
+
+    @api.get("/api/releases")
+    def list_releases(fetch: bool = True):
+        """Every release, newest first, with whether its tag moved since it
+        was first seen; fetches new tags first unless fetch=false."""
+        return releases().listing(fetch=fetch)
+
+    @api.post("/api/releases")
+    def make_release(request: ReleaseRequest, raw: Request):
+        """Tags the branch's head as a release, when every file as
+        committed passes the checks, and pushes the tag."""
+        try:
+            return releases().make(request.code_name, request.notes, author=who(raw)[1])
+        except (ReleaseError, GitError) as err:
+            return JSONResponse({"detail": str(err)}, status_code=409)
+
+    @api.get("/api/releases/selected")
+    def selected_release():
+        return Selection(releases()).status()
+
+    @api.get("/api/releases/{tag}/preview")
+    def preview_release(tag: str):
+        """What selecting it would do: checks, diff, rollback, dropped hosts."""
+        try:
+            return Selection(releases()).preview(tag)
+        except (ReleaseError, GitError) as err:
+            return JSONResponse({"detail": str(err)}, status_code=409)
+
+    @api.post("/api/releases/{tag}/select")
+    def select_release(tag: str, raw: Request):
+        try:
+            return Selection(releases()).select(tag, by=who(raw)[0])
+        except (ReleaseError, GitError) as err:
+            return JSONResponse({"detail": str(err)}, status_code=409)
+
+    @api.get("/api/openbao")
+    def openbao_state(refresh: bool = False):
+        """Each OpenBao's health: active, sealed, not initialized, unreachable."""
+        try:
+            return openbao.state(refresh)
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+
+    @api.post("/api/openbao/{host_id}/unseal")
+    def unseal_openbao(host_id: str, request: StepUpRequest, raw: Request):
+        """Unseals it with its init file's keys. Admins only, asking again."""
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        try:
+            return openbao.unseal(host_id)
+        except UnsealError as err:
+            return JSONResponse({"detail": str(err)}, status_code=err.status)
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+
+    # Hosts' secrets (admins only: access.ADMIN_PATHS). Seeing or changing
+    # values asks again for a fresh code.
+
+    @api.get("/api/secrets")
+    def secrets_listing():
+        """Where each host's secrets are and which keys are set, no values."""
+        try:
+            return host_secrets.listing()
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+
+    @api.post("/api/secrets/backup")
+    def secrets_backup(request: StepUpRequest, raw: Request):
+        """Everything that can't be made again, as a .tar.gz (backup.py)."""
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        try:
+            name, data = backup.make(who(raw)[0])
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+        return StreamingResponse(iter([data]), media_type="application/gzip",
+                                 headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                          "Cache-Control": "no-store"})
+
+    @api.post("/api/secrets/{host_id}/read")
+    def secrets_read(host_id: str, request: StepUpRequest, raw: Request):
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        try:
+            return host_secrets.read(host_id, who(raw)[0])
+        except SecretsError as err:
+            return JSONResponse({"detail": str(err)}, status_code=err.status)
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+
+    @api.post("/api/secrets/{host_id}")
+    def secrets_write(host_id: str, request: SecretsRequest, raw: Request):
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        try:
+            return host_secrets.write(host_id, request.values, who(raw)[0])
+        except SecretsError as err:
+            return JSONResponse({"detail": str(err)}, status_code=err.status)
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+
+    # The network repository's remote (admins only: access.ADMIN_PATHS).
+    # Changing it asks again for a fresh code: it decides where the network
+    # files go.
+
+    @api.get("/api/remote")
+    def remote_status():
+        return remotes.status()
+
+    @api.post("/api/remote")
+    def remote_change(request: RemoteRequest, raw: Request):
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        user = who(raw)[0]
+        try:
+            if request.kind == "gitea":
+                return remotes.use_gitea(request.host, request.repo, user)
+            if request.kind == "url":
+                return remotes.use_url(request.url, user)
+            if request.kind == "none":
+                return remotes.remove(user)
+        except (RemoteError, GitError) as err:
+            return JSONResponse({"detail": str(err)}, status_code=409)
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+        return JSONResponse({"detail": "kind is gitea, url or none."}, status_code=422)
 
     @api.get("/api/schema")
     def schema():
         """Each host type's settings, for the editor's forms."""
-        return {"host_types": networks.nc.HOST_TYPES,
+        return {"host_types": networks.nc.HOST_TYPES, "data_disk_types": networks.nc.DATA_DISK_TYPES,
                 "settings": {kind: networks.nc.settings_schema(kind) for kind in networks.nc.HOST_TYPES},
                 "next_vm_id": networks.next_vm_id()}
 
@@ -113,24 +491,30 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
         require_name(name)
         disk = networks.read_text(name)
         if disk is None:
-            raise HTTPException(404, f"There is no networks/{name}.yaml.")
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
         text = disk if request.text is None else request.text
         try:
             if request.changes:
                 text = editor.apply(text, request.changes)
         except editor.EditError as err:
             raise HTTPException(400, str(err))
+        found = editor.hosts_changed(disk, text)
+        network_changed, changes = found if found else (False, [])
         return {"name": name, "text": text, "data": editor.data(text), "hash": editor.text_hash(disk),
-                "diff": editor.diff(disk, text, name), **networks.validate(name, text)}
+                "diff": editor.diff(disk, text, name),
+                # What saving would commit, and as what.
+                "summary": editor.change_summary(name, disk, text) if text != disk else None,
+                "changes": {"network": network_changed, "hosts": {verb: names for verb, names in changes if names}},
+                **networks.validate(name, text)}
 
     @api.put("/api/networks/{name}")
-    def save(name: str, request: SaveRequest):
+    def save(name: str, request: SaveRequest, raw: Request):
         require_name(name)
         disk = networks.read_text(name)
         if disk is None:
-            raise HTTPException(404, f"There is no networks/{name}.yaml.")
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
         if editor.text_hash(disk) != request.base_hash:
-            return JSONResponse({"detail": f"networks/{name}.yaml changed on disk since you opened it. "
+            return JSONResponse({"detail": f"{networks.label(name)} changed on disk since you opened it. "
                                            "Reload it, then make your changes again."}, status_code=409)
         busy = locks.busy("network", name)
         if busy:
@@ -141,7 +525,208 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
                                            "all the network files.",
                                  "errors": checks["errors"] + checks["other_errors"]}, status_code=422)
         networks.write_text(name, request.text)
-        return {"name": name, "hash": editor.text_hash(request.text), "text": request.text}
+        result = {"name": name, "hash": editor.text_hash(request.text), "text": request.text,
+                  "commit": None, "commit_error": None, "push_error": None}
+        repo = Repo(networks.dir)
+        if repo.why_not() is None:
+            try:
+                result["commit"] = repo.commit_file(f"{name}.yaml", editor.change_summary(name, disk, request.text),
+                                                    author=who(raw)[1])
+            except GitError as err:
+                result["commit_error"] = f"Saved, but not committed: {err}"
+            if result["commit"]:
+                result["push_error"] = repo.push()
+        return result
+
+    @api.get("/api/networks/{name}/history")
+    def history(name: str):
+        """The network file's newest commits, each with the hosts it added,
+        removed or changed, for a host's History tab. Empty when the
+        folder isn't a repository."""
+        require_name(name)
+        if networks.read_text(name) is None:
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
+        repo = Repo(networks.dir)
+        if repo.why_not() is not None:
+            return {"commits": [], "repository": False}
+        commits = []
+        for c in repo.file_log(f"{name}.yaml"):
+            found = editor.hosts_changed(c.pop("parent_text") or "{}", c.pop("text") or "{}")
+            network_changed, changes = found if found else (False, [])
+            c["network"] = network_changed
+            c["hosts"] = {verb: names for verb, names in changes if names}
+            commits.append(c)
+        return {"commits": commits, "repository": True}
+
+    # New networks, and deleting one with its VMs.
+
+    @api.get("/api/new-network/suggest")
+    def suggest_network(type: str = "isolated", upstream: str | None = None):
+        return networks.suggest_new(type, upstream)
+
+    def new_network_text(r):
+        """The file for a new network, made with the editor (no YAML is built by hand)."""
+        net = {"name": r.name, "type": r.type, "bridge": r.bridge, "cidr": r.cidr, "gateway": r.gateway,
+               "nameserver": r.nameserver}
+        if r.type == "isolated":
+            net["upstream"] = r.upstream
+        if r.dhcp_start or r.dhcp_end or r.type == "isolated":
+            net["dhcp"] = {"start": r.dhcp_start, "end": r.dhcp_end, "lease_time": "12h"}
+        hosts = []
+        if r.type == "isolated":
+            hosts.append({"name": "router", "type": "router", "vm_id": r.router_vm_id, "ip": r.gateway, "wan_ip": r.wan_ip})
+        text = editor.apply("", [{"op": "set", "path": ["network"], "value": net},
+                                 {"op": "set", "path": ["hosts"], "value": hosts}])
+        return (f"# The {r.name} network, made in the web UI. Settings: networks/README.md.\n\n" + text)
+
+    @api.post("/api/new-network")
+    def new_network(request: NewNetworkRequest, raw: Request):
+        """Checks (dry_run) or makes networks/<name>.yaml, with its router
+        when it's isolated. Refused when the file exists or has problems;
+        committed when the folder is a repository."""
+        require_name(request.name)
+        if request.type not in ("isolated", "home"):
+            raise HTTPException(400, "type is isolated or home.")
+        exists = networks.read_text(request.name) is not None
+        text = new_network_text(request)
+        checks = networks.validate(request.name, text)
+        if exists:
+            checks = {**checks, "valid": False, "errors": [f"{networks.label(request.name)} already exists."] + checks["errors"]}
+        if request.dry_run:
+            return {"text": text, **checks}
+        if not has_role(raw.scope["state"]["session"]["role"], "operator"):
+            return JSONResponse({"detail": "Making a network needs the operator role."}, status_code=403)
+        if not checks["valid"]:
+            return JSONResponse({"detail": "Not made: the file would have problems.",
+                                 "errors": checks["errors"] + checks["other_errors"]}, status_code=422)
+        networks.write_text(request.name, text)
+        result = {"name": request.name, "file": networks.label(request.name), "commit": None, "commit_error": None}
+        repo = Repo(networks.dir)
+        if repo.why_not() is None:
+            try:
+                result["commit"] = repo.commit_file(f"{request.name}.yaml", editor.change_summary(request.name, None, text),
+                                                    author=who(raw)[1])
+            except GitError as err:
+                result["commit_error"] = f"Made, but not committed: {err}"
+            if result["commit"]:
+                repo.push()
+        return result
+
+    def remove_network_file(name, author):
+        """Deletes networks/<name>.yaml and its layout, committing that. Returns a message."""
+        files = [f"{name}.yaml", f"{name}.layout.json"]
+        for f in files:
+            (networks.dir / f).unlink(missing_ok=True)
+        repo = Repo(networks.dir)
+        if repo.why_not() is not None:
+            return f"Deleted {networks.label(name)}."
+        commit = repo.commit_files(files, f"Delete network {name}", author=author)
+        push = repo.push() if commit else None
+        return f"Deleted {networks.label(name)}" + (f", committed as {commit}." if commit else ".") + (f" {push}" if push else "")
+
+    @api.post("/api/networks/{name}/delete")
+    def delete_network(name: str, request: DeleteNetworkRequest, raw: Request):
+        """Deletes a network: destroys its VMs first (the destroy-network run)
+        when any exist, then deletes its file. Admins only, with the typed
+        name and a fresh code, like any destroy."""
+        require_name(name)
+        if networks.read_text(name) is None:
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
+        if request.confirm != name:
+            return JSONResponse({"detail": f"Type '{name}' to confirm."}, status_code=400)
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        core = networks.core_hosts(name)
+        if core:
+            return JSONResponse({"detail": f"{name} has core hosts ({', '.join(core)}), which are never deleted "
+                                           "with their network."}, status_code=409)
+        users = networks.upstream_of(name)
+        if users:
+            return JSONResponse({"detail": f"{', '.join(users)} use{'s' if len(users) == 1 else ''} {name} as "
+                                           "upstream. Delete or move them first."}, status_code=409)
+        busy = locks.busy("network", name)
+        if busy:
+            return JSONResponse({"detail": busy}, status_code=409)
+        state = proxmox.vms(refresh=True)
+        if not state["available"]:
+            return JSONResponse({"detail": f"Proxmox can't be read ({state['error']}), so whether {name}'s VMs "
+                                           "exist isn't known. Nothing was deleted."}, status_code=409)
+        try:
+            data = networks.diagram(name, state["vms"])
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+        deployed = [h["name"] for h in data["hosts"] if h["deployed"]]
+        user, author = who(raw)
+        if not deployed:
+            return {"run": None, "deleted": True, "message": remove_network_file(name, author)}
+        try:
+            run = runs.start("destroy-network", name, None, name, {"remove_bridge": request.remove_bridge}, user=user,
+                             then=(f"delete {networks.label(name)}", lambda: remove_network_file(name, author)))
+        except RunError as err:
+            if str(err).startswith("There is no network"):
+                return JSONResponse({"detail": f"{name}'s VMs exist ({', '.join(deployed)}), but the release deploys use "
+                                               f"doesn't have {name}, so they can't be destroyed from it. Select a release "
+                                               "that has it, then delete it again. Nothing was deleted."}, status_code=409)
+            return run_error(err)
+        return {"run": run, "deleted": False, "destroying": deployed}
+
+    # Where hosts were dragged to on a network's diagram, in
+    # <name>.layout.json beside its file, committed like a save.
+
+    def layout_path(name):
+        return networks.dir / f"{name}.layout.json"
+
+    @api.get("/api/networks/{name}/layout")
+    def get_layout(name: str):
+        require_name(name)
+        if networks.read_text(name) is None:
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
+        try:
+            data = json.loads(layout_path(name).read_text())
+        except (OSError, ValueError):
+            data = {}
+        positions = data.get("positions") if isinstance(data, dict) else None
+        return {"positions": positions if isinstance(positions, dict) else {}}
+
+    @api.put("/api/networks/{name}/layout")
+    def put_layout(name: str, request: LayoutRequest, raw: Request):
+        require_name(name)
+        if networks.read_text(name) is None:
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
+        positions = {k: {"x": round(v.get("x", 0)), "y": round(v.get("y", 0))}
+                     for k, v in sorted(request.positions.items()) if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", k)}
+        path = layout_path(name)
+        if positions:
+            path.write_text(json.dumps({"positions": positions}, indent=2) + "\n")
+        elif path.exists():
+            path.unlink()
+        result = {"positions": positions, "commit": None, "commit_error": None}
+        repo = Repo(networks.dir)
+        if repo.why_not() is None:
+            try:
+                result["commit"] = repo.commit_file(path.name, f"{name}: {'arrange' if positions else 'reset'} the diagram",
+                                                    author=who(raw)[1])
+            except GitError as err:
+                result["commit_error"] = f"Saved, but not committed: {err}"
+            if result["commit"]:
+                repo.push()
+        return result
+
+    @api.post("/api/networks/{name}/diagram/preview")
+    def diagram_preview(name: str, request: PreviewRequest):
+        """The diagram of an unsaved draft of the file, with the hosts'
+        state as last read. 409 while the draft has problems."""
+        require_name(name)
+        state = proxmox.vms()
+        try:
+            data = networks.diagram(name, state["vms"] if state["available"] else None, text=request.text)
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "The draft has problems, so its diagram can't be drawn.",
+                                 "errors": err.errors}, status_code=409)
+        if data is None:
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
+        return {**data, "proxmox": {k: state[k] for k in ("available", "error", "age")}}
 
     @api.get("/api/networks/{name}/diagram")
     def diagram(name: str, refresh: bool = False):
@@ -154,7 +739,7 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
                                            "the way the playbooks see them.", "errors": err.errors},
                                 status_code=409)
         if data is None:
-            raise HTTPException(404, f"There is no networks/{name}.yaml.")
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
         return {**data, "proxmox": {k: state[k] for k in ("available", "error", "age")}}
 
     @api.get("/api/proxmox")
@@ -177,7 +762,15 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
         return {"runs": [r for r in items if network is None or r.get("network") == network]}
 
     @api.post("/api/runs")
-    def start_run(request: RunRequest):
+    def start_run(request: RunRequest, raw: Request):
+        session = raw.scope["state"]["session"]
+        if request.action in ADMIN_ACTIONS and not has_role(session["role"], "admin"):
+            return JSONResponse({"detail": f"{request.action} needs the admin role; {session['user']} is "
+                                           f"{session['role']}."}, status_code=403)
+        if step_up_needed(request.action, request.options):
+            refused = step_up(raw, request.code)
+            if refused:
+                return refused
         try:
             if request.action == "template-build":
                 # Arguments first, so a wrong name doesn't read Proxmox.
@@ -185,7 +778,8 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
                 problem = template.guard(bool(request.options.get("force")))
                 if problem:
                     raise RunError(problem, 409)
-            return runs.start(request.action, request.network, request.host, request.confirm, request.options)
+            return runs.start(request.action, request.network, request.host, request.confirm, request.options,
+                              user=session["user"])
         except RunError as err:
             return run_error(err)
 
@@ -276,4 +870,4 @@ def create_app(token, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=No
                 "The front end isn't built. Run ./ui.sh, which builds it, "
                 "or build it in ui/web with npm run build.\n", status_code=503)
 
-    return Access(api, token, hosts)
+    return Access(api, sessions, hosts, secure, plain_hosts)

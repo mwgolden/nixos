@@ -1,8 +1,14 @@
 # Network files
 
-Each `<name>.yaml` here describes one network and the VMs on it. The file's name must match `network.name`. Git ignores these files: they show your addresses, port forwards and users, so they stay out of the repository. Keep them in a private repository of their own if you want their history. [tests/fixtures/networks/](../tests/fixtures/networks/) has small examples of a network on the home LAN (`home.yaml`) and an isolated one behind the router VM (`lab.yaml`).
+Each `<name>.yaml` describes one network and the VMs on it. The file's name must match `network.name`. The files show your addresses, port forwards and users, so they're never in this repository: git ignores them here.
 
-- [examples/](examples/): files that validation and deploys don't read, such as [examples/test.yaml](examples/test.yaml), a throwaway isolated network for trying out changes. Copy one into this folder to use it.
+On the [home core](../README.md#the-home-core) they're a git repository of their own on the UI machine, `/var/lib/nixlab/networks`. The web UI commits each save, deploys run only from a selected release (a tag), and the repository's remote, such as home's gitea, gets every commit and release ([ui/README.md](../ui/README.md#remote)). On a workstation they're in this folder, or wherever `NIXLAB_NETWORKS_DIR` says. [tests/fixtures/networks/](../tests/fixtures/networks/) has small examples of a network on the home LAN (`home.yaml`) and an isolated one behind the router VM (`lab.yaml`).
+
+To keep them somewhere else, such as a repository of their own, set `NIXLAB_NETWORKS_DIR` to that folder. The playbooks, the [web UI](../ui/README.md) and `scripts/ssh-cert` all read the files from there instead of from here; a relative path is relative to the repository's root.
+
+When that folder is a git repository and the web UI has selected a [release](../ui/README.md#releases) of it, the playbooks and `scripts/ssh-cert` read the release instead (`releases/selected`), from a terminal as well, so deploys never use unreleased edits. `-e network_config_dir=<folder>` still points a playbook somewhere else on purpose. Each playbook says which folder it read at its start ("Network files: …").
+
+- [examples/](examples/): files that validation and deploys don't read, such as [examples/test.yaml](examples/test.yaml), a throwaway isolated network for trying out changes, and [examples/home-core.yaml](examples/home-core.yaml), the default home network: OpenBao and gitea as `core: true` hosts, and the web UI machine's address reserved. Copy one into this folder to use it (`home-core.yaml` as `home.yaml`, with your own addresses and VM IDs).
 
 Deploy a whole network with `ansible-playbook playbooks/deploy-network.yaml -e network=<name>`, or one host with `playbooks/deploy-host.yaml -e network=<name> -e host=<host>`. Either one then rewrites the network's diagram in `docs/network-diagrams/`, which git also ignores.
 
@@ -22,7 +28,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 
 | Setting | Required | Meaning |
 |---|---|---|
-| `name` | yes | Same as the file name. Lowercase letters, digits and `-`. |
+| `name` | yes | Same as the file name. Lowercase letters, digits and `-`. Not `nixlab`, whose domain, `nixlab.home.arpa`, is the web UI's machine; no network may use that domain either. |
 | `type` | yes | `home`: VMs on an existing LAN whose router is outside this project. `isolated`: a bridge with no physical port, whose only way out is this network's router host. |
 | `bridge` | yes | Proxmox bridge, such as `vmbr1`. Each network has its own. A home bridge must already exist. An isolated bridge is created when its router is deployed, and must have no ports and no address if it already exists. |
 | `cidr` | yes | Subnet, such as `10.1.0.0/24`. Subnets of different networks may not overlap. |
@@ -47,7 +53,9 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `reach` | no, DMZ hosts only | LAN hosts this DMZ host may connect to, beyond its proxy's backends. Each entry has `host` (a LAN host on the same network), `port`, and optionally `proto` (`tcp` or `udp`, defaults to `tcp`). |
 | `wan_ip` | routers only | The router's address on the upstream network |
 | `full_clone` | no | `true` for a full copy of the template instead of a linked clone. Defaults to `false`. |
+| `core` | no | `true` for a host of the home core, such as `openbao` or the git server ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 6.4): `destroy-network` refuses its network, and `destroy-host` asks twice (`-e confirm_core=<host>`, or typing `core <host>` in the web UI). Only on home networks. Defaults to `false`. |
 | `cpu` | no | The VM's [CPU type](#cpu-type-cores-and-memory): `x86-64-v2-AES`, `x86-64-v2` or `host`. Defaults to `vm_cpu_type` in `proxmox/vars.yaml`. |
+| `aliases` | no | More names for a host on a home network, each `<alias>.home.arpa`, such as `[git]` for a gitea host. A home host is `<name>.home.arpa` in any case. Each name goes in its TLS and SSH host certificates; add a DNS record for each on your home router, which the deploy lists. Names and aliases are unique across home networks, and can't be a network's name (whose domain is `<network>.home.arpa`) or `nixlab` (the web UI's). A new or changed name needs the network's OpenBao deployed first, which signs home's intermediate for exactly these names. Only on home networks. |
 | `cores` | no | CPU cores, 1 to 64 and no more than the Proxmox node has. Not set: the VM keeps what it has; a new VM gets the template's (`template_cores`, 2). |
 | `memory_mb` | no | Memory in MB, 512 to 262144. Not set: the VM keeps what it has; a new VM gets the template's (`template_memory_mb`, 4096). |
 | `data_disk` | postgres, gitea, garage, nats, openbao, monitoring; optional for gitea_runner | `size_gb` and `storage`. It can grow but never shrink. |
@@ -234,3 +242,22 @@ Checked against Proxmox:
 It also reports, per network, VMs tagged for it that no file lists any more, VMs moved to another file, and VMs not yet tagged. It fails if a removed VM still holds an address a file gives another host. See "Which VMs are the project's" in the main README.
 
 Validation never changes anything.
+
+## For the web UI
+
+### Diagram layout
+
+`<network>.layout.json`, when there is one, says where hosts were dragged to on the web UI's diagram. It changes nothing in a deploy, and deleting it puts every host back in the default layout.
+
+### Form hints
+
+The web UI builds its forms from the schemas in [schema/](schema/). A few keys that aren't JSON Schema tell it how to show a setting; the checks ignore them, and `tests/test_schema.py` checks that they point at real settings and host types:
+
+| Key | Meaning |
+|---|---|
+| `x-advanced: true` | Shown only after "Show advanced settings", unless it's set in the file. |
+| `x-visible-if: {other: value}` | Shown only when the other settings have those values (or defaults). |
+| `x-format: duration` with `x-units` | A number and a unit, such as `30d`, from the units listed. |
+| `x-host-ref: <type>` | A host of that type on the same network, picked from a list. |
+
+A list of mappings gets one sub-form per item when its `items` lists `properties`; otherwise, and for settings such as an `openbao` host's `pki` that take two shapes, the form sends you to the editor's YAML tab.

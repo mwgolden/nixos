@@ -23,10 +23,11 @@ try:
     from ui.server.access import local_hosts
     from ui.server.app import create_app
     from ui.server.sshcert import CertError, certificate_facts, public_key
+    sys.path.insert(0, str(ROOT / "tests"))
+    from test_ui_server import log_in, make_accounts
 except ImportError as err:  # the UI's libraries aren't installed
     raise unittest.SkipTest(f"UI server libraries missing: {err}")
 
-TOKEN = "test-token"
 BASE = "http://127.0.0.1:8470"
 ORIGIN = {"Origin": BASE}
 
@@ -104,9 +105,10 @@ class SshCertTestCase(unittest.TestCase):
         web.mkdir()
         (web / "index.html").write_text("<!doctype html>")
         self.bao = FakeBao()
-        app = create_app(TOKEN, local_hosts(8470), root=self.repo, web_dist=web, bao_session=self.bao)
+        accounts = make_accounts(self.repo)
+        app = create_app(accounts, local_hosts(8470), root=self.repo, web_dist=web, bao_session=self.bao)
         self.client = TestClient(app, base_url=BASE)
-        self.client.cookies.set("nixlab_ui_8470", TOKEN)
+        log_in(self.client, accounts)
 
     def sign(self, **changes):
         body = {"instance": "home.openbao", "user": "admin", "password": "pw",
@@ -213,3 +215,95 @@ class TestKeys(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeHealth:
+    def __init__(self, status):
+        self.status, self.calls = status, []
+
+    def get(self, url, verify, timeout):
+        self.calls.append((url, verify))
+        if self.status is None:
+            raise ConnectionError("down")
+        return FakeResponse(self.status, {"version": "2.6.2"})
+
+    def post(self, *a, **k):
+        raise AssertionError("health reads only")
+
+
+class TestOpenBaoHealth(SshCertTestCase):
+    def health(self, status):
+        from ui.server.networks import Networks
+        from ui.server.openbao import OpenBaoHealth
+        fake = FakeHealth(status)
+        return OpenBaoHealth(self.repo, Networks(self.repo), session=fake).state(), fake
+
+    def test_states(self):
+        for status, state in ((200, "active"), (503, "sealed"), (501, "not initialized"), (None, "unreachable")):
+            result, fake = self.health(status)
+            home = next(h for h in result["hosts"] if h["id"] == "home.openbao")
+            self.assertEqual(home["state"], state)
+        url, verify = fake.calls[0]
+        self.assertIn("/v1/sys/health", url)
+        self.assertEqual(verify, str(self.repo / "secrets" / "home" / "openbao-tls.crt"))
+
+    def test_isolated_ones_arent_checked(self):
+        result, fake = self.health(200)
+        behind = [h for h in result["hosts"] if h["error"] and "Behind" in h["error"]]
+        self.assertTrue(behind, result)  # agent-developer's own OpenBao, behind its router
+        self.assertTrue(all(h["state"] == "unknown" for h in behind))
+        self.assertEqual(len(fake.calls), 1)  # only home.openbao was asked
+
+    def test_api(self):
+        response = self.client.get("/api/openbao")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("home.openbao", [h["id"] for h in response.json()["hosts"]])
+
+
+class FakeSealed:
+    """A sealed OpenBao that needs `needed` keys."""
+
+    def __init__(self, needed=1):
+        self.needed, self.given = needed, []
+
+    def post(self, url, json, verify, timeout, **_):
+        assert url.endswith("/v1/sys/unseal")
+        self.given.append(json["key"])
+        return FakeResponse(200, {"sealed": len(self.given) < self.needed})
+
+
+class TestUnseal(SshCertTestCase):
+    def setUp(self):
+        super().setUp()
+        (self.repo / "secrets" / "home" / "openbao-init.json").write_text(
+            '{"unseal_keys_b64": ["KEY1", "KEY2"], "root_token": "ROOT"}')
+
+    def unseal(self, fake):
+        from ui.server.networks import Networks
+        from ui.server.openbao import OpenBaoHealth
+        return OpenBaoHealth(self.repo, Networks(self.repo), session=fake).unseal("home.openbao")
+
+    def test_unseals_with_the_keys_it_needs(self):
+        fake = FakeSealed(needed=1)
+        self.assertEqual(self.unseal(fake)["state"], "unsealed")
+        self.assertEqual(fake.given, ["KEY1"])
+
+    def test_not_enough_keys(self):
+        from ui.server.openbao import UnsealError
+        with self.assertRaises(UnsealError) as caught:
+            self.unseal(FakeSealed(needed=3))
+        self.assertIn("Still sealed", str(caught.exception))
+        self.assertNotIn("KEY", str(caught.exception))
+
+    def test_no_init_file(self):
+        from ui.server.openbao import UnsealError
+        (self.repo / "secrets" / "home" / "openbao-init.json").unlink()
+        with self.assertRaises(UnsealError):
+            self.unseal(FakeSealed())
+
+    def test_api_is_admin_only_and_asks_again(self):
+        response = self.client.post("/api/openbao/home.openbao/unseal", json={}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(response.json()["step_up"])
+        from ui.server.access import needed_role
+        self.assertEqual(needed_role("POST", "/api/openbao/home.openbao/unseal"), "admin")

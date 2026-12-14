@@ -1,5 +1,17 @@
-# Folder holding one <name>.yaml file per network.
-network_config_dir: "{{ role_path }}/../../networks"
+# Folder holding one <name>.yaml file per network. In order:
+#   - -e network_config_dir=<folder>, to point a playbook elsewhere on purpose
+#   - releases/selected, the release the web UI selected, when there is one:
+#     deploys use only releases (docs/plans/HOME-CORE.md, 3.4), so a terminal
+#     deploy uses it too, even where NIXLAB_NETWORKS_DIR names the branch
+#   - $NIXLAB_NETWORKS_DIR (relative to the repository root, where
+#     playbooks are run)
+#   - networks/
+# Resolved once per playbook, in tasks/main.yml. scripts/ssh-cert reads
+# the same way; the web UI's editor reads $NIXLAB_NETWORKS_DIR, the branch.
+network_config_dir: >-
+  {{ role_path ~ '/../../releases/selected'
+     if (role_path ~ '/../../releases/selected') is exists
+     else lookup('ansible.builtin.env', 'NIXLAB_NETWORKS_DIR') | default(role_path ~ '/../../networks', true) }}
 
 # Name of the network to select, or '' to only check them all. When set,
 # the fact network_config holds that network's file.

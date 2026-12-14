@@ -5,6 +5,8 @@ result
 
 # The web UI: its run history, the run locks, and Node's packages.
 ui-runs/
+ui-state/
+releases/
 .locks/
 ui/web/node_modules/
 

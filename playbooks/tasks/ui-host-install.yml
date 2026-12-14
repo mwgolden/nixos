@@ -1,0 +1,590 @@
+# Installs what the UI machine runs from (docs/plans/HOME-CORE.md, 2.1,
+# steps 4 and 5; roadmap S8.3). Run by playbooks/ui-host.yaml on the UI
+# machine, with become: true, once its configuration is switched to.
+#
+# Every time: the code checkout, the virtualenv (when requirements.txt
+# changed), the front end, a restart of the service when any of them
+# changed, and, when the UI gets a certificate (ui_host_tls), one run of
+# its renewal (roadmap S9.2).
+#
+# First time only, and never again afterwards, since from then on the UI
+# machine's copies are the real ones:
+#   the network repository, from networks_from: a git repository (a
+#     clone's folder, or a URL, cloned on the workstation), installed with
+#     its branch, tags and remote; or a folder whose *.yaml files become
+#     its first commit
+#   the bootstrap set, from bootstrap_from: a folder holding proxmox/.env
+#     (its key files are copied to keys/, and the copy names them there)
+#     and secrets/, such as an unpacked backup from the Secrets page, whose
+#     accounts (ui/users.json) come too when the machine has none
+# Either is left out, with a message, while its setting is empty.
+#
+# Commands run as the service's user through runuser, so files it makes
+# are its own. tests/test_ui_host.py runs these tasks on the workstation
+# itself, setting ui_host_repo, ui_host_user, ui_host_as and turning off
+# ui_host_install_venv, _web and _service with -e.
+
+- name: Note what the UI machine runs from
+  ansible.builtin.set_fact:
+    ui_host_code: "{{ ui_host_home }}/nixos"
+    ui_host_venv: "{{ ui_host_home }}/venv"
+    ui_host_networks: "{{ ui_host_home }}/networks"
+    ui_host_keys_dir: "{{ ui_host_home }}/keys"
+    ui_host_repo: "{{ playbook_dir }}/.."
+    ui_host_user: nixlab
+    ui_host_as: [runuser, -u, nixlab, --, env, "HOME={{ ui_host_home }}",
+                 "PATH=/run/current-system/sw/bin"]
+    ui_host_install_venv: true
+    ui_host_install_web: true
+    ui_host_install_service: true
+    ui_host_networks_from: "{{ ui_host_networks_from | default(ui_host.networks_from | default('')) }}"
+    ui_host_bootstrap_from: "{{ ui_host_bootstrap_from | default(ui_host.bootstrap_from | default('')) }}"
+
+# ---- The code ----
+
+- name: Read the workstation's checkout
+  ansible.builtin.command:
+    cmd: git -C {{ ui_host_repo }} {{ item }}
+  loop:
+    - rev-parse HEAD
+    - status --porcelain --untracked-files=no
+  register: ui_host_git
+  changed_when: false
+  check_mode: false
+  delegate_to: localhost
+  become: false
+
+- name: Require committed code
+  ansible.builtin.assert:
+    that:
+      - ui_host_git.results[1].stdout | length == 0
+    fail_msg: >-
+      The checkout has uncommitted changes to tracked files. The UI machine
+      gets the committed code (HEAD, {{ ui_host_git.results[0].stdout[:12] }}),
+      so commit or stash them first: {{ ui_host_git.results[1].stdout_lines | join('; ') }}
+    quiet: true
+
+- name: Note where the bundle goes
+  ansible.builtin.set_fact:
+    ui_host_bundle: >-
+      {{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/nixlab-ui-code-{{ ui_host_git.results[0].stdout[:12] }}.bundle
+
+- name: Bundle the committed code
+  ansible.builtin.command:
+    cmd: git -C {{ ui_host_repo }} bundle create -q {{ ui_host_bundle }} HEAD
+  changed_when: false
+  delegate_to: localhost
+  become: false
+
+- name: Copy the bundle to the UI machine
+  ansible.builtin.copy:
+    src: "{{ ui_host_bundle }}"
+    dest: "{{ ui_host_home }}/code.bundle"
+    owner: "{{ ui_host_user }}"
+    group: "{{ ui_host_user }}"
+    mode: "0600"
+
+- name: Remove the bundle from the workstation
+  ansible.builtin.file:
+    path: "{{ ui_host_bundle }}"
+    state: absent
+  delegate_to: localhost
+  become: false
+
+- name: Read the UI machine's checkout
+  ansible.builtin.command:
+    argv: "{{ ui_host_as + ['git', '-C', ui_host_code, 'rev-parse', 'HEAD'] }}"
+  register: ui_host_code_before
+  changed_when: false
+  failed_when: false
+
+- name: Make the checkout
+  ansible.builtin.command:
+    argv: "{{ ui_host_as + ['git', 'init', '-q', ui_host_code] }}"
+  when: ui_host_code_before.rc != 0
+
+# Detached at the workstation's commit. Tracked files edited on the UI
+# machine are put back; untracked and ignored ones (secrets/, proxmox/.env,
+# ui-state/, releases/, ui-runs/) are kept.
+- name: Check out {{ ui_host_git.results[0].stdout[:12] }}
+  ansible.builtin.command:
+    argv: "{{ ui_host_as + ['sh', '-ec', script] }}"
+  vars:
+    script: |
+      cd {{ ui_host_code }}
+      git fetch -q {{ ui_host_home }}/code.bundle HEAD
+      git checkout -q --force --detach {{ ui_host_git.results[0].stdout }}
+  when: ui_host_code_before.stdout | trim != ui_host_git.results[0].stdout
+
+- name: Note whether the code changed
+  ansible.builtin.set_fact:
+    ui_host_code_changed: "{{ ui_host_code_before.stdout | trim != ui_host_git.results[0].stdout }}"
+
+# ---- The virtualenv, from requirements.txt ----
+
+- name: Read which requirements the virtualenv was made from
+  ansible.builtin.command:
+    argv: "{{ ui_host_as + ['sh', '-c', script] }}"
+  vars:
+    # Its scripts must run too: a virtualenv moved after it was made names
+    # its old place in them, which an older install step did.
+    script: >-
+      {{ ui_host_venv }}/bin/ansible-playbook --version > /dev/null 2>&1 &&
+      cat {{ ui_host_venv }}/.nixlab-requirements;
+      sha256sum {{ ui_host_code }}/requirements.txt
+  register: ui_host_req
+  changed_when: false
+  failed_when: false
+
+- name: Note whether the virtualenv is out of date
+  ansible.builtin.set_fact:
+    ui_host_req_hash: "{{ (ui_host_req.stdout_lines | last).split() | first }}"
+    ui_host_venv_stale: >-
+      {{ ui_host_req.stdout_lines | length < 2
+         or ui_host_req.stdout_lines[0] | trim != (ui_host_req.stdout_lines | last).split() | first }}
+
+# Made where it stays, since its scripts name their own path: the old
+# one is moved aside meanwhile, and back if this fails.
+- name: Make the virtualenv
+  ansible.builtin.command:
+    argv: "{{ ui_host_as + ['sh', '-ec', script] }}"
+  vars:
+    script: |
+      rm -rf {{ ui_host_venv }}.old {{ ui_host_venv }}.new
+      if [ -d {{ ui_host_venv }} ]; then mv {{ ui_host_venv }} {{ ui_host_venv }}.old; fi
+      if python3.13 -m venv {{ ui_host_venv }} &&
+         {{ ui_host_venv }}/bin/pip install -q --disable-pip-version-check -r {{ ui_host_code }}/requirements.txt; then
+        echo {{ ui_host_req_hash }} > {{ ui_host_venv }}/.nixlab-requirements
+        rm -rf {{ ui_host_venv }}.old
+      else
+        rm -rf {{ ui_host_venv }}
+        if [ -d {{ ui_host_venv }}.old ]; then mv {{ ui_host_venv }}.old {{ ui_host_venv }}; fi
+        exit 1
+      fi
+  when: ui_host_venv_stale | bool and ui_host_install_venv | bool
+
+# The libraries, and a script, as runs start ansible-playbook.
+- name: Check the virtualenv
+  ansible.builtin.command:
+    argv: "{{ ui_host_as + ['sh', '-ec', script] }}"
+  vars:
+    script: |
+      {{ ui_host_venv }}/bin/python -c 'import fastapi, uvicorn, ansible, ruamel.yaml'
+      {{ ui_host_venv }}/bin/ansible-playbook --version > /dev/null
+  changed_when: false
+  when: ui_host_venv_stale | bool and ui_host_install_venv | bool
+
+# ---- The front end ----
+
+- name: Look for the built front end
+  ansible.builtin.stat:
+    path: "{{ ui_host_code }}/ui/web/dist/index.html"
+  register: ui_host_dist
+
+- name: Build the front end
+  ansible.builtin.command:
+    argv: "{{ ui_host_as + ['sh', '-ec', script] }}"
+  vars:
+    script: |
+      cd {{ ui_host_code }}/ui/web
+      npm ci --ignore-scripts --no-fund --no-audit --loglevel=error
+      npm run build --silent
+  when: (ui_host_code_changed | bool or not ui_host_dist.stat.exists) and ui_host_install_web | bool
+
+# ---- The network repository, the first time ----
+
+- name: Look for the network repository
+  ansible.builtin.stat:
+    path: "{{ ui_host_networks }}/.git"
+  register: ui_host_networks_stat
+
+- name: Install the network repository
+  when: not ui_host_networks_stat.stat.exists and ui_host_networks_from | length > 0
+  block:
+    # A git URL is cloned here, on the workstation, with its credentials:
+    # a new UI machine has none for the remote yet.
+    - name: Note where a clone or bundle goes
+      ansible.builtin.set_fact:
+        ui_host_networks_mirror: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/nixlab-networks-{{ 999999 | random }}.git"
+        ui_host_networks_bundle: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/nixlab-networks-{{ 999999 | random }}.bundle"
+
+    - name: Clone {{ ui_host_networks_from }} on the workstation
+      ansible.builtin.command:
+        argv: [git, clone, -q, --mirror, "{{ ui_host_networks_from }}", "{{ ui_host_networks_mirror }}"]
+      environment:
+        GIT_TERMINAL_PROMPT: "0"
+      changed_when: false
+      when: ui_host_networks_from | ui_host_is_url
+      delegate_to: localhost
+      become: false
+
+    # What networks_from is: a git repository of its own (a clone, or the
+    # mirror just made), or a folder of files, which may sit inside another
+    # repository (such as networks/ in a code checkout) and so isn't one.
+    - name: Read what networks_from is
+      ansible.builtin.command:
+        argv: [sh, -ec, "{{ script }}", sh, "{{ source }}"]
+      vars:
+        source: "{{ ui_host_networks_mirror if ui_host_networks_from | ui_host_is_url else ui_host_networks_from | expanduser }}"
+        script: |
+          src=$1
+          [ -d "$src" ] || { echo "kind=missing"; exit 0; }
+          if [ "$(git -C "$src" rev-parse --is-bare-repository 2>/dev/null)" = true ]; then
+            echo "kind=git"
+          elif top=$(git -C "$src" rev-parse --show-toplevel 2>/dev/null) \
+               && [ "$(realpath "$top")" = "$(realpath "$src")" ]; then
+            echo "kind=git"
+            echo "dirty=$(git -C "$src" status --porcelain --untracked-files=no | wc -l)"
+          else
+            echo "kind=folder"; exit 0
+          fi
+          echo "branch=$(git -C "$src" symbolic-ref --quiet --short HEAD || true)"
+          echo "origin=$(git -C "$src" remote get-url origin 2>/dev/null || true)"
+          echo "commits=$(git -C "$src" rev-list --count HEAD 2>/dev/null || echo 0)"
+      register: ui_host_networks_source
+      changed_when: false
+      check_mode: false
+      delegate_to: localhost
+      become: false
+
+    - name: Note what networks_from is
+      ansible.builtin.set_fact:
+        ui_host_networks_src: "{{ ui_host_networks_source.cmd[-1] }}"
+        ui_host_networks_kind: "{{ facts.kind }}"
+        ui_host_networks_branch: "{{ facts.branch | default('') }}"
+        # The remote to keep: the URL itself, or the clone's own origin.
+        ui_host_networks_origin: "{{ ui_host_networks_from if ui_host_networks_from | ui_host_is_url else facts.origin | default('') }}"
+      vars:
+        facts: >-
+          {{ dict(lines | map('regex_search', '^[a-z]+') | zip(lines | map('regex_replace', '^[a-z]+=', ''))) }}
+        lines: "{{ ui_host_networks_source.stdout_lines }}"
+
+    - name: Require network files or a repository
+      ansible.builtin.assert:
+        that:
+          - ui_host_networks_kind != 'missing'
+        fail_msg: "networks_from, {{ ui_host_networks_from }}, isn't a folder."
+        quiet: true
+
+    - name: Install the repository with its history
+      when: ui_host_networks_kind == 'git'
+      block:
+        - name: Require a repository with commits and a branch, all committed
+          ansible.builtin.assert:
+            that:
+              - ui_host_networks_source.stdout_lines | select('equalto', 'commits=0') | list | length == 0
+              - ui_host_networks_branch | length > 0
+              - ui_host_networks_source.stdout_lines | select('match', 'dirty=[1-9]') | list | length == 0
+            fail_msg: >-
+              {{ ui_host_networks_from }} is a git repository, but it has no
+              commits, no branch checked out, or uncommitted changes to
+              tracked files. The UI machine gets its commits only, so commit
+              first.
+            quiet: true
+
+        - name: Bundle its branches and tags
+          ansible.builtin.command:
+            argv: [git, -C, "{{ ui_host_networks_src }}", bundle, create, -q, "{{ ui_host_networks_bundle }}",
+                   --branches, --tags]
+          changed_when: false
+          delegate_to: localhost
+          become: false
+
+        - name: Copy the bundle to the UI machine
+          ansible.builtin.copy:
+            src: "{{ ui_host_networks_bundle }}"
+            dest: "{{ ui_host_home }}/networks.bundle"
+            owner: "{{ ui_host_user }}"
+            group: "{{ ui_host_user }}"
+            mode: "0600"
+
+        # The clone's origin is the bundle; it becomes the repository's own
+        # remote (with the remote-tracking branches as the bundle had them,
+        # until the first sync), or none.
+        - name: Clone it as the network repository
+          ansible.builtin.command:
+            argv: "{{ ui_host_as + ['sh', '-ec', script] }}"
+          vars:
+            script: |
+              git clone -q -b {{ ui_host_networks_branch | quote }} {{ ui_host_home }}/networks.bundle {{ ui_host_networks }}
+              chmod 700 {{ ui_host_networks }}
+              cd {{ ui_host_networks }}
+              if [ -n {{ ui_host_networks_origin | quote }} ]; then
+                git remote set-url origin {{ ui_host_networks_origin | quote }}
+              else
+                git remote remove origin
+              fi
+              rm -f {{ ui_host_home }}/networks.bundle
+
+        - name: Say what to do about the remote
+          ansible.builtin.debug:
+            msg: >-
+              The network repository came with its history
+              ({{ ui_host_networks_branch }} and its tags){{
+              ', and its remote, ' ~ ui_host_networks_origin ~ '. This machine needs its key added there before it can push:'
+              ~ ' for gitea on home, run "nixlab-ui remote gitea" on it, or use the Remote page'
+              if ui_host_networks_origin else ', without a remote' }}.
+              Select a release in the UI before deploying.
+
+    - name: Install the files as a first commit
+      when: ui_host_networks_kind == 'folder'
+      block:
+        - name: Find the network files to install
+          ansible.builtin.find:
+            paths: "{{ ui_host_networks_src }}"
+            patterns: "*.yaml"
+          register: ui_host_networks_found
+          delegate_to: localhost
+          become: false
+
+        - name: Require network files
+          ansible.builtin.assert:
+            that:
+              - ui_host_networks_found.files | length > 0
+            fail_msg: "No network files (*.yaml) in {{ ui_host_networks_from }}."
+            quiet: true
+
+        - name: Make the network folder
+          ansible.builtin.file:
+            path: "{{ ui_host_networks }}"
+            state: directory
+            owner: "{{ ui_host_user }}"
+            group: "{{ ui_host_user }}"
+            mode: "0700"
+
+        - name: Copy the network files
+          ansible.builtin.copy:
+            src: "{{ item.path }}"
+            dest: "{{ ui_host_networks }}/{{ item.path | basename }}"
+            owner: "{{ ui_host_user }}"
+            group: "{{ ui_host_user }}"
+            mode: "0600"
+          loop: "{{ ui_host_networks_found.files | sort(attribute='path') }}"
+          loop_control:
+            label: "{{ item.path | basename }}"
+
+        - name: Make them the network repository's first commit
+          ansible.builtin.command:
+            argv: "{{ ui_host_as + ['sh', '-ec', script] }}"
+          vars:
+            script: |
+              cd {{ ui_host_networks }}
+              git init -q -b main
+              git add -- *.yaml
+              git -c user.name='nixlab web UI' -c user.email=nixlab@nixlab-ui \
+                commit -q -m "Network files from {{ ui_host_networks_from }}"
+  always:
+    - name: Remove the clone and the bundle from the workstation
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ ui_host_networks_mirror }}"
+        - "{{ ui_host_networks_bundle }}"
+      delegate_to: localhost
+      become: false
+
+- name: Say the network repository was kept
+  ansible.builtin.debug:
+    msg: "{{ ui_host_networks }} is already a repository; it is never replaced."
+  when: ui_host_networks_stat.stat.exists
+
+- name: Say the network repository isn't installed
+  ansible.builtin.debug:
+    msg: >-
+      There's no network repository yet, and networks_from is empty in
+      ui-host/settings.yaml, so none was installed.
+  when: not ui_host_networks_stat.stat.exists and ui_host_networks_from | length == 0
+
+# ---- The bootstrap set, the first time ----
+
+- name: Look for the bootstrap set
+  ansible.builtin.stat:
+    path: "{{ ui_host_code }}/proxmox/.env"
+  register: ui_host_env_stat
+
+- name: Install the bootstrap set
+  when: not ui_host_env_stat.stat.exists and ui_host_bootstrap_from | length > 0
+  block:
+    - name: Read its proxmox/.env
+      ansible.builtin.set_fact:
+        ui_host_env: >-
+          {{ lookup('ansible.builtin.file', (ui_host_bootstrap_from | expanduser) ~ '/proxmox/.env')
+             | ui_host_env(ui_host_keys_dir, lookup('env', 'HOME'), ui_host_bootstrap_from | expanduser) }}
+      no_log: true
+
+    - name: Make the keys folder
+      ansible.builtin.file:
+        path: "{{ ui_host_keys_dir }}"
+        state: directory
+        owner: "{{ ui_host_user }}"
+        group: "{{ ui_host_user }}"
+        mode: "0700"
+
+    - name: Copy its key files
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: "{{ ui_host_user }}"
+        group: "{{ ui_host_user }}"
+        mode: "{{ '0600' if item.private else '0644' }}"
+      loop: "{{ ui_host_env.files }}"
+      loop_control:
+        label: "{{ item.variable }}"
+
+    - name: Copy its secrets
+      ansible.builtin.copy:
+        src: "{{ ui_host_bootstrap_from | expanduser }}/secrets/"
+        dest: "{{ ui_host_code }}/secrets/"
+        owner: "{{ ui_host_user }}"
+        group: "{{ ui_host_user }}"
+        mode: "u=rwX,go="
+        directory_mode: "0700"
+      no_log: true
+
+    # A backup of a UI machine (the Secrets page's Download backup) also
+    # holds its accounts; a new machine starts with them.
+    - name: Look for accounts in it
+      ansible.builtin.stat:
+        path: "{{ ui_host_bootstrap_from | expanduser }}/ui/users.json"
+      register: ui_host_users_from
+      delegate_to: localhost
+      become: false
+
+    - name: Look for accounts here
+      ansible.builtin.stat:
+        path: "{{ ui_host_home }}/ui/users.json"
+      register: ui_host_users_here
+
+    - name: Make the accounts folder
+      ansible.builtin.file:
+        path: "{{ ui_host_home }}/ui"
+        state: directory
+        owner: "{{ ui_host_user }}"
+        group: "{{ ui_host_user }}"
+        mode: "0700"
+      when: ui_host_users_from.stat.exists and not ui_host_users_here.stat.exists
+
+    - name: Copy its accounts
+      ansible.builtin.copy:
+        src: "{{ ui_host_bootstrap_from | expanduser }}/ui/users.json"
+        dest: "{{ ui_host_home }}/ui/users.json"
+        owner: "{{ ui_host_user }}"
+        group: "{{ ui_host_user }}"
+        mode: "0600"
+      no_log: true
+      when: ui_host_users_from.stat.exists and not ui_host_users_here.stat.exists
+
+    - name: Write proxmox/.env, naming the key files on this machine
+      ansible.builtin.copy:
+        content: "{{ ui_host_env.text }}"
+        dest: "{{ ui_host_code }}/proxmox/.env"
+        owner: "{{ ui_host_user }}"
+        group: "{{ ui_host_user }}"
+        mode: "0600"
+      no_log: true
+
+- name: Say the bootstrap set was kept
+  ansible.builtin.debug:
+    msg: "{{ ui_host_code }}/proxmox/.env exists, so the bootstrap set is in place; it is never replaced."
+  when: ui_host_env_stat.stat.exists
+
+- name: Say the bootstrap set isn't installed
+  ansible.builtin.debug:
+    msg: >-
+      There's no bootstrap set yet, and bootstrap_from is empty in
+      ui-host/settings.yaml, so none was installed. The UI starts, but its
+      runs can't reach Proxmox.
+  when: not ui_host_env_stat.stat.exists and ui_host_bootstrap_from | length == 0
+
+# ---- The service ----
+
+- name: Restart the UI and check it answers
+  when: ui_host_install_service | bool
+  block:
+    - name: Restart the UI
+      ansible.builtin.systemd_service:
+        name: nixlab-ui
+        state: restarted
+      when: >-
+        ui_host_code_changed | bool or ui_host_venv_stale | bool
+        or not ui_host_networks_stat.stat.exists or not ui_host_env_stat.stat.exists
+
+    - name: Start the UI
+      ansible.builtin.systemd_service:
+        name: nixlab-ui
+        state: started
+
+    - name: Wait for the UI to answer
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ ui_host_port }}/api/session"
+        status_code: [200, 401]
+      register: ui_host_answer
+      until: ui_host_answer.status in [200, 401]
+      retries: 30
+      delay: 2
+      check_mode: false
+
+    - name: Get the UI's certificate
+      when: ui_host_tls | default({}) | length > 0
+      block:
+        # A oneshot: this waits for it, then shows what it said.
+        - name: Run the certificate's renewal once
+          ansible.builtin.shell:
+            cmd: |
+              rc=0
+              systemctl start nixlab-ui-cert || rc=$?
+              id=$(systemctl show -p InvocationID --value nixlab-ui-cert)
+              journalctl -q -o cat _SYSTEMD_INVOCATION_ID="$id"
+              exit $rc
+          register: ui_host_cert_run
+          changed_when: "'New certificate' in ui_host_cert_run.stdout"
+          failed_when: false
+
+        - name: Say what the renewal said
+          ansible.builtin.debug:
+            msg: "{{ ui_host_cert_run.stdout_lines + ui_host_cert_run.stderr_lines }}"
+
+        - name: Look for the UI's certificate
+          ansible.builtin.stat:
+            path: "{{ ui_host_home }}/tls/cert.pem"
+          register: ui_host_cert
+
+        # The UI looks for its certificate every 30 seconds.
+        - name: Wait for HTTPS
+          ansible.builtin.uri:
+            url: "https://{{ final.ip }}/api/session"
+            ca_path: /etc/nixlab/openbao-ca.crt
+            status_code: [200, 401]
+          register: ui_host_https
+          until: ui_host_https.status in [200, 401]
+          retries: 30
+          delay: 2
+          check_mode: false
+          when: ui_host_cert.stat.exists
+
+    - name: Look for accounts
+      ansible.builtin.stat:
+        path: "{{ ui_host_home }}/ui/users.json"
+      register: ui_host_accounts
+
+    - name: Say how to reach it
+      ansible.builtin.debug:
+        msg: >-
+          The UI runs {{ ui_host_git.results[0].stdout[:12] }} on {{ vm.name }}.
+          {% if ui_host_tls | default({}) and ui_host_cert.stat.exists | default(false) %}
+          It is at https://{{ ui_host_tls.names[0] }}/ (with a DNS record for it to {{ final.ip }} on the
+          home router) and https://{{ final.ip }}/; browsers trust it once they trust home's root.
+          {% elif ui_host_tls | default({}) %}
+          It has no certificate yet ({{ (ui_host_cert_run.stdout_lines | default(['']) | last) or 'see journalctl -u nixlab-ui-cert' }}),
+          so it is on 127.0.0.1:{{ ui_host_port }} only.
+          {% else %}
+          It has no certificate to get, so it is on 127.0.0.1:{{ ui_host_port }} only.
+          {% endif %}
+          Through the SSH tunnel: ssh -L {{ ui_host_port }}:127.0.0.1:{{ ui_host_port }} admin@{{ final.ip }},
+          then http://127.0.0.1:{{ ui_host_port }}/.
+          {% if ui_host_accounts.stat.exists %}
+          Its accounts are in place (nixlab-ui user list shows them).
+          {% else %}
+          Make the first account with nixlab-ui user add <name> --role admin.
+          {% endif %}

@@ -114,12 +114,25 @@ openbao_pki: "{{ openbao_settings.pki is mapping or openbao_settings.pki | bool 
 openbao_pki_settings: >-
   {{ openbao_pki_defaults | combine(openbao_settings.pki if openbao_settings.pki is mapping else {}) }}
 openbao_pki_root_mount: pki
+# The admin token (admin-token.yml) and the token requests use: token.yml
+# chooses it; the root token until then, as on a host's first deploy.
+openbao_admin_token_file_short: "{{ (vm.network.name | openbao_admin_token(vm.name)).file }}"
+openbao_admin_token_file: "{{ role_path }}/../../{{ openbao_admin_token_file_short }}"
+openbao_token: "{{ openbao_init.root_token }}"
+openbao_token_name: root
 # Names with spaces, so no client mistakes them for host names to check
 # against the name constraints.
 openbao_pki_root_name: "nixlab root on {{ vm.id }}"
 openbao_pki_intermediate_name: "nixlab NETWORK intermediate"
 # {network, mount, domain, ip_cidrs, file} for each network using this host.
 openbao_pki_networks: "{{ nixlab | pki_networks(vm.id) }}"
+# The UI machine's intermediate, pki-nixlab/, when ui-host/settings.yaml
+# puts it on a network whose security.pki is this host (pki_ui_host).
+openbao_ui_host_settings_file: "{{ role_path }}/../../ui-host/settings.yaml"
+openbao_pki_ui: >-
+  {{ ((lookup('ansible.builtin.file', openbao_ui_host_settings_file) | from_yaml)
+      if openbao_ui_host_settings_file is file else {})
+     | pki_ui_host(nixlab, vm.id) }}
 openbao_pki_root_file_short: "{{ vm.id | pki_root_file }}"
 openbao_pki_root_file: "{{ role_path }}/../../{{ openbao_pki_root_file_short }}"
 # An intermediate with fewer days left is signed again: more than a host

@@ -15,6 +15,8 @@ The system supports multiple network configurations with different networking an
 
 The system should make it possible to create a network by defining its desired hosts and services in configuration rather than manually provisioning each VM and configuring its dependencies.
 
+Deploys normally run from a **UI machine** on the home LAN, a VM outside every network file that holds the secrets and the network files and serves a web UI, with `home.openbao` and an optional `home.gitea` as the home core (decision 19 in [§11](#11-architectural-decisions)). They can also run from a workstation's terminal.
+
 ## 2. Architectural principles
 
 1. **Declarative configuration:** Configuration describes the desired state of a network and its hosts.
@@ -332,23 +334,32 @@ The target layout, reached in stages (see [PLAN.md](plans/completed/PLAN.md)):
 .
 ├── ansible.cfg
 ├── bootstrap.sh                 # builds the NixOS template
-├── networks/
+├── install-home-core.sh, install/  # a fresh install of the home core
+├── networks/                    # or NIXLAB_NETWORKS_DIR: a repository of its own
 │   ├── home.yaml                # VMs directly on the home LAN
-│   └── lab.yaml                 # an isolated network behind a router VM
+│   ├── lab.yaml                 # an isolated network behind a router VM
+│   └── public/<network>/        # CA certificates and keys, committed by OpenBao deploys
 ├── secrets/<network>/<host>.env # gitignored credentials
 ├── scripts/ssh-cert             # SSH certificates from an OpenBao SSH user CA
+├── scripts/publish-public       # commits public outputs to the network repository
 ├── playbooks/
 │   ├── validate-network.yaml
+│   ├── verify-network.yaml
 │   ├── deploy-network.yaml
 │   ├── destroy-network.yaml
 │   ├── deploy-host.yaml
-│   └── destroy-host.yaml
+│   ├── destroy-host.yaml
+│   ├── ui-host.yaml             # makes and updates the UI machine, from a workstation
+│   └── openbao-backup.yaml, openbao-check.yaml, openbao-restore.yaml
+├── ui/                          # the web UI: server/ (Python) and web/ (React)
+├── ui-host/                     # the UI machine's settings and NixOS configuration
 ├── roles/
 │   ├── proxmox_vm/              # clone, data disk, NICs, start
 │   ├── proxmox_vm_remove/       # guarded VM deletion
 │   ├── nixos_base/              # common.nix, network.nix, placement, switch
 │   ├── dotenv/                  # reads secrets files
-│   ├── host_secrets/            # a host's secrets: its file, or the network's OpenBao
+│   ├── host_secrets/            # a host's secrets: its file, or the network's OpenBao;
+│   │                            # made from roles/<type>/secrets.yaml when missing
 │   ├── isolated_bridge/
 │   ├── network_verify/          # checks at the end of deploy-network
 │   ├── router/                  # firewall, NAT, DNS, WireGuard VPN
@@ -475,6 +486,17 @@ These decisions were approved on 2026-10-28. The implementation steps are in [PL
 16. **VM CPU type, cores and memory:** (approved 2026-11-13, see [plans/completed/CPU-TYPE.md](plans/completed/CPU-TYPE.md)) Every VM gets an explicit CPU type: `vm_cpu_type` in `proxmox/vars.yaml` (`x86-64-v2-AES`), or a host's `cpu:`. Only `x86-64-v2-AES`, `x86-64-v2` and `host` are allowed, since the node has no AVX2. Deploys set it on new and existing VMs, but restart a VM to apply it only with `-e proxmox_vm_restart=true`, with a clean shutdown and never a forced stop. Hosts may also set `cores` and `memory_mb`; unset, the VM keeps what it has. They are applied the same way, in one request and one restart.
 17. **Identity, secrets and certificate authorities:** (decided 2026-11-21; see [plans/completed/NETWORK-SECURITY.md](plans/completed/NETWORK-SECURITY.md)) Each network may declare a `security:` block, described in [§12](#12-identity-secrets-and-certificate-authorities). A network without the block keeps decision 12's behaviour. A home OpenBao is the SSH user CA, and later the SSH host CA once each VM has its own host key, for networks that choose it. Administrators log in to it with `userpass`, and with TOTP as well where MFA is turned on (off by default). Port 8200 is open only to `admin_sources`. It doesn't hold home's own secrets. Each network keeps its own OpenBao for secrets, unsealed with its own Shamir keys. Each host gets a read-only token for its own secrets, also kept root-only on the VM. The extra strategies' tooling (phase 5) was deferred on 2026-11-21 as more than a lab needs. TLS was first left with each proxy's internal CA; decision 18 replaced that. Principals are `homelab-admin`, `<network>-admin` and `<network>-operator`. Ansible keeps its static SSH key. Access paths to isolated networks don't change.
 18. **One TLS root for every network:** (decided 2026-11-21, see [plans/completed/INTERNAL-CA.md](plans/completed/INTERNAL-CA.md)) A network may set `security.pki: {provider: openbao, instance: home.openbao}`. The home OpenBao then holds an online root (its key never exported, name-constrained to `home.arpa`) and one intermediate per such network, limited to that network's domain. Each host's deploy gets it a one-year certificate, its key made on the VM and its request carried by the Ansible controller, so isolated networks still never connect to home; deploys renew it with 30 days left. The proxy serves it instead of Caddy's internal CA. Your machines trust one root. This replaces the deferred phase 4 of NETWORK-SECURITY.md (an offline root, intermediates in each network's OpenBao, ACME), and networks without `security.pki` keep the proxy's internal CA.
+19. **Core services on home:** (decided 2026-12-12, done 2026-12-13; see [plans/HOME-CORE.md](plans/HOME-CORE.md) and [plans/HOME-CORE-ROADMAP.md](plans/HOME-CORE-ROADMAP.md)) Deploys run from a **UI machine**, not a workstation. It's a NixOS VM, `nixlab`, set up from a workstation by `playbooks/ui-host.yaml` with its own settings file, `ui-host/settings.yaml`. It isn't in any network file, so no network's deploy or destroy can reach it, and no run in the UI can target it. It runs the web UI as a native service, over HTTPS with a certificate from `home.openbao`'s `pki-nixlab/` intermediate, and holds the **bootstrap set**: `proxmox/.env` and its key files, and `secrets/`, which includes OpenBao's unseal keys and root token. Workstations become clients, logging in to the UI with accounts of its own: a password and TOTP, with the roles admin, operator and viewer.
+    - **Network files are a git repository of their own** (`network_config_dir`, `NIXLAB_NETWORKS_DIR`), no longer gitignored files inside the code repository. Each save in the UI is one commit. The remote is optional and chosen in the UI: none, a private hosted repository, or gitea on home. The UI pulls only by fast-forward and never merges.
+    - **Deploys use only a pinned release.** A release is an annotated tag named `<date>.<n>` with a code name, made only when every file validates, and checked out read-only as a worktree. Tags never move. Each run records the release and both commits.
+    - **Public outputs**, the CA certificates, SSH CA keys and OpenBao's identity, are committed to `public/<network>/` in the network repository.
+    - **Home's secrets live in `home.openbao`** (decision 12), as agent-developer's live in its own OpenBao. Deploys make the secrets a host is missing from its type's `roles/<type>/secrets.yaml`. Admins see and change them on the UI's Secrets page after a fresh code, and can download the bootstrap set and the secrets as one backup.
+    - **Deploys use a narrower token**, `nixlab-admin`. The root token is kept for the requests listed in `plugins/filter/openbao_admin.py` and for recovery.
+    - **The core is guarded:** `core: true` hosts can't be destroyed with their network. Each deploy checks OpenBao's identity, its `cluster_id` and CA fingerprints, against the recorded one. Restores need a typed confirmation and take a snapshot first.
+    - **Every home host is named `<name>.home.arpa`,** with `aliases:` for more names, such as `git.home.arpa`. Home's intermediate is limited to exactly those names.
+    - **A fresh install is `./install-home-core.sh`,** run once from a workstation. It refuses a Proxmox host that already has the project's VMs. An existing install moves over with [MIGRATING-TO-HOME-CORE.md](MIGRATING-TO-HOME-CORE.md).
+    - **Deploying from a workstation still works,** for trying the project or for a network without the core, with `secrets/` and `networks/` kept on that workstation.
+    - **Not yet done:** keeping the root token offline, and an encrypted backup kept off both machines.
 
 ## 12. Identity, secrets and certificate authorities
 
@@ -527,7 +549,9 @@ Home OpenBao
  ├── ssh-host-signer/        SSH host CA (optional)
  ├── pki/                    TLS root, online, key never exported,
  │                           name-constrained to home.arpa
- ├── pki-home/               intermediate, limited to home.home.arpa
+ ├── pki-home/               intermediate, limited to exactly home's host
+ │                           names and aliases (<name>.home.arpa)
+ ├── pki-nixlab/             intermediate for the UI machine, nixlab.home.arpa
  └── pki-<network>/          intermediate, limited to <network>.home.arpa
        signs the network's hosts' certificates (one year), whose keys
        are made on the VMs; the deploys carry the requests
@@ -655,7 +679,7 @@ Each OpenBao has its own backups and recovery. Network-local instances are unsea
 9. Recovery material is stored away from the systems it protects: unseal keys, root tokens, and snapshots all need copies off this machine.
 10. Destroying secrets is always an explicit operation.
 
-The Ansible controller holds every network's root token and unseal keys. Network isolation protects networks from each other's workloads, not from a compromise of the controller.
+The Ansible controller holds every network's root token and unseal keys. On the home core (decision 19) that's the UI machine, so it is the system to protect most: it has no route in from isolated networks, answers on HTTPS from the home LAN only, and every account needs a second factor. Network isolation protects networks from each other's workloads, not from a compromise of the controller.
 
 ## 13. Guidance for implementation
 

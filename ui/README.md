@@ -1,15 +1,28 @@
 # Web UI
 
-A web front end over this repository. The plan it was built from, step by step, is [docs/plans/WEB-UI.md](../docs/plans/WEB-UI.md).
+A web front end over this repository. The plans it was built from, step by step, are [docs/plans/WEB-UI.md](../docs/plans/WEB-UI.md) and, for the topology, panel, drawers and Admin page, [docs/plans/UI-IMPROVEMENTS.md](../docs/plans/UI-IMPROVEMENTS.md).
 
 It:
 
-- lists the network files and checks them, with the same code as `playbooks/validate-network.yaml`.
-- shows each network's topology, with which hosts are deployed and running. Its own call to Proxmox only reads the node's VM list, with the playbooks' settings (`proxmox/vars.yaml`, and `PROXMOX_TOKEN_SECRET` from the environment or `proxmox/.env`).
-- runs the playbooks: validate, verify, deploy a network or a host, destroy a host or a network (only while the **Allow destroy** switch at the top right is on, and you type the name to confirm; the switch is off on every page load and turns off again once a destroy starts, and it gates rebuilding the template too), and redraw diagrams. Each run shows a live grid of tasks and hosts and the full output, and can be cancelled.
-- edits network files: forms for the network and each host (its type's settings come from [networks/schema/](../networks/schema/)), or the raw YAML, checked as you type, with the diff before saving. Comments and layout are kept, and only the edited lines change. A file with errors can't be saved, nor one changed on disk since you opened it, nor one whose network a run is using.
+- lists the network files and checks them, with the same code as `playbooks/validate-network.yaml`. They're read from `networks/`, or from `$NIXLAB_NETWORKS_DIR` when it's set (see [networks/README.md](../networks/README.md)); the page says which. Runs started here read that folder too, unless it's a git repository of its own: then they read the selected release (see [Releases](#releases)).
+- shows each network's topology, with which hosts are deployed and running, and lets you configure hosts and add VMs and services on it (see [Topology](#topology)). Its own call to Proxmox only reads the node's VM list, with the playbooks' settings (`proxmox/vars.yaml`, and `PROXMOX_TOKEN_SECRET` from the environment or `proxmox/.env`).
+- runs the playbooks: validate, verify, deploy a network or a host, destroy a host or a network (only while the **Allow destroy** switch at the top right is on, and you type the name to confirm; the switch is off on every page load, turns off again once a destroy starts or after 10 minutes without a click or key press, and gates rebuilding the template too), and redraw diagrams. Each run opens in the run console at the bottom of the page (see [Runs](#runs)), and can be stopped.
+- edits network files: forms for the network and each host (its type's settings come from [networks/schema/](../networks/schema/), each with its help in an (i) tooltip and a reset arrow back to the default), or the raw YAML, checked as you type, with undo and redo, and a review of the diff, the hosts it changes and the commit it makes before saving. Comments and layout are kept, and only the edited lines change. A file with errors can't be saved, nor one changed on disk since you opened it, nor one whose network a run is using. When the network folder is a git repository of its own, each save commits that file alone, with a message saying which hosts were added, removed or changed; the author is the repository's git identity (or `nixlab web UI` when it has none). With a remote, each commit is pushed, and a push that fails (the remote is down, say) waits until the next sync. Opening the editor, and **Sync** on the Networks page, fetch and fast-forward when only the remote has new commits. When both this copy and the remote have commits the other doesn't, nothing is merged: the page lists each side's, to sort out with git. A sync also warns when an `http(s)` remote can be read without logging in, since network files show your addresses, port forwards and users.
+- makes and deletes networks, on the Networks page:
+  - **New network…** (operators) asks for a name and a type and suggests the rest: a free bridge, a subnet in an unused `10.N.0.0/16`, the DHCP range, and for an isolated network its router's VM ID and a free WAN address on the upstream network. It's checked as you type, then written (with the router) and committed. Nothing is deployed.
+  - **Delete…** (admins, with **Allow destroy** on, the typed name and a fresh code) destroys the network's VMs first, with the `destroy-network` run in the console, and deletes its file and layout once that succeeds, committing that. With no VMs it deletes the file at once. It's refused for a network with core hosts, one another network uses as upstream, while a run uses it, or when Proxmox can't be read. `secrets/<network>/` stays.
 - gets SSH certificates from an OpenBao SSH user CA, as downloads (see [SSH certificates](#ssh-certificates)).
 - shows the template (VM 110), what may have been cloned from it, the installer ISOs and `bootstrap.sh --check`'s results, and builds or rebuilds it by running `./bootstrap.sh`. A rebuild is refused while any VM this project deployed exists: on LVM-thin storage Proxmox doesn't say which are linked clones, and it won't delete a template they use.
+
+## Topology
+
+A network's page draws its VMs in a fixed layout (`ui/web/src/diagram/`): the upstream network, the router, then the LAN and DMZ with their hosts. Zoom and pan with the wheel, a drag or the buttons, and **Fit** shows it all; arrow keys, `+`, `-` and `0` do the same when it has focus. A minimap appears once part of it is off screen. Hovering a host highlights its connections; `/` searches the hosts; **Last deploy** colours them by their last deploy from the UI.
+
+- **Selecting a host** (a click, or Enter) opens a panel beside the diagram: its state, **Deploy host**, its settings as a form, the traffic that involves it, and its history (its runs, and the commits that changed it). Right-click or Shift+F10 opens the same actions as a menu, with **Destroy host** for admins.
+- **Edits** from the panel, and from the editor page, go to a draft of the file shown above the diagram, with **Undo**, **Redo** (Ctrl+Z, Ctrl+Shift+Z) and **Discard**. While there is one, the diagram draws the draft as the playbooks would see it, marking unsaved and edited hosts.
+- **Adding**: operators drag a host type or a service (web route, port forward, DMZ access) from the palette onto the LAN, the DMZ or a host, or use its **Add…** button. Targets that can't take it are dimmed, with the reason; a dialog then asks for the name, VM ID, address (a free one is suggested) and the rest.
+- **Review and save…** shows the hosts the draft adds, removes or changes, its checks, its diff and the commit message. When deploys use releases, a deploy from there goes save, make a release, select it (with the Releases page's checks), deploy, showing each step. Deploying while there are unsaved edits opens it first.
+- **Moving hosts**: operators drag hosts to other places. Where they were left is kept in `<network>.layout.json` beside the network file, committed like a save, so every browser draws the same; **Re-layout** puts them back.
 
 ## SSH certificates
 
@@ -19,7 +32,85 @@ Nothing is written where the app runs, which needn't be the machine you SSH from
 
 The page also shows the `~/.ssh/config` blocks and `known_hosts` lines that `scripts/ssh-cert --config` and `--trust-hosts` print, for your key's path, with copy buttons.
 
+## OpenBao
+
+The header shows each OpenBao's state (active, sealed, not initialized, unreachable), from its `/v1/sys/health`, which needs no token, read every 30 seconds. Deploys need it active ([HOME-CORE.md](../docs/plans/HOME-CORE.md), section 5). An OpenBao on an isolated network is behind its router, which this machine doesn't reach directly, so it isn't checked. When one is sealed (after a reboot or a power cut), admins get an **Unseal** button there: with a fresh code from their authenticator app, the server gives it the keys from its `secrets/<network>/<host>-init.json`, one at a time until it's unsealed. The keys never reach the browser.
+
+## Secrets
+
+The **Secrets** tab of the Admin page (`#/admin/secrets`), for admins, lists every host whose type has secrets (`roles/<type>/secrets.yaml`) or that has some. It shows where each host's secrets live, the same place its deploy reads them from: OpenBao once the network's OpenBao has been deployed, and `secrets/<network>/<host>.env` otherwise. It also shows which keys are set. The list never holds a value. **Show…** opens a host's values, and saving changes the ones you edited. Both ask for a fresh code from your authenticator app, good for five minutes. Changes go to OpenBao as a new version, and to the `.env` file as well when there is one, so the next deploy doesn't stop on a difference. The host uses them from its next deploy. Each showing and change is logged in `ui-state/secrets.log`, with the account and the key names, never the values. A deploy makes the keys a host is missing ([secrets/README.md](../secrets/README.md)). An OpenBao on an isolated network is behind its router, which the UI doesn't reach, so its secrets can't be changed here.
+
+**Download backup…** on the same page gives an admin one `.tar.gz` of everything the UI machine holds that can't be made again (ui/server/backup.py):
+- every network's `secrets/`, with OpenBao's init files (unseal keys, root token) and the snapshots in `secrets/<network>/backups/`. Those are only the ones `openbao-backup.yaml` made on the UI machine: migration leaves older ones on the workstation;
+- `proxmox/.env` and the key files it names;
+- the UI's accounts;
+- each host's secrets as OpenBao holds them, for the OpenBaos the UI machine reaches.
+
+A `README.txt` inside says what was left out, such as an OpenBao behind an isolated network's router. Downloading asks for a fresh code and is logged. The archive isn't encrypted, so keep it as carefully as the secrets in it, somewhere that is neither the UI machine nor OpenBao (HOME-CORE.md 4.4).
+
+## Accounts
+
+The UI's accounts are its own: not OpenBao logins and not in git ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 2.2). They're kept in `ui-state/users.json` (or `$NIXLAB_UI_USERS`), readable only by its owner, with scrypt password hashes and TOTP secrets. There is no sign-up page; on the machine the UI runs on:
+
+```bash
+./ui.sh user add <name> [--role admin|operator|viewer]   # asks for a password, then enrols an authenticator app
+./ui.sh user reset <name> [--password-only | --totp-only]
+./ui.sh user list
+./ui.sh user remove <name>
+```
+
+Each account has a role, checked by the server on every request:
+
+| Role | May |
+|---|---|
+| viewer | read every page; check and preview edits in the editor; get SSH certificates (OpenBao decides which) |
+| operator | also save network files, sync, make and select releases, run the validate and verify playbooks, deploy, redraw diagrams, cancel runs |
+| admin | also destroy hosts and networks, build the template, unseal OpenBao, see and change hosts' secrets, and manage accounts |
+
+The page doesn't offer what a role can't do, and the server refuses it anyway. Destroying a host or a network, and rebuilding the template (not its first build), also ask for a fresh code from the authenticator app, as well as the typed name and the **Allow destroy** switch, so a session left open in a browser can't do them alone. A code given there is good for five minutes of such actions. Every run records the account that started it, commits from the editor are authored by it (`<name> <name@nixlab-ui>`), and releases and selections say who made them.
+
+Admins also have an **Accounts** tab on the Admin page: change roles, delete accounts, end sessions, and add accounts, whose authenticator app is enrolled there (a code from it is checked before the account is saved). Each change asks for a fresh code of the admin's own. The last admin can't be deleted or demoted, and an account's sessions end when it's deleted or its role changes. Resetting a password or a lost app stays a job for `./ui.sh user reset` on the machine.
+
+Adding an account shows a QR code when `qrencode` is installed, and always the secret and `otpauth://` link to type into the app. It asks for a code from the app before saving anything, so an enrolment that didn't work leaves no account. Passwords are at least 12 characters.
+
+## Releases
+
+When the network folder is a git repository of its own, deploys use a **release** of it, not the branch you edit ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 3.4). The **Releases** page:
+
+- **makes one** from the branch's head: everything must be committed, and every file as committed must pass the checks. It's an annotated tag named by date and counter (`2026-12-12.1`), with a code name you type or one made up Docker-style (`eager_turing`), your notes, who made it and the code's commit. The tag is pushed.
+- **lists them**, after fetching new tags. Each tag's commit is recorded the first time it's seen (`ui-state/releases.json`); a tag that later names another commit, here or on the remote, is marked and can't be selected.
+- **selects one**: first its checks against today's code, its diff from the selected release, whether it's a rollback, and which hosts it lacks. Then it's checked out read-only in `releases/<tag>/`, and `releases/selected` points at it.
+
+"Release and select" does both in one go.
+
+Runs started here then read the selected release's own checkout, so selecting another release during a run doesn't change the files it reads, and they're refused while nothing is selected. Building the template reads no network files and isn't affected. Each run records the release, its commit and the code's commit, and warns when the code has changed since the release was made. A network folder that isn't a repository of its own (`networks/` on a workstation, today) is read directly, as before.
+
+On the UI machine, `nixlab-ui release list`, `nixlab-ui release make [--code-name <name>] [--notes <text>] [--select] [--by <account>]` and `nixlab-ui release select <tag>` do the same from a terminal, as the service's user. `./install-home-core.sh` makes the first release this way.
+
+`nixlab-ui remote gitea [--host home.gitea] [--repo networks]` makes gitea on home the network repository's remote ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 3.2), each part only when it's missing:
+- a private repository owned by gitea's admin, whose login comes from gitea's secrets;
+- an SSH key for `nixlab`, added there as a deploy key with write access;
+- trust in gitea's SSH host key through home's SSH host CA;
+- the remote `origin`.
+
+It then pushes the branch and the release tags. The UI pushes there afterwards, as for any remote. `./install-home-core.sh` runs it after deploying gitea.
+
+## Remote
+
+Admins choose the remote on the Admin page's **Repository** tab (`#/admin/repository`, linked from the repository status on the Networks page), which shows everyone the repository's state. It shows the remote now and this machine's public key, and changes it, after a fresh code, to one of:
+- **gitea on home**, as `nixlab-ui remote gitea` does, with the host and repository name to use;
+- **another address**: SSH (`user@host:path` or `ssh://`) with this machine's key added there, or HTTPS. Plain `http://`, a login in the address and local paths are refused. The address is fetched, then synced as **Sync** does: fast-forwarded or pushed, never merged, with each side's commits listed when both have some. The release tags are then pushed. A new SSH host's key is accepted on first contact;
+- **none**: the remote is removed here, and nothing is deleted on it.
+
+The remote is always `origin`. Each change is logged to `ui-state/remote.log` with the account and the address.
+
+`nixlab-ui playbook playbooks/<file>.yaml [-e ...]` runs a playbook there the way the UI's runs do (as `nixlab`, from the checkout, with `proxmox/.env` and the network repository), without a record in Runs: for a terminal, `./install-home-core.sh`'s deploys and the migration's checks.
+
 ## Runs
+
+A run started from a page opens in the **run console**, a drawer at the bottom of every page with a tab per run. It shows the command, the hosts, the release and the elapsed time, a **Stop** button, PLAY RECAP as a row per host (a click shows only that host's lines), and the output coloured by Ansible's result, which can be followed, searched, copied and downloaded. Hosts a run works on pulse on the topology, then turn green or red. The run page (`#/runs/<id>`) adds the task grid.
+
+The Admin page's **Tests** tab, for operators, runs the network files' checks (`validate`), the unit tests (`scripts/run-tests.sh`) and an evaluation of `flake.nix` (`scripts/check-flake.sh`, which needs Nix and the installer's key from `proxmox/.env`), as ordinary runs, with their history.
 
 The server starts `ansible-playbook` from the repository root with `proxmox/.env` sourced, exactly as you would in a terminal, and the result is the same. Each run is kept in `ui-runs/<time>-<action>-<id>/` (gitignored, newest 100): `run.json`, `output.log`, and `events.jsonl`, which `plugins/callback/nixlab_events.py` writes. Nothing secret is stored there.
 
@@ -34,43 +125,56 @@ uv pip install --python .venv/bin/python -r requirements.txt   # once
 ./ui.sh                                                        # or ./ui.sh --port 8480
 ```
 
-Or in Docker, with nothing installed but Docker, `proxmox/.env` and the SSH keys:
+It prints the URL, `http://127.0.0.1:8470/`. Log in there with one of the UI's [accounts](#accounts): its password and a code from its authenticator app. When there are none yet, `./ui.sh` offers to make one first. A session ends after 12 hours without use, after 7 days in any case, on **Log out**, or when the server restarts (sessions are only kept in memory). After three failed logins in a row, for one account or from one address, each try waits longer (1 second, then 2, 4, … up to 15 minutes); every attempt is written to `ui-state/logins.log`, without the password or code.
 
-```bash
-./ui.sh --docker
-```
-
-It prints a URL such as `http://127.0.0.1:8470/?token=…`. Open that one: the token is swapped for a cookie, and without it every request is refused. A new token is made each time the server starts.
+To answer browsers on other machines, as on the UI machine ([HOME-CORE.md](../docs/plans/HOME-CORE.md), 2.2), the server needs a certificate: `python -m ui.server --listen <its address> --port 443 --name nixlab.home.arpa --name <its address> --tls-cert cert.pem --tls-key key.pem` (or `NIXLAB_UI_LISTEN`, `NIXLAB_UI_PORT`, `NIXLAB_UI_NAMES`, `NIXLAB_UI_TLS_CERT`, `NIXLAB_UI_TLS_KEY`). It refuses to listen beyond this machine without one. Over HTTPS it answers only to those names, its cookie is `Secure`, and it sends `Strict-Transport-Security`. `--local-port 8470` (`NIXLAB_UI_LOCAL_PORT`) adds plain HTTP on 127.0.0.1, answering only to `127.0.0.1:8470` and `localhost:8470`, for an SSH tunnel. Until the certificate's files exist only that local port is served; HTTPS starts once they do, and replaced files are loaded for new connections without a restart. Every response forbids framing by other sites.
 
 `ui.sh` builds the front end first when `ui/web/dist/` is missing or older than its sources: with npm if it's installed, otherwise in a `node` container. The server runs from `.venv`, from the repository root.
 
-### In Docker
+### On the UI machine
 
-`./ui.sh --docker` builds the project's image (the same one `bootstrap.sh` uses: Nix, Python 3.13 with the libraries in `requirements.txt`, and the built front end) and runs the server in it, in the foreground; Ctrl-C stops it and its runs. Paths are the same inside and out, so `proxmox/.env`, the run logs and Ansible's output read the same either way:
+The UI machine ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), section 2) is a NixOS VM of its own, `nixlab`, set up from a workstation by `playbooks/ui-host.yaml` with the settings in [ui-host/settings.yaml](../ui-host/settings.yaml). It isn't in any network file, so no network's deploy or destroy touches it. A fresh install makes it with `./install-home-core.sh`; an install made before the core moves to it with [docs/MIGRATING-TO-HOME-CORE.md](../docs/MIGRATING-TO-HOME-CORE.md).
 
-- the repository is mounted at its own path, and the container runs as you, so what it writes is yours;
-- `HOME` is your home directory's path, with your `~/.ssh` mounted in it (deploys update `known_hosts`, and SSH certificates and config live there);
-- the key files named in `proxmox/.env` that aren't in `~/.ssh` are mounted read-only at their own paths;
-- your SSH agent's socket is passed through, if `SSH_AUTH_SOCK` is set;
-- the container uses the host's network, so it reaches Proxmox and the routers as your machine does, and the server's `127.0.0.1` is your machine's.
+```bash
+source proxmox/.env
+ansible-playbook playbooks/ui-host.yaml -e ui_host_check_only=true   # checks only
+ansible-playbook playbooks/ui-host.yaml                              # creates or updates it
+```
 
-Settings in `~/.ssh/config` that point at things only your machine has (an `IdentityAgent` socket, a `ProxyCommand` program) won't work in the container. Runs in the container and in a terminal on the host share the same locks.
+It makes the VM (a full, untagged clone of the template), installs its NixOS configuration ([ui-host/configuration.nix.j2](../ui-host/configuration.nix.j2)), and then installs what the UI runs from in `/var/lib/nixlab`, as user `nixlab`:
+
+- **every time**, the committed code (HEAD of this checkout, which must have no uncommitted changes to tracked files) in `nixos/`, the virtualenv in `venv/` when `requirements.txt` changed, the front end, built there with Node, and a restart of the `nixlab-ui` service;
+- **the first time only**, the network repository in `networks/` and the bootstrap set. After that the UI machine's copies are the real ones and are never replaced.
+  - **The network repository** comes from `networks_from`. A git repository (a clone's folder, or a URL, which is cloned on the workstation with its credentials) is installed with its branch, tags and remote. It must have no uncommitted changes. A plain folder, even one inside another repository such as a code checkout's `networks/`, has its `*.yaml` files made the first commit.
+  - **The bootstrap set** comes from the folder `bootstrap_from` names: `proxmox/.env` and `secrets/`. The key files `.env` names are copied to `keys/`, and the copy names them there. An unpacked **Download backup** works as that folder: its `.env` names the old machine's `keys/`, which are read from the backup's `keys/`, and its accounts (`ui/users.json`) are installed when the machine has none.
+
+The server runs with the machine's own Nix for `bootstrap.sh` (`NIXLAB_NATIVE_NIX=1`).
+
+**HTTPS** (roadmap S9.2). When home's OpenBao keeps the UI's intermediate, `pki-nixlab/` (S9.1), the UI serves HTTPS on its address, port 443, as `nixlab.home.arpa` and the address itself. Browsers trust it once they trust home's root, `secrets/home/openbao-pki-root.crt`. The name needs a DNS record on the home router, made by hand. The certificate comes from `nixlab-ui-cert` (`ui/server/tlscert.py`), a daily timer:
+- It renews the UI's token, `secrets/home/openbao-nixlab-ui-pki-token` in the checkout. The token comes with the bootstrap set and may only ask `pki-nixlab/issue/ui` for a certificate.
+- It keeps the certificate while it is for those names, chains to the root and has more than 30 days left. Otherwise it gets a new one, into `/var/lib/nixlab/tls/`.
+
+`ui-host.yaml` runs it once after installing. `journalctl -u nixlab-ui-cert` says what it did; without the token it says so, and the UI stays local.
+
+**The SSH tunnel** works throughout, without TLS or the DNS name: `ssh -L 8470:127.0.0.1:8470 admin@<its address>`, then `http://127.0.0.1:8470/`. Accounts are made there with `nixlab-ui user add <name> --role admin`, kept in `/var/lib/nixlab/ui/users.json`.
+
+The project's Docker image is now only the `nix` stage that `bootstrap.sh` builds the ISO in on a workstation without Nix.
 
 ## Access
 
-The server will be able to run playbooks with the Proxmox token, so it only accepts:
+The server runs playbooks with the Proxmox token, so it only accepts:
 
-- connections to `127.0.0.1`;
-- requests whose `Host` is `127.0.0.1:<port>` or `localhost:<port>`, so a website can't reach it by pointing its own name at your machine (DNS rebinding);
-- requests carrying the session cookie;
+- connections to `127.0.0.1`, unless it's given a certificate and told to listen further (above), as on the UI machine;
+- requests whose `Host` is one of its names (`127.0.0.1:<port>`, `localhost:<port>`, and the names it was given), so a website can't reach it by pointing its own name at your machine (DNS rebinding);
+- under `/api/`, requests with a session from logging in (except the login itself), from an account whose role allows the request ([Accounts](#accounts));
 - for anything but `GET` and `HEAD`, an `Origin` that is the server's own, so another site's page can't send it requests (CSRF).
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `server/` | Python: the FastAPI app (`app.py`), the access rules (`access.py`), the network files and their diagrams (`networks.py`, which imports `plugins/filter/network_config.py` and `network_diagram.py`), reading Proxmox (`proxmox.py`), runs (`runs.py`), lock status (`locks.py`), the template page (`template.py`) and editing files (`editor.py`) |
-| `web/` | React and TypeScript, built with Vite into `web/dist/`. The topology view is `src/Topology.tsx`, drawn with React Flow from `network_diagram_model` |
+| `server/` | Python: the FastAPI app (`app.py`), sessions, roles and the access rules (`access.py`), accounts and `./ui.sh user` (`users.py`, `totp.py`), the network files and their diagrams (`networks.py`, which imports `plugins/filter/network_config.py` and `network_diagram.py`), the network repository and its releases (`repo.py`, `releases.py`), reading Proxmox (`proxmox.py`), OpenBao's state and unsealing (`openbao.py`), SSH certificates (`sshcert.py`), the UI machine's own TLS certificate (`tlscert.py`), runs (`runs.py`), lock status (`locks.py`), the template page (`template.py`) and editing files (`editor.py`) |
+| `web/` | React and TypeScript, built with Vite into `web/dist/`. The topology is drawn as SVG from `network_diagram_model` in `src/diagram/` (d3 for zoom and pan), with the host panel, the palette and drag and drop; forms are `src/forms.tsx`, drafts `src/draft.tsx`, the review drawer `src/Review.tsx` and the run console `src/RunConsole.tsx` |
 | `../ui.sh` | Builds the front end if needed and starts the server |
 | `../tests/test_ui_*.py`, `../tests/test_run_lock.py` | The server's and the locks' tests, run with the others: `.venv/bin/python -m unittest discover -s tests`. Runs are tested with throwaway playbooks on localhost |
 
@@ -84,6 +188,6 @@ npm install
 npm run dev            # http://127.0.0.1:5173/
 ```
 
-To sign in through it, open `http://127.0.0.1:5173/api/networks?token=<token>` once, with the token `ui.sh` printed; the cookie it sets is then sent to the dev server too. Without npm installed, run the same commands in the `node:22` image, as `ui.sh` does.
+Log in on the dev server's page as usual: the proxy passes the login to the server, and the session cookie works for both. Without npm installed, run the same commands in the `node:22` image, as `ui.sh` does.
 
 `npm run typecheck` checks the TypeScript; `npm run build` checks and builds.

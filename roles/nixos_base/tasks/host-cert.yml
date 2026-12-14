@@ -62,14 +62,31 @@
         src: /etc/ssh/ssh_host_ed25519_key.pub
       register: nixos_base_host_pub
 
+    - name: Check it's the recorded OpenBao
+      ansible.builtin.include_role:
+        name: openbao
+        tasks_from: identity
+      vars:
+        openbao_identity_url: "{{ nixos_base_host_ca.url }}"
+        openbao_identity_ca: "{{ (role_path ~ '/../../' ~ nixos_base_host_ca.ca_file) if nixos_base_host_ca.ca_file else '' }}"
+        openbao_identity_via: localhost
+        openbao_identity_file: >-
+          {{ role_path }}/../../secrets/{{ nixos_base_security.administrative_identity.instance | replace('.', '/', 1) }}-identity.json
+        openbao_identity_name: "{{ nixos_base_security.administrative_identity.instance }}"
+
     # From this machine, which reaches the home OpenBao directly.
     - name: Ask {{ nixos_base_security.administrative_identity.instance }} to sign it
       ansible.builtin.uri:
         url: "{{ nixos_base_host_ca.url }}/v1/ssh-host-signer/sign/hosts-{{ vm.network.name }}"
         method: POST
         headers:
+          # The admin token when the OpenBao host has made it, otherwise
+          # the root token (roles/openbao, admin-token.yml).
           X-Vault-Token: >-
-            {{ (lookup('ansible.builtin.file', role_path ~ '/../../' ~ nixos_base_host_ca.init_file) | from_json).root_token }}
+            {{ (lookup('ansible.builtin.file', role_path ~ '/../../' ~ nixos_base_host_ca.admin_file,
+                        errors='ignore') | default('', true) | trim)
+                or ((lookup('ansible.builtin.file', role_path ~ '/../../' ~ nixos_base_host_ca.init_file,
+                            errors='ignore') or '{}') | from_json).root_token | default('') }}
         body_format: json
         body:
           public_key: "{{ nixos_base_host_pub.content | b64decode | trim }}"

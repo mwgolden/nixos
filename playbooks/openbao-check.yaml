@@ -1,0 +1,150 @@
+# Checks an OpenBao, changing nothing in it (docs/plans/HOME-CORE.md, 6.5):
+#
+#   ansible-playbook playbooks/openbao-check.yaml -e openbao=home.openbao
+#
+#   - the root token in secrets/<network>/<host>-init.json still works
+#     (a token lookup, which changes nothing)
+#   - it's the OpenBao recorded in secrets/<network>/<host>-identity.json,
+#     or that file is written, the first time
+#   - the TLS root and SSH CA keys it serves are the ones in secrets/
+#
+# Its unseal keys can only be tried on a sealed OpenBao, so they aren't
+# checked. Used before a migration's first deploy from a new machine, and
+# whenever you want to know. Only for an OpenBao this machine reaches
+# directly (not one behind an isolated network's router).
+
+- name: Check an OpenBao
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../proxmox/vars.yaml
+  vars:
+    openbao_check_secrets: "{{ playbook_dir }}/../secrets"
+
+  tasks:
+    - name: Check the arguments
+      ansible.builtin.assert:
+        that:
+          - openbao | default('') | length > 0
+        fail_msg: "Run with -e openbao=<network>.<host>, such as home.openbao."
+        quiet: true
+
+    - name: Load the network files
+      ansible.builtin.include_role:
+        name: network_config
+      vars:
+        network_config_check_proxmox: false
+
+    - name: Find the OpenBao
+      ansible.builtin.set_fact:
+        check_inventory: "{{ network_configs | network_config_inventory }}"
+
+    - name: Require an openbao host
+      ansible.builtin.assert:
+        that:
+          - openbao in check_inventory.hosts
+          - check_inventory.hosts[openbao].type == 'openbao'
+        fail_msg: "{{ openbao }} isn't an openbao host in the network files."
+        quiet: true
+
+    - name: Note where it is
+      ansible.builtin.set_fact:
+        check_endpoint: "{{ check_inventory | openbao_endpoint(openbao) }}"
+        check_files: "{{ openbao_check_secrets }}/{{ openbao | replace('.', '/', 1) }}"
+
+    - name: Refuse one behind a router
+      ansible.builtin.assert:
+        that:
+          - check_endpoint.via_router | length == 0
+        fail_msg: >-
+          {{ openbao }} is behind {{ check_endpoint.via_router }}, which this
+          machine doesn't reach directly; this check is for OpenBao hosts it does.
+        quiet: true
+
+    - name: Note the certificate to check it against
+      ansible.builtin.set_fact:
+        check_ca: "{{ (openbao_check_secrets ~ '/../' ~ check_endpoint.ca_file) if check_endpoint.ca_file else '' }}"
+
+    - name: Check it's the recorded OpenBao
+      ansible.builtin.include_role:
+        name: openbao
+        tasks_from: identity
+      vars:
+        openbao_identity_url: "{{ check_endpoint.url }}"
+        openbao_identity_ca: "{{ check_ca }}"
+        openbao_identity_via: localhost
+        openbao_identity_file: "{{ check_files }}-identity.json"
+        openbao_identity_record: true
+        openbao_identity_name: "{{ openbao }}"
+
+    - name: Require it to be active
+      ansible.builtin.assert:
+        that:
+          - openbao_identity_state != 'skipped'
+        fail_msg: "{{ openbao }} isn't active (sealed or down), so it can't be checked. Unseal it first."
+        quiet: true
+
+    - name: Look for the init file
+      ansible.builtin.stat:
+        path: "{{ check_files }}-init.json"
+      register: check_init
+
+    - name: Try the root token
+      ansible.builtin.uri:
+        url: "{{ check_endpoint.url }}/v1/auth/token/lookup-self"
+        ca_path: "{{ check_ca or omit }}"
+        headers:
+          X-Vault-Token: "{{ (lookup('ansible.builtin.file', check_files ~ '-init.json') | from_json).root_token | default('') }}"
+        status_code: [200, 403]
+      register: check_token
+      check_mode: false  # only reads
+      when: check_init.stat.exists
+      no_log: true
+
+    - name: Read the CA certificate and keys it serves
+      ansible.builtin.uri:
+        url: "{{ check_endpoint.url }}/v1/{{ item.path }}"
+        ca_path: "{{ check_ca or omit }}"
+        return_content: true
+        status_code: [200, 400, 404, 405]
+      loop:
+        - {path: pki/ca/pem, file: pki-root.crt, what: TLS root}
+        - {path: ssh-client-signer/public_key, file: ssh-user-ca.pub, what: SSH user CA}
+        - {path: ssh-host-signer/public_key, file: ssh-host-ca.pub, what: SSH host CA}
+      loop_control:
+        label: "{{ item.what }}"
+      register: check_public
+      check_mode: false  # only reads
+
+    - name: Compare them with secrets/
+      ansible.builtin.set_fact:
+        check_results: >-
+          {{ check_results | default([]) + [{
+               'what': item.item.what,
+               'file': item.item.file,
+               'served': item.content | default('') | trim if item.status == 200 else '',
+               'saved': lookup('ansible.builtin.file', check_files ~ '-' ~ item.item.file, errors='ignore')
+                        | default('', true) | trim }] }}
+      loop: "{{ check_public.results }}"
+      loop_control:
+        label: "{{ item.item.what }}"
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: >-
+          {{ [openbao ~ ' is ' ~ ('the OpenBao recorded in ' if openbao_identity_state == 'checked'
+                                  else 'now recorded in ') ~ (check_files | basename) ~ '-identity.json.']
+             + ['Root token: ' ~ ('missing (no init file)' if not check_init.stat.exists
+                                  else 'works' if check_token.status | default(0) == 200 else 'REFUSED')]
+             + (check_results | openbao_check_lines)
+             + ['Unseal keys: not checked (they can only be tried on a sealed OpenBao).'] }}
+
+    - name: Fail on a problem
+      ansible.builtin.assert:
+        that:
+          - check_init.stat.exists
+          - check_token.status | default(0) == 200
+          - check_results | openbao_check_mismatches | length == 0
+        fail_msg: >-
+          {{ openbao }} doesn't match what this machine has: see the report above.
+        quiet: true

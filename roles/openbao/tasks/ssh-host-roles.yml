@@ -10,7 +10,7 @@
     url: "{{ openbao_local_url }}/v1/{{ openbao_ssh_host_mount }}/roles/{{ item.name }}"
     method: POST
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     body_format: json
     body:
       key_type: ca

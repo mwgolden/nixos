@@ -8,13 +8,15 @@
     "gitea": {
       "type": "string",
       "description": "The gitea host on this network to register with. Empty means the network's only gitea host.",
-      "default": ""
+      "default": "",
+      "x-host-ref": "gitea"
     },
     "capacity": {
       "type": "integer",
       "description": "How many jobs run at once.",
       "minimum": 1,
-      "default": 1
+      "default": 1,
+      "x-advanced": true
     },
     "docker": {
       "type": "boolean",
@@ -33,7 +35,8 @@
       "description": "Port of the runner's cache server, for actions/cache.",
       "minimum": 1,
       "maximum": 65535,
-      "default": 8088
+      "default": 8088,
+      "x-advanced": true
     }
   },
   "additionalProperties": false

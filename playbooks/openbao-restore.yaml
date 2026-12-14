@@ -1,0 +1,130 @@
+# Restores an OpenBao snapshot over a running OpenBao (docs/plans/HOME-CORE.md,
+# section 5, and roles/openbao/README.md, Backups):
+#
+#   source proxmox/.env
+#   ansible-playbook playbooks/openbao-restore.yaml -e network=home \
+#     -e snapshot=secrets/home/backups/openbao-<time>.snap -e confirm_restore=home.openbao
+#
+# Guarded: it only restores over an OpenBao that is initialized and
+# unsealed, and since one that is active holds data, only with
+# -e confirm_restore=<network>.<host>. It always saves a snapshot of what's
+# there first, to secrets/<network>/backups/. A wiped (not initialized)
+# OpenBao is restored by hand instead.
+#
+# Afterwards OpenBao holds the snapshot's data, sealed with the keys that go
+# with it: unseal it with those (the web UI's Unseal button uses the init
+# file, so put the matching one in place first). If the snapshot is from
+# another OpenBao, the next deploys stop at its identity
+# (secrets/<network>/<host>-identity.json): move that file away once you've
+# checked it with playbooks/openbao-check.yaml.
+
+- name: Check the restore
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab_lock: network
+  vars_files:
+    - ../proxmox/vars.yaml
+
+  tasks:
+    # One run at a time per network: see tasks/lock.yml.
+    - ansible.builtin.import_tasks: tasks/lock.yml
+
+    - name: Check the arguments
+      ansible.builtin.assert:
+        that:
+          - network | default('') | length > 0
+          - snapshot | default('') | length > 0
+        fail_msg: "Run with -e network=<file in networks/> -e snapshot=<file>, after 'source proxmox/.env'."
+        quiet: true
+
+    - name: Load the network files
+      ansible.builtin.include_role:
+        name: network_config
+      vars:
+        network_config_name: "{{ network }}"
+        network_config_check_proxmox: false
+
+    - name: Find the openbao host
+      ansible.builtin.set_fact:
+        nixlab: "{{ network_configs | network_config_inventory }}"
+
+    - name: Note the openbao host
+      ansible.builtin.set_fact:
+        restore_vm: >-
+          {{ nixlab.hosts.values() | selectattr('network.name', 'equalto', network)
+             | selectattr('type', 'equalto', 'openbao') | first | default({}) }}
+
+    - name: Require an openbao host
+      ansible.builtin.assert:
+        that:
+          - restore_vm.type | default('') == 'openbao'
+        fail_msg: "networks/{{ network }}.yaml has no openbao host."
+        quiet: true
+
+    - name: Note where it is
+      ansible.builtin.set_fact:
+        restore_endpoint: "{{ nixlab | openbao_endpoint(restore_vm.id) }}"
+        restore_snapshot: "{{ snapshot if snapshot is abs else (playbook_dir ~ '/../' ~ snapshot) }}"
+
+    - name: Look for the snapshot
+      ansible.builtin.stat:
+        path: "{{ restore_snapshot }}"
+      register: restore_snapshot_stat
+
+    - name: Read its health
+      ansible.builtin.uri:
+        url: "{{ restore_endpoint.url }}/v1/sys/health?standbyok=false&sealedcode=503&uninitcode=501"
+        ca_path: "{{ (playbook_dir ~ '/../' ~ restore_endpoint.ca_file) if restore_endpoint.ca_file else omit }}"
+        status_code: [200, 429, 501, 503]
+      register: restore_health
+      failed_when: false
+      check_mode: false  # only reads; --check should still decide the same way
+      when: restore_endpoint.via_router | length == 0
+
+    - name: Refuse what isn't safe
+      ansible.builtin.assert:
+        that:
+          - restore_refusal | length == 0
+        fail_msg: "Nothing was restored. {{ restore_refusal }}"
+        quiet: true
+      vars:
+        restore_refusal: >-
+          {{ (restore_endpoint.via_router | length > 0)
+             | ternary('This playbook restores only an OpenBao this machine reaches directly.',
+                       (restore_health.status | default(-1)) | openbao_restore_refusal(
+                         restore_vm.id, confirm_restore | default(''), restore_snapshot_stat.stat.exists)) }}
+
+    - name: Add the OpenBao VM to the inventory
+      ansible.builtin.add_host:
+        name: "{{ restore_vm.id }}"
+        groups: [openbao_restore]
+        ansible_host: "{{ restore_vm.ip }}"
+        ansible_user: admin
+        ansible_ssh_private_key_file: "{{ lookup('env', 'NIXOS_DEPLOYMENT_PRIVATE_KEY') }}"
+        vm: "{{ restore_vm }}"
+        nixlab: "{{ nixlab }}"
+        restore_snapshot: "{{ restore_snapshot }}"
+
+- name: Restore OpenBao
+  hosts: openbao_restore
+  gather_facts: false
+  become: true
+
+  tasks:
+    - name: Save a snapshot of what's there first
+      ansible.builtin.include_role:
+        name: openbao
+        tasks_from: backup
+
+    - name: Restore it
+      ansible.builtin.include_role:
+        name: openbao
+        tasks_from: restore
+
+    - name: Report the restore
+      ansible.builtin.debug:
+        msg: >-
+          Restored {{ restore_snapshot | basename }} to {{ vm.id }}; what was there is in
+          secrets/{{ vm.network.name }}/backups/{{ openbao_backup_file | basename }}. Unseal it with the
+          keys that go with the snapshot, then run playbooks/openbao-check.yaml -e openbao={{ vm.id }}.

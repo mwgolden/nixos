@@ -6,9 +6,19 @@
 #   network_configs  dict of network name -> parsed file
 #   network_config   the file of network_config_name, if that is set
 
+# Resolved once, so the files can't change under the playbook if another
+# release is selected while it runs.
+- name: Note where the network files are
+  ansible.builtin.set_fact:
+    network_config_dir_used: "{{ network_config_dir | realpath }}"
+
+- name: Say which network files are used
+  ansible.builtin.debug:
+    msg: "Network files: {{ network_config_dir_used }}"
+
 - name: Find the network files
   ansible.builtin.find:
-    paths: "{{ network_config_dir }}"
+    paths: "{{ network_config_dir_used }}"
     patterns: "*.yaml"
   register: network_config_found
 
@@ -16,7 +26,7 @@
   ansible.builtin.assert:
     that:
       - network_config_found.files | length > 0
-    fail_msg: "No network files found in {{ network_config_dir | realpath }}."
+    fail_msg: "No network files found in {{ network_config_dir_used }}."
     quiet: true
 
 - name: Read the network files

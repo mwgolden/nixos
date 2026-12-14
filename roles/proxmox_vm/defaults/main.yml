@@ -6,6 +6,8 @@ proxmox_vm_name: ""
 # A linked clone is fast and small, but Proxmox will not delete the template
 # while it exists (bootstrap.sh --force fails). True makes a full copy.
 proxmox_vm_full_clone: false
+# Proxmox storage for a full clone's disk. Empty keeps the template's.
+proxmox_vm_clone_storage: ""
 
 # Environment variables that must be set before anything changes.
 proxmox_vm_required_env:

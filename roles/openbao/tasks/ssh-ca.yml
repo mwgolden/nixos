@@ -28,7 +28,7 @@
   ansible.builtin.uri:
     url: "{{ openbao_local_url }}/v1/{{ openbao_ca_mount }}/config/ca"
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     ca_path: "{{ openbao_uri_ca or omit }}"
     status_code: [200, 400]
   register: openbao_ssh_ca
@@ -81,7 +81,7 @@
   ansible.builtin.uri:
     url: "{{ openbao_local_url }}/v1/{{ openbao_ca_mount }}/config/ca"
     headers:
-      X-Vault-Token: "{{ openbao_init.root_token }}"
+      X-Vault-Token: "{{ openbao_token }}"
     ca_path: "{{ openbao_uri_ca or omit }}"
   register: openbao_ssh_ca_new
   when: openbao_ssh_ca.status == 400

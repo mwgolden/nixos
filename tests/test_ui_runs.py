@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 try:
     from fastapi.testclient import TestClient
-    from test_ui_server import BASE, ORIGIN, PORT, TOKEN, FakeProxmox, make_repo
+    from test_ui_server import BASE, ORIGIN, PORT, log_in, make_accounts, FakeProxmox, make_repo
     from ui.server.access import local_hosts
     from ui.server.app import create_app
     from ui.server.locks import Locks
@@ -59,6 +59,20 @@ PLAYBOOKS = {
       ansible.builtin.fail:
         msg: "it broke"
 """,
+    "sealed.yaml": """
+- name: Sealed
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Require OpenBao
+      ansible.builtin.assert:
+        that: [false]
+        fail_msg: >-
+          OpenBao on openbao (https://192.168.1.20:8200)
+          is sealed or down (health check: HTTP 503).
+          It holds postgres's secrets, so deploy it first.
+        quiet: true
+""",
     "slow.yaml": """
 - name: Slow
   hosts: localhost
@@ -72,8 +86,10 @@ PLAYBOOKS = {
 ACTIONS = {
     "quick": ("playbooks/quick.yaml", ("network",), {"restart": "proxmox_vm_restart"}, "network"),
     "fails": ("playbooks/fails.yaml", (), {}, None),
+    "sealed": ("playbooks/sealed.yaml", (), {}, None),
     "slow": ("playbooks/slow.yaml", (), {}, None),
     "destroy-host": ("playbooks/quick.yaml", ("network", "host", "confirm"), {}, "network"),
+    "destroy-network": ("playbooks/quick.yaml", ("network", "confirm"), {"remove_bridge": "remove_bridge"}, "network"),
 }
 
 
@@ -118,6 +134,26 @@ class RunsTestCase(unittest.TestCase):
         return self.runs.read_from(run_id)["events"]
 
 
+class Hints(RunsTestCase):
+    def test_sealed_openbao_gets_a_hint(self):
+        run = self.wait(self.runs.start("sealed")["id"])
+        self.assertEqual(run["status"], "failed")
+        self.assertEqual(run["hint"]["kind"], "openbao")
+        self.assertEqual(run["hint"]["host"], "openbao")
+        self.assertIn("unseal it there", run["hint"]["message"])
+
+    def test_other_failures_get_none(self):
+        run = self.wait(self.runs.start("fails")["id"])
+        self.assertNotIn("hint", run)
+
+    def test_the_pattern(self):
+        from ui.server.runs import failure_hint
+        through = ("OpenBao on openbao (https://10.3.1.5:8200, through agent-developer.router) is sealed or down "
+                   "(health check: unreachable, timed out).")
+        self.assertEqual(failure_hint(through)["host"], "openbao")
+        self.assertIsNone(failure_hint("OpenBao on openbao (https://x:8200) answered nothing reading lab/web."))
+
+
 class Running(RunsTestCase):
     def test_success(self):
         run = self.runs.start("quick", network="lab", options={"restart": True})
@@ -133,6 +169,27 @@ class Running(RunsTestCase):
         self.assertIn(("Change something", "ok", True), [(e["task"], e["status"], e["changed"]) for e in results])
         self.assertEqual(data["events"][0]["type"], "playbook")
         self.assertEqual(data["events"][-1]["type"], "stats")
+
+    def wait_then(self, run_id, timeout=30):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            run = self.runs.get(run_id)
+            if run["finished"]:
+                self.assertTrue("then_result" in run or "then_error" in run, "finished before its follow-up")
+                return run
+            time.sleep(0.2)
+        self.fail(f"run {run_id}'s follow-up didn't finish")
+
+    def test_then_after_success(self):
+        run = self.runs.start("quick", network="lab", then=("say done", lambda: "done"))
+        self.assertEqual(run["then"], "say done")
+        run = self.wait_then(run["id"])
+        self.assertEqual((run["status"], run["then_result"]), ("succeeded", "done"))
+
+    def test_then_skipped_after_failure(self):
+        run = self.wait_then(self.runs.start("fails", then=("never", lambda: self.fail("ran")))["id"])
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("Not done", run["then_result"])
 
     def test_secrets_stay_off_disk(self):
         run = self.wait(self.runs.start("quick", network="lab")["id"])
@@ -234,10 +291,10 @@ class RunsApi(RunsTestCase):
         web = self.repo / "web"
         web.mkdir()
         (web / "index.html").write_text("<!doctype html>")
-        app = create_app(TOKEN, local_hosts(PORT), root=self.repo, web_dist=web, proxmox=FakeProxmox(),
+        app = create_app(make_accounts(self.repo), local_hosts(PORT), root=self.repo, web_dist=web, proxmox=FakeProxmox(),
                          runs=self.runs)
         self.client = TestClient(app, base_url=BASE)
-        self.client.get(f"/?token={TOKEN}", follow_redirects=False)
+        log_in(self.client, make_accounts(self.repo))
 
     def test_start_and_stream(self):
         body = {"action": "quick", "network": "lab"}
@@ -245,6 +302,7 @@ class RunsApi(RunsTestCase):
         response = self.client.post("/api/runs", json=body, headers=ORIGIN)
         self.assertEqual(response.status_code, 200, response.text)
         run_id = response.json()["id"]
+        self.assertEqual(response.json()["user"], "admin")
         with self.client.stream("GET", f"/api/runs/{run_id}/stream") as stream:
             text = "".join(stream.iter_text())
         self.assertIn("event: update", text)
@@ -255,6 +313,51 @@ class RunsApi(RunsTestCase):
         self.assertEqual(self.client.get(f"/api/runs/{run_id}").json()["status"], "succeeded")
         self.assertEqual([r["id"] for r in self.client.get("/api/runs?network=lab").json()["runs"]], [run_id])
         self.assertEqual(self.client.get("/api/runs?network=home").json()["runs"], [])
+
+    def code(self):
+        from ui.server import totp
+        from test_ui_server import SECRET
+        return totp.code_at(SECRET, totp.step_at() + 1)  # the login used this step's
+
+    def test_delete_network_destroys_its_vms_first(self):
+        path = self.repo / "networks" / "lab.yaml"
+        wrong = self.client.post("/api/networks/lab/delete", json={"confirm": "lav", "code": self.code()}, headers=ORIGIN)
+        self.assertEqual(wrong.status_code, 400)
+        body = self.client.post("/api/networks/lab/delete", json={"confirm": "lab", "code": self.code()}, headers=ORIGIN).json()
+        self.assertFalse(body["deleted"])
+        self.assertEqual(body["destroying"], ["router"])  # FakeProxmox: lab.router exists
+        self.assertEqual((body["run"]["action"], body["run"]["then"]), ("destroy-network", "delete networks/lab.yaml"))
+        self.assertTrue(path.exists())  # not until the destroy succeeds
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and "then_result" not in self.runs.get(body["run"]["id"]):
+            time.sleep(0.2)
+        self.assertEqual(self.runs.get(body["run"]["id"])["then_result"], "Deleted networks/lab.yaml.")
+        self.assertFalse(path.exists())
+
+    def test_make_then_delete_a_network_without_vms(self):
+        suggested = self.client.get("/api/new-network/suggest?type=isolated").json()
+        body = {"name": "spare", **{k: suggested[k] for k in ("type", "bridge", "cidr", "gateway", "nameserver", "upstream",
+                                                              "dhcp_start", "dhcp_end", "wan_ip")},
+                "router_vm_id": suggested["router_vm_id"]}
+        check = self.client.post("/api/new-network", json={**body, "dry_run": True}, headers=ORIGIN).json()
+        self.assertTrue(check["valid"], check)
+        self.assertFalse((self.repo / "networks" / "spare.yaml").exists())
+        made = self.client.post("/api/new-network", json=body, headers=ORIGIN)
+        self.assertEqual(made.status_code, 200, made.text)
+        self.assertIn("name: router", (self.repo / "networks" / "spare.yaml").read_text())
+        again = self.client.post("/api/new-network", json=body, headers=ORIGIN)
+        self.assertEqual(again.status_code, 422)
+        gone = self.client.post("/api/networks/spare/delete", json={"confirm": "spare", "code": self.code()}, headers=ORIGIN).json()
+        self.assertEqual((gone["deleted"], gone["run"]), (True, None))
+        self.assertFalse((self.repo / "networks" / "spare.yaml").exists())
+
+    def test_delete_refusals(self):
+        code = self.code()
+        upstream = self.client.post("/api/networks/home/delete", json={"confirm": "home", "code": code}, headers=ORIGIN)
+        self.assertEqual(upstream.status_code, 409)
+        self.assertIn("lab uses home as upstream", upstream.json()["detail"])
+        bad = self.client.post("/api/new-network", json={"name": "x2", "type": "isolated", "cidr": "nonsense"}, headers=ORIGIN)
+        self.assertEqual(bad.status_code, 422)
 
     def test_bad_request(self):
         response = self.client.post("/api/runs", json={"action": "quick", "network": "nope"}, headers=ORIGIN)
@@ -275,3 +378,20 @@ class RunsApi(RunsTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestActions(unittest.TestCase):
+    """The Tests tab's runs: scripts in the repository, needing nothing."""
+
+    def test_they_exist_and_need_nothing(self):
+        import os
+        from ui.server.access import ADMIN_ACTIONS
+        from ui.server.runs import ACTIONS as REAL
+        root = pathlib.Path(__file__).resolve().parents[1]
+        for action in ("test-unit", "test-flake"):
+            script, needs, options, lock = REAL[action]
+            self.assertTrue(script.endswith(".sh"), action)
+            self.assertTrue(os.access(root / script, os.X_OK), f"{script} isn't executable")
+            self.assertEqual((needs, options, lock), ((), {}, None), action)
+            self.assertNotIn(action, ADMIN_ACTIONS)
+

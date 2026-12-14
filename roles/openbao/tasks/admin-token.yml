@@ -1,0 +1,72 @@
+# The narrower admin token (docs/plans/HOME-CORE.md, 4.3; roadmap S10.1):
+# nixlab-admin, with a policy covering what deploys do with this OpenBao
+# after its first deploy (plugins/filter/openbao_admin.py says what is
+# kept for the root token, and why). Made and renewed like the other
+# tokens (tokens.yml): secrets/<network>/<host>-admin-token. Its policy is
+# written again on every deploy, from the same facts, so it follows new
+# networks, hosts and admins; the admin token may write it itself, so a
+# deploy needs the root token only on a host's first one (token.yml).
+# Included from configure.yml before the deploy's own work.
+
+- name: Note what the admin token may do
+  ansible.builtin.set_fact:
+    openbao_admin_token_set:
+      - name: "{{ (vm.network.name | openbao_admin_token(vm.name)).name }}"
+        file: "{{ (vm.network.name | openbao_admin_token(vm.name)).file }}"
+        policy: >-
+          {{ ([openbao_network_mount] + openbao_kv_mounts)
+             | openbao_admin_policy(
+                 (openbao_pki_networks + openbao_pki_ui) if openbao_pki | bool else [],
+                 openbao_admin_token_policies,
+                 openbao_admins if openbao_ssh_user_ca else [],
+                 ssh_user_ca=openbao_ssh_user_ca, ssh_host_ca=openbao_ssh_host_ca, pki=openbao_pki | bool,
+                 userpass_mount=openbao_userpass_mount, mfa_method=openbao_mfa_method_name,
+                 ssh_user_mount=openbao_ssh_user_mount, ssh_host_mount=openbao_ssh_host_mount,
+                 pki_root_mount=openbao_pki_root_mount) }}
+  vars:
+    # The tokens this host's deploy makes: the network's (when it keeps
+    # its secrets) and the UI's.
+    openbao_admin_token_policies: >-
+      {{ (([openbao_network_mount | openbao_deploy_token(vm.name)] + (nixlab | openbao_read_tokens(vm.network.name)))
+          if (nixlab | network_secrets_store(vm.network.name)).host_id | default('') == vm.id else [])
+         | map(attribute='name') | list
+         + ((openbao_pki_ui | map(attribute='token') | map(attribute='name') | list) if openbao_pki | bool else []) }}
+
+# An admin token from before it could write its own policy (roadmap
+# S10.1) can't bring it up to date: then the root token does, once.
+- name: Ask whether the token may rewrite the admin token's policy
+  ansible.builtin.uri:
+    url: "{{ openbao_local_url }}/v1/sys/capabilities-self"
+    method: POST
+    ca_path: "{{ openbao_uri_ca or omit }}"
+    headers:
+      X-Vault-Token: "{{ openbao_token }}"
+    body_format: json
+    body:
+      paths: ["sys/policies/acl/{{ openbao_admin_token_set[0].name }}"]
+  register: openbao_admin_policy_caps
+  when: openbao_token_name == 'nixlab-admin'
+  no_log: true
+
+- name: Note who rewrites it
+  ansible.builtin.set_fact:
+    openbao_admin_with_root: >-
+      {{ openbao_rotate_tokens | default(false) | bool
+         or (openbao_token_name == 'nixlab-admin'
+             and 'update' not in (openbao_admin_policy_caps.json
+                                  ['sys/policies/acl/' ~ openbao_admin_token_set[0].name] | default([]))) }}
+
+- name: Say the root token brings the admin token's policy up to date
+  ansible.builtin.debug:
+    msg: >-
+      The admin token's policy on {{ vm.name }} is from before it could
+      update itself, so the root token writes the new one this time.
+  when: openbao_admin_with_root | bool and not openbao_rotate_tokens | default(false) | bool
+
+# Replacing it (-e openbao_rotate_tokens=true) revokes the token in use,
+# so that is done with the root token too.
+- name: Make and renew the admin token
+  ansible.builtin.include_tasks: tokens.yml
+  vars:
+    openbao_token_set: "{{ openbao_admin_token_set }}"
+    openbao_tokens_with: "{{ openbao_init.root_token if openbao_admin_with_root | bool else openbao_token }}"

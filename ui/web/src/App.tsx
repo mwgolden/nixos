@@ -1,14 +1,30 @@
-import { useCallback, useContext, useEffect, useState } from "react";
-import { api, ApiError, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
+import { useContext, useEffect, useMemo, useState } from "react";
+import { api, ApiError, SIGNED_OUT, type RepoState, type Session, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
+import { AdminPage } from "./Admin";
+import { useLoad } from "./load";
 import { CertificatesPage } from "./Certificates";
 import { DESTROY_OFF_TITLE, DestroyArmed, DestroySwitch } from "./Destroy";
 import { EditorPage } from "./Editor";
+import { LoginPage } from "./Login";
+import { OpenBaoStatus } from "./OpenBao";
+import { RoleContext, useCan } from "./Role";
+import { ReleasesPage } from "./Releases";
+import { RepoStatus } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { TemplatePage } from "./Template";
-import { edgeLabel, Topology } from "./Topology";
+import { Workbench } from "./diagram/Workbench";
+import { DeleteNetworkDialog, NewNetworkDialog } from "./Networks";
+import type { Pins } from "./diagram/layout";
+import type { LastDeploy, MenuItem } from "./diagram/NetworkGraph";
+import { RunConsoleProvider, useRunConsole } from "./RunConsole";
+import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
+import { ReviewDrawer, type DeployTarget } from "./Review";
+import { edgeLabel } from "./diagram/layout";
 
-// Pages are picked from the URL hash: #/ for the list, #/networks/<name>,
-// #/runs, #/runs/<id>, #/template and #/ssh.
+// Pages are picked from the URL hash: #/ for the list, #/networks/<name>
+// (and /edit, /edit/<host>), #/runs, #/runs/<id>, #/releases, #/template,
+// #/ssh, and #/admin/<tab> (tests, repository, secrets, accounts; #/secrets,
+// #/accounts and #/remote still open their tab).
 function useRoute(): string[] {
   const read = () => window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   const [route, setRoute] = useState(read);
@@ -20,40 +36,48 @@ function useRoute(): string[] {
   return route;
 }
 
-function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<ApiError | Error | null>(null);
-  const [loading, setLoading] = useState(true);
-  const run = useCallback(load, deps);
-  const reload = useCallback(() => {
-    setLoading(true);
-    run()
-      .then((d) => {
-        setData(d);
-        setError(null);
-      })
-      .catch((e) => setError(e))
-      .finally(() => setLoading(false));
-  }, [run]);
-  useEffect(reload, [reload]);
-  return { data, error, loading, reload };
-}
-
 export function App() {
   const route = useRoute();
   const [armed, setArmed] = useState(false);
+  const [session, setSession] = useState<Session | null>(null);
+  useEffect(() => {
+    const check = () => api.session().then(setSession).catch(() => setSession({ signed_in: false }));
+    check();
+    window.addEventListener(SIGNED_OUT, check);
+    return () => window.removeEventListener(SIGNED_OUT, check);
+  }, []);
+
+  if (!session) return <div className="shell"><p className="muted">Loading…</p></div>;
+  if (!session.signed_in) {
+    return (
+      <div className="shell">
+        <header className="top"><span className="brand">nixlab</span></header>
+        <main><LoginPage session={session} onSignedIn={setSession} /></main>
+      </div>
+    );
+  }
+  const logout = () => api.logout().finally(() => { setArmed(false); setSession({ signed_in: false, accounts: true }); });
   return (
+    <RoleContext.Provider value={session.role ?? "viewer"}>
     <DestroyArmed.Provider value={{ armed, setArmed }}>
-    <div className="shell">
+    <RunConsoleProvider>
+    <div className={`shell${route[0] === "networks" && route[1] && route[2] !== "edit" ? " wide" : ""}`}>
       <header className="top">
         <a className="brand" href="#/">nixlab</a>
         <nav>
           <a href="#/" aria-current={route.length === 0 || route[0] === "networks" ? "page" : undefined}>Networks</a>
+          <a href="#/releases" aria-current={route[0] === "releases" ? "page" : undefined}>Releases</a>
           <a href="#/template" aria-current={route[0] === "template" ? "page" : undefined}>Template</a>
           <a href="#/runs" aria-current={route[0] === "runs" ? "page" : undefined}>Runs</a>
           <a href="#/ssh" aria-current={route[0] === "ssh" ? "page" : undefined}>SSH certificates</a>
+          <a href="#/admin" aria-current={["admin", "secrets", "accounts", "remote"].includes(route[0]) ? "page" : undefined}>Admin</a>
         </nav>
-        <DestroySwitch />
+        <OpenBaoStatus />
+        {session.role === "admin" ? <DestroySwitch /> : <span className="switch" />}
+        <span className="who">
+          {session.user} <span className="muted small">{session.role}</span>
+          <button className="small-button" onClick={logout}>Log out</button>
+        </span>
       </header>
       <main>
         {route[0] === "networks" && route[1] && route[2] === "edit" ? (
@@ -64,6 +88,14 @@ export function App() {
           <RunPage id={route[1]} />
         ) : route[0] === "runs" ? (
           <RunsPage />
+        ) : route[0] === "releases" ? (
+          <ReleasesPage />
+        ) : route[0] === "admin" ? (
+          <AdminPage tab={route[1]} />
+        ) : route[0] === "accounts" || route[0] === "secrets" ? (
+          <AdminPage tab={route[0]} />
+        ) : route[0] === "remote" ? (
+          <AdminPage tab="repository" />
         ) : route[0] === "ssh" ? (
           <CertificatesPage />
         ) : route[0] === "template" ? (
@@ -73,7 +105,9 @@ export function App() {
         )}
       </main>
     </div>
+    </RunConsoleProvider>
     </DestroyArmed.Provider>
+    </RoleContext.Provider>
   );
 }
 
@@ -81,7 +115,7 @@ function Failure({ error }: { error: Error }) {
   const signedOut = error instanceof ApiError && error.status === 401;
   return (
     <div className="notice error" role="alert">
-      {signedOut ? "Not signed in. Open the URL that ui.sh printed, with its token." : error.message}
+      {signedOut ? "Not signed in." : error.message}
     </div>
   );
 }
@@ -104,23 +138,46 @@ function Messages({ title, items, kind }: { title: string; items: string[]; kind
 
 function NetworksPage() {
   const { data, error, loading, reload } = useLoad<Overview>(api.networks, []);
+  const canOperate = useCan("operator");
+  const canDelete = useCan("admin");
+  const { armed } = useContext(DestroyArmed);
+  const [making, setMaking] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // A delete's destroy deletes the file when it's done: show the list as it is then.
+  const finished = useRunConsole()?.finished ?? 0;
+  useEffect(() => { if (finished) reload(); }, [finished]); // reload is stable for this page
   return (
     <>
       <div className="page-head">
         <h1>Networks</h1>
-        <button onClick={reload} disabled={loading}>{loading ? "Checking…" : "Check again"}</button>
+        <div className="section-tools">
+          <button onClick={reload} disabled={loading}>{loading ? "Checking…" : "Check again"}</button>
+          {canOperate && <button className="primary" onClick={() => setMaking(true)}>New network…</button>}
+        </div>
       </div>
+      {making && <NewNetworkDialog onClose={() => setMaking(false)} onMade={(n) => { window.location.hash = `#/networks/${n}`; }} />}
+      {deleting && (
+        <DeleteNetworkDialog name={deleting} onClose={() => setDeleting(null)}
+                             onDeleted={(m) => { setNotice(m); reload(); }}
+                             onStarted={() => setNotice(`Destroying ${deleting}'s VMs; its file is deleted once that succeeds. Follow it in the console below.`)} />
+      )}
+      {notice && <div className="notice ok-notice" role="status">{notice}</div>}
       <p className="lede">
-        One entry per file in <code>networks/</code>, checked together with the same rules as{" "}
-        <code>validate-network.yaml</code>. Nothing here changes a file or talks to Proxmox.
+        One entry per file in <code>{data?.folder ?? "networks/"}</code>, checked together with the same rules as{" "}
+        <code>validate-network.yaml</code>. <strong>New network…</strong> makes a file; deleting one (admins) destroys its VMs first.
       </p>
+      <RepoStatus folder={data?.folder} onSynced={reload} />
       {error && <Failure error={error} />}
       {data && (
         <>
           <Messages title="Problems outside any one file" items={data.errors} kind="error" />
           <Messages title="Warnings outside any one file" items={data.warnings} kind="warn" />
           <div className="cards">
-            {data.networks.map((n) => <NetworkCard key={n.name} network={n} />)}
+            {data.networks.map((n) => (
+              <NetworkCard key={n.name} network={n}
+                           onDelete={canDelete ? () => { setNotice(null); setDeleting(n.name); } : undefined} armed={armed} />
+            ))}
           </div>
           {data.networks.length === 0 && <p>No network files yet.</p>}
         </>
@@ -129,8 +186,9 @@ function NetworksPage() {
   );
 }
 
-function NetworkCard({ network: n }: { network: NetworkSummary }) {
+function NetworkCard({ network: n, onDelete, armed }: { network: NetworkSummary; onDelete?: () => void; armed: boolean }) {
   return (
+    <div className="card-wrap">
     <a className="card" href={`#/networks/${n.name}`}>
       <div className="card-head">
         <h2>{n.name}</h2>
@@ -144,6 +202,11 @@ function NetworkCard({ network: n }: { network: NetworkSummary }) {
       </dl>
       {!n.valid && <p className="card-note">{n.errors.length} problem{n.errors.length === 1 ? "" : "s"}</p>}
     </a>
+    {onDelete && (
+      <button className="small-button danger card-action" onClick={onDelete} disabled={!armed}
+              title={armed ? `Destroy ${n.name}'s VMs and delete its file` : DESTROY_OFF_TITLE}>Delete…</button>
+    )}
+    </div>
   );
 }
 
@@ -154,11 +217,93 @@ function stateLabel(h: HostState, known: boolean): [string, string] {
   return [h.status ?? "deployed", "running"];
 }
 
+/** The network page's unsaved edits, from the host panel: undo, discard, and review before saving. */
+function DraftBar({ draft, onReview }: { draft: Draft; onReview: () => void }) {
+  const { state } = draft;
+  if (!draft.dirty && !draft.saved && !draft.saveError) return null;
+  const problems = state ? state.errors.length + state.other_errors.length : 0;
+  return (
+    <div className="draft-bar">
+      {!draft.dirty && <SaveNotices draft={draft} />}
+      {draft.dirty && state && (
+        <div className={`notice ${state.valid ? "warn" : "error"}`}>
+          <div className="draft-head">
+            <span>
+              Unsaved changes to <code>{draft.fileLabel}</code>
+              {state.summary && <span className="muted"> · {state.summary.replace(/^[^:]*: /, "")}</span>}
+              {problems > 0 && <> · {problems} problem{problems === 1 ? "" : "s"}, fix {problems === 1 ? "it" : "them"} to save</>}
+            </span>
+            <span className="actions">
+              <button className="small-button" onClick={draft.undo} disabled={!draft.canUndo} title="Undo (Ctrl+Z)">Undo</button>
+              <button className="small-button" onClick={draft.redo} disabled={!draft.canRedo} title="Redo (Ctrl+Shift+Z)">Redo</button>
+              <button className="small-button" onClick={draft.load}>Discard</button>
+              <button className="small-button primary" onClick={onReview}>Review and save…</button>
+            </span>
+          </div>
+          {draft.error && <div role="alert">{draft.error}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** While a draft has edits, its diagram (from the server, as the playbooks would see it) and which hosts it adds or changes. */
+function useDraftDiagram(name: string, draft: Draft) {
+  const [diagram, setDiagram] = useState<Diagram | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const text = draft.dirty ? draft.state?.text ?? null : null;
+  const valid = !!draft.state?.valid;
+  useEffect(() => {
+    if (text === null) { setDiagram(null); setNote(null); return; }
+    if (!valid) { setNote("The diagram shows the saved file until the draft's problems are fixed."); return; }
+    let alive = true;
+    const t = window.setTimeout(() => {
+      api.diagramPreview(name, text)
+        .then((d) => { if (alive) { setDiagram(d); setNote(null); } })
+        .catch(() => alive && setNote("The diagram shows the saved file; the draft's couldn't be drawn."));
+    }, 250);
+    return () => { alive = false; window.clearTimeout(t); };
+  }, [name, text, valid]);
+  const marks = useMemo(() => {
+    const m = new Map<string, "added" | "changed">();
+    if (!text) return m;
+    const h = draft.state?.changes?.hosts ?? {};
+    for (const n of h.add ?? []) m.set(`${name}.${n}`, "added");
+    for (const n of h.change ?? []) m.set(`${name}.${n}`, "changed");
+    return m;
+  }, [name, text, draft.state?.changes]);
+  return { diagram: text ? diagram : null, note, marks };
+}
+
+/** Each host's last deploy from this UI, from the network's run history: its own deploys and the network's. */
+function lastDeployOf(network: string, runs: Run[], hosts: HostState[]): Map<string, LastDeploy> {
+  const out = new Map<string, LastDeploy>();
+  for (const r of runs) { // newest first
+    if (r.network !== network || r.status === "running" || r.status === "cancelling") continue;
+    const ok = r.status === "succeeded";
+    if (r.action === "deploy-host" && r.host && !out.has(`${network}.${r.host}`)) out.set(`${network}.${r.host}`, { ok, when: r.started });
+    if (r.action === "deploy-network") for (const h of hosts) if (!out.has(h.id)) out.set(h.id, { ok, when: r.started });
+  }
+  return out;
+}
+
 function NetworkPage({ name }: { name: string }) {
   const file = useLoad<NetworkFile>(() => api.network(name), [name]);
   const [refresh, setRefresh] = useState(0);
   const diagram = useLoad<Diagram>(() => api.diagram(name, refresh > 0), [name, refresh]);
   const [selected, setSelected] = useState<string | null>(null);
+  const draft = useDraft(name);
+  const activity = useRunConsole()?.activity;
+  const draftView = useDraftDiagram(name, draft);
+  // Where hosts were dragged to on the diagram, kept (and committed) in <name>.layout.json.
+  const [pins, setPins] = useState<Pins>({});
+  const [layoutError, setLayoutError] = useState<string | null>(null);
+  useEffect(() => { api.layout(name).then((l) => setPins(l.positions)).catch(() => setPins({})); }, [name]);
+  const savePins = (next: Pins) => {
+    setPins(next);
+    setLayoutError(null);
+    api.saveLayout(name, next).then((r) => setLayoutError(r.commit_error)).catch((e: Error) => setLayoutError(e.message));
+  };
   const d = diagram.data;
   const nodeNames = new Map(d?.model.nodes.map((n) => [n.id, n.lines[0]]) ?? []);
   const groupNames = new Map(d?.model.groups.map((g) => [g.id, g.lines[0]]) ?? []);
@@ -168,13 +313,50 @@ function NetworkPage({ name }: { name: string }) {
   const locks = useLoad<LockStatus>(api.locks, [name]);
   const history = useLoad<{ runs: Run[] }>(() => api.runs(name), [name]);
   const busy = locks.data?.networks[name] ?? null;
+  const lastDeploy = useMemo(() => lastDeployOf(name, history.data?.runs ?? [], diagram.data?.hosts ?? []),
+                             [name, history.data, diagram.data]);
   const { start, error: startError, starting, clear } = useStartRun();
   const [restart, setRestart] = useState(false);
   const [confirm, setConfirm] = useState<null | { kind: "network" } | { kind: "host"; host: string }>(null);
   const [removeBridge, setRemoveBridge] = useState(false);
-  const canRun = !busy && !starting && !!file.data?.valid;
+  const canOperate = useCan("operator");
+  const canDestroy = useCan("admin");
+  useUndoKeys(draft, canOperate);
+  const canRun = canOperate && !busy && !starting && !!file.data?.valid;
+  const coreHosts = d?.hosts.filter((h) => h.core).map((h) => h.name) ?? [];
+  const isCore = (host: string) => coreHosts.includes(host);
   const { armed, setArmed } = useContext(DestroyArmed);
   const destroyTitle = armed ? undefined : DESTROY_OFF_TITLE;
+  const [review, setReview] = useState<null | { focus: DeployTarget | null }>(null);
+  const [deleting, setDeleting] = useState(false);
+  // Whether deploys read the selected release (the network folder is a repository), and how far the branch is ahead of it.
+  const repo = useLoad<RepoState>(api.repo, []);
+  const release = useLoad(api.selected, []);
+  const releases = !!repo.data?.git;
+  const afterSave = () => { file.reload(); diagram.reload(); release.reload(); };
+  const deploy = (t: DeployTarget) => start(t.kind === "network"
+    ? { action: "deploy-network", network: name, options: { restart } }
+    : { action: "deploy-host", network: name, host: t.host, options: { restart } });
+  // With unsaved edits a deploy goes through the review: save first, then deploy.
+  const deployOrReview = (t: DeployTarget) => (draft.dirty ? setReview({ focus: t }) : deploy(t));
+  const deployHost = (host: string) => deployOrReview({ kind: "host", host });
+  const menuFor = (hostId: string): MenuItem[] => {
+    const host = hostId.slice(name.length + 1);
+    const items: MenuItem[] = [{ label: "Show its settings", onSelect: () => setSelected(hostId) }];
+    if (canOperate) {
+      items.push({ label: draft.dirty ? "Save and deploy host…" : "Deploy host", onSelect: () => deployHost(host),
+                   disabled: !canRun && !draft.dirty });
+      items.push({ label: "Verify network", onSelect: () => start({ action: "verify", network: name }), disabled: !canRun });
+    }
+    if (draftView.marks.has(hostId)) items.push({ label: "View the changes…", onSelect: () => setReview({ focus: null }) });
+    items.push({ label: "Open in editor", onSelect: () => { window.location.hash = `#/networks/${name}/edit/${encodeURIComponent(host)}`; } });
+    if (canDestroy) {
+      const state = d?.hosts.find((h) => h.id === hostId);
+      items.push({ label: "Destroy host…", danger: true, onSelect: () => { clear(); setConfirm({ kind: "host", host }); },
+                   disabled: !canRun || !armed || state?.deployed === false, title: armed ? undefined : DESTROY_OFF_TITLE });
+    }
+    return items;
+  };
 
   return (
     <>
@@ -200,16 +382,34 @@ function NetworkPage({ name }: { name: string }) {
         {busy && <div className="notice warn">{busy}</div>}
         {startError && <div className="notice error" role="alert">{startError}</div>}
         {file.data && !file.data.valid && <div className="notice warn">Fix the problems above before running anything.</div>}
+        {!canOperate && <p className="muted small">Running anything needs the operator role.</p>}
+        {releases && release.data && (
+          <p className="muted small release-line">
+            {release.data.selected
+              ? <>Deploys use release <code>{release.data.selected.tag}</code> <span className="code-name">{release.data.selected.code_name}</span>
+                  {release.data.branch_ahead ? <>{" · "}<span className="badge warn">{release.data.branch_ahead} unreleased change{release.data.branch_ahead === 1 ? "" : "s"}</span></> : null}
+                  {" · "}<a href="#/releases">Releases</a></>
+              : <><span className="badge bad">no release selected</span> Deploys need one: <a href="#/releases">make and select a release</a>.</>}
+          </p>
+        )}
         <div className="actions">
-          <button onClick={() => start({ action: "deploy-network", network: name, options: { restart } })} disabled={!canRun}>
-            Deploy network
+          <button onClick={() => deployOrReview({ kind: "network" })} disabled={!canRun && !(draft.dirty && canOperate)}
+                  title={draft.dirty ? "Review and save the changes first" : undefined}>
+            {draft.dirty ? "Save and deploy network…" : "Deploy network"}
           </button>
           <button onClick={() => start({ action: "verify", network: name })} disabled={!canRun}>Verify</button>
           <button onClick={() => start({ action: "diagram", network: name })} disabled={!canRun}>Redraw diagram</button>
-          <button className="danger" onClick={() => { clear(); setConfirm({ kind: "network" }); }}
-                  disabled={!canRun || !armed} title={destroyTitle}>
+          {canDestroy && <button className="danger" onClick={() => { clear(); setConfirm({ kind: "network" }); }}
+                  disabled={!canRun || !armed || coreHosts.length > 0}
+                  title={coreHosts.length ? `It has core hosts (${coreHosts.join(", ")}), which are never deleted with their network.` : destroyTitle}>
             Destroy network…
-          </button>
+          </button>}
+          {canDestroy && <button className="danger" onClick={() => { clear(); setDeleting(true); }}
+                  disabled={!armed || coreHosts.length > 0 || !!busy}
+                  title={coreHosts.length ? `It has core hosts (${coreHosts.join(", ")}), which are never deleted with their network.`
+                    : busy ?? (armed ? "Destroy its VMs, then delete its file" : DESTROY_OFF_TITLE)}>
+            Delete network…
+          </button>}
           <label className="check small">
             <input type="checkbox" checked={restart} onChange={(e) => setRestart(e.target.checked)} />
             Restart VMs whose CPU or memory changed
@@ -217,16 +417,21 @@ function NetworkPage({ name }: { name: string }) {
         </div>
       </section>
 
+      {deleting && (
+        <DeleteNetworkDialog name={name} onClose={() => setDeleting(false)}
+                             onDeleted={() => { window.location.hash = "#/"; }}
+                             onStarted={() => { window.location.hash = "#/"; }} />
+      )}
       {confirm?.kind === "network" && (
         <ConfirmDialog
           title={`Destroy network ${name}?`}
           name={name}
           action="Destroy network"
           onClose={() => setConfirm(null)}
-          onConfirm={(typed) => {
+          onConfirm={(typed, code) => {
             setConfirm(null);
             setArmed(false);
-            start({ action: "destroy-network", network: name, confirm: typed, options: { remove_bridge: removeBridge } });
+            start({ action: "destroy-network", network: name, confirm: typed, code, options: { remove_bridge: removeBridge } });
           }}
         >
           <p>This stops and permanently deletes every VM of {name}, with all their disks and data. The network file stays.</p>
@@ -239,16 +444,20 @@ function NetworkPage({ name }: { name: string }) {
       {confirm?.kind === "host" && (
         <ConfirmDialog
           title={`Destroy ${confirm.host}?`}
-          name={confirm.host}
+          name={isCore(confirm.host) ? `core ${confirm.host}` : confirm.host}
           action="Destroy host"
           onClose={() => setConfirm(null)}
-          onConfirm={(typed) => {
+          onConfirm={(typed, code) => {
             const host = confirm.host;
             setConfirm(null);
             setArmed(false);
-            start({ action: "destroy-host", network: name, host, confirm: typed });
+            start({ action: "destroy-host", network: name, host, confirm: typed, code });
           }}
         >
+          {isCore(confirm.host) && (
+            <p><strong>{confirm.host} is a core host.</strong> Deleting it takes everything in it with it: for OpenBao,
+              every secret and CA (a snapshot is saved first).</p>
+          )}
           <p>
             This stops and permanently deletes the VM of {confirm.host} in {name}, with its data disk. Its entry stays in the
             network file, so the next deploy creates it again.
@@ -270,6 +479,7 @@ function NetworkPage({ name }: { name: string }) {
             <button onClick={() => setRefresh((r) => r + 1)} disabled={diagram.loading}>
               {diagram.loading ? "Reading…" : "Read Proxmox again"}
             </button>
+
           </div>
         </div>
         {diagram.error && (
@@ -283,9 +493,21 @@ function NetworkPage({ name }: { name: string }) {
         {d && !d.proxmox.available && (
           <div className="notice warn">{d.proxmox.error} Hosts are drawn without their state.</div>
         )}
+        <DraftBar draft={draft} onReview={() => setReview({ focus: null })} />
+        {review && (
+          <ReviewDrawer draft={draft} network={name} focus={review.focus} canDeploy={canOperate} releases={releases}
+                        deployBlocked={busy} onSaved={afterSave} onDeploy={deploy}
+                        onClose={() => { setReview(null); release.reload(); }} />
+        )}
         {d && (
           <>
-            <Topology model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={setSelected} />
+            {draftView.note && <p className="muted small">{draftView.note}</p>}
+            {layoutError && <div className="notice warn">Where the hosts were moved to wasn't saved: {layoutError}</div>}
+            <Workbench network={name} diagram={draftView.diagram ?? d} draft={draft} selected={selected}
+                       onSelect={setSelected} activity={activity} marks={draftView.marks} runs={history.data?.runs ?? []}
+                       canEdit={canOperate} canRun={canRun} onDeploy={deployHost}
+                       pins={pins} onPinsChange={canOperate ? savePins : undefined}
+                       lastDeploy={lastDeploy} menuFor={menuFor} />
             <ul className="legend">
               <li><span className="dot state-running" /> running</li>
               <li><span className="dot state-stopped" /> deployed, not running</li>
@@ -310,18 +532,19 @@ function NetworkPage({ name }: { name: string }) {
                   return (
                     <tr key={h.id} className={h.id === selected ? "selected" : undefined}
                         onClick={() => setSelected(h.id === selected ? null : h.id)}>
-                      <td>{h.name}</td><td>{h.type}</td><td>{h.zone}</td>
+                      <td>{h.name}{h.core && <> <span className="badge warn" title="core: true">core</span></>}</td>
+                      <td>{h.type}</td><td>{h.zone}</td>
                       <td className="num">{h.vm_id}</td><td><code>{h.ip}</code></td>
                       <td><span className={`dot state-${cls}`} /> {label}</td>
                       <td className="row-actions" onClick={(e) => e.stopPropagation()}>
-                        <button className="small-button" disabled={!canRun}
-                                onClick={() => start({ action: "deploy-host", network: name, host: h.name, options: { restart } })}>
+                        <button className="small-button" disabled={!canRun && !(draft.dirty && canOperate)}
+                                onClick={() => deployHost(h.name)} title={draft.dirty ? "Review and save the changes first" : undefined}>
                           Deploy
                         </button>
-                        <button className="small-button danger" disabled={!canRun || !armed || h.deployed === false} title={destroyTitle}
+                        {canDestroy && <button className="small-button danger" disabled={!canRun || !armed || h.deployed === false} title={destroyTitle}
                                 onClick={() => { clear(); setConfirm({ kind: "host", host: h.name }); }}>
                           Destroy…
-                        </button>
+                        </button>}
                       </td>
                     </tr>
                   );

@@ -69,6 +69,9 @@ ACTIONS = {
     # Builds the ISO, then runs proxmox/bootstrap.yaml, which takes the
     # template lock itself.
     "template-build": ("bootstrap.sh", ("confirm-force",), {"force": "--force"}, "template"),
+    # The Tests tab: the unit tests, and an evaluation of flake.nix.
+    "test-unit": ("scripts/run-tests.sh", (), {}, None),
+    "test-flake": ("scripts/check-flake.sh", (), {}, None),
 }
 
 
@@ -91,9 +94,64 @@ def load_env_file(path, base_env):
     return {k: v for k, v in env.items() if base_env.get(k) != v and k not in shell}
 
 
+def run_source(root, networks):
+    """Which network files a run reads, and what to record about them.
+
+    When the network folder is a repository of its own, the selected
+    release's checkout (its own folder, not the releases/selected link, so
+    a selection made during the run doesn't change its files); refused when
+    nothing is selected. Otherwise the folder itself, as before.
+    Returns {"networks", "dir", "record", "warnings"}."""
+    from .networks import Networks
+    from .releases import Releases, Selection
+    from .repo import Repo
+
+    repo = Repo(networks.dir)
+    if repo.why_not():
+        return {"networks": networks, "dir": networks.dir.resolve(), "warnings": [],
+                "record": {"network_files": networks.folder}}
+    code = Repo(root)
+    releases = Releases(repo, networks, code)
+    current = Selection(releases).current()
+    if current is None:
+        raise RunError("No release is selected. Deploys use only a release of the network files: make one and "
+                       "select it on the Releases page.", 409)
+    path = (pathlib.Path(root) / "releases" / current["tag"]).resolve()
+    if not (path / ".git").exists():
+        raise RunError(f"The selected release's checkout, releases/{current['tag']}/, is missing. "
+                       "Select the release again.", 409)
+    code_commit = code.git("rev-parse", "HEAD", check=False) or ""
+    code_dirty = bool(code.git("status", "--porcelain", "--untracked-files=no", check=False))
+    made_with = next((r["code_commit"] for r in releases.existing() if r["tag"] == current["tag"]), "")
+    warnings = []
+    if made_with.split(" ")[0] != code_commit or code_dirty:
+        warnings.append(f"The code has changed since {current['tag']} was released (made with "
+                        f"{made_with[:12] or 'unknown'}, now {code_commit[:12]}{', with uncommitted changes' if code_dirty else ''}). "
+                        "It passed today's checks when selected.")
+    record = {"release": {k: current[k] for k in ("tag", "commit", "code_name")},
+              "code_commit": code_commit, "code_dirty": code_dirty}
+    return {"networks": Networks(root, directory=path), "dir": path, "record": record, "warnings": warnings}
+
+
+# What a failed run's output says when OpenBao stopped it: host_secrets's
+# "Require OpenBao" (roles/host_secrets/tasks/main.yml).
+SEALED_RE = re.compile(r"OpenBao on (\S+) \((https?://[^,)\s]+).*?is sealed or down")
+
+
+def failure_hint(output):
+    """A hint for a failed run, from its output, or None."""
+    match = SEALED_RE.search(output)
+    if not match:
+        return None
+    return {"kind": "openbao", "host": match.group(1),
+            "message": f"OpenBao on {match.group(1)} is sealed or down, and it holds secrets this run needs. "
+                       "If the header shows it sealed, an admin can unseal it there; then run this again."}
+
+
 class Runs:
     def __init__(self, root, networks, locks, ansible_playbook=None, actions=None, keep=KEEP_RUNS,
-                 env_file="proxmox/.env", grace=(GRACE_INT, GRACE_TERM), template_name="nixos-template"):
+                 env_file="proxmox/.env", grace=(GRACE_INT, GRACE_TERM), template_name="nixos-template",
+                 source=run_source):
         self.root = pathlib.Path(root)
         self.dir = self.root / RUNS_DIR
         self.networks = networks
@@ -103,6 +161,8 @@ class Runs:
         self.env_file = self.root / env_file
         self.grace = grace
         self.template_name = template_name
+        self.source = source
+        self.then = {}
         self.mutex = threading.Lock()
         self.procs = {}  # run id -> Popen
         self.dir.mkdir(exist_ok=True)
@@ -155,24 +215,41 @@ class Runs:
 
     # Starting
 
-    def check(self, action, network=None, host=None, confirm=None, options=None):
-        """The extra vars for a run, after checking its arguments."""
+    def files_for(self, action):
+        """The run's network files (run_source), or None for a script such
+        as bootstrap.sh, which reads none."""
+        if action in self.actions and self.actions[action][0].endswith(".sh"):
+            return None
+        return self.source(self.root, self.networks)
+
+    def check(self, action, network=None, host=None, confirm=None, options=None, files=None):
+        """The extra vars for a run, after checking its arguments against
+        the files it will read (files_for)."""
         if action not in self.actions:
             raise RunError(f"Unknown action '{action}'.")
         playbook, needs, allowed, _ = self.actions[action]
+        nets = (files or {}).get("networks") or self.networks
         extra = {}
         if network or "network" in needs:
-            if not network or not NAME_RE.match(network) or network not in self.networks.names():
-                raise RunError(f"There is no network '{network or ''}' in networks/.")
+            if not network or not NAME_RE.match(network) or network not in nets.names():
+                raise RunError(f"There is no network '{network or ''}' in {nets.folder}.")
             extra["network"] = network
         if "host" in needs:
-            hosts = self.networks.host_names(network)
+            hosts = nets.host_names(network)
             if host not in hosts:
-                raise RunError(f"There is no host '{host or ''}' in networks/{network}.yaml.")
+                raise RunError(f"There is no host '{host or ''}' in {nets.label(network)}.")
             extra["host"] = host
+        core = nets.core_hosts(network) if network else []
+        if action == "destroy-network" and core:
+            raise RunError(f"{network} has core hosts ({', '.join(core)}), which destroy-network never deletes.", 409)
         if "confirm" in needs:
             target = host if "host" in needs else network
-            if confirm != target:
+            if "host" in needs and host in core:
+                # A core host: a second, different confirmation (destroy-host's confirm_core).
+                if confirm != f"core {host}":
+                    raise RunError(f"{host} is a core host: type 'core {host}' to confirm.")
+                extra["confirm_core"] = host
+            elif confirm != target:
                 raise RunError(f"Type '{target}' to confirm.")
             extra["confirm_destroy"] = target
         flags = []
@@ -189,8 +266,18 @@ class Runs:
             raise RunError(f"Type '{self.template_name}' to confirm.")
         return playbook, extra, flags
 
-    def start(self, action, network=None, host=None, confirm=None, options=None):
-        playbook, extra, flags = self.check(action, network, host, confirm, options)
+    def start(self, action, network=None, host=None, confirm=None, options=None, user=None, then=None):
+        """then: (what, fn) to do once the run succeeds, such as deleting the
+        network file after a destroy. what is recorded on the run; fn's
+        result (a message) or its error is added when it's done. Lost if
+        the server stops during the run."""
+        if action not in self.actions:
+            raise RunError(f"Unknown action '{action}'.")
+        files = self.files_for(action)
+        playbook, extra, flags = self.check(action, network, host, confirm, options, files)
+        if files and "release" in (files.get("record") or {}):
+            # Pinned explicitly: it wins over releases/selected, which may change during the run.
+            extra["network_config_dir"] = str(files["dir"])
         kind = self.actions[action][3]
         with self.mutex:
             if kind:
@@ -209,25 +296,33 @@ class Runs:
                 shown = ["ansible-playbook"] + command[1:]
             run = {
                 "id": run_id, "action": action, "playbook": playbook, "network": network, "host": host,
+                "user": user,
                 "options": {k: v for k, v in (options or {}).items() if v},
                 "command": shown,
                 "started": _now(started), "finished": None, "status": "running", "rc": None, "pid": None,
+                **((files or {}).get("record") or {}),
+                "warnings": (files or {}).get("warnings") or [],
+                **({"then": then[0]} if then else {}),
             }
-            env = self._env(path)
+            env = self._env(path, files["dir"] if files else None)
             with open(path / "output.log", "wb") as log:
                 proc = subprocess.Popen(command, cwd=self.root, env=env, stdin=subprocess.DEVNULL,
                                         stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             run["pid"] = proc.pid
             self._write(path, run)
             self.procs[run_id] = proc
+            if then:
+                self.then[run_id] = then[1]
         threading.Thread(target=self._wait, args=(run_id, path, proc), daemon=True).start()
         return run
 
-    def _env(self, path):
+    def _env(self, path, networks_dir=None):
         env = dict(os.environ)
         env.update(load_env_file(self.env_file, env))
         env.update({
             "NIXLAB_EVENTS_FILE": str(path / "events.jsonl"),
+            # The run's own files (run_source), so the playbook reads what was checked.
+            "NIXLAB_NETWORKS_DIR": str(networks_dir or self.networks.dir.resolve()),
             "NIXLAB_RUN_SOURCE": "the app",
             "ANSIBLE_FORCE_COLOR": "0",
             "ANSIBLE_NOCOLOR": "1",
@@ -240,12 +335,33 @@ class Runs:
 
     def _wait(self, run_id, path, proc):
         rc = proc.wait()
+        # The follow-up runs before the run is marked finished, so whoever is
+        # watching the run sees its outcome with the run's.
+        then = self.then.pop(run_id, None)
+        outcome = {}
+        with self.mutex:
+            cancelled = (self._read(path) or {}).get("status") == "cancelling"
+        if then:
+            if rc == 0 and not cancelled:
+                try:
+                    outcome = {"then_result": then()}
+                except Exception as err:  # reported on the run, which is over either way
+                    outcome = {"then_error": str(err)}
+            else:
+                outcome = {"then_result": "Not done, since the run didn't succeed."}
         with self.mutex:
             self.procs.pop(run_id, None)
             run = self._read(path) or {}
             cancelled = run.get("status") == "cancelling"
             run.update(rc=rc, finished=_now(),
-                       status="cancelled" if cancelled else ("succeeded" if rc == 0 else "failed"))
+                       status="cancelled" if cancelled else ("succeeded" if rc == 0 else "failed"), **outcome)
+            if run["status"] == "failed":
+                try:
+                    hint = failure_hint((path / "output.log").read_text(errors="replace")[-200_000:])
+                except OSError:
+                    hint = None
+                if hint:
+                    run["hint"] = hint
             self._write(path, run)
 
     # Stopping

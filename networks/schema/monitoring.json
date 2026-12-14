@@ -15,24 +15,55 @@
     "retention": {
       "type": "string",
       "description": "How long Prometheus keeps samples, such as 15d or 1y.",
-      "default": "30d"
+      "default": "30d",
+      "x-format": "duration",
+      "x-units": [
+        "d",
+        "w",
+        "y"
+      ]
     },
     "scrape_interval": {
       "type": "string",
       "description": "How often Prometheus scrapes every target, such as 15s or 1m.",
-      "default": "30s"
+      "default": "30s",
+      "x-format": "duration",
+      "x-units": [
+        "s",
+        "m",
+        "h"
+      ]
     },
     "scrape": {
       "type": "array",
       "description": "More scrape jobs: {job, targets, metrics_path}.",
       "items": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "string",
+            "description": "The job's name in Prometheus."
+          },
+          "targets": {
+            "type": "array",
+            "description": "Addresses to scrape, as host:port.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "metrics_path": {
+            "type": "string",
+            "description": "Path of the metrics page.",
+            "default": "/metrics"
+          }
+        }
       }
     },
     "root_url": {
       "type": "string",
       "description": "The address people use to reach Grafana. Empty means worked out.",
-      "default": ""
+      "default": "",
+      "x-advanced": true
     },
     "pushgateway": {
       "type": "boolean",
@@ -44,7 +75,11 @@
       "description": "The Pushgateway's port.",
       "minimum": 1,
       "maximum": 65535,
-      "default": 9091
+      "default": 9091,
+      "x-visible-if": {
+        "pushgateway": true
+      },
+      "x-advanced": true
     },
     "loki": {
       "type": "boolean",
@@ -56,12 +91,25 @@
       "description": "Loki's port.",
       "minimum": 1,
       "maximum": 65535,
-      "default": 3100
+      "default": 3100,
+      "x-visible-if": {
+        "loki": true
+      },
+      "x-advanced": true
     },
     "loki_retention": {
       "type": "string",
       "description": "How long Loki keeps logs, in whole days: 30d, 8w or 1y.",
-      "default": "30d"
+      "default": "30d",
+      "x-format": "duration",
+      "x-units": [
+        "d",
+        "w",
+        "y"
+      ],
+      "x-visible-if": {
+        "loki": true
+      }
     }
   },
   "additionalProperties": false

@@ -513,7 +513,7 @@ class HostCA(unittest.TestCase):
     def test_host_principals(self):
         inv = inventory(self.files())
         self.assertEqual(nc.ssh_host_principals(inv["hosts"]["home.nats"]),
-                         ["nats", "nats.home.home.arpa", "192.168.1.18"])
+                         ["nats", "nats.home.arpa", "192.168.1.18"])
         self.assertEqual(nc.ssh_host_principals(inv["hosts"]["lab.router"]),
                          ["router", "router.lab.home.arpa", "10.1.0.1", "192.168.1.13"])
 
@@ -531,7 +531,8 @@ class HostCA(unittest.TestCase):
         inv = inventory(self.files())
         self.assertEqual(nc.openbao_endpoint(inv, "home.openbao"), {
             "url": "https://192.168.1.20:8200", "ca_file": "secrets/home/openbao-tls.crt",
-            "init_file": "secrets/home/openbao-init.json", "via_router": ""})
+            "init_file": "secrets/home/openbao-init.json", "admin_file": "secrets/home/openbao-admin-token",
+            "via_router": ""})
 
     def test_bad_host_ttl(self):
         found = errors(add_home_openbao(repo(), ssh_host_cert_ttl="a year"))

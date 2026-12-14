@@ -62,7 +62,8 @@ Gitea puts its own address in links, redirects and clone URLs, so it has to know
 
 | Host entry | Web address | SSH clones |
 |---|---|---|
-| Home network | `http://192.168.1.14:3000/` | `192.168.1.14`, port 22 |
+| Home network, certificates from OpenBao | `https://192.168.1.14/` (`https://<public_host>/` with it set) | `192.168.1.14`, port 22 |
+| Home network, no OpenBao PKI or `https: false` | `http://192.168.1.14:3000/` | `192.168.1.14`, port 22 |
 | Isolated, nothing else | `http://10.1.0.14:3000/`, from the network's VMs and VPN | `10.1.0.14`, port 22 |
 | `proxy:` route to `http_port` | `https://git.lab.home.arpa/` | `gitea.lab.home.arpa`, port 22 |
 | `expose:` entry for `http_port` | `http://192.168.1.13:<wan_port>/` | |
@@ -70,7 +71,20 @@ Gitea puts its own address in links, redirects and clone URLs, so it has to know
 
 A route wins over an `expose:` entry for the web address. Behind a route, SSH uses the VM's own name: the route's name points at the proxy, which only serves HTTPS.
 
+**HTTPS on a home network.** When the network's `security.pki` is an OpenBao, Gitea serves HTTPS with the host's own certificate from it, which browsers trust once they trust the root (`secrets/home/openbao-pki-root.crt`). The certificate is for `<name>.home.arpa`, each of the host's `aliases`, and its address. Gitea runs without privileges, so the VM's firewall forwards 443 to `http_port`, where Gitea serves HTTPS, and 80 to a listener that redirects to it. A renewed certificate restarts Gitea. For `https://git.home.arpa/`, give the host `aliases: [git]`, set `public_host: git.home.arpa`, and add the DNS record on the home router. `https: false` keeps plain HTTP on `http_port`. Runners reach it at `https://<address>:<http_port>/`.
+
 Set `public_host`, `public_http_port` or `public_ssh_port` only to override this, such as for a name you gave the router's address on the home router. `public_host` sets the host for both web and SSH; with a route, `public_http_port` is ignored.
+
+### The network files' remote
+
+On the [home core](../../README.md#the-home-core), home's gitea can keep a copy of the network repository. Run `nixlab-ui remote gitea` on the UI machine, or use **Gitea on home** on the UI's **Remote** page. Either way, it creates whatever is missing:
+- a private repository, `<admin>/networks`, owned by the admin login from this host's secrets;
+- the UI machine's key, added as a deploy key with write access;
+- trust in gitea's SSH host key, through the network's SSH host CA.
+
+It then pushes the branch and the release tags, and the UI pushes every commit and release after that ([ui/README.md](../../ui/README.md#remote)). The clone address is the one gitea gives, so set `public_host` (above) first to have it by name. `./install-home-core.sh` does this after deploying gitea.
+
+Gitea is deployed from these network files, so it can't be their only copy. When it's down, the UI keeps working from its own repository and pushes what's waiting once it's back.
 
 ### Reaching it from home
 
