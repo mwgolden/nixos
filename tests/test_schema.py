@@ -40,6 +40,30 @@ class SchemaFiles(unittest.TestCase):
                 self.assertIn("type", prop, f"{kind}.{key}")
                 self.assertIn("description", prop, f"{kind}.{key}")
 
+    def test_form_keys(self):
+        # The x- keys the web UI's forms read (ui/web/src/forms.tsx) must
+        # point at things that exist.
+        import re
+        def walk(props, where):
+            for key, prop in props.items():
+                at = f"{where}.{key}"
+                for other, value in (prop.get("x-visible-if") or {}).items():
+                    self.assertIn(other, props, f"{at}: x-visible-if names {other}")
+                    self.assertTrue(isinstance(value, bool) or value in (props[other].get("enum") or [value]), at)
+                if "x-host-ref" in prop:
+                    self.assertIn(prop["x-host-ref"], nc.HOST_TYPES, at)
+                if prop.get("x-format") == "duration":
+                    units = prop.get("x-units")
+                    self.assertTrue(units, f"{at}: a duration needs x-units")
+                    if prop.get("default"):
+                        self.assertRegex(prop["default"], rf"^\d+({'|'.join(map(re.escape, units))})$", at)
+                if "x-advanced" in prop:
+                    self.assertIs(prop["x-advanced"], True, at)
+                walk(prop.get("properties") or {}, at)
+                walk((prop.get("items") or {}).get("properties") or {}, f"{at}[]")
+        for kind in nc.HOST_TYPES:
+            walk(nc.settings_schema(kind)["properties"], kind)
+
     def test_covers_every_role_default(self):
         # A setting added to a role's defaults must be added to its schema.
         for kind in nc.HOST_TYPES:

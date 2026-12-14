@@ -125,7 +125,7 @@ function Settings({ name, draft, canEdit, model, hostId, network }: {
       {!canEdit && <p className="muted small">Changing settings needs the operator role.</p>}
       <fieldset className="plain" disabled={!canEdit}>
         <HostFields index={index} host={hosts[index]} schemas={schemas} netType={String(state.data?.network?.type ?? "")}
-                    onChange={draft.change} />
+                    onChange={draft.change} problems={[...problems, ...warnings]} hosts={hosts} />
       </fieldset>
       <h3>Traffic</h3>
       {traffic.length === 0 ? <p className="muted small">No forwarded or blocked traffic involves {name}.</p> : (

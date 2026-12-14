@@ -65,6 +65,14 @@ export interface SchemaProp {
   minimum?: number;
   maximum?: number;
   items?: SchemaProp;
+  properties?: Record<string, SchemaProp>;
+  additionalProperties?: boolean | SchemaProp;
+  // Read by the forms only (networks/README.md, "Form hints"; checked by tests/test_schema.py):
+  "x-advanced"?: boolean; // behind "Show advanced settings"
+  "x-visible-if"?: Record<string, unknown>; // shown only when these settings have these values
+  "x-format"?: "duration"; // a number and a unit, such as 30d
+  "x-units"?: string[];
+  "x-host-ref"?: string; // the name of a host of this type on the network
 }
 
 export interface Schemas {

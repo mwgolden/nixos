@@ -251,6 +251,65 @@ td.wrap { white-space: normal; }
 .graph-minimap .mini-view { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 @media (max-width: 600px) { .graph-minimap { display: none; } }
 
+/* Form controls from the schemas (forms.tsx) */
+.field-label { display: flex; align-items: center; gap: 6px; min-height: 20px; padding: 0; }
+.field-label label, .field-label .label { font-size: 0.82em; font-weight: 600; font-family: var(--mono); }
+.field.wide { grid-column: 1 / -1; }
+.field.has-problem input, .field.has-problem select { border-color: var(--warn); }
+.field-problem { color: var(--warn) !important; }
+.field input[aria-invalid="true"] { border-color: var(--bad); }
+.tip { position: relative; display: inline-flex; }
+.tip > button {
+  width: 16px; height: 16px; padding: 0; border-radius: 999px; font: 600 10px/14px var(--mono);
+  color: var(--muted); background: transparent; border: 1px solid var(--border); cursor: help;
+}
+.tip > button:hover, .tip > button:focus-visible { color: var(--accent); border-color: var(--accent); }
+.tip [role="tooltip"] {
+  display: none; position: fixed; z-index: 50; width: max-content; max-width: 280px;
+  padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); font: 0.82rem/1.4 system-ui, sans-serif; white-space: normal;
+}
+.tip [role="tooltip"] > span { display: block; }
+.tip [role="tooltip"] > span + span { margin-top: 4px; color: var(--muted); }
+.tip [role="tooltip"].open { display: block; }
+.field .reset {
+  margin-left: auto; padding: 0 6px; border: 0; background: transparent; color: var(--muted); font-size: 1rem; line-height: 1;
+}
+.field .reset:hover, .field .reset:focus-visible { color: var(--accent); }
+.segmented { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.field .segmented label, .field .toggle { font-family: inherit; font-weight: 400; font-size: 0.9em; }
+.segmented label { padding: 5px 10px; cursor: pointer; background: var(--surface); }
+.segmented label + label { border-left: 1px solid var(--border); }
+.field .segmented label.on { background: var(--code-bg); font-weight: 600; }
+fieldset.subform > button.small-button { align-self: flex-start; }
+.segmented label:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+.segmented input { position: absolute; opacity: 0; pointer-events: none; }
+.toggle { display: inline-flex; align-items: center; gap: 8px; padding: 5px 0; cursor: pointer; font-size: 0.92em; }
+.toggle input { width: 30px; height: 17px; margin: 0; accent-color: var(--accent); }
+.duration { display: flex; gap: 6px; }
+.duration input { flex: 1 1 60px; min-width: 0; }
+.duration select { flex: 0 1 auto; }
+.chips {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 5px 6px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
+}
+.chips:focus-within { border-color: var(--accent); }
+.chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 8px; border-radius: 999px; background: var(--code-bg); }
+.chip code { font-size: 0.82em; }
+.chip button { border: 0; background: transparent; padding: 0 6px; color: var(--muted); line-height: 1.2; }
+.chip button:hover { color: var(--bad); }
+.chips input { flex: 1 1 100px; min-width: 80px; border: 0 !important; padding: 3px 4px !important; background: transparent !important; outline: none; }
+fieldset.subform { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px 12px; margin: 0; min-width: 0; }
+fieldset.subform > legend { padding: 0 4px; }
+.subcard { border: 1px dashed var(--border); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.subcard-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.subcard-head .actions { margin: 0; gap: 4px; }
+.kv { display: flex; flex-direction: column; gap: 6px; }
+.kv-row { display: grid; grid-template-columns: minmax(80px, 0.6fr) 1fr auto; gap: 6px; align-items: center; }
+.link-button { border: 0; background: transparent; color: var(--accent); padding: 4px 0; font: inherit; font-size: 0.9em; cursor: pointer; }
+.link-button:hover { text-decoration: underline; }
+.other-values { margin-top: 12px; }
+
 /* Host panel, beside the topology */
 .network-work { display: flex; gap: 0; align-items: stretch; }
 .network-work > .graph, .network-work > .topology { flex: 1 1 auto; min-width: 0; }
@@ -365,8 +424,9 @@ textarea.yaml-editor {
   width: 100%; font-family: var(--mono); font-size: 0.85em; line-height: 1.45; padding: 12px 14px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg); color: var(--text); resize: vertical;
 }
-pre.diff .add { color: var(--ok); background: var(--ok-bg); display: inline-block; width: 100%; }
-pre.diff .del { color: var(--bad); background: var(--bad-bg); display: inline-block; width: 100%; }
+pre.diff > span { display: block; min-height: 1.2em; width: max-content; min-width: 100%; }
+pre.diff .add { color: var(--ok); background: var(--ok-bg); }
+pre.diff .del { color: var(--bad); background: var(--bad-bg); }
 pre.diff .hunk { color: var(--muted); }
 
 /* SSH certificates page */

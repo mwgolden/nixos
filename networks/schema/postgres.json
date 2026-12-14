@@ -48,7 +48,8 @@
           "type": "string"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-advanced": true
     },
     "users_database": {
       "type": "string",
@@ -58,14 +59,71 @@
       "type": "array",
       "description": "Schemas to create if missing: {name, owner}.",
       "items": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The schema's name."
+          },
+          "owner": {
+            "type": "string",
+            "description": "The role that owns it. Empty means the admin user."
+          }
+        }
       }
     },
     "users": {
       "type": "array",
       "description": "Users and their access: {name, schemas: [{schema, access}], roles, state}. Passwords go in secrets/<network>/<host>-users.env.",
       "items": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Lowercase letters, digits and underscores."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "present",
+              "absent"
+            ],
+            "default": "present",
+            "description": "absent drops the user."
+          },
+          "createdb": {
+            "type": "boolean",
+            "default": false,
+            "description": "Allow the user to create databases."
+          },
+          "schemas": {
+            "type": "array",
+            "description": "Access levels per schema.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "schema": {
+                  "type": "string",
+                  "description": "The schema."
+                },
+                "access": {
+                  "type": "array",
+                  "description": "Access levels, such as read, write, create or execute.",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "roles": {
+            "type": "array",
+            "description": "Built-in roles to grant, such as pg_monitor.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
       }
     }
   },

@@ -23,7 +23,8 @@
         "string"
       ],
       "description": "Web port in links. Empty means worked out.",
-      "default": ""
+      "default": "",
+      "x-advanced": true
     },
     "public_ssh_port": {
       "type": [
@@ -31,7 +32,8 @@
         "string"
       ],
       "description": "SSH port in clone URLs. Empty means worked out.",
-      "default": ""
+      "default": "",
+      "x-advanced": true
     },
     "allow_registration": {
       "type": "boolean",

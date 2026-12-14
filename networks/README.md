@@ -232,6 +232,19 @@ Reported as warnings, which don't stop a deploy:
 
 - A host's `settings:` against its type's schema in [schema/](schema/) (`<type>.json`, JSON Schema): a setting the role doesn't know, which it would ignore (often a typo), or a value of the wrong type or outside its range. They're warnings because all the files are checked together, so an error in one would stop deploys of every network. Settings the checks above already validate, such as an `openbao` host's `tls` and `pki`, are reported there, as errors.
 
+### Form hints
+
+The web UI builds its forms from the same schemas. A few keys that aren't JSON Schema tell it how to show a setting; the checks ignore them, and `tests/test_schema.py` checks that they point at real settings and host types:
+
+| Key | Meaning |
+|---|---|
+| `x-advanced: true` | Shown only after "Show advanced settings", unless it's set in the file. |
+| `x-visible-if: {other: value}` | Shown only when the other settings have those values (or defaults). |
+| `x-format: duration` with `x-units` | A number and a unit, such as `30d`, from the units listed. |
+| `x-host-ref: <type>` | A host of that type on the same network, picked from a list. |
+
+A list of mappings gets one sub-form per item when its `items` lists `properties`; otherwise, and for settings such as an `openbao` host's `pki` that take two shapes, the form sends you to the editor's YAML tab.
+
 Checked against Proxmox:
 
 - The template exists.

@@ -47,18 +47,26 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
   const [saving, setSaving] = useState(false);
   // The file as the server names it, such as networks/lab.yaml.
   const [fileLabel, setFileLabel] = useState(`networks/${name}.yaml`);
-  // Texts before each edit, and those undone; the draft's text is state.text.
-  const [past, setPast] = useState<string[]>([]);
-  const [future, setFuture] = useState<string[]>([]);
-  const seq = useRef(0);
+  // Texts before each edit, and those undone. Edits run one at a time, each
+  // on the text the one before produced (text), so quick edits can't build
+  // on a stale draft and lose each other. gen drops queued edits after a load.
+  const [stack, setStack] = useState({ past: [] as string[], future: [] as string[] });
+  const past = useRef<string[]>([]);
+  const future = useRef<string[]>([]);
+  const text = useRef("");
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const gen = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   const typingFrom = useRef<string | null>(null);
+  const publish = () => setStack({ past: [...past.current], future: [...future.current] });
 
   const load = useCallback(() => {
+    gen.current++;
     setError(null);
     setSaveError(null);
-    setPast([]);
-    setFuture([]);
+    past.current = [];
+    future.current = [];
+    publish();
     const pulled = pull ? api.sync().then(setSynced).catch(() => setSynced(null)) : Promise.resolve();
     pulled
       .then(() => Promise.all([api.network(name), api.schema()]))
@@ -67,59 +75,73 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
         setBaseHash(file.hash);
         setFileLabel(file.file);
         setYaml(file.text);
+        text.current = file.text;
         setState({ ...file, diff: "" });
       })
       .catch((e) => setError(e.message));
   }, [name, pull]);
   useEffect(load, [load]);
 
-  const preview = (body: { text?: string; changes?: Change[] }, showText: boolean) => {
-    const mine = ++seq.current;
+  /** Queue a preview built from the draft's text when its turn comes. before runs first, with that text. */
+  const enqueue = (body: (current: string) => { text: string; changes?: Change[] }, showText: boolean,
+                   before?: (current: string) => void) => {
+    const mine = gen.current;
     setSaved(null);
-    return api.preview(name, body).then((p) => {
-      if (mine !== seq.current) return;
-      setState(p);
-      setError(null);
-      if (showText) setYaml(p.text);
-    }).catch((e) => mine === seq.current && setError(e.message));
+    queue.current = queue.current.then(() => {
+      if (mine !== gen.current) return;
+      before?.(text.current);
+      return api.preview(name, body(text.current)).then((p) => {
+        if (mine !== gen.current) return;
+        text.current = p.text;
+        setState(p);
+        setError(null);
+        if (showText) setYaml(p.text);
+      }).catch((e) => { if (mine === gen.current) setError(e.message); });
+    });
   };
 
-  const change = (changes: Change[]) => {
-    if (!state) return;
-    setPast((p) => [...p, state.text]);
-    setFuture([]);
-    preview({ text: state.text, changes }, true);
-  };
+  const change = (changes: Change[]) =>
+    enqueue((current) => ({ text: current, changes }), true, (current) => {
+      past.current.push(current);
+      future.current = [];
+      publish();
+    });
 
   // Typing in the YAML: one undo step per pause.
-  const editYaml = (text: string) => {
-    setYaml(text);
-    if (typingFrom.current === null && state) typingFrom.current = state.text;
+  const editYaml = (typed: string) => {
+    setYaml(typed);
+    if (typingFrom.current === null) typingFrom.current = text.current;
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
       const from = typingFrom.current;
       typingFrom.current = null;
-      if (from !== null && from !== text) {
-        setPast((p) => [...p, from]);
-        setFuture([]);
-      }
-      preview({ text }, false);
+      enqueue(() => ({ text: typed }), false, () => {
+        if (from !== null && from !== typed) {
+          past.current.push(from);
+          future.current = [];
+          publish();
+        }
+      });
     }, 450);
   };
 
   const undo = () => {
-    if (!state || !past.length) return;
-    const prev = past[past.length - 1];
-    setPast(past.slice(0, -1));
-    setFuture([...future, state.text]);
-    preview({ text: prev }, true);
+    let to: string | undefined;
+    enqueue(() => ({ text: to! }), true, (current) => {
+      to = past.current.pop();
+      if (to === undefined) { to = current; return; }
+      future.current.push(current);
+      publish();
+    });
   };
   const redo = () => {
-    if (!state || !future.length) return;
-    const next = future[future.length - 1];
-    setFuture(future.slice(0, -1));
-    setPast([...past, state.text]);
-    preview({ text: next }, true);
+    let to: string | undefined;
+    enqueue(() => ({ text: to! }), true, (current) => {
+      to = future.current.pop();
+      if (to === undefined) { to = current; return; }
+      past.current.push(current);
+      publish();
+    });
   };
 
   const save = async () => {
@@ -127,12 +149,14 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
     setSaving(true);
     setSaveError(null);
     try {
-      const result = await api.save(name, baseHash, state.text);
+      await queue.current; // every edit made so far is in the draft
+      const result = await api.save(name, baseHash, text.current);
       setBaseHash(result.hash);
-      setState({ ...state, diff: "", hash: result.hash });
+      setState((s) => s && { ...s, text: result.text, diff: "", hash: result.hash });
       setSaved({ commit: result.commit, error: result.commit_error, pushError: result.push_error });
-      setPast([]);
-      setFuture([]);
+      past.current = [];
+      future.current = [];
+      publish();
       return true;
     } catch (e) {
       setSaveError({ message: e instanceof Error ? e.message : String(e), details: e instanceof ApiError ? e.details : [] });
@@ -145,7 +169,7 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
   return {
     schemas, state, fileLabel, yaml, error, saveError, saved, synced, saving,
     dirty: !!state && state.diff !== "",
-    canUndo: past.length > 0, canRedo: future.length > 0,
+    canUndo: stack.past.length > 0, canRedo: stack.future.length > 0,
     load, change, editYaml, undo, redo, save,
   };
 }

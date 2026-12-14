@@ -15,17 +15,20 @@
     "s3_region": {
       "type": "string",
       "description": "Region name S3 clients must use.",
-      "default": "garage"
+      "default": "garage",
+      "x-advanced": true
     },
     "zone": {
       "type": "string",
       "description": "Zone name for this node in Garage's cluster layout.",
-      "default": "dc1"
+      "default": "dc1",
+      "x-advanced": true
     },
     "key_name": {
       "type": "string",
       "description": "Name shown in Garage for the access key from the secrets file.",
-      "default": "default"
+      "default": "default",
+      "x-advanced": true
     },
     "buckets": {
       "type": "array",

@@ -12,8 +12,9 @@ import { SyncNotice } from "./Repo";
 import { useCan } from "./Role";
 
 function HostCard({
-  index, host, schemas, problems, warnings, onChange, onRemove, netType, focus,
+  index, host, schemas, problems, warnings, onChange, onRemove, netType, focus, hosts,
 }: {
+  hosts: Json[];
   netType: string;
   focus: boolean;
   index: number;
@@ -41,7 +42,8 @@ function HostCard({
       </summary>
       {problems.length > 0 && <ul className="inline-messages error">{problems.map((m, i) => <li key={i}>{m}</li>)}</ul>}
       {warnings.length > 0 && <ul className="inline-messages warn">{warnings.map((m, i) => <li key={i}>{m}</li>)}</ul>}
-      <HostFields index={index} host={host} schemas={schemas} netType={netType} onChange={onChange} />
+      <HostFields index={index} host={host} schemas={schemas} netType={netType} onChange={onChange}
+                  problems={[...problems, ...warnings]} hosts={hosts} />
       <p className="muted small">expose:, proxy: and reach: are edited in the YAML tab.</p>
       <button className="danger small-button" onClick={onRemove}>Remove {host?.name || "host"} from the file</button>
     </details>
@@ -124,7 +126,7 @@ export function EditorPage({ name }: { name: string }) {
             <h2>hosts</h2>
             {hosts.map((h, i) => (
               <HostCard key={`${i}-${h?.name}`} index={i} host={h} schemas={schemas} netType={String(net.type ?? "")}
-                        focus={!!focusHost && h?.name === focusHost}
+                        focus={!!focusHost && h?.name === focusHost} hosts={hosts}
                         problems={forHost(state.errors, h)} warnings={forHost(state.warnings, h)}
                         onChange={change}
                         onRemove={() => window.confirm(`Remove ${h?.name ?? "this host"} from ${fileLabel}? Its VM isn't touched.`)
