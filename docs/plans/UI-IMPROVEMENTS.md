@@ -1,0 +1,107 @@
+# Plan: UI improvements from the design spec
+
+The [design spec](https://claude.ai/artifact/HfSvBR9222XeJjRuwTQ83d) describes a control UI built around one screen: a live topology, a palette to drag things onto it, a panel that configures whatever is selected, and a run console that stays on screen. The web UI in `ui/web` already does most of what the spec asks, but spread across separate pages. This plan brings the spec's layout and interactions to the UI we have. It does not rebuild it.
+
+The `ui-improvements` branch holds this work and nothing else.
+
+## Progress
+
+Not started. Decisions settled (section 4).
+
+## 1. Where the spec and this repository differ
+
+The spec was written without this repository in front of it. Where they disagree, the repository's existing choices stand unless section 4 changes them.
+
+| Spec says | This repository | Plan |
+|---|---|---|
+| Svelte + D3 | React 19 + React Flow | Stay on React. Replace React Flow with d3 modules for the canvas only (`d3-network-diagram` skill). |
+| Roles stacked on hosts | One host type per VM (`type:` in `networks/<name>.yaml`) | The palette holds **host types** (a new VM) and **services** (proxy routes, port forwards, DMZ access), as the d3 skill describes. |
+| `roles/*/meta/ui.yml` schemas | `networks/schema/<type>.json`, kept in step with role defaults by `tests/test_schema.py` | Extend the existing JSON Schemas with the keys the form generator needs (section 2.3). No second schema format. |
+| Secrets in age, `.tar.age` bundle | OpenBao, with backup download (S12.6) | Keep OpenBao. The spec's Secrets tab maps onto the existing Secrets page. |
+| CalVer releases | Release tags with code names (`ui/server/releases.py`) | Keep the existing scheme. |
+| No YAML editor in the browser | Editor has a YAML tab for what forms don't cover | Keep the YAML tab as the fallback. Shrink what needs it. |
+| Every save is a commit | Saves already commit (`repo.commit_file`) | Already done. |
+| Proxmox VMs not provisioned from the UI | Deploy creates VMs | Keep. |
+
+## 2. What changes
+
+### 2.1 Topology canvas in d3 (spec: Topology canvas)
+
+Replace the fixed React Flow layout in [Topology.tsx](../../ui/web/src/Topology.tsx) with an SVG view drawn with d3, with the same props, so the network page can switch between the two until the d3 one covers everything.
+
+- Networks as padded hulls around their hosts, hosts as cards with a state dot and type badge, links between them.
+- Zoom, pan, Fit, a minimap; drag to pin a host, positions saved per network; Re-layout clears the pins.
+- Hover a host: name, IP, type, state, last run and its result. Hover a link: interface, ports.
+- `/` focuses a search that highlights matching hosts.
+- Status overlay: colour by last deploy result, amber outline for unsaved changes.
+- Right-click (and a keyboard equivalent): Deploy host, Validate, Destroy host (needs Allow destroy), View diff.
+
+### 2.2 Host panel beside the canvas (spec: Host configuration panel)
+
+Selecting a host opens a resizable right-hand panel on the network page, instead of sending you to the Editor page. The canvas stays visible.
+
+- Header: name, IP, state, and Deploy, Validate and View diff.
+- **Settings** tab: the host's common fields and its type's settings, from the schema (the Editor's existing form, moved).
+- **History** tab: runs and commits that touched this host, each linking to its log and diff.
+- The Editor page stays, for the network-level fields and the YAML tab.
+
+### 2.3 Forms from the schema (spec: Field types, Behaviour)
+
+Grow the Editor's form generator ([Editor.tsx](../../ui/web/src/Editor.tsx) `fromSchema`) so fewer settings need the YAML tab.
+
+- Every field gets an (i) tooltip from its schema `description`, default and allowed values.
+- Defaults show as placeholders; a field writes only once changed; a reset arrow returns it to the default.
+- New controls: chip input for lists of strings, a repeatable sub-form for lists of objects, a host picker, a secret picker (over OpenBao paths), number plus unit for durations.
+- Schema keys added to `networks/schema/*.json` where needed: `x-advanced` (behind Show advanced), `x-visible-if`, `x-host-ref`, `x-secret-ref`. `tests/test_schema.py` keeps checking them against role defaults.
+- Settings the schema doesn't describe are listed read-only as "Other values (from the file)", so they are never dropped.
+
+### 2.4 Palette and drag and drop (spec: Role and service palette)
+
+A collapsible palette on the left of the network page lists host types and services, from the schemas' `title` and `description`. Dragging one onto the canvas makes a **draft**: a preview through the editor's existing `POST /api/networks/{name}/preview`, shown as an amber host or edge, with its form open in the panel. Valid drop targets glow; invalid ones dim with the reason. Nothing is written until Save. Undo and redo (Ctrl+Z, Ctrl+Shift+Z) cover drops and form edits until then.
+
+### 2.5 Review drawer (spec: Review drawer)
+
+Save and Deploy open one drawer that lists the files and lines that will change (the editor's diff), with the checks. Deploy from the drawer saves, commits, then starts the run.
+
+### 2.6 Run console drawer (spec: Running playbooks)
+
+Runs open in a bottom drawer on whichever page started them, one tab per run, instead of leaving for the Run page. The Run page stays for history and links.
+
+- Ansible's colours (ok, changed, failed, skipped); `no_log` stays hidden.
+- PLAY RECAP as one row per host; clicking a host filters the log to it.
+- Follow, search, copy, download as `.txt`.
+- On the canvas, hosts pulse while a run touches them and turn green or red at their recap.
+- After a deploy that added or removed a host, offer to make a release.
+
+### 2.7 Allow destroy (spec: Destroy switch)
+
+Already off on reload and once a destroy starts. Add: off after 10 minutes idle, and red when on.
+
+### 2.8 Admin page (spec: Admin page)
+
+Gather the admin pages under one `#/admin` page with tabs: **Secrets**, **Accounts** (passwords live here), **Repository** (the remote page and sync status), and a new **Tests** tab that runs `validate-network.yaml`, `nix flake check` and `pytest`, with history. The header nav loses its separate Secrets and Accounts links.
+
+## 3. Steps
+
+Each step ends usable, with `npm run build` passing and the server tests green.
+
+1. **d3 canvas, read-only** (2.1, without context menu): beside React Flow behind a toggle.
+2. **Host panel** (2.2), with the current form.
+3. **Form generator** (2.3): tooltips, placeholders and reset, new controls, schema keys.
+4. **Review drawer and Save from the network page** (2.5).
+5. **Run console drawer** (2.6) and canvas run state; release prompt.
+6. **Palette, drag and drop, undo** (2.4).
+7. **Context menu, search, status overlay** (rest of 2.1); remove React Flow.
+8. **Allow destroy idle timeout** (2.7).
+9. **Admin page and Tests tab** (2.8).
+10. **Docs**: README Web UI section, `ui/README.md`, the `ui-frontend` and `d3-network-diagram` skills.
+
+## 4. Decisions
+
+Settled on 2026-12-13:
+
+1. **d3.** Add the d3 modules the canvas uses (`d3-force`, `d3-zoom`, `d3-selection`, `d3-drag`, `d3-shape`, `d3-polygon`), not the whole bundle. Drop `@xyflow/react` at step 7.
+2. **Editing on the network page.** Host settings move into the panel beside the canvas. The Editor page keeps network-level fields and the YAML tab.
+3. **One Admin page** with tabs: Secrets, Accounts, Repository, Tests.
+4. **Tests tab** offers `validate-network.yaml`, `nix flake check` and `pytest`, with history.
+5. **Saved node positions** go in the network repository, `networks/<name>.layout.json`, committed like any other save.
