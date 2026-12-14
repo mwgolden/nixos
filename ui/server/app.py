@@ -472,8 +472,14 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 text = editor.apply(text, request.changes)
         except editor.EditError as err:
             raise HTTPException(400, str(err))
+        found = editor.hosts_changed(disk, text)
+        network_changed, changes = found if found else (False, [])
         return {"name": name, "text": text, "data": editor.data(text), "hash": editor.text_hash(disk),
-                "diff": editor.diff(disk, text, name), **networks.validate(name, text)}
+                "diff": editor.diff(disk, text, name),
+                # What saving would commit, and as what.
+                "summary": editor.change_summary(name, disk, text) if text != disk else None,
+                "changes": {"network": network_changed, "hosts": {verb: names for verb, names in changes if names}},
+                **networks.validate(name, text)}
 
     @api.put("/api/networks/{name}")
     def save(name: str, request: SaveRequest, raw: Request):

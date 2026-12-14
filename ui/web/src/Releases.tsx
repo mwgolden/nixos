@@ -8,18 +8,66 @@ import { api, type Release, type ReleasePreview, type Selected } from "./api";
 import { DiffView } from "./forms";
 import { useCan } from "./Role";
 
-function when(iso: string) {
+export function when(iso: string) {
   return iso ? new Date(iso).toLocaleString() : "";
 }
 
-function SelectDialog({ tag, onClose, onSelected }: { tag: string; onClose: () => void; onSelected: () => void }) {
+/** A release's checks against today's code and its diff from the selected one, for choosing it. */
+export function useReleasePreview(tag: string | null) {
   const [preview, setPreview] = useState<ReleasePreview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selecting, setSelecting] = useState(false);
-
   useEffect(() => {
-    api.previewRelease(tag).then(setPreview).catch((e: Error) => setError(e.message));
+    setPreview(null);
+    setError(null);
+    if (tag) api.previewRelease(tag).then(setPreview).catch((e: Error) => setError(e.message));
   }, [tag]);
+  return { preview, error, setError };
+}
+
+/** What selecting a release would do: its checks, a rollback, hosts it drops, and its diff. */
+export function ReleasePreviewView({ preview, error }: { preview: ReleasePreview | null; error: string | null }) {
+  const r = preview?.release;
+  return (
+    <>
+      {error && <div className="notice error" role="alert">{error}</div>}
+      {!preview && !error && <p className="muted">Checking…</p>}
+      {preview && r && (
+        <>
+          <p className="muted small">Made by {r.made_by} on {when(r.date)}, from code {r.code_commit.slice(0, 12)}.</p>
+          {r.notes && <p className="release-notes">{r.notes}</p>}
+          {preview.errors.length > 0 && (
+            <div className="notice error">
+              It fails today's checks, so it can't be selected:
+              <ul>{preview.errors.map((m, i) => <li key={i}>{m}</li>)}</ul>
+            </div>
+          )}
+          {preview.warnings.length > 0 && (
+            <div className="notice warn"><ul>{preview.warnings.map((m, i) => <li key={i}>{m}</li>)}</ul></div>
+          )}
+          {preview.older && (
+            <div className="notice warn">
+              This is older than the selected release ({preview.current?.tag}): a rollback of the network files, not of
+              data. Disks keep what's on them.
+            </div>
+          )}
+          {preview.dropped_hosts.length > 0 && (
+            <div className="notice warn">
+              These hosts are in the selected release but not this one. The next deploy of their network finds them
+              orphaned and asks before deleting them: {preview.dropped_hosts.map((h) => <code key={h}>{h} </code>)}
+            </div>
+          )}
+          {preview.current
+            ? <><h3>Changes from {preview.current.tag}</h3><DiffView diff={preview.diff} /></>
+            : <p>No release is selected yet: deploys will use this one.</p>}
+        </>
+      )}
+    </>
+  );
+}
+
+function SelectDialog({ tag, onClose, onSelected }: { tag: string; onClose: () => void; onSelected: () => void }) {
+  const { preview, error, setError } = useReleasePreview(tag);
+  const [selecting, setSelecting] = useState(false);
 
   const select = () => {
     setSelecting(true);
@@ -34,38 +82,7 @@ function SelectDialog({ tag, onClose, onSelected }: { tag: string; onClose: () =
     <div className="overlay" role="dialog" aria-modal="true" aria-label={`Select ${tag}`}>
       <div className="dialog-box">
         <h2>Select {tag}{r?.code_name && <> <span className="code-name">{r.code_name}</span></>}?</h2>
-        {error && <div className="notice error" role="alert">{error}</div>}
-        {!preview && !error && <p className="muted">Checking…</p>}
-        {preview && r && (
-          <>
-            <p className="muted small">Made by {r.made_by} on {when(r.date)}, from code {r.code_commit.slice(0, 12)}.</p>
-            {r.notes && <p className="release-notes">{r.notes}</p>}
-            {preview.errors.length > 0 && (
-              <div className="notice error">
-                It fails today's checks, so it can't be selected:
-                <ul>{preview.errors.map((m, i) => <li key={i}>{m}</li>)}</ul>
-              </div>
-            )}
-            {preview.warnings.length > 0 && (
-              <div className="notice warn"><ul>{preview.warnings.map((m, i) => <li key={i}>{m}</li>)}</ul></div>
-            )}
-            {preview.older && (
-              <div className="notice warn">
-                This is older than the selected release ({preview.current?.tag}): a rollback of the network files, not of
-                data. Disks keep what's on them.
-              </div>
-            )}
-            {preview.dropped_hosts.length > 0 && (
-              <div className="notice warn">
-                These hosts are in the selected release but not this one. The next deploy of their network finds them
-                orphaned and asks before deleting them: {preview.dropped_hosts.map((h) => <code key={h}>{h} </code>)}
-              </div>
-            )}
-            {preview.current
-              ? <><h3>Changes from {preview.current.tag}</h3><DiffView diff={preview.diff} /></>
-              : <p>No release is selected yet: deploys will use this one.</p>}
-          </>
-        )}
+        <ReleasePreviewView preview={preview} error={error} />
         <div className="actions">
           <button onClick={onClose}>Cancel</button>
           <button onClick={select} disabled={!preview || preview.errors.length > 0 || selecting}>

@@ -49,6 +49,8 @@ export interface Preview extends Validation {
   hash: string;
   diff: string;
   data: any;
+  summary?: string | null; // the commit message saving would use; null when nothing changed
+  changes?: { network: boolean; hosts: { add?: string[]; remove?: string[]; change?: string[] } };
 }
 
 export interface Change {

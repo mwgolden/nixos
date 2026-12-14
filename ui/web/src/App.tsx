@@ -17,7 +17,7 @@ import { Topology } from "./Topology";
 import { NetworkGraph } from "./diagram/NetworkGraph";
 import { HostPanel } from "./diagram/HostPanel";
 import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
-import { DiffView } from "./forms";
+import { ReviewDrawer, type DeployTarget } from "./Review";
 import { edgeLabel } from "./diagram/layout";
 
 // Pages are picked from the URL hash: #/ for the list, #/networks/<name>,
@@ -255,35 +255,30 @@ function stateLabel(h: HostState, known: boolean): [string, string] {
   return [h.status ?? "deployed", "running"];
 }
 
-/** The network page's unsaved edits, from the host panel: what changed, and Save. */
-function DraftBar({ draft, onSave }: { draft: Draft; onSave: () => void }) {
+/** The network page's unsaved edits, from the host panel: undo, discard, and review before saving. */
+function DraftBar({ draft, onReview }: { draft: Draft; onReview: () => void }) {
   const { state } = draft;
   if (!draft.dirty && !draft.saved && !draft.saveError) return null;
+  const problems = state ? state.errors.length + state.other_errors.length : 0;
   return (
     <div className="draft-bar">
-      <SaveNotices draft={draft} />
+      {!draft.dirty && <SaveNotices draft={draft} />}
       {draft.dirty && state && (
         <div className={`notice ${state.valid ? "warn" : "error"}`}>
           <div className="draft-head">
             <span>
               Unsaved changes to <code>{draft.fileLabel}</code>
-              {!state.valid && <> · {state.errors.length + state.other_errors.length} problem{state.errors.length + state.other_errors.length === 1 ? "" : "s"}, fix them to save</>}
+              {state.summary && <span className="muted"> · {state.summary.replace(/^[^:]*: /, "")}</span>}
+              {problems > 0 && <> · {problems} problem{problems === 1 ? "" : "s"}, fix {problems === 1 ? "it" : "them"} to save</>}
             </span>
             <span className="actions">
               <button className="small-button" onClick={draft.undo} disabled={!draft.canUndo} title="Undo (Ctrl+Z)">Undo</button>
               <button className="small-button" onClick={draft.redo} disabled={!draft.canRedo} title="Redo (Ctrl+Shift+Z)">Redo</button>
               <button className="small-button" onClick={draft.load}>Discard</button>
-              <button className="small-button" onClick={onSave} disabled={!state.valid || draft.saving}>{draft.saving ? "Saving…" : "Save"}</button>
+              <button className="small-button primary" onClick={onReview}>Review and save…</button>
             </span>
           </div>
           {draft.error && <div role="alert">{draft.error}</div>}
-          {[...state.errors, ...state.other_errors].length > 0 && (
-            <ul>{[...state.errors, ...state.other_errors].map((m, i) => <li key={i}>{m}</li>)}</ul>
-          )}
-          <details>
-            <summary>Show the changes</summary>
-            <DiffView diff={state.diff} />
-          </details>
         </div>
       )}
     </div>
@@ -325,8 +320,18 @@ function NetworkPage({ name }: { name: string }) {
   const isCore = (host: string) => coreHosts.includes(host);
   const { armed, setArmed } = useContext(DestroyArmed);
   const destroyTitle = armed ? undefined : DESTROY_OFF_TITLE;
-  const saveDraft = () => draft.save().then((ok) => { if (ok) { file.reload(); diagram.reload(); } });
-  const deployHost = (host: string) => start({ action: "deploy-host", network: name, host, options: { restart } });
+  const [review, setReview] = useState<null | { focus: DeployTarget | null }>(null);
+  // Whether deploys read the selected release (the network folder is a repository), and how far the branch is ahead of it.
+  const repo = useLoad<RepoState>(api.repo, []);
+  const release = useLoad(api.selected, []);
+  const releases = !!repo.data?.git;
+  const afterSave = () => { file.reload(); diagram.reload(); release.reload(); };
+  const deploy = (t: DeployTarget) => start(t.kind === "network"
+    ? { action: "deploy-network", network: name, options: { restart } }
+    : { action: "deploy-host", network: name, host: t.host, options: { restart } });
+  // With unsaved edits a deploy goes through the review: save first, then deploy.
+  const deployOrReview = (t: DeployTarget) => (draft.dirty ? setReview({ focus: t }) : deploy(t));
+  const deployHost = (host: string) => deployOrReview({ kind: "host", host });
 
   return (
     <>
@@ -353,9 +358,19 @@ function NetworkPage({ name }: { name: string }) {
         {startError && <div className="notice error" role="alert">{startError}</div>}
         {file.data && !file.data.valid && <div className="notice warn">Fix the problems above before running anything.</div>}
         {!canOperate && <p className="muted small">Running anything needs the operator role.</p>}
+        {releases && release.data && (
+          <p className="muted small release-line">
+            {release.data.selected
+              ? <>Deploys use release <code>{release.data.selected.tag}</code> <span className="code-name">{release.data.selected.code_name}</span>
+                  {release.data.branch_ahead ? <>{" · "}<span className="badge warn">{release.data.branch_ahead} unreleased change{release.data.branch_ahead === 1 ? "" : "s"}</span></> : null}
+                  {" · "}<a href="#/releases">Releases</a></>
+              : <><span className="badge bad">no release selected</span> Deploys need one: <a href="#/releases">make and select a release</a>.</>}
+          </p>
+        )}
         <div className="actions">
-          <button onClick={() => start({ action: "deploy-network", network: name, options: { restart } })} disabled={!canRun}>
-            Deploy network
+          <button onClick={() => deployOrReview({ kind: "network" })} disabled={!canRun && !(draft.dirty && canOperate)}
+                  title={draft.dirty ? "Review and save the changes first" : undefined}>
+            {draft.dirty ? "Save and deploy network…" : "Deploy network"}
           </button>
           <button onClick={() => start({ action: "verify", network: name })} disabled={!canRun}>Verify</button>
           <button onClick={() => start({ action: "diagram", network: name })} disabled={!canRun}>Redraw diagram</button>
@@ -445,7 +460,12 @@ function NetworkPage({ name }: { name: string }) {
         {d && !d.proxmox.available && (
           <div className="notice warn">{d.proxmox.error} Hosts are drawn without their state.</div>
         )}
-        <DraftBar draft={draft} onSave={saveDraft} />
+        <DraftBar draft={draft} onReview={() => setReview({ focus: null })} />
+        {review && (
+          <ReviewDrawer draft={draft} network={name} focus={review.focus} canDeploy={canOperate} releases={releases}
+                        deployBlocked={busy} onSaved={afterSave} onDeploy={deploy}
+                        onClose={() => { setReview(null); release.reload(); }} />
+        )}
         {d && (
           <>
             <div className={`network-work${selected ? " with-panel" : ""}`}>
@@ -487,8 +507,8 @@ function NetworkPage({ name }: { name: string }) {
                       <td className="num">{h.vm_id}</td><td><code>{h.ip}</code></td>
                       <td><span className={`dot state-${cls}`} /> {label}</td>
                       <td className="row-actions" onClick={(e) => e.stopPropagation()}>
-                        <button className="small-button" disabled={!canRun}
-                                onClick={() => start({ action: "deploy-host", network: name, host: h.name, options: { restart } })}>
+                        <button className="small-button" disabled={!canRun && !(draft.dirty && canOperate)}
+                                onClick={() => deployHost(h.name)} title={draft.dirty ? "Review and save the changes first" : undefined}>
                           Deploy
                         </button>
                         {canDestroy && <button className="small-button danger" disabled={!canRun || !armed || h.deployed === false} title={destroyTitle}

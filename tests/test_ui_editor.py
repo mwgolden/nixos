@@ -108,6 +108,14 @@ class EditorApi(UiTestCase):
         self.assertIn("+      port: 5433", data["diff"])
         self.assertTrue(data["valid"])
         self.assertEqual(self.path.read_text(), before)
+        name = data["data"]["hosts"][1]["name"]
+        self.assertEqual(data["summary"], f"lab: change {name}")
+        self.assertEqual(data["changes"], {"network": False, "hosts": {"change": [name]}})
+
+    def test_preview_without_changes(self):
+        data = self.client.post("/api/networks/lab/preview", json={}, headers=ORIGIN).json()
+        self.assertIsNone(data["summary"])
+        self.assertEqual(data["changes"], {"network": False, "hosts": {}})
 
     def test_preview_of_text_with_problems(self):
         data = self.client.post("/api/networks/lab/preview", json={"text": "network: [\n"}, headers=ORIGIN).json()

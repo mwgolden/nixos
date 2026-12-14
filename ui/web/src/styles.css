@@ -358,6 +358,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .check { display: inline-flex; align-items: center; gap: 6px; }
 button.danger:not(:disabled) { color: var(--bad); border-color: var(--bad); }
 button.small-button { padding: 2px 10px; font-size: 0.85em; }
+button.primary:not(:disabled) { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 td.row-actions { display: flex; gap: 6px; justify-content: flex-end; }
 .badge.run { background: var(--code-bg); color: var(--accent); }
 
@@ -484,3 +485,30 @@ img.qr { width: 220px; height: 220px; background: #fff; padding: 8px; border-rad
 /* Secrets */
 .secret-keys .badge { display: inline-block; margin: 0 4px 4px 0; font-family: var(--mono); font-weight: 500; }
 .secret-error { color: var(--bad); }
+
+/* Review drawer (Review.tsx) */
+dialog.drawer {
+  margin: 0 0 0 auto; height: 100vh; max-height: 100vh; width: min(760px, 100vw); max-width: 100vw; padding: 0;
+  border: 0; border-left: 1px solid var(--border); background: var(--bg); color: var(--text);
+  display: none; flex-direction: column;
+}
+dialog.drawer[open] { display: flex; }
+dialog.drawer::backdrop { background: rgba(0, 0, 0, 0.35); }
+@media (prefers-reduced-motion: no-preference) {
+  dialog.drawer[open] { animation: drawer-in 0.15s ease-out; }
+  @keyframes drawer-in { from { transform: translateX(24px); opacity: 0.6; } to { transform: none; opacity: 1; } }
+}
+.drawer-head { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+.drawer-body { flex: 1 1 auto; overflow-y: auto; padding: 8px 20px 20px; }
+.drawer-body h3 { margin: 18px 0 8px; }
+.drawer-foot {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 20px;
+  border-top: 1px solid var(--border); background: var(--surface);
+}
+.drawer-foot .spacer { flex: 1 1 auto; }
+.drawer-head h2 { flex: 0 0 auto; }
+ol.steps { display: flex; gap: 6px; list-style: none; margin: 0 auto 0 16px; padding: 0; font-size: 0.8em; color: var(--muted); }
+ol.steps li + li::before { content: "›"; margin-right: 6px; }
+ol.steps li[aria-current="step"] { color: var(--accent); font-weight: 600; }
+.release-line { margin: 10px 0 0; }
+.review-hosts dd code + code { margin-left: 6px; }

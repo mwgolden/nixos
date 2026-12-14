@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Change, Schemas } from "./api";
 import { SaveNotices, useDraft, useUndoKeys } from "./draft";
+import { ReviewDrawer } from "./Review";
 import { DiffView, Field, HostFields, NETWORK_FIELDS, type Json } from "./forms";
 import { SyncNotice } from "./Repo";
 import { useCan } from "./Role";
@@ -55,6 +56,7 @@ export function EditorPage({ name }: { name: string }) {
   const { schemas, state, fileLabel, yaml, error, change } = draft;
   const [tab, setTab] = useState<"form" | "yaml">("form");
   const [newType, setNewType] = useState("webserver");
+  const [reviewing, setReviewing] = useState(false);
   const canEdit = useCan("operator");
   useUndoKeys(draft);
   // #/networks/<name>/edit/<host>: open that host's card and scroll to it.
@@ -82,7 +84,7 @@ export function EditorPage({ name }: { name: string }) {
             <button onClick={draft.undo} disabled={!draft.canUndo} title="Undo (Ctrl+Z)">Undo</button>
             <button onClick={draft.redo} disabled={!draft.canRedo} title="Redo (Ctrl+Shift+Z)">Redo</button>
             <button onClick={draft.load} disabled={!dirty}>Discard changes</button>
-            <button onClick={draft.save} disabled={!dirty || !state.valid || draft.saving}>{draft.saving ? "Saving…" : "Save"}</button>
+            <button className="primary" onClick={() => setReviewing(true)} disabled={!dirty}>Review and save…</button>
           </> : <span className="muted small">Saving needs the operator role; you can try changes and see their checks.</span>}
         </div>
       </div>
@@ -92,6 +94,7 @@ export function EditorPage({ name }: { name: string }) {
       </p>
       <SyncNotice result={draft.synced} />
       <SaveNotices draft={draft} />
+      {reviewing && <ReviewDrawer draft={draft} network={name} canDeploy={false} releases={false} onSaved={() => {}} onClose={() => setReviewing(false)} />}
       {error && <div className="notice error" role="alert">{error}</div>}
       {otherErrors.length > 0 && (
         <section className="messages error"><h3>Problems</h3><ul>{otherErrors.map((m, i) => <li key={i}>{m}</li>)}</ul></section>

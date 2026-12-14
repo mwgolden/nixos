@@ -80,9 +80,9 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
       </div>
       <div className="actions panel-actions">
         {canEdit && (
-          <button onClick={() => onDeploy(name)} disabled={!canRun || draft.dirty}
-                  title={draft.dirty ? "Save or discard the changes first" : !canRun ? "Not while the file has problems or a run uses the network" : undefined}>
-            Deploy host
+          <button onClick={() => onDeploy(name)} disabled={!canRun && !draft.dirty}
+                  title={draft.dirty ? "Review and save the changes first" : !canRun ? "Not while the file has problems or a run uses the network" : undefined}>
+            {draft.dirty ? "Save and deploy…" : "Deploy host"}
           </button>
         )}
         <a className="button-link" href={`#/networks/${network}/edit/${encodeURIComponent(name)}`}>Open in editor</a>
