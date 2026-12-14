@@ -6,7 +6,7 @@ The `ui-improvements` branch holds this work and nothing else.
 
 ## Progress
 
-Not started. Decisions settled (section 4).
+- **Step 1, d3 canvas, read-only: done.** `src/diagram/NetworkGraph.tsx` draws the network as SVG, with the fixed layout moved into `src/diagram/layout.ts` and the state rules into `src/diagram/state.ts`, both shared with the React Flow view. Zoom and pan (d3-zoom), Fit and +/− buttons, a minimap once part of the network is off screen, hover to highlight a host's edges and neighbours, select by click or Enter, arrow keys to pan, + and − to zoom, 0 to fit, Esc to clear. The network page draws it by default; "Classic view" switches back to React Flow. Checked against all four network files in light and dark mode, with a stand-alone page and headless Chrome; not yet in the running app.
 
 ## 1. Where the spec and this repository differ
 

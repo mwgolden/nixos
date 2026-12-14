@@ -188,6 +188,68 @@ td.wrap { white-space: normal; }
 .topo-edge.edge-flow { --xy-edge-stroke: var(--edge-flow); }
 .topo-edge.edge-blocked { --xy-edge-stroke: var(--edge-blocked); }
 
+/* Network diagrams (d3) */
+.graph {
+  position: relative; height: min(72vh, 760px); min-height: 420px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden;
+}
+.graph-svg { display: block; width: 100%; height: 100%; cursor: grab; font-size: 12px; touch-action: none; }
+.graph-svg:active { cursor: grabbing; }
+.graph-svg:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.graph-svg text { fill: var(--text); }
+
+.g-group rect { fill: var(--group-lan); stroke: var(--border); stroke-width: 1.5; }
+.g-group.group-dmz rect { fill: var(--group-dmz); stroke: var(--stop); }
+.g-group .g-group-title { font-weight: 600; font-size: 13px; }
+.g-group .g-line, .g-node .g-line { fill: var(--muted); }
+
+.g-node rect { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+.g-node .g-title { font-weight: 600; }
+.g-node.live { cursor: pointer; }
+.g-node.kind-router rect { stroke: var(--accent); }
+.g-node.kind-upstream rect, .g-node.kind-gateway rect { fill: var(--code-bg); }
+.g-node.state-missing rect { stroke-dasharray: 5 3; stroke: var(--missing); }
+.g-node.state-missing .g-title { fill: var(--muted); }
+.g-node.state-stopped rect { stroke: var(--stop); }
+.g-node.kind-empty rect { stroke-dasharray: 2 3; }
+.g-node.kind-empty text { fill: var(--muted); }
+.g-node.live:hover rect { stroke: var(--accent); }
+.g-node.selected rect { stroke: var(--accent); stroke-width: 3; }
+.g-node:focus { outline: none; }
+.g-node:focus-visible rect { stroke: var(--accent); stroke-width: 3; stroke-dasharray: none; }
+.g-dot.state-running { fill: var(--run); }
+.g-dot.state-stopped { fill: var(--stop); }
+.g-dot.state-missing { fill: none; stroke: var(--missing); stroke-width: 1.5; stroke-dasharray: 2 2; }
+.g-dot.state-unknown { fill: var(--missing); opacity: 0.5; }
+
+.g-edge-line { fill: none; }
+.g-edge-hit { fill: none; stroke: transparent; stroke-width: 12; }
+.g-edge.edge-link .g-edge-line { stroke: var(--edge-link); stroke-width: 2; }
+.g-edge.edge-flow .g-edge-line { stroke: var(--edge-flow); stroke-width: 1.4; stroke-dasharray: 5 4; }
+.g-edge.edge-blocked .g-edge-line { stroke: var(--edge-blocked); stroke-width: 1.4; stroke-dasharray: 2 4; }
+.g-edge.hot .g-edge-line { stroke-width: 2.6; }
+.g-marker-flow path { fill: var(--edge-flow); }
+.g-marker-blocked path { fill: none; stroke: var(--edge-blocked); stroke-width: 1.6; }
+.g-edge-label rect { fill: var(--surface); stroke: var(--border); }
+.g-edge-label text { font-size: 11px; }
+
+.g-node.dim, .g-edge.dim, .g-edge-label.dim { opacity: 0.25; }
+@media (prefers-reduced-motion: no-preference) {
+  .g-node, .g-edge, .g-edge-label { transition: opacity 0.12s; }
+}
+
+.graph-controls { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 4px; }
+.graph-controls button { min-width: 32px; padding: 4px 8px; background: var(--surface); }
+.graph-minimap {
+  position: absolute; right: 10px; bottom: 10px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
+}
+.graph-minimap .mini-group { fill: var(--group-lan); stroke: var(--border); }
+.graph-minimap .mini-group.group-dmz { fill: var(--group-dmz); stroke: var(--stop); }
+.graph-minimap .mini-node { fill: var(--muted); opacity: 0.5; }
+.graph-minimap .mini-view { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+@media (max-width: 600px) { .graph-minimap { display: none; } }
+
 .legend { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0; margin: 10px 0 0; color: var(--muted); font-size: 0.85em; }
 .legend li { display: flex; align-items: center; }
 .legend .line { display: inline-block; width: 26px; height: 0; margin-right: 6px; border-top: 2px solid var(--edge-link); }

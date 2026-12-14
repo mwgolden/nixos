@@ -13,7 +13,9 @@ import { SecretsPage } from "./Secrets";
 import { SyncNotice } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { TemplatePage } from "./Template";
-import { edgeLabel, Topology } from "./Topology";
+import { Topology } from "./Topology";
+import { NetworkGraph } from "./diagram/NetworkGraph";
+import { edgeLabel } from "./diagram/layout";
 
 // Pages are picked from the URL hash: #/ for the list, #/networks/<name>,
 // #/runs, #/runs/<id>, #/releases, #/template, #/ssh, and for admins
@@ -250,11 +252,19 @@ function stateLabel(h: HostState, known: boolean): [string, string] {
   return [h.status ?? "deployed", "running"];
 }
 
+/** Which topology view the network page draws, kept in this browser. */
+function useTopologyView(): ["graph" | "classic", (v: "graph" | "classic") => void] {
+  const key = "nixlab.topologyView";
+  const [view, setView] = useState<"graph" | "classic">(() => (localStorage.getItem(key) === "classic" ? "classic" : "graph"));
+  return [view, (v) => { localStorage.setItem(key, v); setView(v); }];
+}
+
 function NetworkPage({ name }: { name: string }) {
   const file = useLoad<NetworkFile>(() => api.network(name), [name]);
   const [refresh, setRefresh] = useState(0);
   const diagram = useLoad<Diagram>(() => api.diagram(name, refresh > 0), [name, refresh]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [view, setView] = useTopologyView();
   const d = diagram.data;
   const nodeNames = new Map(d?.model.nodes.map((n) => [n.id, n.lines[0]]) ?? []);
   const groupNames = new Map(d?.model.groups.map((g) => [g.id, g.lines[0]]) ?? []);
@@ -376,6 +386,10 @@ function NetworkPage({ name }: { name: string }) {
             <button onClick={() => setRefresh((r) => r + 1)} disabled={diagram.loading}>
               {diagram.loading ? "Reading…" : "Read Proxmox again"}
             </button>
+            <button className="small-button" onClick={() => setView(view === "graph" ? "classic" : "graph")}
+                    title="The classic view goes away once the new one does everything it does">
+              {view === "graph" ? "Classic view" : "New view"}
+            </button>
           </div>
         </div>
         {diagram.error && (
@@ -391,7 +405,9 @@ function NetworkPage({ name }: { name: string }) {
         )}
         {d && (
           <>
-            <Topology model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={setSelected} />
+            {view === "graph"
+              ? <NetworkGraph model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={setSelected} />
+              : <Topology model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={setSelected} />}
             <ul className="legend">
               <li><span className="dot state-running" /> running</li>
               <li><span className="dot state-stopped" /> deployed, not running</li>
