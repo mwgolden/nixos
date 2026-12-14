@@ -130,7 +130,7 @@ To build your own network, start from [networks/README.md](networks/README.md), 
 
 ## Web UI
 
-The web UI shows each network's topology and which hosts are running. It edits network files, with forms or as YAML, and commits each save. It makes and selects releases, and runs validate, verify, deploy and destroy, which you can watch live. It also builds the template, unseals OpenBao, and manages hosts' secrets, accounts and the network files' remote.
+The web UI shows each network's topology and which hosts are running. You configure a host by selecting it there, add VMs and services by dragging them on, and review each change before it's saved and committed; the editor has forms and the raw YAML. Runs stream in a console at the bottom of the page. It makes and selects releases, and runs validate, verify, deploy and destroy, which you can watch live. It also builds the template, unseals OpenBao, and manages hosts' secrets, accounts and the network files' remote.
 
 On the home core it runs on the UI machine. On a workstation, run it from this checkout:
 
