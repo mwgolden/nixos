@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { api, type Release, type ReleasePreview, type Selected } from "./api";
-import { DiffView } from "./Editor";
+import { DiffView } from "./forms";
 import { useCan } from "./Role";
 
 function when(iso: string) {

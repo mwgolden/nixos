@@ -42,6 +42,8 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect }: Props)
   const svgRef = useRef<SVGSVGElement>(null);
   const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const fittedFor = useRef<string | null>(null);
+  // Set once the user zooms or pans; until then the view refits when the box changes size.
+  const moved = useRef(false);
   const [transform, setTransform] = useState<ZoomTransform>(zoomIdentity);
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [hoverNode, setHoverNode] = useState<string | null>(null);
@@ -66,7 +68,10 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect }: Props)
     const svg = svgRef.current!;
     const z = d3zoom<SVGSVGElement, unknown>()
       .scaleExtent(SCALE)
-      .on("zoom", (e: { transform: ZoomTransform }) => setTransform(e.transform));
+      .on("zoom", (e: { transform: ZoomTransform; sourceEvent: unknown }) => {
+        if (e.sourceEvent) moved.current = true;
+        setTransform(e.transform);
+      });
     select(svg).call(z).on("dblclick.zoom", null);
     zoomRef.current = z;
     return () => {
@@ -81,20 +86,28 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect }: Props)
     const k = Math.max(SCALE[0], Math.min(1.25, (size.w - 2 * FIT_PAD) / all.w, (size.h - 2 * FIT_PAD) / all.h));
     const x = (size.w - all.w * k) / 2 - all.x * k;
     const y = (size.h - all.h * k) / 2 - all.y * k;
+    moved.current = false;
     select(svgRef.current!).call(z.transform, zoomIdentity.translate(x, y).scale(k));
   }, [all, size]);
 
-  // Fit once per network, not on every reload of host state.
+  // Fit on a new network, and when the box changes size (a panel opening
+  // beside it) unless the user has moved the view; not on every reload of
+  // host state.
   useEffect(() => {
-    if (size && all && fittedFor.current !== model.network) {
+    if (size && all && (fittedFor.current !== model.network || !moved.current)) {
       fittedFor.current = model.network;
       fit();
     }
   }, [model.network, size, all, fit]);
 
-  const zoomBy = (k: number) => zoomRef.current && select(svgRef.current!).call(zoomRef.current.scaleBy, k);
-  const panBy = (dx: number, dy: number) =>
-    zoomRef.current && select(svgRef.current!).call(zoomRef.current.translateBy, dx / transform.k, dy / transform.k);
+  const zoomBy = (k: number) => {
+    moved.current = true;
+    if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.scaleBy, k);
+  };
+  const panBy = (dx: number, dy: number) => {
+    moved.current = true;
+    if (zoomRef.current) select(svgRef.current!).call(zoomRef.current.translateBy, dx / transform.k, dy / transform.k);
+  };
 
   // The part of the diagram on screen, in diagram coordinates.
   const view = size && {

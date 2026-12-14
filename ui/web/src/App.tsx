@@ -15,6 +15,9 @@ import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs"
 import { TemplatePage } from "./Template";
 import { Topology } from "./Topology";
 import { NetworkGraph } from "./diagram/NetworkGraph";
+import { HostPanel } from "./diagram/HostPanel";
+import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
+import { DiffView } from "./forms";
 import { edgeLabel } from "./diagram/layout";
 
 // Pages are picked from the URL hash: #/ for the list, #/networks/<name>,
@@ -74,7 +77,7 @@ export function App() {
   return (
     <RoleContext.Provider value={session.role ?? "viewer"}>
     <DestroyArmed.Provider value={{ armed, setArmed }}>
-    <div className="shell">
+    <div className={`shell${route[0] === "networks" && route[1] && route[2] !== "edit" ? " wide" : ""}`}>
       <header className="top">
         <a className="brand" href="#/">nixlab</a>
         <nav>
@@ -252,6 +255,41 @@ function stateLabel(h: HostState, known: boolean): [string, string] {
   return [h.status ?? "deployed", "running"];
 }
 
+/** The network page's unsaved edits, from the host panel: what changed, and Save. */
+function DraftBar({ draft, onSave }: { draft: Draft; onSave: () => void }) {
+  const { state } = draft;
+  if (!draft.dirty && !draft.saved && !draft.saveError) return null;
+  return (
+    <div className="draft-bar">
+      <SaveNotices draft={draft} />
+      {draft.dirty && state && (
+        <div className={`notice ${state.valid ? "warn" : "error"}`}>
+          <div className="draft-head">
+            <span>
+              Unsaved changes to <code>{draft.fileLabel}</code>
+              {!state.valid && <> · {state.errors.length + state.other_errors.length} problem{state.errors.length + state.other_errors.length === 1 ? "" : "s"}, fix them to save</>}
+            </span>
+            <span className="actions">
+              <button className="small-button" onClick={draft.undo} disabled={!draft.canUndo} title="Undo (Ctrl+Z)">Undo</button>
+              <button className="small-button" onClick={draft.redo} disabled={!draft.canRedo} title="Redo (Ctrl+Shift+Z)">Redo</button>
+              <button className="small-button" onClick={draft.load}>Discard</button>
+              <button className="small-button" onClick={onSave} disabled={!state.valid || draft.saving}>{draft.saving ? "Saving…" : "Save"}</button>
+            </span>
+          </div>
+          {draft.error && <div role="alert">{draft.error}</div>}
+          {[...state.errors, ...state.other_errors].length > 0 && (
+            <ul>{[...state.errors, ...state.other_errors].map((m, i) => <li key={i}>{m}</li>)}</ul>
+          )}
+          <details>
+            <summary>Show the changes</summary>
+            <DiffView diff={state.diff} />
+          </details>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Which topology view the network page draws, kept in this browser. */
 function useTopologyView(): ["graph" | "classic", (v: "graph" | "classic") => void] {
   const key = "nixlab.topologyView";
@@ -265,6 +303,7 @@ function NetworkPage({ name }: { name: string }) {
   const diagram = useLoad<Diagram>(() => api.diagram(name, refresh > 0), [name, refresh]);
   const [selected, setSelected] = useState<string | null>(null);
   const [view, setView] = useTopologyView();
+  const draft = useDraft(name);
   const d = diagram.data;
   const nodeNames = new Map(d?.model.nodes.map((n) => [n.id, n.lines[0]]) ?? []);
   const groupNames = new Map(d?.model.groups.map((g) => [g.id, g.lines[0]]) ?? []);
@@ -280,11 +319,14 @@ function NetworkPage({ name }: { name: string }) {
   const [removeBridge, setRemoveBridge] = useState(false);
   const canOperate = useCan("operator");
   const canDestroy = useCan("admin");
+  useUndoKeys(draft, canOperate);
   const canRun = canOperate && !busy && !starting && !!file.data?.valid;
   const coreHosts = d?.hosts.filter((h) => h.core).map((h) => h.name) ?? [];
   const isCore = (host: string) => coreHosts.includes(host);
   const { armed, setArmed } = useContext(DestroyArmed);
   const destroyTitle = armed ? undefined : DESTROY_OFF_TITLE;
+  const saveDraft = () => draft.save().then((ok) => { if (ok) { file.reload(); diagram.reload(); } });
+  const deployHost = (host: string) => start({ action: "deploy-host", network: name, host, options: { restart } });
 
   return (
     <>
@@ -403,11 +445,19 @@ function NetworkPage({ name }: { name: string }) {
         {d && !d.proxmox.available && (
           <div className="notice warn">{d.proxmox.error} Hosts are drawn without their state.</div>
         )}
+        <DraftBar draft={draft} onSave={saveDraft} />
         {d && (
           <>
-            {view === "graph"
-              ? <NetworkGraph model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={setSelected} />
-              : <Topology model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={setSelected} />}
+            <div className={`network-work${selected ? " with-panel" : ""}`}>
+              {view === "graph"
+                ? <NetworkGraph model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={setSelected} />
+                : <Topology model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={setSelected} />}
+              {selected && (
+                <HostPanel network={name} hostId={selected} host={d.hosts.find((h) => h.id === selected)} known={d.deployed_known}
+                           model={d.model} draft={draft} runs={history.data?.runs ?? []} canEdit={canOperate}
+                           canRun={canRun} onDeploy={deployHost} onClose={() => setSelected(null)} />
+              )}
+            </div>
             <ul className="legend">
               <li><span className="dot state-running" /> running</li>
               <li><span className="dot state-stopped" /> deployed, not running</li>

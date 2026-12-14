@@ -506,6 +506,26 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 result["push_error"] = repo.push()
         return result
 
+    @api.get("/api/networks/{name}/history")
+    def history(name: str):
+        """The network file's newest commits, each with the hosts it added,
+        removed or changed, for a host's History tab. Empty when the
+        folder isn't a repository."""
+        require_name(name)
+        if networks.read_text(name) is None:
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
+        repo = Repo(networks.dir)
+        if repo.why_not() is not None:
+            return {"commits": [], "repository": False}
+        commits = []
+        for c in repo.file_log(f"{name}.yaml"):
+            found = editor.hosts_changed(c.pop("parent_text") or "{}", c.pop("text") or "{}")
+            network_changed, changes = found if found else (False, [])
+            c["network"] = network_changed
+            c["hosts"] = {verb: names for verb, names in changes if names}
+            commits.append(c)
+        return {"commits": commits, "repository": True}
+
     @api.get("/api/networks/{name}/diagram")
     def diagram(name: str, refresh: bool = False):
         require_name(name)

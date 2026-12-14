@@ -1,0 +1,195 @@
+// The panel beside the topology for the selected host: its state and
+// actions, its settings as a form (edits go to the page's draft of the
+// network file), and its history (runs, and commits of the network file
+// that changed it: GET /api/networks/{name}/history).
+
+import { useEffect, useRef, useState } from "react";
+import { api, type DiagramModel, type FileCommit, type HostState, type Run } from "../api";
+import type { Draft } from "../draft";
+import { HostFields, type Json } from "../forms";
+import { edgeLabel } from "./layout";
+import { STATE_LABEL, stateOf } from "./state";
+
+const WIDTH_KEY = "nixlab.panelWidth";
+const MIN_W = 320;
+const MAX_W = 680;
+
+interface Props {
+  network: string;
+  hostId: string;
+  host: HostState | undefined;
+  known: boolean;
+  model: DiagramModel;
+  draft: Draft;
+  runs: Run[];
+  canEdit: boolean;
+  canRun: boolean;
+  onDeploy: (host: string) => void;
+  onClose: () => void;
+}
+
+export function HostPanel({ network, hostId, host, known, model, draft, runs, canEdit, canRun, onDeploy, onClose }: Props) {
+  const name = hostId.slice(network.length + 1);
+  const [tab, setTab] = useState<"settings" | "history">("settings");
+  const [width, setWidth] = useState(() => Number(localStorage.getItem(WIDTH_KEY)) || 420);
+  const node = model.nodes.find((n) => n.host === hostId);
+  const state = node ? stateOf(node, host, known) : "unknown";
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), [hostId]);
+
+  // Drag the left edge to resize; the width is kept in this browser.
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = width;
+    const move = (ev: PointerEvent) => setWidth(Math.max(MIN_W, Math.min(MAX_W, startW + startX - ev.clientX)));
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setWidth((w) => { localStorage.setItem(WIDTH_KEY, String(w)); return w; });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  const resizeKeys = (e: React.KeyboardEvent) => {
+    const step = e.key === "ArrowLeft" ? 20 : e.key === "ArrowRight" ? -20 : 0;
+    if (!step) return;
+    e.preventDefault();
+    setWidth((w) => { const n = Math.max(MIN_W, Math.min(MAX_W, w + step)); localStorage.setItem(WIDTH_KEY, String(n)); return n; });
+  };
+
+  return (
+    <aside className="host-panel" style={{ "--panel-w": `${width}px` } as React.CSSProperties} aria-label={`${name} settings`}
+           onKeyDown={(e) => { if (e.key === "Escape" && (e.target as HTMLElement).tagName !== "INPUT") onClose(); }}>
+      <div className="panel-resize" role="separator" aria-orientation="vertical" aria-label="Resize the panel"
+           aria-valuenow={width} aria-valuemin={MIN_W} aria-valuemax={MAX_W} tabIndex={0}
+           onPointerDown={startResize} onKeyDown={resizeKeys} />
+      <div className="panel-head">
+        <div>
+          <h2 ref={heading} tabIndex={-1}>
+            {node?.deployed !== undefined && <span className={`dot state-${state}`} aria-hidden />}
+            {name}
+            {host?.core && <> <span className="badge warn" title="core: true">core</span></>}
+          </h2>
+          <div className="muted small">
+            {host ? <>{host.type} · VM {host.vm_id} · <code>{host.ip}</code> · {host.zone}</> : "Not in the saved file yet"}
+            {STATE_LABEL[state] && <> · {STATE_LABEL[state]}</>}
+          </div>
+        </div>
+        <button className="small-button" onClick={onClose} aria-label="Close the panel" title="Close (Esc)">×</button>
+      </div>
+      <div className="actions panel-actions">
+        {canEdit && (
+          <button onClick={() => onDeploy(name)} disabled={!canRun || draft.dirty}
+                  title={draft.dirty ? "Save or discard the changes first" : !canRun ? "Not while the file has problems or a run uses the network" : undefined}>
+            Deploy host
+          </button>
+        )}
+        <a className="button-link" href={`#/networks/${network}/edit/${encodeURIComponent(name)}`}>Open in editor</a>
+      </div>
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === "settings"} onClick={() => setTab("settings")}>Settings</button>
+        <button role="tab" aria-selected={tab === "history"} onClick={() => setTab("history")}>History</button>
+      </div>
+      <div className="panel-body">
+        {tab === "settings"
+          ? <Settings name={name} draft={draft} canEdit={canEdit} model={model} hostId={hostId} network={network} />
+          : <History network={network} name={name} runs={runs} savedAt={draft.saved} />}
+      </div>
+    </aside>
+  );
+}
+
+function Settings({ name, draft, canEdit, model, hostId, network }: {
+  name: string; draft: Draft; canEdit: boolean; model: DiagramModel; hostId: string; network: string;
+}) {
+  const { state, schemas } = draft;
+  if (draft.error && !state) return <div className="notice error" role="alert">{draft.error}</div>;
+  if (!state || !schemas) return <p className="muted">Loading…</p>;
+  const hosts: Json[] = Array.isArray(state.data?.hosts) ? state.data.hosts : [];
+  const index = hosts.findIndex((h) => h?.name === name);
+  if (index < 0) {
+    return <p className="muted">{name} isn't in the draft of the file. It was renamed or removed; undo or discard to get it back.</p>;
+  }
+  const mine = (list: string[]) => list.filter((m) => m.includes(`host ${name} (network`));
+  const problems = mine(state.errors);
+  const warnings = mine(state.warnings);
+  const nodeId = model.nodes.find((n) => n.host === hostId)?.id;
+  const traffic = model.edges.filter((e) => e.kind !== "link" && (e.from === nodeId || e.to === nodeId));
+  const nodeName = (id: string) => model.nodes.find((n) => n.id === id)?.lines[0]
+    ?? model.groups.find((g) => g.id === id)?.lines[0] ?? id;
+  return (
+    <>
+      {problems.length > 0 && <ul className="inline-messages error">{problems.map((m, i) => <li key={i}>{m}</li>)}</ul>}
+      {warnings.length > 0 && <ul className="inline-messages warn">{warnings.map((m, i) => <li key={i}>{m}</li>)}</ul>}
+      {!canEdit && <p className="muted small">Changing settings needs the operator role.</p>}
+      <fieldset className="plain" disabled={!canEdit}>
+        <HostFields index={index} host={hosts[index]} schemas={schemas} netType={String(state.data?.network?.type ?? "")}
+                    onChange={draft.change} />
+      </fieldset>
+      <h3>Traffic</h3>
+      {traffic.length === 0 ? <p className="muted small">No forwarded or blocked traffic involves {name}.</p> : (
+        <ul className="panel-list">
+          {traffic.map((e, i) => (
+            <li key={i}>
+              <span className={`line ${e.kind}`} aria-hidden /> {e.kind === "flow" ? "allowed" : "blocked"}:{" "}
+              {nodeName(e.from)} → {nodeName(e.to)}
+              {e.lines.length > 0 && <div className="muted small">{edgeLabel(e)}</div>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="muted small">
+        expose:, proxy: and reach: are edited in the <a href={`#/networks/${network}/edit/${encodeURIComponent(name)}`}>editor</a>'s YAML tab.
+      </p>
+    </>
+  );
+}
+
+function History({ network, name, runs, savedAt }: { network: string; name: string; runs: Run[]; savedAt: unknown }) {
+  const [commits, setCommits] = useState<FileCommit[] | null>(null);
+  const [repository, setRepository] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.history(network)
+      .then((h) => { setCommits(h.commits); setRepository(h.repository); setError(null); })
+      .catch((e) => setError(e.message));
+  }, [network, savedAt]);
+
+  const mine = runs.filter((r) => r.host === name || (r.network === network && !r.host)).slice(0, 10);
+  const touched = (commits ?? []).filter((c) => Object.values(c.hosts).some((names) => names?.includes(name)));
+  const verbOf = (c: FileCommit) => (Object.entries(c.hosts).find(([, names]) => names?.includes(name)) ?? ["change"])[0];
+  return (
+    <>
+      <h3>Runs</h3>
+      {mine.length === 0 ? <p className="muted small">No runs of {name} or its network yet.</p> : (
+        <ul className="panel-list">
+          {mine.map((r) => (
+            <li key={r.id}>
+              <a href={`#/runs/${r.id}`}>{r.action}</a>{r.host ? "" : " (network)"}{" "}
+              <span className={`badge ${r.status === "succeeded" ? "ok" : r.status === "running" ? "run" : r.status === "failed" ? "bad" : "warn"}`}>
+                {r.status}
+              </span>
+              <div className="muted small">{new Date(r.started).toLocaleString()}{r.user ? ` · ${r.user}` : ""}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <h3>Changes to its settings</h3>
+      {error ? <div className="notice error">{error}</div>
+        : commits === null ? <p className="muted small">Loading…</p>
+        : !repository ? <p className="muted small">The network folder isn't a git repository, so there's no history of changes.</p>
+        : touched.length === 0 ? <p className="muted small">No commits in the last {commits.length} of the file changed {name}.</p>
+        : (
+          <ul className="panel-list">
+            {touched.map((c) => (
+              <li key={c.commit}>
+                <code title={c.commit}>{c.short}</code> {c.subject}
+                <div className="muted small">{verbOf(c) === "add" ? "added" : verbOf(c) === "remove" ? "removed" : "changed"} · {c.author}, {new Date(c.date).toLocaleString()}</div>
+              </li>
+            ))}
+          </ul>
+        )}
+    </>
+  );
+}

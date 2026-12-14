@@ -545,6 +545,33 @@ class RepoEndpoint(UiTestCase):
         self.assertEqual(g("log", "-1", "--format=%s").strip(), "lab: change router")
         self.assertEqual(g("log", "-1", "--format=%an <%ae>").strip(), "admin <admin@nixlab-ui>")
 
+    def test_history_names_the_hosts_each_commit_changed(self):
+        import subprocess
+        nets = self.repo / "networks"
+        def g(*a):
+            return subprocess.run(["git", "-c", "init.defaultBranch=main", "-c", "user.name=T", "-c", "user.email=t@x",
+                                   "-c", "commit.gpgsign=false", *a], cwd=nets, check=True,
+                                  capture_output=True, text=True).stdout
+        g("init", "-q"); g("add", "."); g("commit", "-q", "-m", "Start")
+        self.sign_in()
+        opened = self.client.get("/api/networks/lab").json()
+        text = opened["text"].replace("vm_id: 113", "vm_id: 120", 1)
+        self.client.put("/api/networks/lab", json={"base_hash": opened["hash"], "text": text}, headers=ORIGIN)
+        body = self.client.get("/api/networks/lab/history").json()
+        self.assertTrue(body["repository"])
+        newest, first = body["commits"]
+        self.assertEqual(newest["subject"], "lab: change router")
+        self.assertEqual(newest["hosts"], {"change": ["router"]})
+        self.assertFalse(newest["network"])
+        self.assertEqual(first["subject"], "Start")
+        self.assertIn("router", first["hosts"]["add"])
+        self.assertNotIn("text", newest)
+
+    def test_history_outside_a_repository(self):
+        self.sign_in()
+        self.assertEqual(self.client.get("/api/networks/lab/history").json(), {"commits": [], "repository": False})
+        self.assertEqual(self.client.get("/api/networks/nope/history").status_code, 404)
+
     def test_saving_outside_a_repository_doesnt_commit(self):
         self.sign_in()
         opened = self.client.get("/api/networks/lab").json()

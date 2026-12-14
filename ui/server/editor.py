@@ -169,27 +169,37 @@ def diff(old, new, name):
                                         fromfile=f"networks/{name}.yaml", tofile=f"networks/{name}.yaml (edited)"))
 
 
-def change_summary(name, old, new):
-    """A commit message's first line for a change from old to new text:
-    which hosts were added, removed or changed, and whether the network
-    block was. old is None for a new file."""
-    if old is None:
-        return f"Add network {name}"
+def hosts_changed(old, new):
+    """What changed from old to new text: (network block changed, [(verb,
+    [host names])]) with verbs add, remove and change, or None when either
+    text isn't a mapping."""
     before, after = data(old), data(new)
     if not isinstance(before, dict) or not isinstance(after, dict):
-        return f"Edit {name}"
+        return None
 
     def hosts(doc):
         items = doc.get("hosts") if isinstance(doc.get("hosts"), list) else []
         return {h.get("name"): h for h in items if isinstance(h, dict) and isinstance(h.get("name"), str)}
 
     old_hosts, new_hosts = hosts(before), hosts(after)
-    changes = [
+    return before.get("network") != after.get("network"), [
         ("add", [n for n in new_hosts if n not in old_hosts]),
         ("remove", [n for n in old_hosts if n not in new_hosts]),
         ("change", [n for n in new_hosts if n in old_hosts and new_hosts[n] != old_hosts[n]]),
     ]
-    network = ["network settings"] if before.get("network") != after.get("network") else []
+
+
+def change_summary(name, old, new):
+    """A commit message's first line for a change from old to new text:
+    which hosts were added, removed or changed, and whether the network
+    block was. old is None for a new file."""
+    if old is None:
+        return f"Add network {name}"
+    found = hosts_changed(old, new)
+    if found is None:
+        return f"Edit {name}"
+    network_changed, changes = found
+    network = ["network settings"] if network_changed else []
     parts = network + [f"{verb} {', '.join(names)}" for verb, names in changes if names]
     if not parts:
         return f"Edit {name}"

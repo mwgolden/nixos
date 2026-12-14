@@ -73,6 +73,16 @@ export interface Schemas {
   next_vm_id: number;
 }
 
+export interface FileCommit {
+  commit: string;
+  short: string;
+  subject: string;
+  author: string;
+  date: string;
+  network: boolean; // whether the network: block changed
+  hosts: { add?: string[]; remove?: string[]; change?: string[] };
+}
+
 export interface DiagramNode {
   id: string;
   kind: "upstream" | "gateway" | "router" | "host" | "router_ref" | "vpn" | "ca" | "empty";
@@ -449,6 +459,8 @@ export const api = {
   diagram: (name: string, refresh = false) =>
     call<Diagram>(`/api/networks/${encodeURIComponent(name)}/diagram${refresh ? "?refresh=true" : ""}`),
   schema: () => call<Schemas>("/api/schema"),
+  history: (name: string) =>
+    call<{ commits: FileCommit[]; repository: boolean }>(`/api/networks/${encodeURIComponent(name)}/history`),
   repo: () => call<RepoState>("/api/repo"),
   sync: () => call<SyncResult>("/api/repo/sync", { method: "POST" }),
   releases: (fetch = true) => call<{ releases: Release[]; error: string | null }>(`/api/releases?fetch=${fetch}`),

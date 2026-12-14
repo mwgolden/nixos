@@ -89,6 +89,20 @@ class Repo:
                 "upstream": upstream, "ahead": ahead, "behind": behind}
 
 
+    def file_log(self, filename, limit=30):
+        """The newest commits that changed one file, newest first:
+        [{"commit", "short", "subject", "author", "date", "text", "parent_text"}],
+        with the file's text at that commit and before it (None where it
+        didn't exist). Renames aren't followed."""
+        out = self.git("log", f"-{int(limit)}", "--format=%H%x00%h%x00%s%x00%an%x00%aI", "--", filename, check=False) or ""
+        commits = []
+        for line in out.splitlines():
+            commit, short, subject, author, date = line.split("\0")
+            commits.append({"commit": commit, "short": short, "subject": subject, "author": author, "date": date,
+                            "text": self.git("show", f"{commit}:./{filename}", check=False, strip=False),
+                            "parent_text": self.git("show", f"{commit}^:./{filename}", check=False, strip=False)})
+        return commits
+
     # Changing
 
     FALLBACK_IDENTITY = ("nixlab web UI", "nixlab-ui@localhost")
