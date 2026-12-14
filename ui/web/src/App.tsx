@@ -1,6 +1,7 @@
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { api, ApiError, SIGNED_OUT, type RepoState, type Session, type SyncResult, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
-import { AccountsPage } from "./Accounts";
+import { useContext, useEffect, useMemo, useState } from "react";
+import { api, ApiError, SIGNED_OUT, type RepoState, type Session, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
+import { AdminPage } from "./Admin";
+import { useLoad } from "./load";
 import { CertificatesPage } from "./Certificates";
 import { DESTROY_OFF_TITLE, DestroyArmed, DestroySwitch } from "./Destroy";
 import { EditorPage } from "./Editor";
@@ -8,9 +9,7 @@ import { LoginPage } from "./Login";
 import { OpenBaoStatus } from "./OpenBao";
 import { RoleContext, useCan } from "./Role";
 import { ReleasesPage } from "./Releases";
-import { RemotePage } from "./Remote";
-import { SecretsPage } from "./Secrets";
-import { SyncNotice } from "./Repo";
+import { RepoStatus } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { TemplatePage } from "./Template";
 import { Workbench } from "./diagram/Workbench";
@@ -21,9 +20,10 @@ import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
 import { ReviewDrawer, type DeployTarget } from "./Review";
 import { edgeLabel } from "./diagram/layout";
 
-// Pages are picked from the URL hash: #/ for the list, #/networks/<name>,
-// #/runs, #/runs/<id>, #/releases, #/template, #/ssh, and for admins
-// #/accounts, #/secrets and #/remote (linked from the repository status).
+// Pages are picked from the URL hash: #/ for the list, #/networks/<name>
+// (and /edit, /edit/<host>), #/runs, #/runs/<id>, #/releases, #/template,
+// #/ssh, and #/admin/<tab> (tests, repository, secrets, accounts; #/secrets,
+// #/accounts and #/remote still open their tab).
 function useRoute(): string[] {
   const read = () => window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   const [route, setRoute] = useState(read);
@@ -33,25 +33,6 @@ function useRoute(): string[] {
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
   return route;
-}
-
-function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<ApiError | Error | null>(null);
-  const [loading, setLoading] = useState(true);
-  const run = useCallback(load, deps);
-  const reload = useCallback(() => {
-    setLoading(true);
-    run()
-      .then((d) => {
-        setData(d);
-        setError(null);
-      })
-      .catch((e) => setError(e))
-      .finally(() => setLoading(false));
-  }, [run]);
-  useEffect(reload, [reload]);
-  return { data, error, loading, reload };
 }
 
 export function App() {
@@ -88,8 +69,7 @@ export function App() {
           <a href="#/template" aria-current={route[0] === "template" ? "page" : undefined}>Template</a>
           <a href="#/runs" aria-current={route[0] === "runs" ? "page" : undefined}>Runs</a>
           <a href="#/ssh" aria-current={route[0] === "ssh" ? "page" : undefined}>SSH certificates</a>
-          {session.role === "admin" && <a href="#/secrets" aria-current={route[0] === "secrets" ? "page" : undefined}>Secrets</a>}
-          {session.role === "admin" && <a href="#/accounts" aria-current={route[0] === "accounts" ? "page" : undefined}>Accounts</a>}
+          <a href="#/admin" aria-current={["admin", "secrets", "accounts", "remote"].includes(route[0]) ? "page" : undefined}>Admin</a>
         </nav>
         <OpenBaoStatus />
         {session.role === "admin" ? <DestroySwitch /> : <span className="switch" />}
@@ -109,12 +89,12 @@ export function App() {
           <RunsPage />
         ) : route[0] === "releases" ? (
           <ReleasesPage />
-        ) : route[0] === "accounts" ? (
-          <AccountsPage />
-        ) : route[0] === "secrets" ? (
-          <SecretsPage />
+        ) : route[0] === "admin" ? (
+          <AdminPage tab={route[1]} />
+        ) : route[0] === "accounts" || route[0] === "secrets" ? (
+          <AdminPage tab={route[0]} />
         ) : route[0] === "remote" ? (
-          <RemotePage />
+          <AdminPage tab="repository" />
         ) : route[0] === "ssh" ? (
           <CertificatesPage />
         ) : route[0] === "template" ? (
@@ -151,56 +131,6 @@ function Messages({ title, items, kind }: { title: string; items: string[]; kind
     <section className={`messages ${kind}`}>
       <h3>{title}</h3>
       <ul>{items.map((m, i) => <li key={i}>{m}</li>)}</ul>
-    </section>
-  );
-}
-
-/** The network folder's git state, or why it isn't a repository. */
-function RepoStatus({ folder, onSynced }: { folder?: string; onSynced: () => void }) {
-  const { data, error, reload } = useLoad<RepoState>(api.repo, []);
-  const [syncing, setSyncing] = useState(false);
-  const canOperate = useCan("operator");
-  const isAdmin = useCan("admin");
-  const [result, setResult] = useState<SyncResult | null>(null);
-  const doSync = () => {
-    setSyncing(true);
-    api.sync()
-      .then((r) => { setResult(r); reload(); if (r.pulled) onSynced(); })
-      .catch((e: Error) => setResult({ state: data!, pulled: 0, pushed: 0, diverged: null, error: e.message, warning: null }))
-      .finally(() => setSyncing(false));
-  };
-  if (error) return <div className="notice warn">Couldn't read the network repository: {error.message}</div>;
-  if (!data) return null;
-  if (!data.git) return <p className="muted small">{data.reason}</p>;
-  const changed = data.changed ?? [];
-  const sync =
-    data.ahead == null ? (data.remote ? "not tracking a remote branch" : "no remote")
-      : data.ahead === 0 && data.behind === 0 ? `up to date with ${data.upstream}`
-        : [data.ahead ? `${data.ahead} to push` : "", data.behind ? `${data.behind} to pull` : ""].filter(Boolean).join(", ")
-          + ` (${data.upstream}, as last fetched)`;
-  return (
-    <section className="repo-status">
-      <div>
-        <strong>{folder ?? "Network files"}</strong> on <code>{data.branch ?? "(no branch)"}</code>
-        {data.head
-          ? <> · <code title={data.head.commit}>{data.head.short}</code> {data.head.subject}{" "}
-              <span className="muted small">{data.head.author}, {new Date(data.head.date).toLocaleString()}</span></>
-          : <> · <span className="muted">no commits yet</span></>}
-      </div>
-      <div className="muted small repo-sync">
-        <span>{sync}{data.remote && <> · <code>{data.remote.url}</code></>}</span>
-        <span className="repo-sync-tools">
-          {isAdmin && <a href="#/remote">{data.remote ? "Change remote" : "Set up a remote"}</a>}
-          {data.remote && canOperate && <button className="small-button" onClick={doSync} disabled={syncing}>{syncing ? "Syncing…" : "Sync"}</button>}
-        </span>
-      </div>
-      <SyncNotice result={result} />
-      {changed.length > 0 && (
-        <details>
-          <summary>{changed.length} file{changed.length === 1 ? "" : "s"} not committed</summary>
-          <ul>{changed.map((c) => <li key={c.path}><code>{c.status}</code> {c.path}</li>)}</ul>
-        </details>
-      )}
     </section>
   );
 }

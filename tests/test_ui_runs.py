@@ -311,3 +311,20 @@ class RunsApi(RunsTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestActions(unittest.TestCase):
+    """The Tests tab's runs: scripts in the repository, needing nothing."""
+
+    def test_they_exist_and_need_nothing(self):
+        import os
+        from ui.server.access import ADMIN_ACTIONS
+        from ui.server.runs import ACTIONS as REAL
+        root = pathlib.Path(__file__).resolve().parents[1]
+        for action in ("test-unit", "test-flake"):
+            script, needs, options, lock = REAL[action]
+            self.assertTrue(script.endswith(".sh"), action)
+            self.assertTrue(os.access(root / script, os.X_OK), f"{script} isn't executable")
+            self.assertEqual((needs, options, lock), ((), {}, None), action)
+            self.assertNotIn(action, ADMIN_ACTIONS)
+

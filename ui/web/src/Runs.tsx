@@ -14,6 +14,8 @@ export const ACTION_LABELS: Record<string, string> = {
   "destroy-host": "Destroy host",
   "destroy-network": "Destroy network",
   "template-build": "Build template",
+  "test-unit": "Unit tests",
+  "test-flake": "Nix flake check",
 };
 
 const DESTRUCTIVE = new Set(["destroy-host", "destroy-network", "template-build"]);
