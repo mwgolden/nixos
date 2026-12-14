@@ -46,7 +46,7 @@ There's no secrets file to write. On the first deploy, OpenBao is initialized an
 
 The keys are written to a root-only file on the VM first, then copied here and deleted from the VM, so a deploy that fails halfway doesn't lose them. The deploy never overwrites this file. If it finds OpenBao uninitialized while the file exists (a new or wiped data disk), it stops rather than start over; move the file away to accept that.
 
-Each deploy uses the keys to unseal OpenBao if it is sealed, and the root token to mount the network's engine and `kv_mounts` and to make the network's [tokens](#the-networks-tokens). The deploys of the network's other hosts use the deploy token, and the root token only until that exists.
+Each deploy uses the keys to unseal OpenBao if it is sealed. It then mounts the network's engine and `kv_mounts` and makes the network's [tokens](#the-networks-tokens) with the [admin token](#the-admin-token). It uses the root token only for the few requests kept for it, and for a first deploy, until the admin token exists. The deploys of the network's other hosts use the deploy token, and the root token only until that exists.
 
 `key_shares` and `key_threshold` only matter on the first deploy. Splitting the key gains nothing while all the shares are in one file; if you want that, hand them out and remove them from the file, and unseal by hand after a restart (below). Change them later with `bao operator rekey`.
 
@@ -194,7 +194,7 @@ To reach a host on an isolated network, jump through its router with an admin ce
 
 With `ssh_host_ca: true` as well, this host also runs an SSH host CA (`ssh-host-signer/`, its public key in `secrets/<network>/<host>-ssh-host-ca.pub`), with one signing role per network that sets `administrative_identity.ssh_host_ca: true`. That role, `hosts-<network>`, may only sign that network's hosts' names and addresses.
 
-Each such host's deploy then gets it a certificate for its own host key, valid for `ssh_host_cert_ttl` (a year), for its name, `<name>.<domain>` and its address (and a router's WAN address). The deploy keeps a certificate while it is for the same key, CA and names with more than 30 days left, and otherwise asks this host for a new one, from the machine you deploy from. If this host is down, it warns and keeps the old one.
+Each such host's deploy then gets it a certificate for its own host key, valid for `ssh_host_cert_ttl` (a year), for its name, `<name>.<domain>` and its address (and a router's WAN address). A home host's names are `<name>.home.arpa` and its `aliases`. The deploy keeps a certificate while it is for the same key, CA and names with more than 30 days left, and otherwise asks this host for a new one, from the machine you deploy from. If this host is down, it warns and keeps the old one.
 
 Your SSH client then trusts every such host without asking, and refuses one whose certificate doesn't name the address or name you used:
 
@@ -246,7 +246,7 @@ bao write pki-lab/revoke serial_number=<serial>         # recorded, but clients 
 
 Clients don't check revocation for a private root, and isolated hosts couldn't reach this host to fetch a list. For a key that leaked, redeploy the host with `-e pki_renew=true`; the old certificate stays usable by whoever has its key until it expires. For a network you no longer trust, `-e openbao_pki_rotate=<network>` and redeploy that network.
 
-The audit log records every certificate issued. The deploys use the root token to ask for certificates, as they do for SSH host certificates.
+The audit log records every certificate issued. The deploys ask for certificates with the [admin token](#the-admin-token) (`token-nixlab-admin` in the log), as they do for SSH host certificates, and with the root token only while there's no admin token yet.
 
 ## The network's tokens
 

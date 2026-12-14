@@ -368,6 +368,8 @@ Static addresses must stay outside the home router's DHCP pool. Validation check
 | `192.168.1.13` | router (VM 113), WAN side: port forwards, and the proxy's external routes |
 | `192.168.1.15` | garage (VM 115), commented out in `home`'s network file   |
 
+On the home core, `./install-home-core.sh` asks for three more addresses and VM IDs: the UI machine (`.40`, VM 140 by default), OpenBao (`.41`, VM 141) and gitea (`.42`, VM 142). The UI machine isn't in a network file, so its address goes in home's `reserved:`, which the install does.
+
 Because every new clone starts on `.10`, the deploy works on one VM at a time.
 
 ### Isolated network
@@ -467,7 +469,7 @@ A host moves between the LAN and the DMZ the same way: change its `zone` and `ip
 
 ### SSH host keys
 
-The installer ISO and the installed template both answer on `192.168.1.10` but have different SSH host keys. `bootstrap.sh` removes the `.10` entry from `~/.ssh/known_hosts` before each switch, then accepts the new key on first connect. Clones keep the template's host keys.
+The installer ISO and the installed template both answer on `192.168.1.10` but have different SSH host keys. `bootstrap.sh` removes the `.10` entry from `~/.ssh/known_hosts` before each switch, then accepts the new key on first connect. Clones start with the template's host keys, and each VM's first deploy gives it keys of its own. With an SSH host CA, `scripts/ssh-cert --trust-hosts` saves accepting each one (see [roles/openbao](roles/openbao/README.md#ssh-host-certificates)).
 
 If a manual SSH connection reports `REMOTE HOST IDENTIFICATION HAS CHANGED` after a rebuild, remove the old entry:
 

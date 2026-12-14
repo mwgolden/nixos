@@ -28,7 +28,7 @@ The header shows each OpenBao's state (active, sealed, not initialized, unreacha
 The **Secrets** page, for admins, lists every host whose type has secrets (`roles/<type>/secrets.yaml`) or that has some. It shows where each host's secrets live, the same place its deploy reads them from: OpenBao once the network's OpenBao has been deployed, and `secrets/<network>/<host>.env` otherwise. It also shows which keys are set. The list never holds a value. **Show…** opens a host's values, and saving changes the ones you edited. Both ask for a fresh code from your authenticator app, good for five minutes. Changes go to OpenBao as a new version, and to the `.env` file as well when there is one, so the next deploy doesn't stop on a difference. The host uses them from its next deploy. Each showing and change is logged in `ui-state/secrets.log`, with the account and the key names, never the values. A deploy makes the keys a host is missing ([secrets/README.md](../secrets/README.md)). An OpenBao on an isolated network is behind its router, which the UI doesn't reach, so its secrets can't be changed here.
 
 **Download backup…** on the same page gives an admin one `.tar.gz` of everything the UI machine holds that can't be made again (ui/server/backup.py):
-- every network's `secrets/`, with OpenBao's init files (unseal keys, root token) and any snapshots;
+- every network's `secrets/`, with OpenBao's init files (unseal keys, root token) and the snapshots in `secrets/<network>/backups/`. Those are only the ones `openbao-backup.yaml` made on the UI machine: migration leaves older ones on the workstation;
 - `proxmox/.env` and the key files it names;
 - the UI's accounts;
 - each host's secrets as OpenBao holds them, for the OpenBaos the UI machine reaches.
@@ -116,7 +116,7 @@ To answer browsers on other machines, as on the UI machine ([HOME-CORE.md](../do
 
 ### On the UI machine
 
-The UI machine ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), section 2) is a NixOS VM of its own, `nixlab`, set up from a workstation by `playbooks/ui-host.yaml` with the settings in [ui-host/settings.yaml](../ui-host/settings.yaml). It isn't in any network file, so no network's deploy or destroy touches it. It runs as VM 101 at 192.168.1.2, with test data in place of the real bootstrap set until migration (roadmap E8 and E12, [docs/plans/HOME-CORE-ROADMAP.md](../docs/plans/HOME-CORE-ROADMAP.md)).
+The UI machine ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), section 2) is a NixOS VM of its own, `nixlab`, set up from a workstation by `playbooks/ui-host.yaml` with the settings in [ui-host/settings.yaml](../ui-host/settings.yaml). It isn't in any network file, so no network's deploy or destroy touches it. A fresh install makes it with `./install-home-core.sh`; an install made before the core moves to it with [docs/MIGRATING-TO-HOME-CORE.md](../docs/MIGRATING-TO-HOME-CORE.md).
 
 ```bash
 source proxmox/.env

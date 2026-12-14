@@ -1,6 +1,8 @@
 # Network files
 
-Each `<name>.yaml` here describes one network and the VMs on it. The file's name must match `network.name`. Git ignores these files: they show your addresses, port forwards and users, so they stay out of the repository. Keep them in a private repository of their own if you want their history. [tests/fixtures/networks/](../tests/fixtures/networks/) has small examples of a network on the home LAN (`home.yaml`) and an isolated one behind the router VM (`lab.yaml`).
+Each `<name>.yaml` describes one network and the VMs on it. The file's name must match `network.name`. The files show your addresses, port forwards and users, so they're never in this repository: git ignores them here.
+
+On the [home core](../README.md#the-home-core) they're a git repository of their own on the UI machine, `/var/lib/nixlab/networks`. The web UI commits each save, deploys run only from a selected release (a tag), and the repository's remote, such as home's gitea, gets every commit and release ([ui/README.md](../ui/README.md#remote)). On a workstation they're in this folder, or wherever `NIXLAB_NETWORKS_DIR` says. [tests/fixtures/networks/](../tests/fixtures/networks/) has small examples of a network on the home LAN (`home.yaml`) and an isolated one behind the router VM (`lab.yaml`).
 
 To keep them somewhere else, such as a repository of their own, set `NIXLAB_NETWORKS_DIR` to that folder. The playbooks, the [web UI](../ui/README.md) and `scripts/ssh-cert` all read the files from there instead of from here; a relative path is relative to the repository's root.
 

@@ -75,6 +75,17 @@ A route wins over an `expose:` entry for the web address. Behind a route, SSH us
 
 Set `public_host`, `public_http_port` or `public_ssh_port` only to override this, such as for a name you gave the router's address on the home router. `public_host` sets the host for both web and SSH; with a route, `public_http_port` is ignored.
 
+### The network files' remote
+
+On the [home core](../../README.md#the-home-core), home's gitea can keep a copy of the network repository. Run `nixlab-ui remote gitea` on the UI machine, or use **Gitea on home** on the UI's **Remote** page. Either way, it creates whatever is missing:
+- a private repository, `<admin>/networks`, owned by the admin login from this host's secrets;
+- the UI machine's key, added as a deploy key with write access;
+- trust in gitea's SSH host key, through the network's SSH host CA.
+
+It then pushes the branch and the release tags, and the UI pushes every commit and release after that ([ui/README.md](../../ui/README.md#remote)). The clone address is the one gitea gives, so set `public_host` (above) first to have it by name. `./install-home-core.sh` does this after deploying gitea.
+
+Gitea is deployed from these network files, so it can't be their only copy. When it's down, the UI keeps working from its own repository and pushes what's waiting once it's back.
+
 ### Reaching it from home
 
 From an isolated network, either publish the web interface through the [proxy](../proxy/README.md):

@@ -15,6 +15,8 @@ The system supports multiple network configurations with different networking an
 
 The system should make it possible to create a network by defining its desired hosts and services in configuration rather than manually provisioning each VM and configuring its dependencies.
 
+Deploys normally run from a **UI machine** on the home LAN, a VM outside every network file that holds the secrets and the network files and serves a web UI, with `home.openbao` and an optional `home.gitea` as the home core (decision 19 in [§11](#11-architectural-decisions)). They can also run from a workstation's terminal.
+
 ## 2. Architectural principles
 
 1. **Declarative configuration:** Configuration describes the desired state of a network and its hosts.
@@ -332,23 +334,32 @@ The target layout, reached in stages (see [PLAN.md](plans/completed/PLAN.md)):
 .
 ├── ansible.cfg
 ├── bootstrap.sh                 # builds the NixOS template
-├── networks/
+├── install-home-core.sh, install/  # a fresh install of the home core
+├── networks/                    # or NIXLAB_NETWORKS_DIR: a repository of its own
 │   ├── home.yaml                # VMs directly on the home LAN
-│   └── lab.yaml                 # an isolated network behind a router VM
+│   ├── lab.yaml                 # an isolated network behind a router VM
+│   └── public/<network>/        # CA certificates and keys, committed by OpenBao deploys
 ├── secrets/<network>/<host>.env # gitignored credentials
 ├── scripts/ssh-cert             # SSH certificates from an OpenBao SSH user CA
+├── scripts/publish-public       # commits public outputs to the network repository
 ├── playbooks/
 │   ├── validate-network.yaml
+│   ├── verify-network.yaml
 │   ├── deploy-network.yaml
 │   ├── destroy-network.yaml
 │   ├── deploy-host.yaml
-│   └── destroy-host.yaml
+│   ├── destroy-host.yaml
+│   ├── ui-host.yaml             # makes and updates the UI machine, from a workstation
+│   └── openbao-backup.yaml, openbao-check.yaml, openbao-restore.yaml
+├── ui/                          # the web UI: server/ (Python) and web/ (React)
+├── ui-host/                     # the UI machine's settings and NixOS configuration
 ├── roles/
 │   ├── proxmox_vm/              # clone, data disk, NICs, start
 │   ├── proxmox_vm_remove/       # guarded VM deletion
 │   ├── nixos_base/              # common.nix, network.nix, placement, switch
 │   ├── dotenv/                  # reads secrets files
-│   ├── host_secrets/            # a host's secrets: its file, or the network's OpenBao
+│   ├── host_secrets/            # a host's secrets: its file, or the network's OpenBao;
+│   │                            # made from roles/<type>/secrets.yaml when missing
 │   ├── isolated_bridge/
 │   ├── network_verify/          # checks at the end of deploy-network
 │   ├── router/                  # firewall, NAT, DNS, WireGuard VPN
@@ -538,7 +549,9 @@ Home OpenBao
  ├── ssh-host-signer/        SSH host CA (optional)
  ├── pki/                    TLS root, online, key never exported,
  │                           name-constrained to home.arpa
- ├── pki-home/               intermediate, limited to home.home.arpa
+ ├── pki-home/               intermediate, limited to exactly home's host
+ │                           names and aliases (<name>.home.arpa)
+ ├── pki-nixlab/             intermediate for the UI machine, nixlab.home.arpa
  └── pki-<network>/          intermediate, limited to <network>.home.arpa
        signs the network's hosts' certificates (one year), whose keys
        are made on the VMs; the deploys carry the requests
@@ -666,7 +679,7 @@ Each OpenBao has its own backups and recovery. Network-local instances are unsea
 9. Recovery material is stored away from the systems it protects: unseal keys, root tokens, and snapshots all need copies off this machine.
 10. Destroying secrets is always an explicit operation.
 
-The Ansible controller holds every network's root token and unseal keys. Network isolation protects networks from each other's workloads, not from a compromise of the controller.
+The Ansible controller holds every network's root token and unseal keys. On the home core (decision 19) that's the UI machine, so it is the system to protect most: it has no route in from isolated networks, answers on HTTPS from the home LAN only, and every account needs a second factor. Network isolation protects networks from each other's workloads, not from a compromise of the controller.
 
 ## 13. Guidance for implementation
 
