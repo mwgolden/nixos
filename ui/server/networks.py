@@ -6,6 +6,7 @@ Validation is read-only: nothing here writes a file or talks to Proxmox.
 """
 
 import importlib.util
+import ipaddress
 import os
 import pathlib
 import re
@@ -116,6 +117,72 @@ class Networks:
         hosts = doc.get("hosts") if isinstance(doc, dict) else None
         return [h["name"] for h in hosts or [] if isinstance(h, dict) and h.get("core") is True
                 and isinstance(h.get("name"), str)]
+
+    # New networks
+
+    def _configs(self):
+        """Every network file as data, skipping ones that don't parse."""
+        out = {}
+        for name in self.names():
+            try:
+                doc = yaml.safe_load(self.read_text(name) or "")
+            except yaml.YAMLError:
+                continue
+            if isinstance(doc, dict):
+                out[name] = doc
+        return out
+
+    def upstream_of(self, name):
+        """The networks whose upstream is this one: it can't go while they use it."""
+        return sorted(n for n, doc in self._configs().items()
+                      if n != name and isinstance(doc.get("network"), dict) and doc["network"].get("upstream") == name)
+
+    def suggest_new(self, kind="isolated", upstream=None):
+        """Values for a new network that no file uses yet: a bridge, a /24
+        under 10.0.0.0/8, its gateway and DHCP range, the router's VM ID and
+        a free WAN address on the upstream network. Only suggestions; the
+        checks decide."""
+        configs = self._configs()
+        nets = {n: doc.get("network") or {} for n, doc in configs.items()}
+        bridges = {v for net in nets.values() for v in (net.get("bridge"), (net.get("dmz") or {}).get("bridge")) if v}
+        bridge = next(f"vmbr{i}" for i in range(1, 1000) if f"vmbr{i}" not in bridges)
+        homes = sorted(n for n, net in nets.items() if net.get("type") == "home")
+        out = {"type": kind, "bridge": bridge, "homes": homes, "router_vm_id": self.next_vm_id()}
+        if kind != "isolated":
+            return out
+        subnets = []
+        for net in nets.values():
+            for c in (net.get("cidr"), (net.get("dmz") or {}).get("cidr")):
+                try:
+                    subnets.append(ipaddress.ip_network(c, strict=False))
+                except (TypeError, ValueError):
+                    pass
+        # A /24 at the start of a 10.N.0.0/16 no network touches, so networks stay apart.
+        cidr = next((ipaddress.ip_network(f"10.{i}.0.0/24") for i in range(1, 255)
+                     if not any(ipaddress.ip_network(f"10.{i}.0.0/16").overlaps(o) for o in subnets)), None)
+        if cidr:
+            hosts = list(cidr.hosts())
+            out.update(cidr=str(cidr), gateway=str(hosts[0]), nameserver=str(hosts[0]),
+                       dhcp_start=str(hosts[99]), dhcp_end=str(hosts[198]))
+        upstream = upstream or (homes[0] if homes else None)
+        out["upstream"] = upstream
+        up = nets.get(upstream) or {}
+        try:
+            up_net = ipaddress.ip_network(up.get("cidr"), strict=False)
+        except (TypeError, ValueError):
+            return out
+        used = {str(v) for doc in configs.values() for h in doc.get("hosts") or [] if isinstance(h, dict)
+                for v in (h.get("ip"), h.get("wan_ip")) if v}
+        used |= {str(v) for v in (up.get("gateway"), up.get("nameserver"), *(up.get("reserved") or []),
+                                  self.vars.get("template_ip")) if v}
+        dhcp = up.get("dhcp") or {}
+        def in_dhcp(a):
+            try:
+                return ipaddress.ip_address(dhcp["start"]) <= a <= ipaddress.ip_address(dhcp["end"])
+            except (KeyError, TypeError, ValueError):
+                return False
+        out["wan_ip"] = next((str(a) for a in list(up_net.hosts())[9:] if str(a) not in used and not in_dhcp(a)), "")
+        return out
 
     # Checks
 

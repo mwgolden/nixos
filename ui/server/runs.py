@@ -162,6 +162,7 @@ class Runs:
         self.grace = grace
         self.template_name = template_name
         self.source = source
+        self.then = {}
         self.mutex = threading.Lock()
         self.procs = {}  # run id -> Popen
         self.dir.mkdir(exist_ok=True)
@@ -265,7 +266,11 @@ class Runs:
             raise RunError(f"Type '{self.template_name}' to confirm.")
         return playbook, extra, flags
 
-    def start(self, action, network=None, host=None, confirm=None, options=None, user=None):
+    def start(self, action, network=None, host=None, confirm=None, options=None, user=None, then=None):
+        """then: (what, fn) to do once the run succeeds, such as deleting the
+        network file after a destroy. what is recorded on the run; fn's
+        result (a message) or its error is added when it's done. Lost if
+        the server stops during the run."""
         if action not in self.actions:
             raise RunError(f"Unknown action '{action}'.")
         files = self.files_for(action)
@@ -297,6 +302,7 @@ class Runs:
                 "started": _now(started), "finished": None, "status": "running", "rc": None, "pid": None,
                 **((files or {}).get("record") or {}),
                 "warnings": (files or {}).get("warnings") or [],
+                **({"then": then[0]} if then else {}),
             }
             env = self._env(path, files["dir"] if files else None)
             with open(path / "output.log", "wb") as log:
@@ -305,6 +311,8 @@ class Runs:
             run["pid"] = proc.pid
             self._write(path, run)
             self.procs[run_id] = proc
+            if then:
+                self.then[run_id] = then[1]
         threading.Thread(target=self._wait, args=(run_id, path, proc), daemon=True).start()
         return run
 
@@ -327,12 +335,26 @@ class Runs:
 
     def _wait(self, run_id, path, proc):
         rc = proc.wait()
+        # The follow-up runs before the run is marked finished, so whoever is
+        # watching the run sees its outcome with the run's.
+        then = self.then.pop(run_id, None)
+        outcome = {}
+        with self.mutex:
+            cancelled = (self._read(path) or {}).get("status") == "cancelling"
+        if then:
+            if rc == 0 and not cancelled:
+                try:
+                    outcome = {"then_result": then()}
+                except Exception as err:  # reported on the run, which is over either way
+                    outcome = {"then_error": str(err)}
+            else:
+                outcome = {"then_result": "Not done, since the run didn't succeed."}
         with self.mutex:
             self.procs.pop(run_id, None)
             run = self._read(path) or {}
             cancelled = run.get("status") == "cancelling"
             run.update(rc=rc, finished=_now(),
-                       status="cancelled" if cancelled else ("succeeded" if rc == 0 else "failed"))
+                       status="cancelled" if cancelled else ("succeeded" if rc == 0 else "failed"), **outcome)
             if run["status"] == "failed":
                 try:
                     hint = failure_hint((path / "output.log").read_text(errors="replace")[-200_000:])

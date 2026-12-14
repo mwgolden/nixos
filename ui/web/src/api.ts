@@ -165,6 +165,9 @@ export interface Run {
   pid: number | null;
   user?: string | null; // the account that started it
   hint?: { kind: string; host: string; message: string }; // why a failed run stopped, when it's known
+  then?: string; // what's done once it succeeds, such as deleting a network's file
+  then_result?: string;
+  then_error?: string;
   // Which network files it read: a release, or a folder that isn't a repository.
   release?: { tag: string; commit: string; code_name: string };
   network_files?: string;
@@ -477,6 +480,23 @@ export const api = {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ positions }),
+    }),
+  suggestNetwork: (type: string, upstream?: string) =>
+    call<{ type: string; bridge: string; homes: string[]; router_vm_id: number; cidr?: string; gateway?: string; nameserver?: string;
+           dhcp_start?: string; dhcp_end?: string; upstream?: string | null; wan_ip?: string }>(
+      `/api/new-network/suggest?type=${encodeURIComponent(type)}${upstream ? `&upstream=${encodeURIComponent(upstream)}` : ""}`),
+  newNetwork: (body: Record<string, unknown>) =>
+    call<{ name: string; valid: boolean; errors: string[]; warnings: string[]; other_errors: string[]; text: string }>("/api/new-network", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteNetwork: (name: string, confirm: string, code: string, removeBridge: boolean) =>
+    call<{ run: Run | null; deleted: boolean; message?: string; destroying?: string[] }>(
+      `/api/networks/${encodeURIComponent(name)}/delete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm, code, remove_bridge: removeBridge }),
     }),
   diagramPreview: (name: string, text: string) =>
     call<Diagram>(`/api/networks/${encodeURIComponent(name)}/diagram/preview`, {

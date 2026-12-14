@@ -77,6 +77,27 @@ class ValidateRequest(BaseModel):
     text: str
 
 
+class NewNetworkRequest(BaseModel):
+    name: str
+    type: str = "isolated"
+    bridge: str = ""
+    cidr: str = ""
+    gateway: str = ""
+    nameserver: str = ""
+    upstream: str = ""  # isolated
+    dhcp_start: str = ""  # isolated: required; home: the home router's pool, optional
+    dhcp_end: str = ""
+    router_vm_id: int | None = None  # isolated
+    wan_ip: str = ""  # isolated: the router's address on the upstream network
+    dry_run: bool = False
+
+
+class DeleteNetworkRequest(BaseModel):
+    confirm: str
+    code: str | None = None
+    remove_bridge: bool = False
+
+
 class LayoutRequest(BaseModel):
     positions: dict[str, dict[str, float]]  # diagram node id -> {"x", "y"}
 
@@ -536,6 +557,119 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             c["hosts"] = {verb: names for verb, names in changes if names}
             commits.append(c)
         return {"commits": commits, "repository": True}
+
+    # New networks, and deleting one with its VMs.
+
+    @api.get("/api/new-network/suggest")
+    def suggest_network(type: str = "isolated", upstream: str | None = None):
+        return networks.suggest_new(type, upstream)
+
+    def new_network_text(r):
+        """The file for a new network, made with the editor (no YAML is built by hand)."""
+        net = {"name": r.name, "type": r.type, "bridge": r.bridge, "cidr": r.cidr, "gateway": r.gateway,
+               "nameserver": r.nameserver}
+        if r.type == "isolated":
+            net["upstream"] = r.upstream
+        if r.dhcp_start or r.dhcp_end or r.type == "isolated":
+            net["dhcp"] = {"start": r.dhcp_start, "end": r.dhcp_end, "lease_time": "12h"}
+        hosts = []
+        if r.type == "isolated":
+            hosts.append({"name": "router", "type": "router", "vm_id": r.router_vm_id, "ip": r.gateway, "wan_ip": r.wan_ip})
+        text = editor.apply("", [{"op": "set", "path": ["network"], "value": net},
+                                 {"op": "set", "path": ["hosts"], "value": hosts}])
+        return (f"# The {r.name} network, made in the web UI. Settings: networks/README.md.\n\n" + text)
+
+    @api.post("/api/new-network")
+    def new_network(request: NewNetworkRequest, raw: Request):
+        """Checks (dry_run) or makes networks/<name>.yaml, with its router
+        when it's isolated. Refused when the file exists or has problems;
+        committed when the folder is a repository."""
+        require_name(request.name)
+        if request.type not in ("isolated", "home"):
+            raise HTTPException(400, "type is isolated or home.")
+        exists = networks.read_text(request.name) is not None
+        text = new_network_text(request)
+        checks = networks.validate(request.name, text)
+        if exists:
+            checks = {**checks, "valid": False, "errors": [f"{networks.label(request.name)} already exists."] + checks["errors"]}
+        if request.dry_run:
+            return {"text": text, **checks}
+        if not has_role(raw.scope["state"]["session"]["role"], "operator"):
+            return JSONResponse({"detail": "Making a network needs the operator role."}, status_code=403)
+        if not checks["valid"]:
+            return JSONResponse({"detail": "Not made: the file would have problems.",
+                                 "errors": checks["errors"] + checks["other_errors"]}, status_code=422)
+        networks.write_text(request.name, text)
+        result = {"name": request.name, "file": networks.label(request.name), "commit": None, "commit_error": None}
+        repo = Repo(networks.dir)
+        if repo.why_not() is None:
+            try:
+                result["commit"] = repo.commit_file(f"{request.name}.yaml", editor.change_summary(request.name, None, text),
+                                                    author=who(raw)[1])
+            except GitError as err:
+                result["commit_error"] = f"Made, but not committed: {err}"
+            if result["commit"]:
+                repo.push()
+        return result
+
+    def remove_network_file(name, author):
+        """Deletes networks/<name>.yaml and its layout, committing that. Returns a message."""
+        files = [f"{name}.yaml", f"{name}.layout.json"]
+        for f in files:
+            (networks.dir / f).unlink(missing_ok=True)
+        repo = Repo(networks.dir)
+        if repo.why_not() is not None:
+            return f"Deleted {networks.label(name)}."
+        commit = repo.commit_files(files, f"Delete network {name}", author=author)
+        push = repo.push() if commit else None
+        return f"Deleted {networks.label(name)}" + (f", committed as {commit}." if commit else ".") + (f" {push}" if push else "")
+
+    @api.post("/api/networks/{name}/delete")
+    def delete_network(name: str, request: DeleteNetworkRequest, raw: Request):
+        """Deletes a network: destroys its VMs first (the destroy-network run)
+        when any exist, then deletes its file. Admins only, with the typed
+        name and a fresh code, like any destroy."""
+        require_name(name)
+        if networks.read_text(name) is None:
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
+        if request.confirm != name:
+            return JSONResponse({"detail": f"Type '{name}' to confirm."}, status_code=400)
+        refused = step_up(raw, request.code)
+        if refused:
+            return refused
+        core = networks.core_hosts(name)
+        if core:
+            return JSONResponse({"detail": f"{name} has core hosts ({', '.join(core)}), which are never deleted "
+                                           "with their network."}, status_code=409)
+        users = networks.upstream_of(name)
+        if users:
+            return JSONResponse({"detail": f"{', '.join(users)} use{'s' if len(users) == 1 else ''} {name} as "
+                                           "upstream. Delete or move them first."}, status_code=409)
+        busy = locks.busy("network", name)
+        if busy:
+            return JSONResponse({"detail": busy}, status_code=409)
+        state = proxmox.vms(refresh=True)
+        if not state["available"]:
+            return JSONResponse({"detail": f"Proxmox can't be read ({state['error']}), so whether {name}'s VMs "
+                                           "exist isn't known. Nothing was deleted."}, status_code=409)
+        try:
+            data = networks.diagram(name, state["vms"])
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first.", "errors": err.errors}, status_code=409)
+        deployed = [h["name"] for h in data["hosts"] if h["deployed"]]
+        user, author = who(raw)
+        if not deployed:
+            return {"run": None, "deleted": True, "message": remove_network_file(name, author)}
+        try:
+            run = runs.start("destroy-network", name, None, name, {"remove_bridge": request.remove_bridge}, user=user,
+                             then=(f"delete {networks.label(name)}", lambda: remove_network_file(name, author)))
+        except RunError as err:
+            if str(err).startswith("There is no network"):
+                return JSONResponse({"detail": f"{name}'s VMs exist ({', '.join(deployed)}), but the release deploys use "
+                                               f"doesn't have {name}, so they can't be destroyed from it. Select a release "
+                                               "that has it, then delete it again. Nothing was deleted."}, status_code=409)
+            return run_error(err)
+        return {"run": run, "deleted": False, "destroying": deployed}
 
     # Where hosts were dragged to on a network's diagram, in
     # <name>.layout.json beside its file, committed like a save.

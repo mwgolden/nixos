@@ -604,3 +604,13 @@ dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6
 }
 .host-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 10px; border-radius: 6px; }
 .host-menu button:not(:disabled):hover, .host-menu button:focus-visible { background: var(--code-bg); outline: none; }
+
+/* New and deleted networks (Networks.tsx) */
+.card-wrap { position: relative; display: flex; }
+.card-wrap > .card { flex: 1 1 auto; }
+.card-wrap > .card-action { position: absolute; right: 12px; bottom: 12px; }
+dialog.new-network { max-width: 620px; }
+dialog.new-network .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+dialog.new-network label small { display: block; margin-top: 2px; }
+dialog.new-network pre.yaml { max-height: 240px; overflow: auto; font-size: 0.8em; }
+@media (max-width: 600px) { dialog.new-network .two-col { grid-template-columns: 1fr; } }

@@ -247,6 +247,11 @@ export function RunDetails({ run, output, events, setRun, compact, head = true }
       )}
       {stopError && <div className="notice error" role="alert">{stopError}</div>}
       {head && run.hint && <div className="notice error" role="alert">{run.hint.message}</div>}
+      {run.then && (
+        <div className={`notice small ${run.then_error ? "error" : run.then_result ? (run.status === "succeeded" ? "ok-notice" : "warn") : "warn"}`}>
+          Then: {run.then}. {run.then_error ? `It failed: ${run.then_error}` : run.then_result ?? "Waits for the run to succeed."}
+        </div>
+      )}
       <Recap events={events} host={host} onHost={setHost} />
       <div className="log-tools">
         <label className="check small"><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Follow</label>
@@ -267,6 +272,7 @@ export function RunDetails({ run, output, events, setRun, compact, head = true }
 
 interface Console {
   open: (id: string) => void;
+  finished: number; // how many of the console's runs have finished: a page can reload when it changes
   activity: Map<string, HostActivity>; // by host id (<network>.<host>), newest run last
 }
 
@@ -304,7 +310,8 @@ export function RunConsoleProvider({ children }: { children: ReactNode }) {
     for (const id of tabs) for (const [h, a] of runs[id]?.act ?? []) out.set(h, a);
     return out;
   }, [tabs, runs]);
-  const value = useMemo(() => ({ open, activity }), [open, activity]);
+  const finished = useMemo(() => tabs.filter((id) => runs[id]?.run?.finished).length, [tabs, runs]);
+  const value = useMemo(() => ({ open, activity, finished }), [open, activity, finished]);
 
   const startResize = (e: React.PointerEvent) => {
     e.preventDefault();

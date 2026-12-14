@@ -112,8 +112,17 @@ class Repo:
         author: (name, email), else the repository's git identity, else the
         app's own. Returns the commit's short ID, or None when the file
         hadn't changed."""
-        self.git("add", "--", filename)
-        if not self.git("diff", "--cached", "--name-only", "--", filename):
+        return self.commit_files([filename], message, author)
+
+    def commit_files(self, filenames, message, author=None):
+        """commit_file for several files, added, changed or deleted, in one
+        commit. Files git doesn't know and that don't exist are skipped."""
+        filenames = [f for f in filenames if (self.path / f).exists()
+                     or self.git("ls-files", "--error-unmatch", "--", f, check=False) is not None]
+        if not filenames:
+            return None
+        self.git("add", "--", *filenames)
+        if not self.git("diff", "--cached", "--name-only", "--", *filenames):
             return None
         identity = []
         if author:
@@ -121,7 +130,7 @@ class Repo:
         elif not self.git("config", "user.name", check=False) or not self.git("config", "user.email", check=False):
             name, email = self.FALLBACK_IDENTITY
             identity = ["-c", f"user.name={name}", "-c", f"user.email={email}"]
-        self.git(*identity, "commit", "--quiet", "-m", message, "--only", "--", filename)
+        self.git(*identity, "commit", "--quiet", "-m", message, "--only", "--", *filenames)
         return self.git("rev-parse", "--short", "HEAD")
 
 

@@ -777,6 +777,8 @@ class Roles(UiTestCase):
         self.assertEqual(needed_role("POST", "/api/networks/lab/preview"), "viewer")
         self.assertEqual(needed_role("POST", "/api/networks/lab/diagram/preview"), "viewer")
         self.assertEqual(needed_role("PUT", "/api/networks/lab/layout"), "operator")
+        self.assertEqual(needed_role("POST", "/api/networks/lab/delete"), "admin")
+        self.assertEqual(needed_role("POST", "/api/new-network"), "viewer")  # a real one checks for operator
         self.assertEqual(needed_role("PUT", "/api/networks/lab"), "operator")
         self.assertEqual(needed_role("POST", "/api/accounts"), "admin")
         self.assertEqual(needed_role("DELETE", "/api/accounts/bob"), "admin")

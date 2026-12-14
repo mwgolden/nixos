@@ -13,6 +13,7 @@ import { RepoStatus } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { TemplatePage } from "./Template";
 import { Workbench } from "./diagram/Workbench";
+import { DeleteNetworkDialog, NewNetworkDialog } from "./Networks";
 import type { Pins } from "./diagram/layout";
 import type { LastDeploy, MenuItem } from "./diagram/NetworkGraph";
 import { RunConsoleProvider, useRunConsole } from "./RunConsole";
@@ -137,15 +138,34 @@ function Messages({ title, items, kind }: { title: string; items: string[]; kind
 
 function NetworksPage() {
   const { data, error, loading, reload } = useLoad<Overview>(api.networks, []);
+  const canOperate = useCan("operator");
+  const canDelete = useCan("admin");
+  const { armed } = useContext(DestroyArmed);
+  const [making, setMaking] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // A delete's destroy deletes the file when it's done: show the list as it is then.
+  const finished = useRunConsole()?.finished ?? 0;
+  useEffect(() => { if (finished) reload(); }, [finished]); // reload is stable for this page
   return (
     <>
       <div className="page-head">
         <h1>Networks</h1>
-        <button onClick={reload} disabled={loading}>{loading ? "Checking…" : "Check again"}</button>
+        <div className="section-tools">
+          <button onClick={reload} disabled={loading}>{loading ? "Checking…" : "Check again"}</button>
+          {canOperate && <button className="primary" onClick={() => setMaking(true)}>New network…</button>}
+        </div>
       </div>
+      {making && <NewNetworkDialog onClose={() => setMaking(false)} onMade={(n) => { window.location.hash = `#/networks/${n}`; }} />}
+      {deleting && (
+        <DeleteNetworkDialog name={deleting} onClose={() => setDeleting(null)}
+                             onDeleted={(m) => { setNotice(m); reload(); }}
+                             onStarted={() => setNotice(`Destroying ${deleting}'s VMs; its file is deleted once that succeeds. Follow it in the console below.`)} />
+      )}
+      {notice && <div className="notice ok-notice" role="status">{notice}</div>}
       <p className="lede">
         One entry per file in <code>{data?.folder ?? "networks/"}</code>, checked together with the same rules as{" "}
-        <code>validate-network.yaml</code>. Nothing here changes a file or talks to Proxmox.
+        <code>validate-network.yaml</code>. <strong>New network…</strong> makes a file; deleting one (admins) destroys its VMs first.
       </p>
       <RepoStatus folder={data?.folder} onSynced={reload} />
       {error && <Failure error={error} />}
@@ -154,7 +174,10 @@ function NetworksPage() {
           <Messages title="Problems outside any one file" items={data.errors} kind="error" />
           <Messages title="Warnings outside any one file" items={data.warnings} kind="warn" />
           <div className="cards">
-            {data.networks.map((n) => <NetworkCard key={n.name} network={n} />)}
+            {data.networks.map((n) => (
+              <NetworkCard key={n.name} network={n}
+                           onDelete={canDelete ? () => { setNotice(null); setDeleting(n.name); } : undefined} armed={armed} />
+            ))}
           </div>
           {data.networks.length === 0 && <p>No network files yet.</p>}
         </>
@@ -163,8 +186,9 @@ function NetworksPage() {
   );
 }
 
-function NetworkCard({ network: n }: { network: NetworkSummary }) {
+function NetworkCard({ network: n, onDelete, armed }: { network: NetworkSummary; onDelete?: () => void; armed: boolean }) {
   return (
+    <div className="card-wrap">
     <a className="card" href={`#/networks/${n.name}`}>
       <div className="card-head">
         <h2>{n.name}</h2>
@@ -178,6 +202,11 @@ function NetworkCard({ network: n }: { network: NetworkSummary }) {
       </dl>
       {!n.valid && <p className="card-note">{n.errors.length} problem{n.errors.length === 1 ? "" : "s"}</p>}
     </a>
+    {onDelete && (
+      <button className="small-button danger card-action" onClick={onDelete} disabled={!armed}
+              title={armed ? `Destroy ${n.name}'s VMs and delete its file` : DESTROY_OFF_TITLE}>Delete…</button>
+    )}
+    </div>
   );
 }
 
@@ -299,6 +328,7 @@ function NetworkPage({ name }: { name: string }) {
   const { armed, setArmed } = useContext(DestroyArmed);
   const destroyTitle = armed ? undefined : DESTROY_OFF_TITLE;
   const [review, setReview] = useState<null | { focus: DeployTarget | null }>(null);
+  const [deleting, setDeleting] = useState(false);
   // Whether deploys read the selected release (the network folder is a repository), and how far the branch is ahead of it.
   const repo = useLoad<RepoState>(api.repo, []);
   const release = useLoad(api.selected, []);
@@ -374,6 +404,12 @@ function NetworkPage({ name }: { name: string }) {
                   title={coreHosts.length ? `It has core hosts (${coreHosts.join(", ")}), which are never deleted with their network.` : destroyTitle}>
             Destroy network…
           </button>}
+          {canDestroy && <button className="danger" onClick={() => { clear(); setDeleting(true); }}
+                  disabled={!armed || coreHosts.length > 0 || !!busy}
+                  title={coreHosts.length ? `It has core hosts (${coreHosts.join(", ")}), which are never deleted with their network.`
+                    : busy ?? (armed ? "Destroy its VMs, then delete its file" : DESTROY_OFF_TITLE)}>
+            Delete network…
+          </button>}
           <label className="check small">
             <input type="checkbox" checked={restart} onChange={(e) => setRestart(e.target.checked)} />
             Restart VMs whose CPU or memory changed
@@ -381,6 +417,11 @@ function NetworkPage({ name }: { name: string }) {
         </div>
       </section>
 
+      {deleting && (
+        <DeleteNetworkDialog name={name} onClose={() => setDeleting(false)}
+                             onDeleted={() => { window.location.hash = "#/"; }}
+                             onStarted={() => { window.location.hash = "#/"; }} />
+      )}
       {confirm?.kind === "network" && (
         <ConfirmDialog
           title={`Destroy network ${name}?`}

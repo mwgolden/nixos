@@ -37,10 +37,13 @@ PUBLIC_API = {"/api/login", "/api/session"}
 # action is known (app.py).
 ROLES = ("viewer", "operator", "admin")
 VIEWER_CHANGES = [re.compile(p) for p in (r"^/api/logout$", r"^/api/validate$", r"^/api/networks/[^/]+/preview$",
-                                           r"^/api/networks/[^/]+/diagram/preview$", r"^/api/ssh/sign$")]
+                                           r"^/api/networks/[^/]+/diagram/preview$", r"^/api/ssh/sign$",
+                                           # With dry_run it only checks; app.py refuses a real one below operator.
+                                           r"^/api/new-network$")]
 # Admin only, even to read.
 ADMIN_PATHS = [re.compile(p) for p in (r"^/api/accounts(/.*)?$", r"^/api/openbao/[^/]+/unseal$",
-                                       r"^/api/secrets(/.*)?$", r"^/api/remote$")]
+                                       r"^/api/secrets(/.*)?$", r"^/api/remote$",
+                                       r"^/api/networks/[^/]+/delete$")]
 ADMIN_ACTIONS = {"destroy-host", "destroy-network", "template-build"}
 
 
