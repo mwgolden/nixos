@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useCan } from "./Role";
 import { api, ApiError, type Run, type RunEvent, type RunRequest } from "./api";
+import { duration, RunDetails, useRunConsole, useRunStream } from "./RunConsole";
 
 export const ACTION_LABELS: Record<string, string> = {
   validate: "Validate",
@@ -34,22 +35,18 @@ function when(iso: string | null) {
   return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
-function duration(r: Run) {
-  const end = r.finished ? new Date(r.finished).getTime() : Date.now();
-  const s = Math.max(0, Math.round((end - new Date(r.started).getTime()) / 1000));
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
-}
-
-/** Starts a run and opens its page; shows why if it can't start. */
+/** Starts a run and shows it in the run console (or its page, outside one); shows why if it can't start. */
 export function useStartRun() {
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const runConsole = useRunConsole();
   const start = async (request: RunRequest) => {
     setStarting(true);
     setError(null);
     try {
       const run = await api.startRun(request);
-      window.location.hash = `#/runs/${run.id}`;
+      if (runConsole) runConsole.open(run.id);
+      else window.location.hash = `#/runs/${run.id}`;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -190,47 +187,10 @@ function grid(events: RunEvent[]) {
 
 export function RunPage({ id }: { id: string }) {
   const canOperate = useCan("operator");
-  const [run, setRun] = useState<Run | null>(null);
-  const [output, setOutput] = useState("");
-  const [events, setEvents] = useState<RunEvent[]>([]);
-  const [error, setError] = useState<Error | null>(null);
+  const { run, output, events, error, setRun } = useRunStream(id);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [showDone, setShowDone] = useState(false);
-  const outRef = useRef<HTMLPreElement>(null);
-  const stick = useRef(true);
   const { start, error: startError, starting } = useStartRun();
-
-  useEffect(() => {
-    setRun(null);
-    setOutput("");
-    setEvents([]);
-    setError(null);
-    api.run(id).then(setRun).catch(setError);
-    const source = new EventSource(api.streamUrl(id));
-    source.addEventListener("update", (msg) => {
-      const data = JSON.parse((msg as MessageEvent).data);
-      if (data.output) setOutput((o) => o + data.output);
-      if (data.events?.length) setEvents((ev) => ev.concat(data.events));
-      if (data.run) setRun(data.run);
-    });
-    source.addEventListener("end", () => source.close());
-    source.onerror = () => {
-      // The browser retries on its own; once the run is over there's nothing more.
-      api.run(id).then((r) => {
-        setRun(r);
-        if (r.finished) source.close();
-      }).catch((e) => {
-        setError(e);
-        source.close();
-      });
-    };
-    return () => source.close();
-  }, [id]);
-
-  useEffect(() => {
-    const el = outRef.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [output]);
 
   const g = useMemo(() => grid(events), [events]);
   const failures = events.filter((e) => e.type === "result" && (e.status === "failed" || e.status === "unreachable") && !e.ignored);
@@ -340,16 +300,7 @@ export function RunPage({ id }: { id: string }) {
 
       <section>
         <h2>Output</h2>
-        <pre
-          className="yaml output"
-          ref={outRef}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            stick.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
-          }}
-        >
-          {output || (going ? "Starting…" : "(no output)")}
-        </pre>
+        <RunDetails run={run} output={output} events={events} setRun={setRun} head={false} />
       </section>
     </>
   );

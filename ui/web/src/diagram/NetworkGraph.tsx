@@ -10,6 +10,7 @@ import { linkHorizontal, linkVertical } from "d3-shape";
 import type { DiagramEdge, DiagramModel, DiagramNode, HostState } from "../api";
 import { anchor, bounds, edgeLabel, layout, LINE_H, sides, type Box } from "./layout";
 import { STATE_LABEL, stateOf } from "./state";
+import type { HostActivity } from "../RunConsole";
 
 const SCALE: [number, number] = [0.25, 3];
 const FIT_PAD = 24;
@@ -29,6 +30,7 @@ const opensNetwork = (n: DiagramNode) => !!n.network && (n.kind === "router_ref"
 const selectable = (n: DiagramNode) => !!n.host && n.kind !== "ca";
 
 interface Props {
+  activity?: Map<string, HostActivity>; // hosts a run is touching (RunConsole), by host id
   model: DiagramModel;
   hosts: HostState[];
   known: boolean;
@@ -36,7 +38,7 @@ interface Props {
   onSelect: (hostId: string | null) => void;
 }
 
-export function NetworkGraph({ model, hosts, known, selected, onSelect }: Props) {
+export function NetworkGraph({ model, hosts, known, selected, onSelect, activity }: Props) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const boxRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -198,6 +200,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect }: Props)
           if (!b) return null;
           return (
             <GraphNode key={n.id} node={n} box={b} host={n.host ? byHost.get(n.host) : undefined} known={known}
+                       activity={n.host ? activity?.get(n.host) : undefined}
                        selected={!!n.host && n.host === selected} dim={!!near && !near.nodes.has(n.id)}
                        onActivate={activate} onHover={setHoverNode} />
           );
@@ -219,7 +222,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect }: Props)
       </>
     );
     // activate only closes over onSelect, a state setter on the page.
-  }, [model, boxes, byHost, known, selected, near, hoverEdge, uid]);
+  }, [model, boxes, byHost, known, selected, near, hoverEdge, uid, activity]);
 
   return (
     <div className="graph" ref={boxRef}>
@@ -252,7 +255,8 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect }: Props)
   );
 }
 
-function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover }: {
+function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover, activity }: {
+  activity?: HostActivity;
   node: DiagramNode;
   box: Box;
   host?: HostState;
@@ -269,8 +273,10 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover 
   const live = opensNetwork(node) || selectable(node);
   const hasDot = node.deployed !== undefined;
   const textX = centre ? box.w / 2 : 12;
-  const label = [...node.lines, STATE_LABEL[state]].filter(Boolean).join(", ");
-  const cls = `g-node kind-${node.kind} shape-${node.shape} state-${state}${selected ? " selected" : ""}${dim ? " dim" : ""}${live ? " live" : ""}`;
+  const label = [...node.lines, STATE_LABEL[state],
+    activity && (activity === "running" ? "a run is working on it" : activity === "ok" ? "its last run succeeded" : "its last run failed")]
+    .filter(Boolean).join(", ");
+  const cls = `g-node kind-${node.kind} shape-${node.shape} state-${state}${selected ? " selected" : ""}${dim ? " dim" : ""}${live ? " live" : ""}${activity ? ` act-${activity}` : ""}`;
   return (
     <g className={cls} transform={`translate(${box.x},${box.y})`}
        tabIndex={live ? 0 : undefined} role={live ? "button" : undefined}

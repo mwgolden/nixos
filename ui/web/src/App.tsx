@@ -16,6 +16,7 @@ import { TemplatePage } from "./Template";
 import { Topology } from "./Topology";
 import { NetworkGraph } from "./diagram/NetworkGraph";
 import { HostPanel } from "./diagram/HostPanel";
+import { RunConsoleProvider, useRunConsole } from "./RunConsole";
 import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
 import { ReviewDrawer, type DeployTarget } from "./Review";
 import { edgeLabel } from "./diagram/layout";
@@ -77,6 +78,7 @@ export function App() {
   return (
     <RoleContext.Provider value={session.role ?? "viewer"}>
     <DestroyArmed.Provider value={{ armed, setArmed }}>
+    <RunConsoleProvider>
     <div className={`shell${route[0] === "networks" && route[1] && route[2] !== "edit" ? " wide" : ""}`}>
       <header className="top">
         <a className="brand" href="#/">nixlab</a>
@@ -122,6 +124,7 @@ export function App() {
         )}
       </main>
     </div>
+    </RunConsoleProvider>
     </DestroyArmed.Provider>
     </RoleContext.Provider>
   );
@@ -299,6 +302,7 @@ function NetworkPage({ name }: { name: string }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [view, setView] = useTopologyView();
   const draft = useDraft(name);
+  const activity = useRunConsole()?.activity;
   const d = diagram.data;
   const nodeNames = new Map(d?.model.nodes.map((n) => [n.id, n.lines[0]]) ?? []);
   const groupNames = new Map(d?.model.groups.map((g) => [g.id, g.lines[0]]) ?? []);
@@ -470,7 +474,8 @@ function NetworkPage({ name }: { name: string }) {
           <>
             <div className={`network-work${selected ? " with-panel" : ""}`}>
               {view === "graph"
-                ? <NetworkGraph model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={setSelected} />
+                ? <NetworkGraph model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={setSelected}
+                                activity={activity} />
                 : <Topology model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={setSelected} />}
               {selected && (
                 <HostPanel network={name} hostId={selected} host={d.hosts.find((h) => h.id === selected)} known={d.deployed_known}
