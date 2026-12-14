@@ -19,9 +19,58 @@ On top of that, the project manages the parts that make a network:
 
 The design and its decisions are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+## Two ways to run it
+
+- **The home core** (the usual way): one VM on your home LAN, the **UI machine**, holds the secrets and the network files and runs every deploy. You use it from a browser. `home.openbao` keeps secrets and issues certificates, and an optional `home.gitea` keeps a copy of the network files. `./install-home-core.sh` sets all of this up from an empty Proxmox node. See [The home core](#the-home-core).
+- **From a workstation**: this checkout holds `networks/`, `secrets/` and `proxmox/.env`, and you run the playbooks in a terminal. It's quicker for trying the project with a throwaway network, and every playbook below works this way. See the [Quickstart](#quickstart).
+
+Both need the same [prerequisites](#prerequisites) on the workstation.
+
+## The home core
+
+You need a Proxmox host, and Docker and [uv](https://docs.astral.sh/uv/) on your workstation.
+
+1. **Install Ansible and make the SSH keys**, as in step 1 of the [Quickstart](#quickstart). Then **point it at Proxmox**, as in its step 2.
+2. **Install the core:**
+
+   ```bash
+   ./install-home-core.sh --check   # only checks: Proxmox, the keys, and that the addresses and VM IDs are free
+   ./install-home-core.sh
+   ```
+
+   It asks for each setting, with defaults you can take: the home subnet and gateway, and an address and VM ID for each of the UI machine, OpenBao and gitea. Then it:
+   - builds the template;
+   - sets up the UI machine;
+   - makes your account, which asks for a password and shows a QR code for your authenticator app;
+   - deploys `home.openbao` and `home.gitea` from the UI machine;
+   - makes gitea the network files' remote.
+
+   Each stage is skipped when it's already done, so after a failure, fix the cause and run it again. `--no-gitea` leaves gitea out. The script refuses a Proxmox host that already has the project's VMs; to move an install made from a workstation, follow [docs/MIGRATING-TO-HOME-CORE.md](docs/MIGRATING-TO-HOME-CORE.md) instead.
+3. **Do what it lists at the end:**
+   - add the DNS records on your home router (`nixlab.home.arpa`, `openbao.home.arpa`, `gitea.home.arpa`);
+   - trust home's TLS root on your devices (copied to `ui-state/install-home-core/home-root.crt`);
+   - download a backup from the UI's **Secrets** page and keep it off the UI machine.
+4. **Open the UI** at `https://nixlab.home.arpa/` and log in. From there you edit network files, make and select a **release**, and deploy it. Deploys always run from the selected release, never from unreleased edits. Details are in [ui/README.md](ui/README.md).
+
+On the UI machine, `nixlab-ui` does the same from a terminal (as `admin`, over SSH):
+- `nixlab-ui user …` manages accounts;
+- `nixlab-ui release list|make|select` manages releases;
+- `nixlab-ui remote gitea` makes gitea the remote;
+- `nixlab-ui playbook playbooks/<file>.yaml …` runs a playbook the way the UI's runs do.
+
+To update the UI machine to newer code, commit it and run `ansible-playbook playbooks/ui-host.yaml` from the workstation. That's the only playbook a workstation still runs; the UI machine is never deployed by itself. The design is decision 19 in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#11-architectural-decisions).
+
+### When something breaks
+
+- **OpenBao is sealed** (after a reboot or a power cut): deploys stop. Use the **Unseal** button in the UI's header.
+- **The OpenBao VM is lost:** deploy `home.openbao` again from the UI, then restore its latest snapshot ([roles/openbao](roles/openbao/README.md#backups)).
+- **The UI machine is lost:** from a workstation, unpack the latest backup and rerun `playbooks/ui-host.yaml` with `-e ui_host_bootstrap_from=<the backup's folder>`. Then give it the network files with `-e ui_host_networks_from=<a folder with them>`, from a clone of the remote. That makes them a new first commit, so the remote's history isn't carried over. To keep it, replace `/var/lib/nixlab/networks` on the UI machine with a clone of the remote, as `nixlab`.
+
+Running hosts keep working through all of these: their SSH trust and TLS certificates are on the hosts.
+
 ## Quickstart
 
-You need a Proxmox host, and Docker and [uv](https://docs.astral.sh/uv/) on your workstation. Each step links to the section with the details.
+This deploys a throwaway network from a workstation. Each step links to the section with the details.
 
 1. **Install Ansible and make the SSH keys** ([Prerequisites](#prerequisites)):
 
@@ -74,13 +123,15 @@ To build your own network, start from [networks/README.md](networks/README.md), 
 
 ## Web UI
 
-Everything above can also be done from a web page on your machine: see each network's topology and which hosts are running, edit network files with forms or as YAML, run validate, verify, deploy and destroy and watch them live, and build the template.
+The web UI shows each network's topology and which hosts are running. It edits network files, with forms or as YAML, and commits each save. It makes and selects releases, and runs validate, verify, deploy and destroy, which you can watch live. It also builds the template, unseals OpenBao, and manages hosts' secrets, accounts and the network files' remote.
+
+On the home core it runs on the UI machine. On a workstation, run it from this checkout:
 
 ```bash
 ./ui.sh            # from .venv, after: uv pip install --python .venv/bin/python -r requirements.txt
 ```
 
-It prints the URL, for `127.0.0.1` only; you log in with an account of the UI's own (`./ui.sh user add <name>`, which `ui.sh` offers when there's none). It's a front end over this repository: the network files stay the source of truth, runs are the same `ansible-playbook` commands, and they share [the locks](#one-run-at-a-time) with runs from a terminal. Details are in [ui/README.md](ui/README.md).
+`./ui.sh` prints the URL, for `127.0.0.1` only. You log in with an account of the UI's own (`./ui.sh user add <name>`, which `ui.sh` offers when there's none). The network files stay the source of truth. Runs are the same `ansible-playbook` commands, and they share [the locks](#one-run-at-a-time) with runs from a terminal. Details are in [ui/README.md](ui/README.md).
 
 ## Repository layout
 
@@ -98,13 +149,16 @@ It prints the URL, for `127.0.0.1` only; you log in with an account of the UI's 
 | `playbooks/validate-network.yaml` | Checks the network files, and checks them against Proxmox |
 | `plugins/filter/`, `tests/`  | Network file checks and their tests: `.venv/bin/python -m unittest discover -s tests` |
 | `roles/`                     | One role per host type (its NixOS configuration and service setup), plus shared roles: creating and removing VMs, reading the network files, finding a VM and switching it to its network. See [roles/README.md](roles/README.md) |
-| `playbooks/`                 | `deploy-network.yaml`, `deploy-host.yaml`, `destroy-network.yaml`, `destroy-host.yaml`, `validate-network.yaml`, `verify-network.yaml`, `diagram-network.yaml` and `postgres-users.yaml` |
+| `playbooks/`                 | `deploy-network.yaml`, `deploy-host.yaml`, `destroy-network.yaml`, `destroy-host.yaml`, `validate-network.yaml`, `verify-network.yaml`, `diagram-network.yaml`, `postgres-users.yaml`, `ui-host.yaml`, and `openbao-backup.yaml`, `openbao-check.yaml` and `openbao-restore.yaml` |
 | `secrets/`                   | Host passwords and keys, gitignored. See [secrets/README.md](secrets/README.md) |
 | `scripts/ssh-cert`           | Gets SSH certificates from an OpenBao SSH user CA. See [roles/openbao/README.md](roles/openbao/README.md#ssh-certificates) |
-| `docs/`                      | [ARCHITECTURE.md](docs/ARCHITECTURE.md), the design and its decisions, and [plans/](docs/plans/) for changes to it |
+| `docs/`                      | [ARCHITECTURE.md](docs/ARCHITECTURE.md), the design and its decisions; [MIGRATING-TO-HOME-CORE.md](docs/MIGRATING-TO-HOME-CORE.md) and [MOVING-HOSTS.md](docs/MOVING-HOSTS.md); and [plans/](docs/plans/) for changes to it |
 | `docs/network-diagrams/`     | One diagram per network, written by deploys and ignored by git. See [Network diagrams](#network-diagrams) |
 | `Dockerfile`, `start_container.sh` | The project's image: Nix, for building the ISO on a workstation without it |
-| `ui.sh`, `ui/`                | The web UI, in progress. See [ui/README.md](ui/README.md) and [docs/plans/WEB-UI.md](docs/plans/WEB-UI.md) |
+| `ui.sh`, `ui/`                | The web UI. See [ui/README.md](ui/README.md) |
+| `ui-host/`, `playbooks/ui-host.yaml` | The UI machine: its settings, its NixOS configuration, and the playbook that makes and updates it from a workstation |
+| `install-home-core.sh`, `install/` | A fresh install of the home core. See [The home core](#the-home-core) |
+| `scripts/publish-public`      | Commits OpenBao's public outputs (CA certificates, SSH CA keys, identity) to `public/<network>/` in the network repository |
 | `plugins/callback/`           | Run locks (`nixlab_lock.py`, see [One run at a time](#one-run-at-a-time)) and the web UI's run events (`nixlab_events.py`) |
 
 ## Prerequisites
@@ -201,7 +255,11 @@ ansible-playbook proxmox/scripts/install-nix.yaml -e installer_iso="$PWD/build/n
 
 ## Deploying VMs from the template
 
-Each network is described by a file in [networks/](networks/README.md): its bridge, subnet and gateway, and the VMs on it. Those files are your own and git ignores them, so the repository has none. The examples in this README use two:
+Each network is described by a file in [networks/](networks/README.md): its bridge, subnet and gateway, and the VMs on it. Those files are your own, so this repository has none and git ignores them here. On the home core they're in a git repository of their own on the UI machine, `/var/lib/nixlab/networks` (`NIXLAB_NETWORKS_DIR`, or `-e network_config_dir=` for a playbook), and deploys read the selected release's copy of them.
+
+The commands in this section are for a terminal: on a workstation from the checkout's root, or on the UI machine as `nixlab-ui playbook playbooks/<file>.yaml -e …`, which runs them the way the UI's runs do. In the UI, each one is a button.
+
+The examples in this README use two networks:
 
 - `home`: a webserver (and garage, commented out), directly on the home LAN.
 - `lab`: an isolated network. The router, postgres, gitea and a second webserver are on its LAN, and the reverse proxy is in its DMZ.
@@ -281,11 +339,11 @@ Each host type is a role in [roles/](roles/), with a README that explains its se
 - [monitoring](roles/monitoring/README.md): Prometheus and Grafana, with Prometheus as Grafana's data source, on a separate data disk
 - [workstation](roles/workstation/README.md): a headless machine to SSH into, with a non-root user account
 
-Passwords and keys for hosts go in `secrets/<network>/<host>.env`; a network with an openbao host keeps them there instead, importing the files. See [secrets/README.md](secrets/README.md).
+A host's passwords and keys are made by its first deploy. They go in `secrets/<network>/<host>.env`, or in the network's OpenBao when it has one, as home does on the core. On the core, admins see and change them on the UI's **Secrets** page. See [secrets/README.md](secrets/README.md).
 
 ### Adding hosts and host types
 
-- **A new host of an existing type** is just an entry under `hosts:` in a network file, plus its secrets file if the type has one. Validate, then deploy it with `deploy-host.yaml`.
+- **A new host of an existing type** is just an entry under `hosts:` in a network file. Its deploy makes the secrets it needs. Validate, then deploy it with `deploy-host.yaml`, or on the core, release and deploy it from the UI.
 - **A new host type** is a new role named after the type, with `tasks/prepare.yml`, `configure.yml`, `verify.yml` and `ports.yml`, a `configuration.nix`, and a README. The type also has to be added to `HOST_TYPES` in `plugins/filter/network_config.py`, and to the type lists in the docs.
 
 [roles/README.md](roles/README.md) walks through both, with what each task file must do and every file to change. The [webserver](roles/webserver/) role is the smallest example to copy.

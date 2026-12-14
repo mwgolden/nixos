@@ -211,4 +211,4 @@ Code-only epics come first, so that most of the work is built and tested before 
 
 ## E14. Documentation
 
-- [ ] **S14.1 Architecture decision and READMEs.** What each story didn't already cover: ARCHITECTURE.md §11, the README's quickstart and deploy sections, secrets/README.md.
+- [x] **S14.1 Architecture decision and READMEs.** What each story didn't already cover: ARCHITECTURE.md §11, the README's quickstart and deploy sections, secrets/README.md. *Done* (2026-12-13): decision 19 in [ARCHITECTURE.md](../ARCHITECTURE.md#11-architectural-decisions); the README starts with the two ways to run the project, the home core's install, what to do when something breaks, and the terminal on the UI machine; [secrets/README.md](../../secrets/README.md) lists the admin, UI and identity files and has a section on the home core.
