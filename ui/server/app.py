@@ -453,7 +453,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     @api.get("/api/schema")
     def schema():
         """Each host type's settings, for the editor's forms."""
-        return {"host_types": networks.nc.HOST_TYPES,
+        return {"host_types": networks.nc.HOST_TYPES, "data_disk_types": networks.nc.DATA_DISK_TYPES,
                 "settings": {kind: networks.nc.settings_schema(kind) for kind in networks.nc.HOST_TYPES},
                 "next_vm_id": networks.next_vm_id()}
 
@@ -531,6 +531,21 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             c["hosts"] = {verb: names for verb, names in changes if names}
             commits.append(c)
         return {"commits": commits, "repository": True}
+
+    @api.post("/api/networks/{name}/diagram/preview")
+    def diagram_preview(name: str, request: PreviewRequest):
+        """The diagram of an unsaved draft of the file, with the hosts'
+        state as last read. 409 while the draft has problems."""
+        require_name(name)
+        state = proxmox.vms()
+        try:
+            data = networks.diagram(name, state["vms"] if state["available"] else None, text=request.text)
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "The draft has problems, so its diagram can't be drawn.",
+                                 "errors": err.errors}, status_code=409)
+        if data is None:
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
+        return {**data, "proxmox": {k: state[k] for k in ("available", "error", "age")}}
 
     @api.get("/api/networks/{name}/diagram")
     def diagram(name: str, refresh: bool = False):

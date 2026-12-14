@@ -147,6 +147,10 @@ SETTINGS_CHECKED_ELSEWHERE = {
 _SCHEMAS = {}
 
 
+# Host types whose data lives on a second disk, which they must have.
+DATA_DISK_TYPES = ("postgres", "gitea", "garage", "nats", "openbao", "monitoring")
+
+
 def settings_schema(kind):
     """The schema of a host type's settings:, or None if there's none."""
     if kind not in _SCHEMAS:
@@ -586,7 +590,7 @@ class _Checker:
                 self.error(where, "data_disk.size_gb must be a whole number of GB, at least 1.")
             if not isinstance(disk, dict) or not isinstance(disk.get("storage"), str):
                 self.error(where, "data_disk.storage must name a Proxmox storage, like local-lvm.")
-        elif kind in ("postgres", "gitea", "garage", "nats", "openbao", "monitoring"):
+        elif kind in DATA_DISK_TYPES:
             self.error(where, f"a {kind} host needs a data_disk with size_gb and storage.")
 
         if not isinstance(host.get("settings", {}), dict):

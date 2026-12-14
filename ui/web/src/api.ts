@@ -79,6 +79,7 @@ export interface SchemaProp {
 
 export interface Schemas {
   host_types: string[];
+  data_disk_types?: string[]; // types that must have a data_disk
   settings: Record<string, { description: string; properties: Record<string, SchemaProp> }>;
   next_vm_id: number;
 }
@@ -469,6 +470,12 @@ export const api = {
   diagram: (name: string, refresh = false) =>
     call<Diagram>(`/api/networks/${encodeURIComponent(name)}/diagram${refresh ? "?refresh=true" : ""}`),
   schema: () => call<Schemas>("/api/schema"),
+  diagramPreview: (name: string, text: string) =>
+    call<Diagram>(`/api/networks/${encodeURIComponent(name)}/diagram/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    }),
   history: (name: string) =>
     call<{ commits: FileCommit[]; repository: boolean }>(`/api/networks/${encodeURIComponent(name)}/history`),
   repo: () => call<RepoState>("/api/repo"),

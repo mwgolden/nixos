@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, ApiError, SIGNED_OUT, type RepoState, type Session, type SyncResult, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
 import { AccountsPage } from "./Accounts";
 import { CertificatesPage } from "./Certificates";
@@ -13,9 +13,7 @@ import { SecretsPage } from "./Secrets";
 import { SyncNotice } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { TemplatePage } from "./Template";
-import { Topology } from "./Topology";
-import { NetworkGraph } from "./diagram/NetworkGraph";
-import { HostPanel } from "./diagram/HostPanel";
+import { Workbench } from "./diagram/Workbench";
 import { RunConsoleProvider, useRunConsole } from "./RunConsole";
 import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
 import { ReviewDrawer, type DeployTarget } from "./Review";
@@ -288,6 +286,34 @@ function DraftBar({ draft, onReview }: { draft: Draft; onReview: () => void }) {
   );
 }
 
+/** While a draft has edits, its diagram (from the server, as the playbooks would see it) and which hosts it adds or changes. */
+function useDraftDiagram(name: string, draft: Draft) {
+  const [diagram, setDiagram] = useState<Diagram | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const text = draft.dirty ? draft.state?.text ?? null : null;
+  const valid = !!draft.state?.valid;
+  useEffect(() => {
+    if (text === null) { setDiagram(null); setNote(null); return; }
+    if (!valid) { setNote("The diagram shows the saved file until the draft's problems are fixed."); return; }
+    let alive = true;
+    const t = window.setTimeout(() => {
+      api.diagramPreview(name, text)
+        .then((d) => { if (alive) { setDiagram(d); setNote(null); } })
+        .catch(() => alive && setNote("The diagram shows the saved file; the draft's couldn't be drawn."));
+    }, 250);
+    return () => { alive = false; window.clearTimeout(t); };
+  }, [name, text, valid]);
+  const marks = useMemo(() => {
+    const m = new Map<string, "added" | "changed">();
+    if (!text) return m;
+    const h = draft.state?.changes?.hosts ?? {};
+    for (const n of h.add ?? []) m.set(`${name}.${n}`, "added");
+    for (const n of h.change ?? []) m.set(`${name}.${n}`, "changed");
+    return m;
+  }, [name, text, draft.state?.changes]);
+  return { diagram: text ? diagram : null, note, marks };
+}
+
 /** Which topology view the network page draws, kept in this browser. */
 function useTopologyView(): ["graph" | "classic", (v: "graph" | "classic") => void] {
   const key = "nixlab.topologyView";
@@ -303,6 +329,7 @@ function NetworkPage({ name }: { name: string }) {
   const [view, setView] = useTopologyView();
   const draft = useDraft(name);
   const activity = useRunConsole()?.activity;
+  const draftView = useDraftDiagram(name, draft);
   const d = diagram.data;
   const nodeNames = new Map(d?.model.nodes.map((n) => [n.id, n.lines[0]]) ?? []);
   const groupNames = new Map(d?.model.groups.map((g) => [g.id, g.lines[0]]) ?? []);
@@ -472,17 +499,10 @@ function NetworkPage({ name }: { name: string }) {
         )}
         {d && (
           <>
-            <div className={`network-work${selected ? " with-panel" : ""}`}>
-              {view === "graph"
-                ? <NetworkGraph model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={setSelected}
-                                activity={activity} />
-                : <Topology model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={setSelected} />}
-              {selected && (
-                <HostPanel network={name} hostId={selected} host={d.hosts.find((h) => h.id === selected)} known={d.deployed_known}
-                           model={d.model} draft={draft} runs={history.data?.runs ?? []} canEdit={canOperate}
-                           canRun={canRun} onDeploy={deployHost} onClose={() => setSelected(null)} />
-              )}
-            </div>
+            {draftView.note && <p className="muted small">{draftView.note}</p>}
+            <Workbench network={name} diagram={draftView.diagram ?? d} view={view} draft={draft} selected={selected}
+                       onSelect={setSelected} activity={activity} marks={draftView.marks} runs={history.data?.runs ?? []}
+                       canEdit={canOperate} canRun={canRun} onDeploy={deployHost} />
             <ul className="legend">
               <li><span className="dot state-running" /> running</li>
               <li><span className="dot state-stopped" /> deployed, not running</li>

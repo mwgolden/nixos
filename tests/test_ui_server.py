@@ -331,6 +331,23 @@ class DiagramApi(UiTestCase):
         self.assertTrue(all(h["deployed"] is None for h in data["hosts"]))
         self.assertFalse(any(n["pending"] for n in data["model"]["nodes"]))
 
+    def test_preview_of_a_draft(self):
+        from ui.server import editor
+        text = (self.repo / "networks" / "lab.yaml").read_text()
+        draft = editor.apply(text, [{"op": "append", "path": ["hosts"], "value": {
+            "name": "web2", "type": "webserver", "vm_id": 140, "ip": "10.1.0.40"}}])
+        data = self.client.post("/api/networks/lab/diagram/preview", json={"text": draft}, headers=ORIGIN).json()
+        hosts = {h["name"]: h for h in data["hosts"]}
+        self.assertEqual(hosts["web2"]["deployed"], False)
+        self.assertIn("lab.web2", [n.get("host") for n in data["model"]["nodes"]])
+        self.assertEqual((self.repo / "networks" / "lab.yaml").read_text(), text)  # nothing written
+
+    def test_preview_of_a_draft_with_problems(self):
+        response = self.client.post("/api/networks/lab/diagram/preview", json={"text": "network: {name: wrong}\n"},
+                                    headers=ORIGIN)
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(response.json()["errors"])
+
     def test_refresh_is_passed_on(self):
         self.client.get("/api/networks/lab/diagram?refresh=true")
         self.assertEqual(self.proxmox.calls, [True])

@@ -240,11 +240,13 @@ class Networks:
             "other_errors": others + errors_by[None],
         }
 
-    def inventory(self):
+    def inventory(self, drafts=None):
         """The playbooks' inventory of every network file
-        (network_config_inventory). Raises InvalidNetworks if the files
-        have errors, since the inventory needs valid files."""
+        (network_config_inventory). drafts: {name: text} read in place of
+        those files. Raises InvalidNetworks if the files have errors, since
+        the inventory needs valid files."""
         texts = {n: (self.dir / f"{n}.yaml").read_text() for n in self.names()}
+        texts.update(drafts or {})
         files, parse_errors, errors, _ = self._check(texts)
         if parse_errors or errors:
             raise InvalidNetworks(list(parse_errors.values()) + errors)
@@ -252,20 +254,21 @@ class Networks:
 
     # Topology
 
-    def diagram(self, name, vms=None):
+    def diagram(self, name, vms=None, text=None):
         """The diagram model of a network (network_diagram_model) and its
         hosts with their state, or None if there's no such network.
 
         vms: the node's VMs ({"vmid", "name", "status"}), or None when
         Proxmox couldn't be read; then deployed is unknown (None) for
         every host, and the model draws them all as deployed, as the
-        playbooks do with network_config_check_proxmox=false.
+        playbooks do with network_config_check_proxmox=false. text: an
+        unsaved draft of the file, drawn instead of the file on disk.
 
         Raises InvalidNetworks if the files have errors, since the model
         is built from the playbooks' inventory, which needs valid files."""
         if name not in self.names():
             return None
-        inventory = self.inventory()
+        inventory = self.inventory({name: text} if text is not None else None)
         known = vms is not None
         deployed = self.nd.network_diagram_deployed(inventory, vms if known else None)
         model = self.nd.network_diagram_model(inventory, name, deployed)

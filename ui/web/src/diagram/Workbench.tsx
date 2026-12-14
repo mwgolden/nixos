@@ -1,0 +1,109 @@
+// The network page's work area: the palette, the topology and the host
+// panel side by side, and dragging palette items onto the topology.
+// Dragging uses pointer events (it works with touch, and hit-tests the
+// diagram's own boxes, not the DOM); Esc cancels. A drop opens the drop
+// dialog, whose edits go to the page's draft.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Diagram, Run } from "../api";
+import type { Draft } from "../draft";
+import type { HostActivity } from "../RunConsole";
+import { Topology } from "../Topology";
+import { changesFor, itemLabel, targetsFor, type PaletteItem, type Target } from "./drop";
+import { HostPanel } from "./HostPanel";
+import { NetworkGraph, type HitTest } from "./NetworkGraph";
+import { DropDialog, Palette } from "./Palette";
+
+interface Drag { item: PaletteItem; x: number; y: number; over: Target | null; moved: boolean }
+
+export function Workbench({ network, diagram, view, draft, selected, onSelect, activity, marks, runs, canEdit, canRun, onDeploy }: {
+  network: string;
+  diagram: Diagram; // the draft's diagram when there is one, else the saved file's
+  view: "graph" | "classic";
+  draft: Draft;
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+  activity?: Map<string, HostActivity>;
+  marks?: Map<string, "added" | "changed">;
+  runs: Run[];
+  canEdit: boolean;
+  canRun: boolean;
+  onDeploy: (host: string) => void;
+}) {
+  const d = diagram;
+  const hit = useRef<HitTest | null>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [dialog, setDialog] = useState<{ item: PaletteItem; target: Target | null } | null>(null);
+  const data = draft.state?.data;
+  const schemas = draft.schemas;
+  const editable = canEdit && view === "graph" && !!schemas && !!data;
+
+  // Worked out when the dragged item changes, not on every pointer move.
+  const dragged = drag?.item ?? null;
+  const targets = useMemo(() => (dragged ? targetsFor(dragged, d.model, data) : []), [dragged, d.model, data]);
+  const dropState = useMemo(() => drag && {
+    targets: new Map(targets.map((t) => [t.id, t])), over: drag.over?.id ?? null,
+  }, [drag, targets]);
+
+  const startDrag = useCallback((item: PaletteItem, e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const x0 = e.clientX, y0 = e.clientY;
+    const all = targetsFor(item, d.model, data);
+    const find = (x: number, y: number) => {
+      const id = hit.current?.(x, y, new Set(all.map((t) => t.id)));
+      return all.find((t) => t.id === id) ?? null;
+    };
+    setDrag({ item, x: x0, y: y0, over: null, moved: false });
+    const move = (ev: PointerEvent) =>
+      setDrag((g) => g && { ...g, x: ev.clientX, y: ev.clientY, over: find(ev.clientX, ev.clientY),
+                            moved: g.moved || Math.hypot(ev.clientX - x0, ev.clientY - y0) > 4 });
+    const end = (ev: PointerEvent | null) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("keydown", key);
+      setDrag(null);
+      if (!ev) return;
+      const over = find(ev.clientX, ev.clientY);
+      if (over?.ok) setDialog({ item, target: over });
+    };
+    const up = (ev: PointerEvent) => end(ev);
+    const key = (ev: KeyboardEvent) => { if (ev.key === "Escape") end(null); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("keydown", key);
+  }, [d.model, data]);
+
+  // A drag that's cancelled by the page going away leaves nothing behind.
+  useEffect(() => () => setDrag(null), []);
+
+  return (
+    <>
+      <div className={`network-work${selected ? " with-panel" : ""}${editable ? " with-palette" : ""}${drag?.moved ? " dragging" : ""}`}>
+        {editable && <Palette schemas={schemas!} onPointerDown={startDrag} onAdd={(item) => setDialog({ item, target: null })} />}
+        {view === "graph"
+          ? <NetworkGraph model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={onSelect}
+                          activity={activity} marks={marks} drop={dropState} hitRef={hit} />
+          : <Topology model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={onSelect} />}
+        {selected && (
+          <HostPanel network={network} hostId={selected} host={d.hosts.find((h) => h.id === selected)} known={d.deployed_known}
+                     model={d.model} draft={draft} runs={runs} canEdit={canEdit} canRun={canRun}
+                     onDeploy={onDeploy} onClose={() => onSelect(null)} />
+        )}
+      </div>
+      {drag?.moved && (
+        <div className={`drag-ghost${drag.over ? (drag.over.ok ? " ok" : " no") : ""}`} style={{ left: drag.x + 14, top: drag.y + 10 }}
+             aria-hidden="true">
+          <strong>{itemLabel(drag.item)}</strong>
+          {drag.over && <span>{drag.over.ok ? `to ${drag.over.label}` : drag.over.why}</span>}
+          {!drag.over && <span className="muted">Esc cancels</span>}
+        </div>
+      )}
+      {dialog && schemas && data && (
+        <DropDialog item={dialog.item} target={dialog.target} model={d.model} data={data} schemas={schemas}
+                    onSubmit={(target, form) => draft.change(changesFor(dialog.item, target, form, data))}
+                    onClose={() => setDialog(null)} />
+      )}
+    </>
+  );
+}

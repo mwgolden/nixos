@@ -1,0 +1,146 @@
+// The palette beside the topology: host types to add as new VMs, and
+// services to add to a host. Each item can be dragged onto the diagram
+// or added with its Add… button, which opens the same dialog with a
+// picker for where it goes. Either way the change goes to the page's
+// draft of the network file; nothing is deployed.
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { DiagramModel, Schemas } from "../api";
+import type { Json } from "../forms";
+import { itemLabel, lanHosts, newName, newVmId, suggestIp, targetsFor, type DropForm, type PaletteItem, type Target } from "./drop";
+
+const SERVICES: { item: PaletteItem; text: string }[] = [
+  { item: { kind: "route" }, text: "A web service on a host, served over HTTPS by the network's proxy." },
+  { item: { kind: "forward" }, text: "A port forwarded to a host from the router's WAN address." },
+  { item: { kind: "reach" }, text: "Lets a DMZ host connect to a LAN host on one port." },
+];
+
+const firstSentence = (s?: string) => (s ? s.split(/(?<=\.)\s/)[0] : "");
+
+export function Palette({ schemas, onPointerDown, onAdd }: {
+  schemas: Schemas;
+  onPointerDown: (item: PaletteItem, e: React.PointerEvent) => void;
+  onAdd: (item: PaletteItem) => void;
+}) {
+  const [open, setOpen] = useState(() => localStorage.getItem("nixlab.palette") !== "closed");
+  const [filter, setFilter] = useState("");
+  const toggle = () => setOpen((o) => { localStorage.setItem("nixlab.palette", o ? "closed" : "open"); return !o; });
+  const vms = schemas.host_types.filter((t) => t !== "router" && t.includes(filter.trim().toLowerCase()));
+  const services = SERVICES.filter((s) => itemLabel(s.item).toLowerCase().includes(filter.trim().toLowerCase()));
+  if (!open) {
+    return (
+      <aside className="palette closed" aria-label="Palette">
+        <button className="small-button" onClick={toggle} aria-expanded={false} title="Show the palette">Add ›</button>
+      </aside>
+    );
+  }
+  const row = (item: PaletteItem, text: string) => (
+    <li key={itemLabel(item)} className="palette-item">
+      <div className="palette-grip" onPointerDown={(e) => onPointerDown(item, e)} title={`Drag ${itemLabel(item)} onto the diagram`}>
+        <strong>{itemLabel(item)}</strong>
+        <span className="muted small">{text}</span>
+      </div>
+      <button className="small-button" onClick={() => onAdd(item)} aria-label={`Add ${itemLabel(item)}…`}>Add…</button>
+    </li>
+  );
+  return (
+    <aside className="palette" aria-label="Palette">
+      <div className="palette-head">
+        <strong>Add</strong>
+        <button className="small-button" onClick={toggle} aria-expanded title="Hide the palette">‹</button>
+      </div>
+      <input type="search" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter the palette" />
+      <p className="muted small">Drag onto the diagram, or use Add…</p>
+      {vms.length > 0 && <h4>New VM</h4>}
+      <ul>{vms.map((t) => row({ kind: "vm", type: t }, firstSentence(schemas.settings[t]?.description)))}</ul>
+      {services.length > 0 && <h4>On a host</h4>}
+      <ul>{services.map((s) => row(s.item, s.text))}</ul>
+    </aside>
+  );
+}
+
+/** The form a drop or an Add… opens: where it goes (when not dropped) and the entry's fields. */
+export function DropDialog({ item, target, model, data, schemas, onSubmit, onClose }: {
+  item: PaletteItem;
+  target: Target | null; // null: pick one
+  model: DiagramModel;
+  data: Json;
+  schemas: Schemas;
+  onSubmit: (target: Target, form: DropForm) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current?.showModal(); }, []);
+  const targets = useMemo(() => targetsFor(item, model, data), [item, model, data]);
+  const valid = targets.filter((t) => t.ok);
+  const [targetId, setTargetId] = useState(target?.id ?? valid[0]?.id ?? "");
+  const chosen = targets.find((t) => t.id === targetId) ?? null;
+  const zone = chosen?.zone ?? "lan";
+  const suggestion = useMemo(() => suggestIp(data, zone), [data, zone]);
+  const needsDisk = item.kind === "vm" && (schemas.data_disk_types ?? []).includes(item.type);
+  const [form, setForm] = useState<DropForm>((): DropForm =>
+    item.kind === "vm" ? { name: newName(data, item.type), vm_id: newVmId(data, schemas), ip: suggestion.ip, size_gb: needsDisk ? 20 : "", storage: "local-lvm" }
+      : item.kind === "route" ? { name: "", port: "", external: false }
+      : item.kind === "forward" ? { port: "", wan_port: "", proto: "tcp", name: "" }
+      : { host: lanHosts(data)[0] ?? "", port: "", proto: "tcp" });
+  // The suggested address follows the zone picked, until the user types one.
+  const typedIp = useRef(false);
+  useEffect(() => { if (item.kind === "vm" && !typedIp.current) setForm((f) => ({ ...f, ip: suggestion.ip })); }, [suggestion.ip, item.kind]);
+  const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+    if (k === "ip") typedIp.current = true;
+    setForm((f) => ({ ...f, [k]: e.target.type === "checkbox" ? (e.target as HTMLInputElement).checked : e.target.value }));
+  };
+  const required = item.kind === "vm" ? ["name", "vm_id", "ip"] : item.kind === "route" ? ["name", "port"]
+    : item.kind === "forward" ? ["port"] : ["host", "port"];
+  const ready = !!chosen?.ok && required.every((k) => String(form[k] ?? "").trim() !== "");
+  const field = (k: string, label: string, extra?: React.ReactNode, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+    <label>{label}<input value={String(form[k] ?? "")} onChange={set(k)} spellCheck={false} {...props} />{extra}</label>
+  );
+
+  return (
+    <dialog ref={ref} className="confirm drop-dialog" onClose={onClose} onCancel={onClose}>
+      <form method="dialog" onSubmit={(e) => { e.preventDefault(); if (ready && chosen) { onSubmit(chosen, form); ref.current?.close(); } }}>
+        <h2>Add {item.kind === "vm" ? `a ${item.type} VM` : itemLabel(item).toLowerCase()}</h2>
+        <p className="muted small">It goes into the draft of the network file. Nothing is saved or deployed until you review and save.</p>
+        {target ? (
+          <p>To <strong>{target.label}</strong>.</p>
+        ) : (
+          <label>Where
+            <select value={targetId} onChange={(e) => setTargetId(e.target.value)} autoFocus>
+              {targets.map((t) => <option key={t.id} value={t.id} disabled={!t.ok}>{t.label}{t.ok ? "" : ` (${t.why})`}</option>)}
+            </select>
+            {valid.length === 0 && <small className="field-problem">Nowhere on this network can take it: {targets[0]?.why ?? "no hosts yet"}.</small>}
+          </label>
+        )}
+        {item.kind === "vm" && <>
+          {field("name", "Name", undefined, { autoFocus: !!target })}
+          {field("vm_id", "VM ID", undefined, { inputMode: "numeric" })}
+          {field("ip", "Address", <small className="muted">{suggestion.cidr ? `In ${suggestion.cidr}.` : ""} The checks say if it's taken.</small>)}
+          {needsDisk && field("size_gb", "Data disk, GB", <small className="muted">A {item.type} host keeps its data on a second disk.</small>, { inputMode: "numeric" })}
+        </>}
+        {item.kind === "route" && <>
+          {field("name", "Name", <small className="muted">One DNS label, served as name.&lt;domain&gt;.</small>, { autoFocus: !!target })}
+          {field("port", "Port on the host", undefined, { inputMode: "numeric" })}
+          {model.type === "isolated" && (
+            <label className="check"><input type="checkbox" checked={!!form.external} onChange={set("external")} /> Also publish it through the router (external)</label>
+          )}
+        </>}
+        {item.kind === "forward" && <>
+          {field("port", "Port on the host", undefined, { inputMode: "numeric", autoFocus: !!target })}
+          {field("wan_port", "Port on the router", <small className="muted">Empty: the same port.</small>, { inputMode: "numeric" })}
+          <label>Protocol<select value={String(form.proto)} onChange={set("proto")}><option>tcp</option><option>udp</option></select></label>
+          {field("name", "Name", <small className="muted">Needed when the host has more than one.</small>)}
+        </>}
+        {item.kind === "reach" && <>
+          <label>LAN host<select value={String(form.host)} onChange={set("host")}>{lanHosts(data).map((h) => <option key={h}>{h}</option>)}</select></label>
+          {field("port", "Port", undefined, { inputMode: "numeric", autoFocus: !!target })}
+          <label>Protocol<select value={String(form.proto)} onChange={set("proto")}><option>tcp</option><option>udp</option></select></label>
+        </>}
+        <div className="dialog-buttons">
+          <button type="button" onClick={() => ref.current?.close()}>Cancel</button>
+          <button type="submit" className="primary" disabled={!ready}>Add to the draft</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}

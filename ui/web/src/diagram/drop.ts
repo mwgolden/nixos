@@ -1,0 +1,127 @@
+// What can be dropped where on the topology, and the edits a drop makes to
+// the network file. Pure functions, no DOM. The reasons given for a
+// target that won't take an item are only hints: the server's checks
+// decide, on the draft's preview.
+
+import type { Change, DiagramModel, Schemas } from "../api";
+import type { Json } from "../forms";
+
+export type PaletteItem =
+  | { kind: "vm"; type: string }
+  | { kind: "route" } // a proxy: entry, served by the network's proxy host
+  | { kind: "forward" } // an expose: entry, forwarded from the router's WAN address
+  | { kind: "reach" }; // a reach: entry, from a DMZ host to a LAN host
+
+export interface Target { id: string; label: string; ok: boolean; why?: string; zone?: "lan" | "dmz"; host?: string }
+
+// One of these per network (network_config's checks).
+const ONE_PER_NETWORK = new Set(["proxy", "openbao", "router"]);
+
+export const itemLabel = (item: PaletteItem) =>
+  item.kind === "vm" ? item.type : item.kind === "route" ? "Web route" : item.kind === "forward" ? "Port forward" : "DMZ access";
+
+const draftHosts = (data: Json): Json[] => (Array.isArray(data?.hosts) ? data.hosts : []);
+
+/** Every place on the diagram the item could go, each with whether it can and why not. */
+export function targetsFor(item: PaletteItem, model: DiagramModel, data: Json): Target[] {
+  const hosts = draftHosts(data);
+  const byName = new Map(hosts.map((h) => [h?.name, h]));
+  if (item.kind === "vm") {
+    const taken = ONE_PER_NETWORK.has(item.type) && hosts.some((h) => h?.type === item.type);
+    const why = taken ? `A network can have only one ${item.type} host` : undefined;
+    return model.groups.map((g) => ({
+      id: g.id, label: g.lines[0] ?? g.id, ok: !taken, why, zone: g.id === "dmz" ? "dmz" as const : "lan" as const,
+    }));
+  }
+  const hasProxy = hosts.some((h) => h?.type === "proxy");
+  return model.nodes
+    .filter((n) => n.kind === "host" && n.name && byName.has(n.name))
+    .map((n) => {
+      const h = byName.get(n.name)!;
+      const dmz = h?.zone === "dmz";
+      const label = n.name!;
+      if (item.kind === "route") {
+        return h?.type === "proxy" ? { id: n.id, label, ok: false, why: "The proxy serves routes; drop it on the host behind one", host: label }
+          : !hasProxy ? { id: n.id, label, ok: false, why: "Add a proxy host to this network first", host: label }
+          : { id: n.id, label, ok: true, host: label };
+      }
+      if (item.kind === "forward") {
+        return model.type !== "isolated" ? { id: n.id, label, ok: false, why: "Port forwards are for isolated networks", host: label }
+          : { id: n.id, label, ok: true, host: label };
+      }
+      return dmz ? { id: n.id, label, ok: true, host: label }
+        : { id: n.id, label, ok: false, why: "Only DMZ hosts take reach: entries", host: label };
+    });
+}
+
+// Addresses.
+
+const toInt = (ip: string) => ip.split(".").reduce((a, b) => a * 256 + Number(b), 0);
+const toIp = (n: number) => [24, 16, 8, 0].map((s) => (n >>> s) & 255).join(".");
+
+/** A free address in the zone's subnet, skipping the gateway, the DHCP range and used ones; "" if none is found. */
+export function suggestIp(data: Json, zone: "lan" | "dmz"): { ip: string; cidr: string | null } {
+  const net = data?.network ?? {};
+  const block = zone === "dmz" ? net.dmz ?? {} : net;
+  const cidr: string | null = typeof block.cidr === "string" ? block.cidr : null;
+  const m = cidr ? /^(\d+\.\d+\.\d+\.\d+)\/(\d+)$/.exec(cidr) : null;
+  if (!m || Number(m[2]) < 16 || Number(m[2]) > 30) return { ip: "", cidr };
+  const size = 2 ** (32 - Number(m[2]));
+  const base = toInt(m[1]) - (toInt(m[1]) % size);
+  const used = new Set<number>(draftHosts(data).flatMap((h) => [h?.ip, h?.wan_ip]).filter((x) => typeof x === "string").map(toInt));
+  if (typeof block.gateway === "string") used.add(toInt(block.gateway));
+  const dhcp = block.dhcp;
+  const inDhcp = (n: number) => dhcp?.start && dhcp?.end && n >= toInt(dhcp.start) && n <= toInt(dhcp.end);
+  for (let n = base + 10; n < base + size - 1; n++) if (!used.has(n) && !inDhcp(n)) return { ip: toIp(n), cidr };
+  return { ip: "", cidr };
+}
+
+/** A name for a new host of this type that the network doesn't use yet. */
+export function newName(data: Json, type: string): string {
+  const names = new Set(draftHosts(data).map((h) => h?.name));
+  const base = `${type.replace(/_/g, "-")}-new`;
+  for (let i = 1; ; i++) {
+    const name = i === 1 ? base : `${base}-${i}`;
+    if (!names.has(name)) return name;
+  }
+}
+
+/** The next VM ID: the server's, or past every one in the draft. */
+export function newVmId(data: Json, schemas: Schemas): number {
+  const ids = draftHosts(data).map((h) => Number(h?.vm_id)).filter(Number.isFinite);
+  return Math.max(schemas.next_vm_id, ...ids.map((i) => i + 1));
+}
+
+// The edits.
+
+export type DropForm = Record<string, string | number | boolean>;
+
+export function changesFor(item: PaletteItem, target: Target, form: DropForm, data: Json): Change[] {
+  if (item.kind === "vm") {
+    const host: Record<string, unknown> = { name: form.name, type: item.type, vm_id: Number(form.vm_id), ip: form.ip };
+    if (target.zone === "dmz") host.zone = "dmz";
+    if (form.size_gb) host.data_disk = { size_gb: Number(form.size_gb), storage: form.storage || "local-lvm" };
+    return [{ op: "append", path: ["hosts"], value: host }];
+  }
+  const index = draftHosts(data).findIndex((h) => h?.name === target.host);
+  const at = (key: string) => ["hosts", index, key];
+  if (item.kind === "route") {
+    const entry: Record<string, unknown> = { name: form.name, port: Number(form.port) };
+    if (form.external) entry.external = true;
+    return [{ op: "append", path: at("proxy"), value: entry }];
+  }
+  if (item.kind === "forward") {
+    const entry: Record<string, unknown> = { port: Number(form.port) };
+    if (form.wan_port) entry.wan_port = Number(form.wan_port);
+    if (form.proto && form.proto !== "tcp") entry.proto = form.proto;
+    if (form.name) entry.name = form.name;
+    return [{ op: "append", path: at("expose"), value: entry }];
+  }
+  const entry: Record<string, unknown> = { host: form.host, port: Number(form.port) };
+  if (form.proto && form.proto !== "tcp") entry.proto = form.proto;
+  return [{ op: "append", path: at("reach"), value: entry }];
+}
+
+/** LAN hosts of the draft, for a reach: entry's target. */
+export const lanHosts = (data: Json): string[] =>
+  draftHosts(data).filter((h) => h?.zone !== "dmz" && h?.type !== "router" && typeof h?.name === "string").map((h) => h.name);

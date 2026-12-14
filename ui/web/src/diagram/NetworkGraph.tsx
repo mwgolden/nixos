@@ -29,8 +29,14 @@ const cut = (text: string, width: number) => {
 const opensNetwork = (n: DiagramNode) => !!n.network && (n.kind === "router_ref" || n.kind === "upstream");
 const selectable = (n: DiagramNode) => !!n.host && n.kind !== "ca";
 
+/** The drop target under a point on the screen, among candidate node or group ids; null if none. */
+export type HitTest = (clientX: number, clientY: number, candidates: Set<string>) => string | null;
+
 interface Props {
   activity?: Map<string, HostActivity>; // hosts a run is touching (RunConsole), by host id
+  marks?: Map<string, "added" | "changed">; // hosts the draft adds or changes, by host id
+  drop?: { targets: Map<string, { ok: boolean }>; over: string | null } | null; // while a palette item is dragged
+  hitRef?: React.MutableRefObject<HitTest | null>;
   model: DiagramModel;
   hosts: HostState[];
   known: boolean;
@@ -38,7 +44,7 @@ interface Props {
   onSelect: (hostId: string | null) => void;
 }
 
-export function NetworkGraph({ model, hosts, known, selected, onSelect, activity }: Props) {
+export function NetworkGraph({ model, hosts, known, selected, onSelect, activity, marks, drop, hitRef }: Props) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const boxRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -47,6 +53,8 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   // Set once the user zooms or pans; until then the view refits when the box changes size.
   const moved = useRef(false);
   const [transform, setTransform] = useState<ZoomTransform>(zoomIdentity);
+  const transformRef = useRef<ZoomTransform>(zoomIdentity);
+  transformRef.current = transform;
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [hoverNode, setHoverNode] = useState<string | null>(null);
   const [hoverEdge, setHoverEdge] = useState<number | null>(null);
@@ -54,6 +62,32 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   const boxes = useMemo(() => layout(model), [model]);
   const all = useMemo(() => bounds(boxes.values()), [boxes]);
   const byHost = useMemo(() => new Map(hosts.map((h) => [h.id, h])), [hosts]);
+
+  // Drop targets are found in the layout's boxes under the zoom, not in the DOM.
+  useEffect(() => {
+    if (!hitRef) return;
+    hitRef.current = (x, y, candidates) => {
+      const r = svgRef.current?.getBoundingClientRect();
+      if (!r || x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
+      const [px, py] = transformRef.current.invert([x - r.left, y - r.top]);
+      let best: string | null = null;
+      let area = Infinity;
+      for (const id of candidates) {
+        const b = boxes.get(id);
+        if (b && px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h && b.w * b.h < area) {
+          best = id;
+          area = b.w * b.h;
+        }
+      }
+      return best;
+    };
+    return () => { hitRef.current = null; };
+  }, [hitRef, boxes]);
+  const dropClass = (id: string) => {
+    if (!drop) return "";
+    const t = drop.targets.get(id);
+    return !t ? " drop-none" : `${t.ok ? " drop-ok" : " drop-no"}${drop.over === id ? " drop-over" : ""}`;
+  };
 
   // The box's size, for fitting and for the minimap's view rectangle.
   useEffect(() => {
@@ -179,7 +213,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
           const b = boxes.get(g.id);
           if (!b) return null;
           return (
-            <g key={g.id} className={`g-group group-${g.id}`} transform={`translate(${b.x},${b.y})`}>
+            <g key={g.id} className={`g-group group-${g.id}${dropClass(g.id)}`} transform={`translate(${b.x},${b.y})`}>
               <rect width={b.w} height={b.h} rx={10} />
               {g.lines.map((l, i) => (
                 <text key={i} x={14} y={24 + i * LINE_H} className={i === 0 ? "g-group-title" : "g-line"}>{cut(l, b.w - 28)}</text>
@@ -201,6 +235,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
           return (
             <GraphNode key={n.id} node={n} box={b} host={n.host ? byHost.get(n.host) : undefined} known={known}
                        activity={n.host ? activity?.get(n.host) : undefined}
+                       mark={n.host ? marks?.get(n.host) : undefined} extra={dropClass(n.id)}
                        selected={!!n.host && n.host === selected} dim={!!near && !near.nodes.has(n.id)}
                        onActivate={activate} onHover={setHoverNode} />
           );
@@ -222,7 +257,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
       </>
     );
     // activate only closes over onSelect, a state setter on the page.
-  }, [model, boxes, byHost, known, selected, near, hoverEdge, uid, activity]);
+  }, [model, boxes, byHost, known, selected, near, hoverEdge, uid, activity, marks, drop]);
 
   return (
     <div className="graph" ref={boxRef}>
@@ -255,8 +290,10 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   );
 }
 
-function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover, activity }: {
+function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover, activity, mark, extra = "" }: {
   activity?: HostActivity;
+  mark?: "added" | "changed";
+  extra?: string;
   node: DiagramNode;
   box: Box;
   host?: HostState;
@@ -273,10 +310,10 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
   const live = opensNetwork(node) || selectable(node);
   const hasDot = node.deployed !== undefined;
   const textX = centre ? box.w / 2 : 12;
-  const label = [...node.lines, STATE_LABEL[state],
+  const label = [...node.lines, STATE_LABEL[state], mark === "added" ? "unsaved" : mark === "changed" ? "edited, unsaved" : null,
     activity && (activity === "running" ? "a run is working on it" : activity === "ok" ? "its last run succeeded" : "its last run failed")]
-    .filter(Boolean).join(", ");
-  const cls = `g-node kind-${node.kind} shape-${node.shape} state-${state}${selected ? " selected" : ""}${dim ? " dim" : ""}${live ? " live" : ""}${activity ? ` act-${activity}` : ""}`;
+    .filter((x, i, all) => x && all.indexOf(x) === i).join(", ");
+  const cls = `g-node kind-${node.kind} shape-${node.shape} state-${state}${selected ? " selected" : ""}${dim ? " dim" : ""}${live ? " live" : ""}${activity ? ` act-${activity}` : ""}${mark ? ` mark-${mark}` : ""}${extra}`;
   return (
     <g className={cls} transform={`translate(${box.x},${box.y})`}
        tabIndex={live ? 0 : undefined} role={live ? "button" : undefined}
@@ -289,6 +326,12 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
        onFocus={() => onHover(node.id)} onBlur={() => onHover(null)}>
       <title>{label.replace(/, /g, "\n")}</title>
       <rect width={box.w} height={box.h} rx={round ? box.h / 2 : 8} />
+      {mark && (
+        <g className="g-mark" transform={`translate(${box.w - 8},${-8})`}>
+          <rect x={-(mark === "added" ? 54 : 44)} width={mark === "added" ? 54 : 44} height={16} rx={8} />
+          <text x={-(mark === "added" ? 27 : 22)} y={12} textAnchor="middle">{mark === "added" ? "unsaved" : "edited"}</text>
+        </g>
+      )}
       {hasDot && !centre && <circle className={`g-dot state-${state}`} cx={16} cy={19} r={4.5} />}
       <text className="g-title" x={hasDot && !centre ? 27 : textX} y={23} textAnchor={centre ? "middle" : undefined}>
         {cut(title ?? "", box.w - (hasDot ? 40 : 24))}
