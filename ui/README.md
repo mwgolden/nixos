@@ -127,7 +127,9 @@ ansible-playbook playbooks/ui-host.yaml                              # creates o
 It makes the VM (a full, untagged clone of the template), installs its NixOS configuration ([ui-host/configuration.nix.j2](../ui-host/configuration.nix.j2)), and then installs what the UI runs from in `/var/lib/nixlab`, as user `nixlab`:
 
 - **every time**, the committed code (HEAD of this checkout, which must have no uncommitted changes to tracked files) in `nixos/`, the virtualenv in `venv/` when `requirements.txt` changed, the front end, built there with Node, and a restart of the `nixlab-ui` service;
-- **the first time only**, the network repository in `networks/`, from the folder `networks_from` names, and the bootstrap set (`proxmox/.env` and `secrets/` from the folder `bootstrap_from` names; the key files `.env` names are copied to `keys/`, and the copy names them there). After that the UI machine's copies are the real ones and are never replaced.
+- **the first time only**, the network repository in `networks/` and the bootstrap set. After that the UI machine's copies are the real ones and are never replaced.
+  - **The network repository** comes from `networks_from`. A git repository (a clone's folder, or a URL, which is cloned on the workstation with its credentials) is installed with its branch, tags and remote. It must have no uncommitted changes. A plain folder, even one inside another repository such as a code checkout's `networks/`, has its `*.yaml` files made the first commit.
+  - **The bootstrap set** comes from the folder `bootstrap_from` names: `proxmox/.env` and `secrets/`. The key files `.env` names are copied to `keys/`, and the copy names them there. An unpacked **Download backup** works as that folder: its `.env` names the old machine's `keys/`, which are read from the backup's `keys/`, and its accounts (`ui/users.json`) are installed when the machine has none.
 
 The server runs with the machine's own Nix for `bootstrap.sh` (`NIXLAB_NATIVE_NIX=1`).
 

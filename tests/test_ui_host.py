@@ -252,6 +252,15 @@ class TestEnv(unittest.TestCase):
         with self.assertRaises(ValueError):
             ui_host.ui_host_env(text, "/k", "/home/m", "/src")
 
+    def test_a_backup_of_a_ui_machine(self):
+        """Its .env names the UI machine's own keys folder; the files are in
+        the backup's keys/."""
+        text = self.TEXT.replace("/k/deploy", "/var/lib/nixlab/keys/deploy")
+        env = ui_host.ui_host_env(text, "/var/lib/nixlab/keys", "/home/m", "/backup")
+        files = {f["variable"]: f for f in env["files"]}
+        self.assertEqual(files["NIXOS_DEPLOYMENT_PRIVATE_KEY"]["src"], "/backup/keys/deploy")
+        self.assertIn("export NIXOS_DEPLOYMENT_PRIVATE_KEY=/var/lib/nixlab/keys/deploy\n", env["text"])
+
     def test_urls(self):
         for url in ("https://gitea.home.arpa/me/networks.git", "git@github.com:me/networks.git", "ssh://git@h/x"):
             self.assertTrue(ui_host.ui_host_is_url(url), url)
@@ -385,10 +394,92 @@ class TestInstall(unittest.TestCase):
         self.assertIn("networks_from is empty", result.stdout)
         self.assertIn("bootstrap_from is empty", result.stdout)
 
-    def test_refuses_a_git_url(self):
-        result = self.install(networks_from="git@github.com:me/networks.git")
+    def network_repository(self):
+        """self.nets as a repository of its own: two commits and a release tag."""
+        self.git("init", "-q", "-b", "main", cwd=self.nets)
+        self.git("add", "home.yaml", cwd=self.nets)
+        self.git("commit", "-q", "-m", "First", cwd=self.nets)
+        (self.nets / "lab.yaml").write_text("network: {name: lab}\n")
+        self.git("add", "lab.yaml", cwd=self.nets)
+        self.git("commit", "-q", "-m", "Add lab", cwd=self.nets)
+        self.git("tag", "-a", "2026-12-13.1", "-m", "Code name: first_light", cwd=self.nets)
+        return self.git("rev-parse", "HEAD", cwd=self.nets)
+
+    def test_a_repository_keeps_its_history(self):
+        head = self.network_repository()
+        self.git("remote", "add", "origin", "gitea@192.168.1.4:gitadmin/networks.git", cwd=self.nets)
+        result = self.install(networks_from=self.nets)
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        networks = self.home / "networks"
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=networks), head)
+        self.assertEqual(self.git("rev-list", "--count", "HEAD", cwd=networks), "2")
+        self.assertEqual(self.git("tag", cwd=networks), "2026-12-13.1")
+        self.assertEqual(self.git("symbolic-ref", "--short", "HEAD", cwd=networks), "main")
+        self.assertEqual(self.git("remote", "get-url", "origin", cwd=networks),
+                         "gitea@192.168.1.4:gitadmin/networks.git")
+        self.assertEqual(networks.stat().st_mode & 0o777, 0o700)
+        self.assertFalse((self.home / "networks.bundle").exists())
+        self.assertEqual(list(self.dir.glob("nixlab-networks-*")), [])
+        self.assertIn("nixlab-ui remote gitea", result.stdout)
+
+    def test_a_url_is_cloned_on_the_workstation(self):
+        head = self.network_repository()
+        bare = self.dir / "remote.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(self.nets), str(bare)], check=True)
+        result = self.install(networks_from=f"file://{bare}")
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        networks = self.home / "networks"
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=networks), head)
+        self.assertEqual(self.git("tag", cwd=networks), "2026-12-13.1")
+        self.assertEqual(self.git("remote", "get-url", "origin", cwd=networks), f"file://{bare}")
+        self.assertEqual(list(self.dir.glob("nixlab-networks-*")), [])
+
+    def test_a_repository_without_a_remote(self):
+        self.network_repository()
+        result = self.install(networks_from=self.nets)
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        self.assertEqual(self.git("remote", cwd=self.home / "networks"), "")
+
+    def test_refuses_uncommitted_network_files(self):
+        self.network_repository()
+        (self.nets / "home.yaml").write_text("network: {name: home, changed: true}\n")
+        result = self.install(networks_from=self.nets)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("only a folder is supported so far", result.stdout)
+        self.assertIn("uncommitted changes", result.stdout)
+        self.assertFalse((self.home / "networks").exists())
+
+    def test_a_folder_inside_a_repository_is_files(self):
+        """networks/ inside a code checkout isn't a repository of its own:
+        its files become a first commit, as before."""
+        inside = self.repo / "networks"
+        inside.mkdir()
+        (inside / "home.yaml").write_text("network: {name: home}\n")
+        self.commit("networks inside")
+        result = self.install(networks_from=inside)
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        networks = self.home / "networks"
+        self.assertEqual(self.git("log", "--format=%s", cwd=networks), f"Network files from {inside}")
+
+    def test_a_backup_as_the_bootstrap_set(self):
+        """An unpacked Download backup: proxmox/.env names the UI machine's
+        keys/, the key files are in the backup's keys/, and the accounts
+        come too."""
+        keys = self.home / "keys"
+        (self.boot / "proxmox" / ".env").write_text(
+            "export PROXMOX_TOKEN_SECRET=test\n" + "".join(
+                f"export {var}={keys}/{name}\n" for var, name in (
+                    ("NIXOS_INSTALLER_KEY", "installer"), ("NIXOS_INSTALLER_PUBLIC_KEY", "installer.pub"),
+                    ("NIXOS_DEPLOYMENT_PUBLIC_KEY", "deploy.pub"), ("NIXOS_DEPLOYMENT_PRIVATE_KEY", "deploy"))))
+        (self.boot / "ui").mkdir()
+        (self.boot / "ui" / "users.json").write_text('{"users": {}}\n')
+        result = self.install(bootstrap_from=self.boot)
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        self.assertEqual((keys / "deploy").read_text(), "deploy\n")
+        self.assertIn(f"export NIXOS_DEPLOYMENT_PRIVATE_KEY={keys}/deploy\n",
+                      (self.home / "nixos" / "proxmox" / ".env").read_text())
+        users = self.home / "ui" / "users.json"
+        self.assertEqual(users.read_text(), '{"users": {}}\n')
+        self.assertEqual(users.stat().st_mode & 0o777, 0o600)
 
 
 TLS = {"url": "https://192.168.1.20:8200", "ca_file": "secrets/home/openbao-tls.crt",

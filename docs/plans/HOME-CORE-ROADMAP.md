@@ -209,6 +209,25 @@ Code-only epics come first, so that most of the work is built and tested before 
   - [x] **S13.1e The remote in the UI** (added 2026-12-13). Admins choose the network repository's remote on a **Remote** page: gitea on home, another SSH or HTTPS address, or none, after a fresh code, logged to `ui-state/remote.log`. *Code:* `Remotes` in [ui/server/remote.py](../../ui/server/remote.py), `GET`/`POST /api/remote` (admin), `Remote.tsx`. Another address is checked (no plain http, no login in it, no local path), fetched, then synced without merging, and the tags pushed. *Tests:* the address checks; admins only and the fresh code; gitea through the API; another address pushed; one whose branch has other commits (nothing pushed, both sides listed); moving and removing, with the log.
   - [ ] **S13.1 live: deferred** (2026-12-13). The home node can't be used: stage 1 refuses any Proxmox host with VMs tagged `nixlab` or `net-*`, which keeps the install away from a real network, and that check stays. Containers can't stand in for Proxmox and VMs. The plan is a nested Proxmox VE in a local QEMU/KVM VM on the workstation (KVM and nested virtualization are available; about 10–12 GB of RAM for the UI machine, OpenBao and gitea), standalone and not in a cluster, on a private libvirt network, run from a fresh clone whose `proxmox/.env` points at it. Until then, the stages are covered by the unit tests only.
 
+- [x] **S13.2 Rebuilding a lost UI machine** (added 2026-12-13, found while writing S14.1). Before this, `ui-host.yaml` couldn't rebuild a lost UI machine:
+  - The network files came over only as a first commit, with no history, so the remote then counted as diverged.
+  - A backup's `proxmox/.env` named key files the workstation didn't have.
+  - Accounts weren't restored.
+
+  *Code:* in [ui-host-install.yml](../../playbooks/tasks/ui-host-install.yml):
+  - `networks_from` may be a git repository: a clone's folder, or a URL, cloned on the workstation with its credentials. It's installed from a bundle with its branch, tags and remote, and refused with uncommitted changes. A folder inside another repository is still a plain folder.
+  - An unpacked backup works as `bootstrap_from`: `ui_host_env` reads key files named in the old machine's `keys/` from the backup's `keys/`, and `ui/users.json` is installed when the machine has no accounts.
+  - The message after installing asks for a first account only when there's none.
+  - The install's hand-over lists the core hosts' aliases and says how to give gitea its name (`public_host`).
+
+  *Tests:*
+  - a clone with history and a remote, a `file://` URL, a repository without a remote, uncommitted changes, and a folder inside the code repository;
+  - a backup as the bootstrap set;
+  - the filter;
+  - the hand-over with an alias and without gitea.
+
+  **Live:** not run. Rebuilding the UI machine would replace the real one; it belongs with the deferred S13.1 live test.
+
 ## E14. Documentation
 
 - [x] **S14.1 Architecture decision and READMEs.** What each story didn't already cover: ARCHITECTURE.md §11, the README's quickstart and deploy sections, secrets/README.md. *Done* (2026-12-13): decision 19 in [ARCHITECTURE.md](../ARCHITECTURE.md#11-architectural-decisions); the README starts with the two ways to run the project, the home core's install, what to do when something breaks, and the terminal on the UI machine; [secrets/README.md](../../secrets/README.md) lists the admin, UI and identity files and has a section on the home core.

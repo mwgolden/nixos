@@ -130,9 +130,11 @@ class Backup:
             "host's secrets as OpenBao holds them (openbao/<network>/<host>.json).",
             "",
             "It isn't encrypted. Keep it as carefully as those files themselves, and off the UI",
-            "machine and OpenBao. To set up a lost UI machine again, see ui/README.md and",
-            "docs/MIGRATING-TO-HOME-CORE.md: secrets/ and proxmox/.env (with the key paths",
-            "pointing at keys/) are the bootstrap set ui-host.yaml installs.",
+            "machine and OpenBao. To set up a lost UI machine again, unpack it on a workstation",
+            "and run playbooks/ui-host.yaml with -e ui_host_bootstrap_from=<this folder> and",
+            "-e ui_host_networks_from=<the network repository's URL or a clone>: it installs",
+            "secrets/, proxmox/.env with these keys, and the accounts (README.md, When something",
+            "breaks).",
             "",
         ]
         if notes:

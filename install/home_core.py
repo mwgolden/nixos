@@ -401,9 +401,7 @@ class Install:
         if got.returncode == 0 and "BEGIN CERTIFICATE" in (got.stdout or ""):
             self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             root_crt.write_text(got.stdout)
-        names = [(f"{s['ui_name']}.home.arpa", s["ui_ip"]), ("openbao.home.arpa", s["openbao_ip"])]
-        if s.get("gitea", True):
-            names.append(("gitea.home.arpa", s["gitea_ip"]))
+        names = [(f"{s['ui_name']}.home.arpa", s["ui_ip"])] + self.core_names(s)
         lines = [
             "The home core is installed.",
             f"  The UI:  https://{s['ui_name']}.home.arpa/  (or https://{s['ui_ip']}/), as {s['account']}",
@@ -413,9 +411,30 @@ class Install:
             "  Back up: the UI's Secrets page, Download backup..., kept off the UI machine and OpenBao.",
         ]
         if not s.get("gitea", True):
-            lines.append("  The network repository has no remote yet (--no-gitea); see docs/plans/HOME-CORE.md 3.2.")
+            lines.append("  The network repository has no remote yet (--no-gitea): choose one on the UI's Remote page.")
+        else:
+            lines += [
+                "  Gitea gives clone addresses by its IP until it knows its name: once the record exists, set",
+                "    public_host: gitea.home.arpa in its settings, release, deploy home.gitea, then use",
+                "    Gitea on home on the UI's Remote page.",
+            ]
         for line in lines:
             self.out(line)
+
+    def core_names(self, s):
+        """(name, address) for OpenBao and gitea as home.yaml has them: each
+        host's <name>.home.arpa and its aliases."""
+        import yaml
+        hosts = {"openbao": s["openbao_ip"]}
+        if s.get("gitea", True):
+            hosts["gitea"] = s["gitea_ip"]
+        aliases = {}
+        path = self.state_dir / "networks" / "home.yaml"
+        if path.is_file():
+            data = yaml.safe_load(path.read_text()) or {}
+            aliases = {h.get("name"): h.get("aliases") or [] for h in data.get("hosts") or []}
+        return [(f"{n}.home.arpa", address) for host, address in hosts.items()
+                for n in [host, *aliases.get(host, [])]]
 
     def write_files(self, s):
         """home.yaml for the network repository, and the UI machine's settings."""

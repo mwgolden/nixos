@@ -272,6 +272,24 @@ class TestStages(unittest.TestCase):
                        "openbao.home.arpa -> 192.168.1.41", "gitea.home.arpa -> 192.168.1.42", "Download backup"):
             self.assertIn(wanted, text)
 
+    def test_handover_lists_aliases(self):
+        install = self.install()
+        data = yaml.safe_load(hc.render_home((ROOT / hc.EXAMPLE).read_text(), settings()))
+        next(h for h in data["hosts"] if h["name"] == "gitea")["aliases"] = ["git"]
+        (install.state_dir / "networks").mkdir(parents=True)
+        (install.state_dir / "networks" / "home.yaml").write_text(yaml.safe_dump(data))
+        install.stage_handover(settings())
+        text = "\n".join(self.said)
+        self.assertIn("git.home.arpa -> 192.168.1.42", text)
+        self.assertIn("gitea.home.arpa -> 192.168.1.42", text)
+        self.assertIn("public_host: gitea.home.arpa", text)
+
+    def test_handover_without_gitea(self):
+        self.install().stage_handover(settings(gitea=False))
+        text = "\n".join(self.said)
+        self.assertNotIn("gitea.home.arpa", text)
+        self.assertIn("Remote page", text)
+
     def test_no_gitea(self):
         data = yaml.safe_load(hc.render_home((ROOT / hc.EXAMPLE).read_text(), settings(gitea=False)))
         self.assertEqual([h["name"] for h in data["hosts"]], ["openbao"])

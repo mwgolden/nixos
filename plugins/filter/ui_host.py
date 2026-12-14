@@ -186,7 +186,8 @@ def _unquote(value):
 def ui_host_env(text, keys_dir, home="~", base=""):
     """proxmox/.env for the UI machine, from a workstation's: each key file
     variable points into keys_dir instead (a relative path in it is from
-    base, the folder holding proxmox/). Returns {text, files}, files
+    base, the folder holding proxmox/; a path already in keys_dir, as in a
+    backup of a UI machine, is base's keys/). Returns {text, files}, files
     being [{variable, src, dest, private}] to copy. Other lines are kept as
     they are. Values are never put in an error message."""
     lines, files, seen = [], [], set()
@@ -202,6 +203,10 @@ def ui_host_env(text, keys_dir, home="~", base=""):
             else:
                 if base and not src.startswith("/"):
                     src = f"{base.rstrip('/')}/{src}"
+                elif base and src.startswith(keys_dir.rstrip("/") + "/"):
+                    # A UI machine's own .env, from a backup (ui/server/backup.py):
+                    # its key files are in the backup's keys/.
+                    src = f"{base.rstrip('/')}/keys/{src.rsplit('/', 1)[-1]}"
             filename = src.rsplit("/", 1)[-1]
             dest = f"{keys_dir.rstrip('/')}/{filename}"
             if dest in {f["dest"] for f in files} and src not in {f["src"] for f in files}:

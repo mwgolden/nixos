@@ -64,7 +64,14 @@ To update the UI machine to newer code, commit it and run `ansible-playbook play
 
 - **OpenBao is sealed** (after a reboot or a power cut): deploys stop. Use the **Unseal** button in the UI's header.
 - **The OpenBao VM is lost:** deploy `home.openbao` again from the UI, then restore its latest snapshot ([roles/openbao](roles/openbao/README.md#backups)).
-- **The UI machine is lost:** from a workstation, unpack the latest backup and rerun `playbooks/ui-host.yaml` with `-e ui_host_bootstrap_from=<the backup's folder>`. Then give it the network files with `-e ui_host_networks_from=<a folder with them>`, from a clone of the remote. That makes them a new first commit, so the remote's history isn't carried over. To keep it, replace `/var/lib/nixlab/networks` on the UI machine with a clone of the remote, as `nixlab`.
+- **The UI machine is lost:** on a workstation, unpack the latest backup, then run:
+
+  ```bash
+  ansible-playbook playbooks/ui-host.yaml -e ui_host_bootstrap_from=<the backup's folder> \
+    -e ui_host_networks_from=<the remote's URL, or a clone of it>
+  ```
+
+  That gives the new machine the backup's secrets, Proxmox token, keys and accounts, plus the network repository with its history, tags and remote. A URL is cloned on the workstation, with its credentials. The new machine has a new SSH key, so on the UI's **Remote** page use **Gitea on home** (or add the key to your remote yourself), then select a release.
 
 Running hosts keep working through all of these: their SSH trust and TLS certificates are on the hosts.
 
