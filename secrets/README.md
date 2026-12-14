@@ -97,5 +97,5 @@ The UI machine holds this folder and runs every deploy, so the files above are m
   - the UI's accounts;
   - each host's secrets as OpenBao holds them.
 
-  It isn't encrypted. Keep it somewhere that is neither the UI machine nor OpenBao, and take a new one after changes. OpenBao snapshots aren't in it: make them with `openbao-backup.yaml`.
+  It isn't encrypted. Keep it somewhere that is neither the UI machine nor OpenBao, and take a new one after changes. It includes the OpenBao snapshots in `secrets/<network>/backups/`, so run `openbao-backup.yaml` first for a current one.
 - **A workstation** keeps no `secrets/` once it has moved to the core ([MIGRATING-TO-HOME-CORE.md](../docs/MIGRATING-TO-HOME-CORE.md), step 8). It trusts home's TLS root and SSH host CA from `public/home/` in a clone of the network repository.
