@@ -89,7 +89,7 @@ This deploys a throwaway network from a workstation. Each step links to the sect
    ssh-keygen -t ed25519 -f ~/.ssh/nixos-deployment
    ```
 
-2. **Point it at Proxmox.** Create an API token (see [Prerequisites](#prerequisites)), put it and the key paths in `proxmox/.env` ([Configuration](#configuration)), and check the host, node and addresses in `proxmox/vars.yaml`.
+2. **Point it at Proxmox.** Create a user and API token for the playbooks ([Creating the Proxmox user and API token](#creating-the-proxmox-user-and-api-token)), put its secret and the key paths in `proxmox/.env` ([Configuration](#configuration)), and check the host, node and addresses in `proxmox/vars.yaml`.
 
 3. **Build the template**, VM 110 ([Building the template](#building-the-template)):
 
@@ -199,7 +199,98 @@ On the workstation:
 
 On Proxmox:
 
-- An API token for `ansible@pve` with the ID `automation`, allowed to manage VMs and upload ISOs to the `local` storage. Setting VM tags and notes uses `VM.Config.Options`, setting a VM's [CPU type and cores](networks/README.md#cpu-type-cores-and-memory) uses `VM.Config.CPU` and its memory `VM.Config.Memory`, and restarting a VM with `-e proxmox_vm_restart=true` uses `VM.PowerMgmt`. The `PVEVMAdmin` role includes all of these; check the token with `pveum user token permissions ansible@pve automation --path /vms`. Creating or removing an isolated bridge also needs `Sys.Modify` on `/nodes/com`.
+- **A user and API token for automation**, as below.
+
+### Creating the Proxmox user and API token
+
+The playbooks don't log in to Proxmox as you. They use an API token that belongs to a separate user, `ansible@pve`, and has only the permissions the project needs. This keeps your own login out of `proxmox/.env`. You can see the user's changes in the Proxmox task log, and you can revoke the token without touching your own account.
+
+You'll make four things:
+
+| Thing | Value | Why |
+|---|---|---|
+| A user | `ansible@pve` | Owns the token. The `pve` realm keeps the user inside Proxmox, with no Linux account on the host and no password to manage. |
+| An API token | ID `automation` | What the playbooks log in with. The full token ID is `ansible@pve!automation`. |
+| Two custom roles | `NixlabStorage`, `NixlabNode` | Proxmox's built-in roles don't cover ISO uploads and bridge changes without granting much more. |
+| Permissions | below | Proxmox grants nothing by default. A user or token with no permissions can log in but can't see anything. |
+
+The names `ansible@pve` and `automation` are what `proxmox/vars.yaml` expects (`proxmox_api_user`, `proxmox_api_token_id`). If you choose others, change them there too.
+
+**What each permission is for:**
+
+| Path | Role | Lets the playbooks |
+|---|---|---|
+| `/vms` | `PVEVMAdmin` (built in) | Create, clone, configure, start, stop and delete VMs, and set their CPU, memory, tags and notes |
+| `/storage` | `NixlabStorage`: `Datastore.Audit`, `Datastore.AllocateSpace`, `Datastore.AllocateTemplate` | Upload the installer ISO to `local`, and create VM and data disks on `local-lvm` |
+| `/nodes/<node>` | `NixlabNode`: `Sys.Audit`, `Sys.Modify` | Read the node's state and networks, and create or remove isolated bridges (`vmbr1` and up) |
+| `/sdn/zones/localnetwork` | `PVESDNUser` (built in) | Attach a VM's network card to a bridge. Proxmox VE 8 and later check this; on 7, skip it. |
+
+#### On the command line
+
+Open a shell on the Proxmox host as root: SSH in, or use **Datacenter → your node → Shell** in the web interface. Set `NODE` to your node's name, the one shown under **Datacenter** and in `proxmox_node` in `proxmox/vars.yaml`:
+
+```bash
+NODE=com
+
+# 1. The user
+pveum user add ansible@pve --comment "nixlab automation"
+
+# 2. The roles Proxmox doesn't have built in
+pveum role add NixlabStorage --privs "Datastore.Audit,Datastore.AllocateSpace,Datastore.AllocateTemplate"
+pveum role add NixlabNode --privs "Sys.Audit,Sys.Modify"
+
+# 3. The user's permissions
+pveum acl modify /vms --users ansible@pve --roles PVEVMAdmin
+pveum acl modify /storage --users ansible@pve --roles NixlabStorage
+pveum acl modify /nodes/$NODE --users ansible@pve --roles NixlabNode
+pveum acl modify /sdn/zones/localnetwork --users ansible@pve --roles PVESDNUser   # Proxmox VE 8+
+
+# 4. The token, with the user's permissions (see "Privilege separation" below)
+pveum user token add ansible@pve automation --privsep 0 --comment "nixlab playbooks"
+```
+
+The last command prints a table with a `value` row. **That value is the token secret, and Proxmox shows it only once.** Copy it into `proxmox/.env` now ([Configuration](#configuration)):
+
+```bash
+export PROXMOX_TOKEN_SECRET='<the value>'
+```
+
+If you lose it, delete the token and make a new one: `pveum user token remove ansible@pve automation`, then run step 4 again.
+
+#### In the web interface
+
+The same steps, all under **Datacenter → Permissions**:
+
+1. **Users → Add.** User name `ansible`, realm **Proxmox VE authentication server** (`pve`). Leave the password empty.
+2. **Roles → Create**, twice. `NixlabStorage` with `Datastore.Audit`, `Datastore.AllocateSpace` and `Datastore.AllocateTemplate`. `NixlabNode` with `Sys.Audit` and `Sys.Modify`.
+3. **Permissions → Add → User Permission**, once for each row of the table above. Path, user `ansible@pve`, role. Leave **Propagate** checked.
+4. **API Tokens → Add.** User `ansible@pve`, token ID `automation`, and **uncheck Privilege Separation**. Copy the secret from the dialog before you close it.
+
+#### Privilege separation
+
+A Proxmox token can have its own permissions (privilege separation on) or share its user's (off). With it on, which is the default in the web interface, the token starts with no permissions even when the user has them, and every playbook fails with `403 Permission check failed`. The steps above turn it off, so the permissions you gave the user are the token's.
+
+If you'd rather keep it on, give each permission in step 3 to the token as well: `--tokens 'ansible@pve!automation'` in place of `--users ansible@pve`, or **Add → API Token Permission** in the web interface.
+
+#### Checking it
+
+On the Proxmox host, list what the token can do:
+
+```bash
+pveum user token permissions ansible@pve automation
+```
+
+The list should include `/vms`, `/storage` and `/nodes/<node>` with the privileges above. If it's empty, privilege separation is on.
+
+From the workstation, check that the token works over the network. Use `proxmox_api_host` from `proxmox/vars.yaml`:
+
+```bash
+source proxmox/.env
+curl -sk -H "Authorization: PVEAPIToken=ansible@pve!automation=$PROXMOX_TOKEN_SECRET" \
+  https://proxmox.home.lan:8006/api2/json/nodes
+```
+
+A JSON list with your node means it works. `401` means the token ID or secret is wrong. An empty `data` list means the token has no `Sys.Audit` on the node, usually because privilege separation is on. `-k` skips the certificate check, since Proxmox's own certificate is self-signed; the playbooks do the same (`proxmox_validate_certs: false`).
 
 ## Configuration
 
