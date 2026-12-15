@@ -88,7 +88,7 @@ class Validation(unittest.TestCase):
 
     def test_reach_only_from_dmz(self):
         host(self.configs, "lab", "forge")["reach"] = [{"host": "postgres", "port": 5432}]
-        self.assertError("reach is only used on hosts with zone: dmz")
+        self.assertError("Bare names are for DMZ hosts reaching the LAN")
 
     def test_reach_unknown_host(self):
         host(self.configs, "lab", "proxy")["reach"] = [{"host": "nope", "port": 5432}]

@@ -265,6 +265,29 @@ def _int(value):
         return None
 
 
+def _known_ports(host, hosts):
+    """TCP ports a host is known to listen on, from its network file: SSH,
+    its type's *_port settings (or their defaults; public_* ports are what
+    links show, not what it listens on), its proxy: and expose: entries,
+    and 443 and 80 for a gitea on a home network that serves HTTPS itself.
+    Only for warnings: a role may listen where nothing records it."""
+    ports = {22}
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    props = (settings_schema(host.get("type")) or {}).get("properties", {})
+    for key, spec in props.items():
+        if (key == "port" or key.endswith("_port")) and not key.startswith("public_"):
+            value = _int(settings.get(key, spec.get("default")))
+            if value is not None:
+                ports.add(value)
+    for key in ("proxy", "expose"):
+        for entry in host.get(key) or []:
+            if isinstance(entry, dict) and _int(entry.get("port")) is not None:
+                ports.add(_int(entry.get("port")))
+    if host.get("type") == "gitea" and settings.get("https") is not False:
+        ports |= {443, 80}
+    return ports
+
+
 class _Checker:
     def __init__(self, template_vm_id, template_ip):
         self.errors = []
@@ -669,28 +692,81 @@ class _Checker:
             ports[(proto, wan_port)] = host["name"]
 
     def check_reach(self, net, where, host, zone):
-        """reach: on a DMZ host. Targets are checked in run(), once every
-        host of the network is known."""
+        """reach: entries. A bare host name is a LAN host of the same
+        network, from a DMZ host. A host ID, <upstream>.<host>, is a host on
+        the network's upstream, from any host but the router
+        (docs/plans/UPSTREAM-REACH.md). Targets are checked in run(), once
+        every network's hosts are known."""
         reach = host.get("reach")
         if not isinstance(reach, list):
             self.error(where, "reach must be a list.")
             return
-        if zone != "dmz":
-            self.error(where, "reach is only used on hosts with zone: dmz; LAN hosts already reach the DMZ.")
+        if host.get("type") == "router":
+            self.error(where, "reach isn't used on a router; set it on the host that opens the connection.")
             return
         for entry in reach:
             if not isinstance(entry, dict):
                 self.error(where, f"reach entry {entry!r} must be a mapping with host and port.")
                 continue
-            label = f"reach entry {entry.get('host')}:{entry.get('port')}"
+            target = entry.get("host")
+            label = f"reach entry {target}:{entry.get('port')}"
             for key in sorted(set(entry) - REACH_KEYS):
                 self.error(where, f"{label}: unknown setting {key}.")
             port = _int(entry.get("port"))
             if port is None or not 1 <= port <= 65535:
                 self.error(where, f"{label}: port must be from 1 to 65535.")
-            if entry.get("proto", "tcp") not in ("tcp", "udp"):
+            proto = entry.get("proto", "tcp")
+            if proto not in ("tcp", "udp"):
                 self.error(where, f"{label}: proto must be tcp or udp.")
-            self.pending_reach.append((net, where, label, entry.get("host")))
+            if isinstance(target, str) and "." in target:
+                if net["type"] != "isolated":
+                    self.error(where, f"{label}: hosts on a home network reach each other already; "
+                                      "reach with a host ID is for isolated networks.")
+                else:
+                    self.pending_upstream_reach.append((net, where, label, target, port, proto))
+            elif zone != "dmz":
+                self.error(where, f"{label}: a LAN host can only reach a host on the upstream network, "
+                                  f"named {net.get('upstream') or '<upstream>'}.<host>. "
+                                  "Bare names are for DMZ hosts reaching the LAN; LAN hosts already reach the DMZ.")
+            else:
+                self.pending_reach.append((net, where, label, target))
+
+    def check_upstream_reach(self, net, where, label, target, port, proto):
+        """A reach: entry naming <network>.<host>: a host on this network's
+        upstream, not a router or an openbao host. Warns when the port isn't
+        one the host is known to listen on, or the router doesn't block the
+        address anyway."""
+        network, _, name = target.partition(".")
+        upstream = net.get("upstream")
+        if network != upstream:
+            self.error(where, f"{label}: a host ID in reach must name a host on this network's upstream, "
+                              f"{upstream}, not on {network}. Isolated networks don't reach each other.")
+            return
+        hosts = {h.get("name"): h for h in self.hosts_by_network.get(network, [])}
+        other = hosts.get(name)
+        if other is None:
+            self.error(where, f"{label}: {name} isn't a host of network {network}.")
+            return
+        if other.get("type") == "router":
+            self.error(where, f"{label}: {target} is a router; reach names the host that serves the port.")
+            return
+        if other.get("type") == "openbao":
+            self.error(where, f"{label}: {target} is an OpenBao. Isolated networks have no business with "
+                              "another network's OpenBao (docs/plans/completed/NETWORK-SECURITY.md, 4.4); "
+                              "hosts get what they need from it at deploy time.")
+            return
+        if port is not None and proto == "tcp" and port not in _known_ports(other, self.hosts_by_network.get(network, [])):
+            self.warn(where, f"{label}: {target} isn't known to listen on tcp {port}. "
+                             "Check the port, or ignore this if its role listens there without a setting.")
+        ip = _addr(other.get("ip"))
+        router = next((h for h in self.hosts_by_network.get(net["name"], []) if h.get("type") == "router"), None)
+        blocked = ((router or {}).get("settings") or {}).get("blocked_networks")
+        if blocked is None:
+            blocked = (settings_schema("router") or {}).get("properties", {}).get("blocked_networks", {}).get("default", [])
+        nets = [n for n in (_net(b) for b in blocked if isinstance(b, str)) if n is not None]
+        if ip is not None and nets and not any(ip in n for n in nets):
+            self.warn(where, f"{label}: {other.get('ip')} isn't in the router's blocked_networks, "
+                             "so it is reached anyway and this entry changes nothing.")
 
     def check_proxy_routes(self, net, where, host, kind):
         routes = host.get("proxy")
@@ -1108,6 +1184,7 @@ class _Checker:
         self.pending_wan = []
         self.pending_vpn_ports = []
         self.pending_reach = []
+        self.pending_upstream_reach = []
         parsed = []
         # Networks first, so hosts can check against any network's settings.
         for item in network_files:
@@ -1162,6 +1239,8 @@ class _Checker:
             elif other.get("zone", "lan") != "lan" or other.get("type") == "router":
                 self.error(where, f"{label}: {target} isn't a LAN host. reach only opens DMZ → LAN; "
                                   "DMZ hosts already reach each other.")
+        for args in self.pending_upstream_reach:
+            self.check_upstream_reach(*args)
         self.check_home_names()
         for net, config in parsed:
             self.check_security(net, config)
@@ -1375,6 +1454,11 @@ def network_config_inventory(network_configs):
       nics     extra network cards: a router's LAN card (net1) on its own
                bridge, and its DMZ card (net2) when the network has a DMZ
       expose   ports forwarded to it from its router's WAN address
+      reached_from
+               the isolated networks whose upstream rules name it:
+               {network, router_id, wan_ip, ports} by network name. Their
+               routers hold its address, so they are redeployed when it
+               changes; it sees their connections from wan_ip.
       dns_name its name in its router's DNS server, <name>.<domain>, or ""
                on a home network, which has no DNS server here
     and each network has:
@@ -1392,6 +1476,10 @@ def network_config_inventory(network_configs):
       dmz_rules      what DMZ hosts may reach on the LAN: {name, src_host,
                      src_ip, dst_host, dst_ip, proto, port}. Built from proxy
                      routes (a DMZ proxy to its LAN backends) and reach:.
+      upstream_rules what its hosts may reach on the upstream network, from
+                     reach: entries naming <upstream>.<host>: {name,
+                     src_host, src_ip, src_zone, dst_host (the host ID),
+                     dst_ip, proto, port}. [] on a home network.
       vpn            its router's WireGuard VPN, or {}: cidr, prefix_length,
                      address (the router's), port, endpoint, peers
                      ({name, ip, public_key}; public_key "" means the deploy
@@ -1439,6 +1527,7 @@ def network_config_inventory(network_configs):
             "vpn": {},
             "dmz": _dmz(net.get("dmz")),
             "dmz_rules": [],
+            "upstream_rules": [],
             "security": _resolve_security(
                 name, net.get("security"),
                 next((h["name"] for h in config.get("hosts") or [] if h["type"] == "openbao"), None)),
@@ -1479,6 +1568,19 @@ def network_config_inventory(network_configs):
                                          + ["127.0.0.0/8"])
         if net["dmz"]:
             net["dmz_rules"] = _dmz_rules(net, config["hosts"])
+    reached_from = {}
+    for name, config in network_configs.items():
+        net = networks[name]
+        if net["type"] != "isolated":
+            continue
+        upstream_hosts = (network_configs.get(net["upstream"]) or {}).get("hosts") or []
+        net["upstream_rules"] = _upstream_rules(config["hosts"], upstream_hosts)
+        for r in net["upstream_rules"]:
+            entry = reached_from.setdefault(r["dst_host"], {}).setdefault(
+                name, {"network": name, "router_id": net["router_id"], "wan_ip": net["router_wan_ip"], "ports": []})
+            port = f"{r['proto']}/{r['port']}"
+            if port not in entry["ports"]:
+                entry["ports"].append(port)
 
     hosts = {}
     for name, config in network_configs.items():
@@ -1525,6 +1627,7 @@ def network_config_inventory(network_configs):
                           + ([{"interface": "net2", "bridge": net["dmz"]["bridge"]}] if net["dmz"] else []))
                          if is_router else []),
                 "expose": _expose_entries(h),
+                "reached_from": [v for _, v in sorted(reached_from.get(host_id(name, h["name"]), {}).items())],
                 "dns_name": f"{h['name']}.{net['domain']}" if net["type"] == "isolated" else "",
                 "aliases": list(h.get("aliases") or []),
                 # Its full names, for certificates: on a home network
@@ -1583,6 +1686,8 @@ def _dmz_rules(net, hosts):
                 wanted.append((net["proxy"], r["host"], "tcp", r["port"], f"proxy route {r['name']}"))
     for h in hosts:
         for e in h.get("reach") or []:
+            if "." in str(e["host"]):  # a host on the upstream: _upstream_rules
+                continue
             wanted.append((h["name"], e["host"], e.get("proto", "tcp"), int(e["port"]), "reach"))
     rules, seen = [], set()
     for src, dst, proto, port, why in wanted:
@@ -1593,6 +1698,28 @@ def _dmz_rules(net, hosts):
                       "src_host": src, "src_ip": str(by_name[src]["ip"]),
                       "dst_host": dst, "dst_ip": str(by_name[dst]["ip"]),
                       "proto": proto, "port": port})
+    return rules
+
+
+def _upstream_rules(hosts, upstream_hosts):
+    """What a network's hosts may reach on its upstream: each host's reach:
+    entries naming <upstream>.<host>, in host order. Duplicates are dropped."""
+    by_name = {h["name"]: h for h in upstream_hosts}
+    rules, seen = [], set()
+    for h in hosts:
+        for e in h.get("reach") or []:
+            if "." not in str(e["host"]):
+                continue
+            proto, port = e.get("proto", "tcp"), int(e["port"])
+            key = (h["name"], e["host"], proto, port)
+            if key in seen:
+                continue
+            seen.add(key)
+            dst = by_name[str(e["host"]).partition(".")[2]]
+            rules.append({"name": f"{h['name']} to {e['host']} {proto}/{port}",
+                          "src_host": h["name"], "src_ip": str(h["ip"]), "src_zone": _zone(h),
+                          "dst_host": e["host"], "dst_ip": str(dst["ip"]),
+                          "proto": proto, "port": port})
     return rules
 
 

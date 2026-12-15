@@ -8,7 +8,9 @@ The first use is letting agent-developer's `gitea-runner` and workstations use t
 
 ## Progress
 
-Not started. Waiting on the decisions in section 3.
+In progress, taking the recommended option of each decision in section 3.
+
+- [x] Phase 1: validation and inventory
 
 ## 1. Target
 
