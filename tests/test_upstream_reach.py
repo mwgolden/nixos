@@ -14,6 +14,8 @@ import subprocess
 import tempfile
 import unittest
 
+import importlib.util
+
 import yaml
 
 from test_derived import host
@@ -22,6 +24,10 @@ from test_network_config import TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, netw
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ANSIBLE_PLAYBOOK = ROOT / ".venv" / "bin" / "ansible-playbook"
+
+spec = importlib.util.spec_from_file_location("network_diagram", ROOT / "plugins" / "filter" / "network_diagram.py")
+nd = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(nd)
 
 WEB = {"name": "web", "type": "webserver", "vm_id": 117, "ip": "10.1.0.17"}
 
@@ -222,6 +228,118 @@ class RouterVars(unittest.TestCase):
         text = " ".join(self.render().split())
         self.assertIn("upstreamRules = [ ];", text)
         self.assertIn("upstreamHostRecords = [ ];", text)
+
+
+def two_hosts(c):
+    """web reaches home.gitea on 3000; postgres has no rule."""
+    add_reach(c, {"host": "home.gitea", "port": 3000})
+
+
+class Checks(unittest.TestCase):
+    def setUp(self):
+        self.inv = inventory(two_hosts)
+
+    def test_reachable_with_a_rule(self):
+        self.assertEqual(nc.reachable_targets(self.inv["hosts"]["lab.web"], self.inv), [
+            {"name": "home.gitea (web to home.gitea tcp/3000)", "host": "192.168.1.14", "port": 3000}])
+
+    def test_nothing_reachable_without_a_rule(self):
+        self.assertEqual(nc.reachable_targets(self.inv["hosts"]["lab.postgres"], self.inv), [])
+
+    def test_ssh_blocked_without_a_rule_for_it(self):
+        blocked = nc.blocked_targets(self.inv["hosts"]["lab.web"], self.inv)
+        self.assertIn({"name": "home.gitea tcp 22 (SSH, which no rule from this host allows)",
+                       "host": "192.168.1.14", "port": 22}, blocked)
+        self.assertNotIn(3000, [t["port"] for t in blocked if t["host"] == "192.168.1.14"])
+
+    def test_ssh_not_blocked_when_a_rule_allows_it(self):
+        inv = inventory(lambda c: add_reach(c, {"host": "home.gitea", "port": 22}))
+        blocked = nc.blocked_targets(inv["hosts"]["lab.web"], inv)
+        self.assertEqual([t for t in blocked if t["host"] == "192.168.1.14"], [])
+
+    def test_other_hosts_are_blocked_from_the_rules_port(self):
+        blocked = [t for t in nc.blocked_targets(self.inv["hosts"]["lab.postgres"], self.inv)
+                   if t["host"] == "192.168.1.14"]
+        self.assertEqual(blocked, [
+            {"name": "home.gitea tcp 22 (SSH, which no rule from this host allows)", "host": "192.168.1.14", "port": 22},
+            {"name": "home.gitea tcp 3000 (a port only other hosts' rules allow)", "host": "192.168.1.14",
+             "port": 3000}])
+
+    def test_routers_have_no_targets(self):
+        self.assertEqual(nc.reachable_targets(self.inv["hosts"]["lab.router"], self.inv), [])
+
+    def test_client_networks_of_a_reached_host(self):
+        self.assertEqual(nc.host_client_networks(self.inv["hosts"]["home.gitea"], self.inv),
+                         ["192.168.1.0/24", "192.168.1.13/32"])
+        self.assertEqual(nc.host_client_networks(self.inv["hosts"]["home.webserver"], self.inv), ["192.168.1.0/24"])
+
+
+class Diagram(unittest.TestCase):
+    def setUp(self):
+        self.inv = inventory(lambda c: add_reach(c, {"host": "home.gitea", "port": 3000},
+                                                 {"host": "home.gitea", "port": 22}))
+        self.deployed = ["home.gitea"]
+
+    def test_upstream_host_node_and_edge(self):
+        model = nd.network_diagram_model(self.inv, "lab", self.deployed)
+        node = next(n for n in model["nodes"] if n["kind"] == "upstream_host")
+        self.assertEqual(node, {"id": "up_h_gitea", "kind": "upstream_host", "group": None, "shape": "box",
+                                "lines": ["home.gitea", "gitea, 192.168.1.14"], "pending": False,
+                                "network": "home", "host": "home.gitea", "name": "gitea", "type": "gitea",
+                                "deployed": True})
+        self.assertIn({"from": "h_web", "to": "up_h_gitea", "kind": "flow", "lines": ["reach tcp 3000, tcp 22"]},
+                      model["edges"])
+        self.assertNotIn("up_h_gitea", model["pending"])
+
+    def test_home_shows_the_incoming_edge(self):
+        model = nd.network_diagram_model(self.inv, "home", self.deployed)
+        self.assertIn({"from": "r_lab", "to": "h_gitea", "kind": "flow", "lines": ["reach tcp 3000, tcp 22"]},
+                      model["edges"])
+
+    def test_markdown_tables(self):
+        lab = nd.network_diagram(self.inv, "lab", self.deployed)
+        self.assertIn("## Upstream rules", lab)
+        self.assertIn("| web 10.1.0.17 | home.gitea 192.168.1.14 | tcp 3000 |", lab)
+        self.assertIn('h_web -.->|"reach tcp 3000, tcp 22"| up_h_gitea', lab)
+        home = nd.network_diagram(self.inv, "home", self.deployed)
+        self.assertIn("## Reached from isolated networks", home)
+        self.assertIn("| gitea | lab (router lab.router) | 192.168.1.13 | tcp 3000, tcp 22 |", home)
+
+    def test_nothing_without_rules(self):
+        inv = inventory()
+        self.assertFalse(any(n["kind"] == "upstream_host" for n in nd.network_diagram_model(inv, "lab", [])["nodes"]))
+        self.assertNotIn("Upstream rules", nd.network_diagram(inv, "lab", []))
+        self.assertNotIn("Reached from", nd.network_diagram(inv, "home", []))
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class Reminder(unittest.TestCase):
+    """playbooks/tasks/upstream-reminder.yml, run on localhost."""
+
+    def run_reminder(self, hosts, mutate=None):
+        d = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d)
+        (d / "play.yaml").write_text(yaml.safe_dump([{
+            "hosts": "localhost", "gather_facts": False,
+            "tasks": [{"ansible.builtin.include_tasks": str(ROOT / "playbooks" / "tasks" / "upstream-reminder.yml")}],
+        }]))
+        (d / "extra.json").write_text(json.dumps({"nixlab": inventory(mutate), "upstream_reminder_hosts": hosts}))
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_"))}
+        env.update(ANSIBLE_NOCOLOR="1", ANSIBLE_CONFIG=str(ROOT / "ansible.cfg"))
+        result = subprocess.run([str(ANSIBLE_PLAYBOOK), str(d / "play.yaml"), "-e", f"@{d / 'extra.json'}"],
+                                cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:])
+        return result.stdout
+
+    def test_names_the_router(self):
+        out = self.run_reminder(["home.gitea", "home.webserver"], two_hosts)
+        self.assertIn("home.gitea is reached from network lab (tcp/3000). If its address changed, redeploy lab.router: "
+                      "ansible-playbook playbooks/deploy-host.yaml -e network=lab -e host=router", out)
+
+    def test_quiet_otherwise(self):
+        out = self.run_reminder(["home.webserver"], two_hosts)
+        self.assertIn("skipping", out)
+        self.assertNotIn("is reached from", out)
 
 
 if __name__ == "__main__":

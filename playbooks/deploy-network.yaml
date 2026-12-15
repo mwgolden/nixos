@@ -169,6 +169,11 @@
         groups['nixlab_deploy'] | map('extract', hostvars, 'proxmox_vm_hardware')
         | select('defined') | selectattr('pending') | list | length > 0
 
+    - name: Remind which routers to redeploy when reached hosts' addresses change
+      ansible.builtin.include_tasks: tasks/upstream-reminder.yml
+      vars:
+        upstream_reminder_hosts: "{{ groups['nixlab_deploy'] }}"
+
     - name: Check the network from here and report
       ansible.builtin.include_role:
         name: network_verify

@@ -1740,7 +1740,9 @@ def host_client_networks(vm, inventory):
     when there is one, and the upstream network's when the host exposes
     ports through its router (forwarded connections keep their upstream
     source address). A LAN host also gets each DMZ host that a DMZ rule lets
-    reach it, as a /32. A DMZ host also gets its DMZ subnet."""
+    reach it, as a /32. A DMZ host also gets its DMZ subnet. A host that
+    isolated networks' upstream rules name gets each of their routers'
+    WAN addresses as a /32: the source address it sees."""
     net = vm["network"]
     dmz = net.get("dmz") or {}
     cidrs = [dmz["cidr"], net["cidr"]] if vm.get("zone") == "dmz" else [net["cidr"]]
@@ -1751,6 +1753,9 @@ def host_client_networks(vm, inventory):
         cidrs.append(net["vpn"]["cidr"])
     if vm.get("expose") and net["type"] == "isolated" and net["upstream"] in inventory["networks"]:
         cidrs.append(inventory["networks"][net["upstream"]]["cidr"])
+    for r in vm.get("reached_from") or []:
+        if r["wan_ip"] and f"{r['wan_ip']}/32" not in cidrs:
+            cidrs.append(f"{r['wan_ip']}/32")
     return cidrs
 
 
@@ -2244,6 +2249,21 @@ def blocked_targets(vm, inventory, proxmox_ip=""):
         if other["type"] == "openbao" and other["network"]["name"] != net["name"]:
             port = int((other.get("settings") or {}).get("port", DEFAULT_OPENBAO_PORT))
             targets.append({"name": f"{other['id']}'s OpenBao", "host": other["ip"], "port": port})
+    # Each upstream host that upstream rules name: SSH unless a rule from
+    # this host allows it (every VM listens on 22, so a timeout shows the
+    # router dropped it), and each rule's port that isn't this host's, so
+    # the rules are shown to be per host.
+    mine = {(r["dst_host"], r["proto"], r["port"]) for r in net.get("upstream_rules") or []
+            if r["src_host"] == vm["name"]}
+    checked = set()
+    for r in net.get("upstream_rules") or []:
+        for port in (22, r["port"]):
+            key = (r["dst_host"], port)
+            if r["proto"] != "tcp" or key in checked or (r["dst_host"], "tcp", port) in mine:
+                continue
+            checked.add(key)
+            why = "SSH, which no rule from this host allows" if port == 22 else "a port only other hosts' rules allow"
+            targets.append({"name": f"{r['dst_host']} tcp {port} ({why})", "host": r["dst_ip"], "port": port})
     # From the DMZ, SSH on each LAN host: every VM listens on 22, so a
     # timeout shows the router dropped it, not that nothing was there.
     if vm.get("zone") == "dmz":
@@ -2257,14 +2277,18 @@ def blocked_targets(vm, inventory, proxmox_ip=""):
 
 
 def reachable_targets(vm, inventory):
-    """Places a host must reach through its router, on a network with a DMZ:
-    from the LAN, SSH on each DMZ host; from the DMZ, each TCP rule from this
-    host to the LAN. A refusal counts as reached: the packet got through,
-    the service just isn't up."""
+    """Places a host must reach through its router: each TCP upstream rule
+    from this host, and on a network with a DMZ, from the LAN SSH on each
+    DMZ host and from the DMZ each TCP rule from this host to the LAN. A
+    refusal counts as reached: the packet got through, the service just
+    isn't up."""
     net = vm["network"]
-    if net["type"] != "isolated" or vm["type"] == "router" or not net.get("dmz"):
+    if net["type"] != "isolated" or vm["type"] == "router":
         return []
-    targets = []
+    targets = [{"name": f"{r['dst_host']} ({r['name']})", "host": r["dst_ip"], "port": r["port"]}
+               for r in net.get("upstream_rules") or [] if r["src_host"] == vm["name"] and r["proto"] == "tcp"]
+    if not net.get("dmz"):
+        return targets
     if vm["zone"] == "lan":
         for h in inventory["hosts"].values():
             if h["network"]["name"] == net["name"] and h["zone"] == "dmz":
