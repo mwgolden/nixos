@@ -1480,6 +1480,11 @@ def network_config_inventory(network_configs):
                      reach: entries naming <upstream>.<host>: {name,
                      src_host, src_ip, src_zone, dst_host (the host ID),
                      dst_ip, proto, port}. [] on a home network.
+      upstream_dns_records
+                     {names, ip} for each upstream host its rules name, which
+                     its router's DNS server answers too: the host's full
+                     names (<name>.home.arpa and each alias), as in its
+                     certificate. Nothing else of the upstream is published.
       vpn            its router's WireGuard VPN, or {}: cidr, prefix_length,
                      address (the router's), port, endpoint, peers
                      ({name, ip, public_key}; public_key "" means the deploy
@@ -1528,6 +1533,7 @@ def network_config_inventory(network_configs):
             "dmz": _dmz(net.get("dmz")),
             "dmz_rules": [],
             "upstream_rules": [],
+            "upstream_dns_records": [],
             "security": _resolve_security(
                 name, net.get("security"),
                 next((h["name"] for h in config.get("hosts") or [] if h["type"] == "openbao"), None)),
@@ -1575,6 +1581,12 @@ def network_config_inventory(network_configs):
             continue
         upstream_hosts = (network_configs.get(net["upstream"]) or {}).get("hosts") or []
         net["upstream_rules"] = _upstream_rules(config["hosts"], upstream_hosts)
+        by_name = {h["name"]: h for h in upstream_hosts}
+        for dst in dict.fromkeys(r["dst_host"] for r in net["upstream_rules"]):
+            h = by_name[dst.partition(".")[2]]
+            net["upstream_dns_records"].append({
+                "names": [f"{n}.{HOME_SUFFIX}" for n in [h["name"]] + list(h.get("aliases") or [])],
+                "ip": str(h["ip"])})
         for r in net["upstream_rules"]:
             entry = reached_from.setdefault(r["dst_host"], {}).setdefault(
                 name, {"network": name, "router_id": net["router_id"], "wan_ip": net["router_wan_ip"], "ports": []})

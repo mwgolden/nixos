@@ -18,6 +18,10 @@
 #
 # DMZ hosts are treated like LAN hosts, except that the LAN can reach them
 # but they can't reach the LAN, apart from the ports in dmzRules.
+#
+# upstreamRules let one LAN or DMZ host reach one host and port on the
+# upstream network (reach: entries naming <upstream>.<host>), masqueraded
+# like internet traffic. They come before the drops of blockedNetworks.
 
 { config, lib, pkgs, ... }:
 
@@ -32,6 +36,11 @@ let
   dmzRuleLines = lib.concatMapStrings (rule: ''
     iifname "${dmz}" oifname "${lan}" ip saddr ${rule.srcAddress} ip daddr ${rule.dstAddress} ${rule.proto} dport ${toString rule.port} accept comment "DMZ: ${rule.name}"
   '') vars.dmzRules;
+  # One accept per upstream rule: this host to this upstream host and port,
+  # out of the WAN only.
+  upstreamRuleLines = lib.concatMapStrings (rule: ''
+    iifname "${if rule.zone == "dmz" then dmz else lan}" oifname "${wan}" ip saddr ${rule.srcAddress} ip daddr ${rule.dstAddress} ${rule.proto} dport ${toString rule.port} accept comment "upstream: ${rule.name}"
+  '') vars.upstreamRules;
   blocked = lib.concatStringsSep ", " vars.blockedNetworks;
 in
 {
@@ -87,10 +96,11 @@ in
     # The NAT module adds "accept LAN to WAN" (and DMZ to WAN) to these
     # rules. The home LAN is also reached through the WAN, so the drops have
     # to come first (mkBefore). The DMZ's subnet is a private network too,
-    # so LAN to DMZ and the DMZ rules have to come before the drops.
+    # so LAN to DMZ and the DMZ rules have to come before the drops. So do
+    # the upstream rules: every upstream address is a private one.
     extraForwardRules = lib.mkBefore (lib.optionalString vars.dmz.enable (dmzRuleLines + ''
       iifname "${lan}" oifname "${dmz}" accept comment "LAN may reach the DMZ"
-    '') + ''
+    '') + upstreamRuleLines + ''
       iifname "${lan}" ip daddr { ${blocked} } counter drop comment "LAN may not reach private networks"
     '' + lib.optionalString vars.dmz.enable ''
       iifname "${dmz}" ip daddr { ${blocked} } counter drop comment "DMZ may not reach private networks"
@@ -171,7 +181,10 @@ in
       # forwarded upstream, and DHCP clients get it as their search domain.
       domain = vars.domain;
       local = "/${vars.domain}/";
-      host-record = map (r: "${r.name},${r.name}.${vars.domain},${r.ip}") vars.hostRecords;
+      host-record = map (r: "${r.name},${r.name}.${vars.domain},${r.ip}") vars.hostRecords
+        # Upstream hosts the upstream rules let hosts here reach, and no
+        # others: their full names, which their certificates carry.
+        ++ map (r: "${lib.concatStringsSep "," r.names},${r.ip}") vars.upstreamHostRecords;
 
       # The router and DNS options default to the address of the interface
       # the request came in on.

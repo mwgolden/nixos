@@ -211,6 +211,21 @@
   loop_control:
     label: "{{ item.name }}"
 
+- name: Check each upstream rule is in place
+  ansible.builtin.assert:
+    that:
+      - >-
+        ('"upstream: ' ~ item.name ~ '"') in forward_rules.stdout
+      # Before the drops, or it never matches.
+      - >-
+        forward_rules.stdout.find('"upstream: ' ~ item.name ~ '"')
+        < forward_rules.stdout.find('may not reach private networks')
+    fail_msg: "Upstream rule '{{ item.name }}' is missing from the forward rules, or comes after the drops."
+    quiet: true
+  loop: "{{ router_upstream_rules }}"
+  loop_control:
+    label: "{{ item.name }}"
+
 - name: Read the port forward rules
   ansible.builtin.command:
     cmd: nft list chain ip nixos-nat pre

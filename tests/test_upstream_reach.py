@@ -6,11 +6,22 @@ what uses it.
 """
 
 import copy
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import tempfile
 import unittest
+
+import yaml
 
 from test_derived import host
 from test_dmz import add_dmz
 from test_network_config import TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+ANSIBLE_PLAYBOOK = ROOT / ".venv" / "bin" / "ansible-playbook"
 
 WEB = {"name": "web", "type": "webserver", "vm_id": 117, "ip": "10.1.0.17"}
 
@@ -154,6 +165,63 @@ class Inventory(unittest.TestCase):
         self.assertEqual(inv["hosts"]["home.gitea"]["reached_from"], [
             {"network": "lab", "router_id": "lab.router", "wan_ip": "192.168.1.13", "ports": ["tcp/3000", "tcp/22"]}])
         self.assertEqual(inv["hosts"]["home.webserver"]["reached_from"], [])
+
+    def test_upstream_dns_records(self):
+        def mutate(c):
+            host(c, "home", "gitea")["aliases"] = ["git"]
+            add_reach(c, {"host": "home.gitea", "port": 443}, {"host": "home.gitea", "port": 22},
+                      {"host": "home.garage", "port": 3900})
+        inv = inventory(mutate)
+        self.assertEqual(inv["networks"]["lab"]["upstream_dns_records"], [
+            {"names": ["gitea.home.arpa", "git.home.arpa"], "ip": "192.168.1.14"},
+            {"names": ["garage.home.arpa"], "ip": "192.168.1.15"}])
+        self.assertEqual(inventory()["networks"]["lab"]["upstream_dns_records"], [])
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class RouterVars(unittest.TestCase):
+    """router-vars.nix as Ansible renders it with the role's defaults."""
+
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def render(self, mutate=None):
+        inv = inventory(mutate)
+        play = self.dir / "play.yaml"
+        role = ROOT / "roles" / "router"
+        play.write_text(yaml.safe_dump([{
+            "hosts": "localhost", "gather_facts": False,
+            "vars": {"role_path": str(role)},
+            "tasks": [
+                {"ansible.builtin.include_vars": {"file": str(role / "defaults" / "main.yml")}},
+                {"ansible.builtin.template": {"src": str(role / "templates" / "router-vars.nix.j2"),
+                                              "dest": str(self.dir / "router-vars.nix")}},
+            ],
+        }]))
+        (self.dir / "extra.json").write_text(json.dumps({"vm": inv["hosts"]["lab.router"], "nixlab": inv,
+                                                          "router_vpn_peers": []}))
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_"))}
+        env.update(ANSIBLE_NOCOLOR="1", ANSIBLE_CONFIG=str(ROOT / "ansible.cfg"))
+        result = subprocess.run([str(ANSIBLE_PLAYBOOK), str(play), "-e", f"@{self.dir / 'extra.json'}"],
+                                cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:])
+        return (self.dir / "router-vars.nix").read_text()
+
+    def test_rules_and_records(self):
+        def mutate(c):
+            host(c, "home", "gitea")["aliases"] = ["git"]
+            add_reach(c, {"host": "home.gitea", "port": 443})
+        text = self.render(mutate)
+        for wanted in ('name = "web to home.gitea tcp/443";', 'zone = "lan";', 'srcAddress = "10.1.0.17";',
+                       'dstAddress = "192.168.1.14";', 'proto = "tcp";', "port = 443;",
+                       '{ names = [ "gitea.home.arpa" "git.home.arpa" ]; ip = "192.168.1.14"; }'):
+            self.assertIn(wanted, text)
+
+    def test_none(self):
+        text = " ".join(self.render().split())
+        self.assertIn("upstreamRules = [ ];", text)
+        self.assertIn("upstreamHostRecords = [ ];", text)
 
 
 if __name__ == "__main__":

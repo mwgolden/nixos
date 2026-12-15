@@ -17,6 +17,14 @@
 {% endfor %}
   ];
 
+  # Upstream hosts that upstreamRules name: { names, ip }, answered by
+  # their full names, as in their certificates.
+  upstreamHostRecords = [
+{% for record in router_upstream_dns_records %}
+    { names = [ {% for name in record.names %}"{{ name }}" {% endfor %}]; ip = "{{ record.ip }}"; }
+{% endfor %}
+  ];
+
   dnsServers = [
 {% for server in router_dns_servers %}
     "{{ server }}"
@@ -50,6 +58,21 @@
 {% for rule in router_dmz_rules %}
     {
       name = "{{ rule.name }}";
+      srcAddress = "{{ rule.src_ip }}";
+      dstAddress = "{{ rule.dst_ip }}";
+      proto = "{{ rule.proto }}";
+      port = {{ rule.port | int }};
+    }
+{% endfor %}
+  ];
+
+  # Hosts' access to hosts on the upstream network: reach: entries naming
+  # <upstream>.<host>. zone is the source's, lan or dmz.
+  upstreamRules = [
+{% for rule in router_upstream_rules %}
+    {
+      name = "{{ rule.name }}";
+      zone = "{{ rule.src_zone }}";
       srcAddress = "{{ rule.src_ip }}";
       dstAddress = "{{ rule.dst_ip }}";
       proto = "{{ rule.proto }}";

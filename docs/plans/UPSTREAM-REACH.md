@@ -11,6 +11,7 @@ The first use is letting agent-developer's `gitea-runner` and workstations use t
 In progress, taking the recommended option of each decision in section 3.
 
 - [x] Phase 1: validation and inventory
+- [x] Phase 2: router. `configuration.nix` built in the `nixos-lab` container for no rules (forward chain unchanged), DMZ and LAN sources with DMZ rules and a VPN, and the test network with `test-web` → `home.nats` 4222. `nft -c` passes; the upstream rules sit after the DMZ rules and before the drops.
 
 ## 1. Target
 
