@@ -161,7 +161,7 @@ td.wrap { white-space: normal; }
 .g-node .g-title { font-weight: 600; }
 .g-node.live { cursor: pointer; }
 .g-node.kind-router rect { stroke: var(--accent); }
-.g-node.kind-upstream rect, .g-node.kind-gateway rect { fill: var(--code-bg); }
+.g-node.kind-upstream rect, .g-node.kind-upstream_host rect, .g-node.kind-gateway rect { fill: var(--code-bg); }
 .g-node.state-missing rect { stroke-dasharray: 5 3; stroke: var(--missing); }
 .g-node.state-missing .g-title { fill: var(--muted); }
 .g-node.state-stopped rect { stroke: var(--stop); }

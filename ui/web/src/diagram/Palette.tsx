@@ -5,20 +5,22 @@
 // draft of the network file; nothing is deployed.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { DiagramModel, Schemas } from "../api";
+import { api, type DiagramModel, type Overview, type Schemas } from "../api";
 import type { Json } from "../forms";
-import { itemLabel, lanHosts, newName, newVmId, suggestIp, targetsFor, type DropForm, type PaletteItem, type Target } from "./drop";
+import { itemLabel, lanHosts, newName, newVmId, suggestIp, targetsFor, upstreamTargets, type DropForm, type PaletteItem, type Target } from "./drop";
 
 const SERVICES: { item: PaletteItem; text: string }[] = [
   { item: { kind: "route" }, text: "A web service on a host, served over HTTPS by the network's proxy." },
   { item: { kind: "forward" }, text: "A port forwarded to a host from the router's WAN address." },
   { item: { kind: "reach" }, text: "Lets a DMZ host connect to a LAN host on one port." },
+  { item: { kind: "upstream_reach" }, text: "Lets a host connect to one host on the upstream network on one port." },
 ];
 
 const firstSentence = (s?: string) => (s ? s.split(/(?<=\.)\s/)[0] : "");
 
-export function Palette({ schemas, onPointerDown, onAdd }: {
+export function Palette({ schemas, upstream, onPointerDown, onAdd }: {
   schemas: Schemas;
+  upstream: string | null; // the network's upstream; Upstream access is only offered with one
   onPointerDown: (item: PaletteItem, e: React.PointerEvent) => void;
   onAdd: (item: PaletteItem) => void;
 }) {
@@ -26,7 +28,8 @@ export function Palette({ schemas, onPointerDown, onAdd }: {
   const [filter, setFilter] = useState("");
   const toggle = () => setOpen((o) => { localStorage.setItem("nixlab.palette", o ? "closed" : "open"); return !o; });
   const vms = schemas.host_types.filter((t) => t !== "router" && t.includes(filter.trim().toLowerCase()));
-  const services = SERVICES.filter((s) => itemLabel(s.item).toLowerCase().includes(filter.trim().toLowerCase()));
+  const services = SERVICES.filter((s) => (s.item.kind !== "upstream_reach" || !!upstream)
+    && itemLabel(s.item).toLowerCase().includes(filter.trim().toLowerCase()));
   if (!open) {
     return (
       <aside className="palette closed" aria-label="Palette">
@@ -82,7 +85,21 @@ export function DropDialog({ item, target, model, data, schemas, onSubmit, onClo
     item.kind === "vm" ? { name: newName(data, item.type), vm_id: newVmId(data, schemas), ip: suggestion.ip, size_gb: needsDisk ? 20 : "", storage: "local-lvm" }
       : item.kind === "route" ? { name: "", port: "", external: false }
       : item.kind === "forward" ? { port: "", wan_port: "", proto: "tcp", name: "" }
-      : { host: lanHosts(data)[0] ?? "", port: "", proto: "tcp" });
+      : item.kind === "reach" ? { host: lanHosts(data)[0] ?? "", port: "", proto: "tcp" }
+      : { host: "", port: "", proto: "tcp" });
+  // Upstream access: the upstream network's hosts, from the overview.
+  const upstream = typeof data?.network?.upstream === "string" ? data.network.upstream : "";
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  useEffect(() => {
+    if (item.kind !== "upstream_reach") return;
+    api.networks().then(setOverview).catch((e) => setOverviewError(e.message));
+  }, [item.kind]);
+  const reachable = useMemo(() => upstreamTargets(overview, upstream), [overview, upstream]);
+  useEffect(() => {
+    if (item.kind === "upstream_reach" && reachable.length && !form.host) setForm((f) => ({ ...f, host: reachable[0].id }));
+  }, [item.kind, reachable, form.host]);
+  const upstreamNet = overview?.networks.find((n) => n.name === upstream);
   // The suggested address follows the zone picked, until the user types one.
   const typedIp = useRef(false);
   useEffect(() => { if (item.kind === "vm" && !typedIp.current) setForm((f) => ({ ...f, ip: suggestion.ip })); }, [suggestion.ip, item.kind]);
@@ -130,6 +147,26 @@ export function DropDialog({ item, target, model, data, schemas, onSubmit, onClo
           {field("wan_port", "Port on the router", <small className="muted">Empty: the same port.</small>, { inputMode: "numeric" })}
           <label>Protocol<select value={String(form.proto)} onChange={set("proto")}><option>tcp</option><option>udp</option></select></label>
           {field("name", "Name", <small className="muted">Needed when the host has more than one.</small>)}
+        </>}
+        {item.kind === "upstream_reach" && <>
+          {reachable.length > 0 ? (
+            <label>Host on {upstream}<select value={String(form.host)} onChange={set("host")}>
+              {reachable.map((h) => <option key={h.id} value={h.id}>{h.label}</option>)}</select>
+              <small className="muted">OpenBao isn't offered: isolated networks get what they need from it at deploy time.</small>
+            </label>
+          ) : (
+            field("host", `Host on ${upstream || "the upstream"}`,
+              <small className={overviewError || (upstreamNet && !upstreamNet.valid) ? "field-problem" : "muted"}>
+                {overviewError ? `Couldn't list ${upstream}'s hosts: ${overviewError}. `
+                  : upstreamNet && !upstreamNet.valid ? `${upstream}'s file has errors, so its hosts aren't listed. `
+                  : !overview ? "Loading its hosts… " : ""}
+                Type its host ID, such as {upstream || "home"}.gitea.
+              </small>)
+          )}
+          {field("port", "Port", <small className="muted">On that host. Its router's rule allows only this port.</small>,
+            { inputMode: "numeric", autoFocus: !!target })}
+          <label>Protocol<select value={String(form.proto)} onChange={set("proto")}><option>tcp</option><option>udp</option></select></label>
+          <p className="muted small">Its connections come from this network's router address, not the host's own.</p>
         </>}
         {item.kind === "reach" && <>
           <label>LAN host<select value={String(form.host)} onChange={set("host")}>{lanHosts(data).map((h) => <option key={h}>{h}</option>)}</select></label>

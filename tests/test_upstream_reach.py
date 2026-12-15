@@ -293,6 +293,9 @@ class Diagram(unittest.TestCase):
 
     def test_home_shows_the_incoming_edge(self):
         model = nd.network_diagram_model(self.inv, "home", self.deployed)
+        nodes = {n["id"]: n for n in model["nodes"]}
+        self.assertEqual(nodes["h_gitea"]["reached_from"], ["lab"])
+        self.assertNotIn("reached_from", nodes["h_webserver"])
         self.assertIn({"from": "r_lab", "to": "h_gitea", "kind": "flow", "lines": ["reach tcp 3000, tcp 22"]},
                       model["edges"])
 

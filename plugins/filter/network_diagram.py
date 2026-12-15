@@ -190,7 +190,9 @@ def network_diagram_model(inventory, network, deployed):
               placeholder in an empty group). group
               is a group id or None; shape is box, circle or stadium;
               pending marks what isn't deployed. Hosts also have host (the
-              host ID), name, type and deployed; router_ref has network;
+              host ID), name, type and deployed, and reached_from (the
+              isolated networks whose upstream rules name it) when any;
+              router_ref has network;
               upstream_host has network, host, name, type and deployed.
       edges   [{"from", "to", "kind", "lines"}]: kind is link (a network
               connection), flow (traffic the configuration allows) or
@@ -208,9 +210,11 @@ def network_diagram_model(inventory, network, deployed):
                       "lines": _lines(*lines), "pending": pending, **extra})
 
     def host(h, group, kind="host"):
+        # Isolated networks whose routers hold its address, when any.
+        extra = {"reached_from": [r["network"] for r in h["reached_from"]]} if h.get("reached_from") else {}
         node(_node(h["name"]), kind, _host_lines(h, net, deployed), group=group,
              pending=h["id"] not in deployed, host=h["id"], name=h["name"], type=h["type"],
-             deployed=h["id"] in deployed)
+             deployed=h["id"] in deployed, **extra)
 
     def edge(from_, to, kind, *lines):
         edges.append({"from": from_, "to": to, "kind": kind, "lines": _lines(*lines)})

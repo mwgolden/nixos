@@ -1,7 +1,8 @@
 // Where each node and group of network_diagram_model goes. Pure functions,
 // no DOM. The layout is fixed rather than computed, because every network
-// has the same shape: the upstream network, the router, then the LAN and
-// DMZ with their hosts. A home network is one box with its gateway, hosts
+// has the same shape: the upstream network (and the hosts on it that
+// upstream rules reach, beside it), the router, then the LAN and DMZ with
+// their hosts. A home network is one box with its gateway, hosts
 // and the routers of isolated networks on it.
 
 import type { DiagramEdge, DiagramModel, DiagramNode } from "../api";
@@ -62,7 +63,9 @@ export function layout(model: DiagramModel): Map<string, Box> {
   const router = loose("router");
   const vpn = loose("vpn");
   const ca = loose("ca");
-  const top = up ? nodeHeight(up) : 0;
+  // Hosts on the upstream network that hosts here may reach.
+  const reached = model.nodes.filter((n) => n.kind === "upstream_host");
+  const top = Math.max(up ? nodeHeight(up) : 0, ...reached.map(nodeHeight));
   const routerY = top + ROW_GAP;
   const routerH = router ? nodeHeight(router) : 0;
   const groupsY = routerY + routerH + ROW_GAP;
@@ -75,6 +78,7 @@ export function layout(model: DiagramModel): Map<string, Box> {
   }
   const mid = right / 2 - NODE_W / 2;
   if (up) boxes.set(up.id, { x: mid, y: 0, w: NODE_W, h: top });
+  reached.forEach((n, i) => boxes.set(n.id, { x: mid + (i + 1) * (NODE_W + GAP_X), y: 0, w: NODE_W, h: nodeHeight(n) }));
   if (router) boxes.set(router.id, { x: mid, y: routerY, w: NODE_W, h: routerH });
   if (vpn) boxes.set(vpn.id, { x: mid - NODE_W - 80, y: routerY, w: NODE_W, h: nodeHeight(vpn) });
   if (ca) boxes.set(ca.id, { x: mid + NODE_W + 80, y: routerY, w: NODE_W, h: nodeHeight(ca) });

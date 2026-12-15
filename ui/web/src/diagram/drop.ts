@@ -3,14 +3,15 @@
 // target that won't take an item are only hints: the server's checks
 // decide, on the draft's preview.
 
-import type { Change, DiagramModel, Schemas } from "../api";
+import type { Change, DiagramModel, Overview, Schemas } from "../api";
 import type { Json } from "../forms";
 
 export type PaletteItem =
   | { kind: "vm"; type: string }
   | { kind: "route" } // a proxy: entry, served by the network's proxy host
   | { kind: "forward" } // an expose: entry, forwarded from the router's WAN address
-  | { kind: "reach" }; // a reach: entry, from a DMZ host to a LAN host
+  | { kind: "reach" } // a reach: entry, from a DMZ host to a LAN host
+  | { kind: "upstream_reach" }; // a reach: entry naming <upstream>.<host>, from any host of an isolated network
 
 export interface Target { id: string; label: string; ok: boolean; why?: string; zone?: "lan" | "dmz"; host?: string }
 
@@ -18,7 +19,8 @@ export interface Target { id: string; label: string; ok: boolean; why?: string; 
 const ONE_PER_NETWORK = new Set(["proxy", "openbao", "router"]);
 
 export const itemLabel = (item: PaletteItem) =>
-  item.kind === "vm" ? item.type : item.kind === "route" ? "Web route" : item.kind === "forward" ? "Port forward" : "DMZ access";
+  item.kind === "vm" ? item.type : item.kind === "route" ? "Web route" : item.kind === "forward" ? "Port forward"
+    : item.kind === "reach" ? "DMZ access" : "Upstream access";
 
 const draftHosts = (data: Json): Json[] => (Array.isArray(data?.hosts) ? data.hosts : []);
 
@@ -48,6 +50,10 @@ export function targetsFor(item: PaletteItem, model: DiagramModel, data: Json): 
       if (item.kind === "forward") {
         return model.type !== "isolated" ? { id: n.id, label, ok: false, why: "Port forwards are for isolated networks", host: label }
           : { id: n.id, label, ok: true, host: label };
+      }
+      if (item.kind === "upstream_reach") {
+        return model.type !== "isolated" ? { id: n.id, label, ok: false, why: "Home hosts reach each other already", host: label }
+          : { id: n.id, label, ok: true, zone: dmz ? "dmz" as const : "lan" as const, host: label };
       }
       return dmz ? { id: n.id, label, ok: true, host: label }
         : { id: n.id, label, ok: false, why: "Only DMZ hosts take reach: entries", host: label };
@@ -117,9 +123,19 @@ export function changesFor(item: PaletteItem, target: Target, form: DropForm, da
     if (form.name) entry.name = form.name;
     return [{ op: "append", path: at("expose"), value: entry }];
   }
+  // DMZ access names a LAN host; upstream access a host ID, <upstream>.<host>.
   const entry: Record<string, unknown> = { host: form.host, port: Number(form.port) };
   if (form.proto && form.proto !== "tcp") entry.proto = form.proto;
   return [{ op: "append", path: at("reach"), value: entry }];
+}
+
+/** Hosts of the upstream network a reach: entry may name, as host IDs: not
+ * routers, and not OpenBao (validation refuses it). From the overview. */
+export function upstreamTargets(overview: Overview | null, upstream: string): { id: string; label: string }[] {
+  const net = overview?.networks.find((n) => n.name === upstream);
+  return (net?.hosts ?? [])
+    .filter((h) => typeof h.name === "string" && h.type !== "router" && h.type !== "openbao")
+    .map((h) => ({ id: `${upstream}.${h.name}`, label: `${h.name} (${h.type}, ${h.ip})` }));
 }
 
 /** LAN hosts of the draft, for a reach: entry's target. */

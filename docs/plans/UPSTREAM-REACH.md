@@ -13,6 +13,7 @@ In progress, taking the recommended option of each decision in section 3.
 - [x] Phase 1: validation and inventory
 - [x] Phase 2: router. `configuration.nix` built in the `nixos-lab` container for no rules (forward chain unchanged), DMZ and LAN sources with DMZ rules and a VPN, and the test network with `test-web` → `home.nats` 4222. `nft -c` passes; the upstream rules sit after the DMZ rules and before the drops.
 - [x] Phase 3: checks and diagrams
+- [x] Phase 4: web UI. Typecheck and build pass. Checked in a headless harness with the repo's networks plus the test network (`test-web` → `home.nats` 4222): the upstream host node and edges on both diagrams, the dialog's host list (no OpenBao), home's hosts refused, the drop's `reach:` change, and the click to `#/networks/home/host/nats`. Not done: the dialog's hint of known ports (validation's warning covers it), and a save through the running server.
 
 ## 1. Target
 
