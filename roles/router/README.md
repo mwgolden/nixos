@@ -64,7 +64,7 @@ Everything is in `configuration.nix`:
 
   The only traffic from the WAN side let into the LAN is the [port forwards](#port-forwards) from the hosts' `expose:` entries. Without any, home-LAN machines can't reach LAN VMs at all.
 
-  A [DMZ](#dmz) adds its own rules around rule 2.
+  A [DMZ](#dmz) adds its own rules around rule 2, and [upstream rules](#upstream-rules) come just before it.
 - **Firewall on the router itself:** from the LAN, only DHCP (UDP 67), DNS (53) and ping are allowed. SSH is only open on the WAN side.
 - **DHCP and DNS:** dnsmasq listens only on `ens19` (and `ens20` with a DMZ, `wg0` with the VPN on). It hands out addresses with `10.1.0.1` as gateway and DNS server, answers for the [network's hosts](#dns-names), and forwards other DNS queries to `settings.dns_servers`.
 
@@ -114,6 +114,26 @@ To see how many packets the blocking rule has dropped:
 ```bash
 sudo nft list chain inet nixos-fw forward-allow
 ```
+
+## Upstream rules
+
+A `reach:` entry naming `<upstream>.<host>` lets one host here reach one host and port on the upstream network ([networks/README.md](../../networks/README.md#reaching-upstream-hosts)). Each is an accept from the host's interface (`ens19`, or `ens20` for a DMZ host) out of `ens18`, for that source address, destination address and port, with the comment `upstream: <host> to <upstream>.<host> <proto>/<port>`. The forward chain then reads:
+
+1. DMZ rules, then LAN to DMZ (with a DMZ)
+2. **Upstream rules**
+3. LAN, then DMZ, to private networks: dropped
+4. VPN clients to the LAN and DMZ
+5. LAN and DMZ out through the WAN: accepted, masqueraded
+
+They have to come before the drops, because every upstream address is a private one. They only match traffic leaving through `ens18`, so a rule can't open anything that isn't routed out of the WAN card. NAT masquerades them like internet traffic, and replies are accepted as for any connection the LAN started.
+
+The deploy checks each rule is in `forward-allow`, ahead of the drops. To see them and what the drops have caught:
+
+```bash
+sudo nft list chain inet nixos-fw forward-allow | grep -E 'upstream|private'
+```
+
+The DNS server also answers for each upstream host the rules name, by its full names (`gitea.home.arpa`, and each alias), so certificates for those names verify from here.
 
 ## DNS names
 

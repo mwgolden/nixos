@@ -50,7 +50,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `vm_id` | yes | Proxmox VM ID. Unique across all networks, and not the template's. An existing VM with this ID must have this name. |
 | `ip` | yes | Fixed address inside `cidr` (or `dmz.cidr` for a DMZ host), outside the DHCP range, and unique across all networks. A router's `ip` is its LAN address and must equal `gateway`. |
 | `zone` | no | `lan` (the default) or `dmz`, which puts the host on the network's [DMZ](#dmz) bridge. Not for routers. |
-| `reach` | no, DMZ hosts only | LAN hosts this DMZ host may connect to, beyond its proxy's backends. Each entry has `host` (a LAN host on the same network), `port`, and optionally `proto` (`tcp` or `udp`, defaults to `tcp`). |
+| `reach` | no | Hosts this host may connect to through its router. Each entry has `host`, `port`, and optionally `proto` (`tcp` or `udp`, defaults to `tcp`). `host` is either a bare name, a LAN host on the same network, from a DMZ host only (see [DMZ](#dmz)); or a host ID, `<upstream>.<host>`, a host on the network's upstream, from any host of an isolated network but its router (see [Reaching upstream hosts](#reaching-upstream-hosts)). |
 | `wan_ip` | routers only | The router's address on the upstream network |
 | `full_clone` | no | `true` for a full copy of the template instead of a linked clone. Defaults to `false`. |
 | `core` | no | `true` for a host of the home core, such as `openbao` or the git server ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 6.4): `destroy-network` refuses its network, and `destroy-host` asks twice (`-e confirm_core=<host>`, or typing `core <host>` in the web UI). Only on home networks. Defaults to `false`. |
@@ -126,8 +126,8 @@ hosts:
 
 | From → to | LAN | DMZ | Home / private networks | Internet |
 |---|---|---|---|---|
-| LAN | yes | yes | no | yes |
-| DMZ | only DMZ rules | yes | no | yes |
+| LAN | yes | yes | only upstream rules | yes |
+| DMZ | only DMZ rules | yes | only upstream rules | yes |
 | VPN | yes | yes | no | no |
 | Home (WAN) | `expose:` only | `expose:` only | | |
 
@@ -137,6 +137,28 @@ hosts:
 - **`reach:`** on a DMZ host, for anything else.
 
 The router's DNS server answers for every host on both bridges. DMZ hosts can look up LAN names but can't connect to them. The proxy's internal routes don't accept connections from the DMZ either, so a DMZ host can't use the proxy to get around the rules.
+
+## Reaching upstream hosts
+
+An isolated network's router drops every connection to private networks (`blocked_networks`), the home LAN included. A `reach:` entry naming a host ID, `<upstream>.<host>`, opens one port on one host of the network's upstream, for one host here (docs/plans/UPSTREAM-REACH.md):
+
+```yaml
+# networks/agent-developer.yaml (upstream: home)
+hosts:
+  - name: gitea-runner
+    type: gitea_runner
+    ip: 10.3.1.9
+    reach:
+      - host: home.gitea     # a host in networks/home.yaml
+        port: 443
+```
+
+- The router accepts exactly that: from the host's address, to the upstream host's address and port, out of its WAN card. Everything else to private networks is still dropped. These **upstream rules** come before the drops.
+- The router masquerades the connection, so the upstream host sees it from the router's `wan_ip`, not the host's address. Postgres on a reached host lets that address in.
+- The router's DNS server also answers for each reached host's full names (`gitea.home.arpa`, and `git.home.arpa` for an alias), and no other upstream names.
+- The router holds the upstream host's address. When it changes, redeploy the routers that reach it: deploying the reached host lists them.
+
+Validation refuses a host on another network (isolated networks don't reach each other), an unknown host, a router, an `openbao` host (an isolated network gets what it needs from OpenBao at deploy time), `reach:` on a router, and a host ID on a home network, whose hosts reach each other already. It warns when the port isn't one the host is known to listen on (SSH, its type's port settings, its `proxy:` and `expose:` entries, and 443 and 80 for a gitea serving HTTPS), and when the router's `blocked_networks` doesn't cover the address, so the entry changes nothing.
 
 Moving a host to the DMZ is a change of `zone` and `ip`. Redeploy the network: the router goes first and gets its DMZ card and rules, then the host moves to the DMZ bridge.
 
@@ -211,8 +233,9 @@ Validation rejects, among other things: an `instance` that isn't an `openbao` ho
 | The router's port forwards | `expose:` on the network's hosts |
 | The router's DNS records | Every host on the network, under `domain`, plus each proxy route at the proxy's address |
 | The proxy's sites | `proxy:` on the network's hosts |
-| Postgres password logins | `settings.allowed_networks`, or the networks that can reach the host, including DMZ hosts with a DMZ rule to it |
-| The router's DMZ rules | Proxy routes from a DMZ proxy to LAN hosts, and `reach:` entries |
+| Postgres password logins | `settings.allowed_networks`, or the networks that can reach the host, including DMZ hosts with a DMZ rule to it, and the routers of isolated networks whose upstream rules name it |
+| The router's DMZ rules | Proxy routes from a DMZ proxy to LAN hosts, and `reach:` entries naming a LAN host |
+| The router's upstream rules, and DNS records for the upstream hosts they name | `reach:` entries naming `<upstream>.<host>` |
 | The diagrams in `docs/network-diagrams/` | Everything above, plus which hosts exist in Proxmox. Written by deploys and destroys, or by `playbooks/diagram-network.yaml` |
 
 ## What validation checks
