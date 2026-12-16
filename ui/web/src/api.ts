@@ -96,7 +96,7 @@ export interface FileCommit {
 
 export interface DiagramNode {
   id: string;
-  kind: "upstream" | "gateway" | "router" | "host" | "router_ref" | "vpn" | "ca" | "empty";
+  kind: "upstream" | "gateway" | "router" | "host" | "router_ref" | "upstream_host" | "vpn" | "ca" | "empty";
   group: string | null;
   shape: "box" | "circle" | "stadium";
   lines: string[];
@@ -105,7 +105,8 @@ export interface DiagramNode {
   name?: string;
   type?: string;
   deployed?: boolean;
-  network?: string;
+  network?: string; // router_ref, upstream and upstream_host: the network it opens
+  reached_from?: string[]; // isolated networks whose upstream rules name this host
 }
 
 export interface DiagramEdge {

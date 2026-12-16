@@ -22,7 +22,7 @@ import { ReviewDrawer, type DeployTarget } from "./Review";
 import { edgeLabel } from "./diagram/layout";
 
 // Pages are picked from the URL hash: #/ for the list, #/networks/<name>
-// (and /edit, /edit/<host>), #/runs, #/runs/<id>, #/releases, #/template,
+// (and /host/<host> with that host selected, /edit, /edit/<host>), #/runs, #/runs/<id>, #/releases, #/template,
 // #/ssh, and #/admin/<tab> (tests, repository, secrets, accounts; #/secrets,
 // #/accounts and #/remote still open their tab).
 function useRoute(): string[] {
@@ -83,7 +83,7 @@ export function App() {
         {route[0] === "networks" && route[1] && route[2] === "edit" ? (
           <EditorPage name={route[1]} />
         ) : route[0] === "networks" && route[1] ? (
-          <NetworkPage name={route[1]} />
+          <NetworkPage name={route[1]} host={route[2] === "host" ? route[3] : undefined} />
         ) : route[0] === "runs" && route[1] ? (
           <RunPage id={route[1]} />
         ) : route[0] === "runs" ? (
@@ -287,11 +287,14 @@ function lastDeployOf(network: string, runs: Run[], hosts: HostState[]): Map<str
   return out;
 }
 
-function NetworkPage({ name }: { name: string }) {
+function NetworkPage({ name, host }: { name: string; host?: string }) {
   const file = useLoad<NetworkFile>(() => api.network(name), [name]);
   const [refresh, setRefresh] = useState(0);
   const diagram = useLoad<Diagram>(() => api.diagram(name, refresh > 0), [name, refresh]);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(host ? `${name}.${host}` : null);
+  // #/networks/<name>/host/<host>, as a reached upstream host on another
+  // network's diagram links here.
+  useEffect(() => { if (host) setSelected(`${name}.${host}`); }, [name, host]);
   const draft = useDraft(name);
   const activity = useRunConsole()?.activity;
   const draftView = useDraftDiagram(name, draft);
@@ -318,6 +321,9 @@ function NetworkPage({ name }: { name: string }) {
   const { start, error: startError, starting, clear } = useStartRun();
   const [restart, setRestart] = useState(false);
   const [confirm, setConfirm] = useState<null | { kind: "network" } | { kind: "host"; host: string }>(null);
+  // Isolated networks whose upstream rules name a host, from the diagram model.
+  const reachedFrom = (host: string) =>
+    diagram.data?.model.nodes.find((n) => n.host === `${name}.${host}`)?.reached_from ?? [];
   const [removeBridge, setRemoveBridge] = useState(false);
   const canOperate = useCan("operator");
   const canDestroy = useCan("admin");
@@ -457,6 +463,10 @@ function NetworkPage({ name }: { name: string }) {
           {isCore(confirm.host) && (
             <p><strong>{confirm.host} is a core host.</strong> Deleting it takes everything in it with it: for OpenBao,
               every secret and CA (a snapshot is saved first).</p>
+          )}
+          {reachedFrom(confirm.host).length > 0 && (
+            <p>Hosts on {reachedFrom(confirm.host).join(", ")} reach {confirm.host} through their router's upstream
+              rules. Those rules stay, pointing at its address, until the entries are removed and the routers redeployed.</p>
           )}
           <p>
             This stops and permanently deletes the VM of {confirm.host} in {name}, with its data disk. Its entry stays in the

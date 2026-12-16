@@ -166,6 +166,11 @@ def _host_lines(h, net, deployed):
     return lines
 
 
+def _upstream_node(host_id):
+    """The node id of a host on the upstream network, by host ID."""
+    return "up_" + _node(host_id.partition(".")[2])
+
+
 def _lines(*lines):
     return [str(line) for line in lines if line != ""]
 
@@ -180,10 +185,15 @@ def network_diagram_model(inventory, network, deployed):
       nodes   [{"id", "kind", "group", "shape", "lines", "pending", ...}] in
               drawing order. kind is upstream, gateway, router, host,
               router_ref (another network's router on a home network),
-              vpn, ca or empty (the placeholder in an empty group). group
+              upstream_host (a host on the upstream network that upstream
+              rules let hosts here reach), vpn, ca or empty (the
+              placeholder in an empty group). group
               is a group id or None; shape is box, circle or stadium;
               pending marks what isn't deployed. Hosts also have host (the
-              host ID), name, type and deployed; router_ref has network.
+              host ID), name, type and deployed, and reached_from (the
+              isolated networks whose upstream rules name it) when any;
+              router_ref has network;
+              upstream_host has network, host, name, type and deployed.
       edges   [{"from", "to", "kind", "lines"}]: kind is link (a network
               connection), flow (traffic the configuration allows) or
               blocked. from and to are node or group ids.
@@ -200,9 +210,11 @@ def network_diagram_model(inventory, network, deployed):
                       "lines": _lines(*lines), "pending": pending, **extra})
 
     def host(h, group, kind="host"):
+        # Isolated networks whose routers hold its address, when any.
+        extra = {"reached_from": [r["network"] for r in h["reached_from"]]} if h.get("reached_from") else {}
         node(_node(h["name"]), kind, _host_lines(h, net, deployed), group=group,
              pending=h["id"] not in deployed, host=h["id"], name=h["name"], type=h["type"],
-             deployed=h["id"] in deployed)
+             deployed=h["id"] in deployed, **extra)
 
     def edge(from_, to, kind, *lines):
         edges.append({"from": from_, "to": to, "kind": kind, "lines": _lines(*lines)})
@@ -225,6 +237,13 @@ def network_diagram_model(inventory, network, deployed):
             edge("gw", _node(h["name"]), "link")
         for other in routers:
             edge("gw", f"r_{other['name'].replace('-', '_')}", "link")
+        # What isolated networks' upstream rules let in, as their routers'
+        # connections: the router masquerades them.
+        for h in hosts:
+            for r in h.get("reached_from") or []:
+                if any(o["name"] == r["network"] for o in routers):
+                    edge(f"r_{r['network'].replace('-', '_')}", _node(h["name"]), "flow",
+                         f"reach {', '.join(p.replace('/', ' ') for p in r['ports'])}")
     else:
         up = inventory["networks"].get(net["upstream"]) or {}
         node("up", "upstream", [f"{up.get('name', net['upstream'])} {up.get('cidr', '')} on {up.get('bridge', '')}",
@@ -253,6 +272,15 @@ def network_diagram_model(inventory, network, deployed):
                 host(h, "dmz")
             if not dmz:
                 node("dmz_empty", "empty", ["no hosts"], group="dmz")
+        # Upstream hosts that upstream rules name, beside the upstream.
+        for dst in dict.fromkeys(r["dst_host"] for r in net["upstream_rules"]):
+            other = inventory["hosts"].get(dst)
+            if other is None:
+                continue
+            node(_upstream_node(dst), "upstream_host",
+                 [dst, f"{other['type']}, {other['ip']}", "" if dst in deployed else "not deployed"],
+                 pending=dst not in deployed, network=other["network"]["name"], host=dst,
+                 name=other["name"], type=other["type"], deployed=dst in deployed)
         if net["vpn"]:
             vpn = net["vpn"]
             node("vpn", "vpn", ["VPN clients", vpn["cidr"], ", ".join(p["name"] for p in vpn["peers"])], shape="circle")
@@ -290,6 +318,12 @@ def network_diagram_model(inventory, network, deployed):
             if (rule["src_host"], rule["dst_host"], rule["proto"], rule["port"]) in routed:
                 continue
             edge(_node(rule["src_host"]), _node(rule["dst_host"]), "flow", f"reach {rule['proto']} {rule['port']}")
+        reached = {}
+        for rule in net["upstream_rules"]:
+            reached.setdefault((rule["src_host"], rule["dst_host"]), []).append(f"{rule['proto']} {rule['port']}")
+        for (src, dst), ports in reached.items():
+            if dst in inventory["hosts"]:
+                edge(_node(src), _upstream_node(dst), "flow", f"reach {', '.join(ports)}")
         if net["vpn"]:
             edge("vpn", _node(net["router"]) if router else "lan", "flow", f"udp {net['vpn']['endpoint']}")
         if pki and not pki["local"]:
@@ -407,6 +441,19 @@ def network_diagram(inventory, network, deployed):
         out += _table(["From", "To", "Port"],
                       [[f"{r['src_host']} {r['src_ip']}", f"{r['dst_host']} {r['dst_ip']}",
                         f"{r['proto']} {r['port']}"] for r in net["dmz_rules"]])
+    if net.get("upstream_rules"):
+        out += ["", "## Upstream rules", "",
+                f"Connections to hosts on {net['upstream']}, masqueraded as {net['router_wan_ip']}.", ""]
+        out += _table(["From", "To", "Port"],
+                      [[f"{r['src_host']} {r['src_ip']}", f"{r['dst_host']} {r['dst_ip']}",
+                        f"{r['proto']} {r['port']}"] for r in net["upstream_rules"]])
+    reached = [(h, r) for h in hosts for r in h.get("reached_from") or []]
+    if reached:
+        out += ["", "## Reached from isolated networks", "",
+                "Their routers' upstream rules. Redeploy those routers when a host's address changes.", ""]
+        out += _table(["Host", "From", "Seen as", "Ports"],
+                      [[h["name"], f"{r['network']} (router {r['router_id']})", r["wan_ip"],
+                        ", ".join(p.replace("/", " ") for p in r["ports"])] for h, r in reached])
     if net["vpn"]:
         vpn = net["vpn"]
         out += ["", "## VPN", "",

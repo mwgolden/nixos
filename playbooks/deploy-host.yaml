@@ -94,3 +94,8 @@
           {{ ([network] + ((network_config_vms.proxmox_vms | default([]))
                            | vm_tagged_networks(nixlab.hosts[network ~ '.' ~ host].vm_id)))
              | unique | list }}
+
+    - name: Remind which routers to redeploy when its address changes
+      ansible.builtin.include_tasks: tasks/upstream-reminder.yml
+      vars:
+        upstream_reminder_hosts: ["{{ network ~ '.' ~ host }}"]

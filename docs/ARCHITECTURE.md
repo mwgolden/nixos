@@ -497,6 +497,7 @@ These decisions were approved on 2026-10-28. The implementation steps are in [PL
     - **A fresh install is `./install-home-core.sh`,** run once from a workstation. It refuses a Proxmox host that already has the project's VMs. An existing install moves over with [MIGRATING-TO-HOME-CORE.md](MIGRATING-TO-HOME-CORE.md).
     - **Deploying from a workstation still works,** for trying the project or for a network without the core, with `secrets/` and `networks/` kept on that workstation.
     - **Not yet done:** keeping the root token offline, and an encrypted backup kept off both machines.
+20. **Reaching upstream hosts:** (implemented 2026-12-15 with the recommended options; see [plans/UPSTREAM-REACH.md](plans/UPSTREAM-REACH.md)) A host on an isolated network may reach one host and port on its network's upstream through a `reach:` entry naming `<upstream>.<host>`. Rules are per host, in the router's forward chain before the private-network drops, and masqueraded. The router answers DNS for the reached hosts only. Validation refuses other isolated networks and OpenBao, so section 8's separation holds: nothing else on the home LAN becomes reachable, and home still reaches isolated networks only through `expose:`. Deploying a reached host names the routers to redeploy when its address changes.
 
 ## 12. Identity, secrets and certificate authorities
 

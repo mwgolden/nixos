@@ -28,9 +28,11 @@ const cut = (text: string, width: number) => {
   return text.length > max ? text.slice(0, Math.max(1, max - 1)) + "…" : text;
 };
 
-/** Another network's router or the upstream network opens that network's page. */
-const opensNetwork = (n: DiagramNode) => !!n.network && (n.kind === "router_ref" || n.kind === "upstream");
-const selectable = (n: DiagramNode) => !!n.host && n.kind !== "ca";
+/** Another network's router, the upstream network or a host on it opens that network's page. */
+const opensNetwork = (n: DiagramNode) =>
+  !!n.network && (n.kind === "router_ref" || n.kind === "upstream" || n.kind === "upstream_host");
+/** Hosts this page's panel shows: not the CA, and not a host on another network. */
+const selectable = (n: DiagramNode) => !!n.host && n.kind !== "ca" && n.kind !== "upstream_host";
 
 /** The drop target under a point on the screen, among candidate node or group ids; null if none. */
 export type HitTest = (clientX: number, clientY: number, candidates: Set<string>) => string | null;
@@ -245,7 +247,10 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
 
   const activate = (n: DiagramNode) => {
     if (justDragged.current) return;
-    if (opensNetwork(n)) window.location.hash = `#/networks/${n.network}`;
+    if (opensNetwork(n)) {
+      window.location.hash = n.kind === "upstream_host" && n.name
+        ? `#/networks/${n.network}/host/${encodeURIComponent(n.name)}` : `#/networks/${n.network}`;
+    }
     else onSelect(selectable(n) ? n.host! : null);
   };
 

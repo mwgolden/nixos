@@ -1,0 +1,22 @@
+# Which routers to redeploy after deploying hosts that isolated networks'
+# upstream rules name (docs/plans/UPSTREAM-REACH.md, decision 6). Those
+# routers hold the hosts' addresses; validation can't see what they have
+# deployed, so after an address change they must be redeployed by hand.
+#
+# Vars: upstream_reminder_hosts, the host IDs just deployed.
+- name: Remind which routers hold these hosts' addresses
+  ansible.builtin.debug:
+    msg: >-
+      {%- set out = [] -%}
+      {%- for id in upstream_reminder_hosts -%}
+        {%- for r in nixlab.hosts[id].reached_from | default([]) -%}
+          {%- set _ = out.append(id ~ ' is reached from network ' ~ r.network ~ ' (' ~ r.ports | join(', ')
+                                 ~ '). If its address changed, redeploy ' ~ r.router_id
+                                 ~ ': ansible-playbook playbooks/deploy-host.yaml -e network=' ~ r.network
+                                 ~ ' -e host=' ~ r.router_id.split('.', 1)[1]) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+  when: >-
+    upstream_reminder_hosts | map('extract', nixlab.hosts) | map(attribute='reached_from')
+    | map('default', []) | select | list | length > 0

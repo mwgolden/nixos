@@ -114,7 +114,9 @@ function Settings({ name, draft, canEdit, model, hostId, network }: {
   const mine = (list: string[]) => list.filter((m) => m.includes(`host ${name} (network`));
   const problems = mine(state.errors);
   const warnings = mine(state.warnings);
-  const nodeId = model.nodes.find((n) => n.host === hostId)?.id;
+  const node = model.nodes.find((n) => n.host === hostId);
+  const nodeId = node?.id;
+  const reachedFrom = node?.reached_from ?? [];
   const traffic = model.edges.filter((e) => e.kind !== "link" && (e.from === nodeId || e.to === nodeId));
   const nodeName = (id: string) => model.nodes.find((n) => n.id === id)?.lines[0]
     ?? model.groups.find((g) => g.id === id)?.lines[0] ?? id;
@@ -139,8 +141,17 @@ function Settings({ name, draft, canEdit, model, hostId, network }: {
           ))}
         </ul>
       )}
+      {reachedFrom.length > 0 && (
+        <div className="notice">
+          The router{reachedFrom.length === 1 ? " of" : "s of"}{" "}
+          {reachedFrom.map((n, i) => <span key={n}>{i > 0 ? ", " : ""}<a href={`#/networks/${n}`}>{n}</a></span>)}{" "}
+          {reachedFrom.length === 1 ? "has" : "have"} {name}'s address in an upstream rule. If you change its address,
+          redeploy {reachedFrom.length === 1 ? "that router" : "those routers"} too.
+        </div>
+      )}
       <p className="muted small">
-        expose:, proxy: and reach: are edited in the <a href={`#/networks/${network}/edit/${encodeURIComponent(name)}`}>editor</a>'s YAML tab.
+        Add web routes, port forwards and DMZ or upstream access with the palette. expose:, proxy: and reach: are
+        changed or removed in the <a href={`#/networks/${network}/edit/${encodeURIComponent(name)}`}>editor</a>'s YAML tab.
       </p>
     </>
   );

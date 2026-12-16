@@ -65,3 +65,10 @@ router_dmz_enabled: "{{ vm.network.dmz | length > 0 }}"
 # What DMZ hosts may reach on the LAN, from proxy routes and reach:
 # entries: name, src_ip, dst_ip, proto and port.
 router_dmz_rules: "{{ vm.network.dmz_rules }}"
+# What LAN and DMZ hosts may reach on the upstream network, from reach:
+# entries naming <upstream>.<host>: name, src_ip, src_zone, dst_ip, proto
+# and port. They come before the drops of blocked_networks.
+router_upstream_rules: "{{ vm.network.upstream_rules }}"
+# The upstream hosts those rules name, which the DNS server answers for
+# too: names and ip.
+router_upstream_dns_records: "{{ vm.network.upstream_dns_records }}"
