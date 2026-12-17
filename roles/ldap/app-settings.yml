@@ -1,0 +1,32 @@
+# How ldap hosts take application settings: per-host values for lldap's
+# lldap_config.toml, kept in app-settings/<network>/<host>.yaml beside the
+# network files (docs/plans/APP-SETTINGS.md). Read by
+# plugins/filter/network_config.py.
+#
+# Checked against the lldap module of the nixpkgs flake.nix pins
+# (nixos-26.05): services.lldap.settings is pkgs.formats.toml, with
+# top-level keys and tables such as [smtp_options], so values go as deep
+# as the file does. roles/ldap sets the addresses, ports, base DN and admin
+# login, and passes the admin password and JWT secret through files.
+# lldap has no complete reference of its keys to check against.
+
+option: services.lldap.settings
+depth: any
+docs: https://github.com/lldap/lldap/blob/main/lldap_config.docker_template.toml
+
+reserved:
+  - {path: [ldap_host]}
+  - {path: [ldap_port], use: settings.ldap_port}
+  - {path: [http_host]}
+  - {path: [http_port], use: settings.http_port}
+  - {path: [http_url]}
+  - {path: [ldap_base_dn], use: settings.base_dn}
+  - {path: [ldap_user_dn]}
+  - {path: [ldap_user_pass_file]}
+  - {path: [force_ldap_user_pass_reset]}
+  - {path: [jwt_secret_file]}
+  - {path: [key_file]}
+  - {path: [database_url]}
+  - {path: [ldaps_options]}
+
+not_secret: []

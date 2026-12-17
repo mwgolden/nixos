@@ -48,6 +48,9 @@
   ansible.builtin.include_role:
     name: nixos_base
     tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop Grafana answering.
+    nixos_base_app_settings_health: "http://127.0.0.1:{{ monitoring_http_port }}/api/health"
 
 - name: Check the data disk is mounted
   ansible.builtin.command:

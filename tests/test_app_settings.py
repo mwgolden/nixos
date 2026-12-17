@@ -532,7 +532,7 @@ class Endpoints(UiTestCase if UiTestCase else unittest.TestCase):
 
     def test_schema_describes_gitea(self):
         spec = self.client.get("/api/schema").json()["app_settings"]
-        self.assertEqual(list(spec), ["gitea"])
+        self.assertEqual(sorted(spec), ["garage", "gitea", "ldap", "monitoring", "nats", "postgres"])
         self.assertEqual(spec["gitea"]["option"], "services.gitea.settings")
         self.assertIn("migrations", spec["gitea"]["catalogue"]["keys"])
 
@@ -631,6 +631,208 @@ class Endpoints(UiTestCase if UiTestCase else unittest.TestCase):
         events[0]["app_settings"]["values"] = {"ui": {"DEFAULT_THEME": "gitea-dark"}}
         (run / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
         self.assertEqual(self.client.get("/api/networks/home/diagram").json()["app_settings_pending"], [])
+
+
+class MoreTypes(unittest.TestCase):
+    """Phase 4: monitoring (Grafana), postgres, ldap (lldap), garage and nats."""
+
+    def problems(self, kind, values):
+        return nc.app_settings_problems(nc.app_settings_spec(kind), values, "f.yaml", kind)
+
+    def assertOk(self, kind, values):
+        self.assertEqual(self.problems(kind, values), ([], []))
+
+    def assertError(self, kind, values, fragment):
+        errors, _ = self.problems(kind, values)
+        self.assertTrue(any(fragment in e for e in errors), f"no error containing {fragment!r} in {errors}")
+
+    def assertWarning(self, kind, values, fragment):
+        _, warnings = self.problems(kind, values)
+        self.assertTrue(any(fragment in w for w in warnings), f"no warning containing {fragment!r} in {warnings}")
+
+    def test_every_type_with_a_spec(self):
+        kinds = sorted(k for k in nc.HOST_TYPES if nc.app_settings_spec(k))
+        self.assertEqual(kinds, ["garage", "gitea", "ldap", "monitoring", "nats", "postgres"])
+        for k in ("router", "openbao"):
+            self.assertIsNone(nc.app_settings_spec(k))
+
+    def test_reserved_names_are_known(self):
+        """A reserved section or key the catalogue doesn't know is likely a typo."""
+        for kind in ("gitea", "monitoring", "postgres"):
+            spec = nc.app_settings_spec(kind)
+            keys = spec["catalogue"]["keys"]
+            for r in spec["reserved"]:
+                # postgresql.conf's include directives aren't parameters, and
+                # config_file is set on the command line only.
+                if kind == "postgres" and (r["path"][0].startswith("include") or r["path"][0] == "config_file"):
+                    continue
+                with self.subTest(kind=kind, path=r["path"]):
+                    self.assertIn(r["path"][0], keys)
+
+    def test_grafana(self):
+        self.assertOk("monitoring", {"users": {"default_theme": "light"}, "auth.anonymous": {"enabled": True}})
+        self.assertError("monitoring", {"server": {"http_port": 3001}}, "use settings.http_port")
+        self.assertError("monitoring", {"paths": {"data": "/tmp"}}, "[paths] is set by the monitoring role")
+        self.assertError("monitoring", {"smtp": {"password": "x"}}, "looks like a secret")
+        self.assertError("monitoring", {"server": {"domain": "$__file{/run/credentials/grafana.service/secret_key}"}},
+                         "can't contain $__file{: Grafana reads files")
+        self.assertWarning("monitoring", {"users": {"default_them": "light"}}, "Did you mean [users] default_theme?")
+
+    def test_postgres(self):
+        self.assertOk("postgres", {"shared_buffers": "256MB", "work_mem": "16MB", "log_min_duration_statement": 500,
+                                   "jit": "off"})
+        self.assertError("postgres", {"port": 5433}, "port is set by the postgres role; use settings.port")
+        self.assertError("postgres", {"listen_addresses": "*"}, "can't be changed here")
+        self.assertError("postgres", {"shared": {"buffers": 1}}, "is one level too deep")
+        self.assertWarning("postgres", {"shared_buffer": "256MB"}, "Did you mean shared_buffers?")
+        self.assertWarning("postgres", {"jit": "sometimes"}, "jit is on or off")
+
+    def test_lldap(self):
+        self.assertOk("ldap", {"verbose": True, "smtp_options": {"enable_password_reset": True, "server": "mail"}})
+        self.assertError("ldap", {"smtp_options": {"password": "x"}}, "smtp_options.password looks like a secret")
+        self.assertError("ldap", {"ldap_port": 3891}, "use settings.ldap_port")
+        self.assertError("ldap", {"ldaps_options": {"enabled": True}}, "ldaps_options is set by the ldap role")
+
+    def test_garage(self):
+        self.assertOk("garage", {"s3_api": {"root_domain": ".s3.lab"}, "block_size": "10M"})
+        self.assertError("garage", {"s3_api": {"api_bind_addr": "[::]:3999"}}, "use settings.s3_port")
+        self.assertError("garage", {"admin": {"api_bind_addr": "0.0.0.0:3903"}}, "admin is set by the garage role")
+
+    def test_nats(self):
+        self.assertOk("nats", {"max_payload": 2097152, "write_deadline": "10s"})
+        self.assertError("nats", {"jetstream": {"max_file_store": 1}}, "use settings.jetstream")
+        self.assertError("nats", {"port": 4223}, "use settings.port")
+
+
+class HealthTcp(Rollback):
+    """The health check as tcp://<host>:<port>, for postgres and garage."""
+
+    def test_failing_check_rolls_back(self):
+        import socket
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        result = self.health(f"tcp://127.0.0.1:{port}")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.dir / "rebuild.log").read_text(), "switch --rollback\n")
+        out = " ".join(result.stdout.split())
+        self.assertIn("still fails its health check", out)
+
+    def test_passing_check_changes_nothing(self):
+        import socket
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        self.addCleanup(server.close)
+        result = self.health(f"tcp://127.0.0.1:{server.getsockname()[1]}")
+        self.assertEqual(result.returncode, 0, result.stdout[-2000:])
+        self.assertFalse((self.dir / "rebuild.log").exists())
+
+
+@unittest.skipUnless(__import__("os").environ.get("NIXLAB_TEST_NIX") == "1", "set NIXLAB_TEST_NIX=1 to evaluate with Nix")
+class NixMoreTypes(unittest.TestCase):
+    """Each type's app-settings.nix merged with what its role sets, in the
+    pinned nixpkgs: the file's value wins, the role's others stay."""
+
+    def evaluate(self, option, depth, values, role, expr_tail, build=None):
+        import jinja2
+        cfg = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, cfg)
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        env.filters["to_json"] = json.dumps
+        vm = {"app_settings_option": option, "app_settings_depth": depth}
+        (cfg / "app-settings.nix").write_text(
+            env.from_string((ROOT / "roles/nixos_base/templates/app-settings.nix.j2").read_text()).render(vm=vm))
+        (cfg / "app-settings.json").write_text(json.dumps(values))
+        (cfg / "configuration.nix").write_text(
+            "{ config, pkgs, lib, ... }: { imports = [ ./app-settings.nix ] ++ (if builtins.pathExists ./role.nix then [ ./role.nix ] else []); "
+            + role + ' fileSystems."/" = { device = "/dev/sda1"; fsType = "ext4"; };'
+            ' boot.loader.grub.devices = [ "/dev/sda" ]; system.stateVersion = "26.05"; }\n')
+        if build:
+            (cfg / "role.nix").write_text(build)
+        image = subprocess.run(["docker", "image", "inspect", "-f", "{{.Id}}", "nixos-lab:nix"],
+                               capture_output=True, text=True).stdout.split(":")[-1][:12]
+        expr = ('let f = builtins.getFlake "path:/repo"; c = (f.inputs.nixpkgs.lib.nixosSystem {'
+                ' system = "x86_64-linux"; modules = [ /cfg/configuration.nix ]; }).config; in ' + expr_tail)
+        result = subprocess.run(
+            ["docker", "run", "--rm", "-v", f"{ROOT}:/repo:ro", "-v", f"{cfg}:/cfg:ro",
+             "-v", f"nixos-lab-nix-{image}:/nix", "nixos-lab:nix", "nix", "--extra-experimental-features",
+             "nix-command flakes", "eval", "--json", "--impure", "--expr", expr],
+            capture_output=True, text=True, timeout=1800)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        return json.loads(result.stdout)
+
+    def test_grafana(self):
+        got = self.evaluate("services.grafana.settings", 2,
+                            {"users": {"allow_sign_up": True, "default_theme": "light"}},
+                            'services.grafana.enable = true; services.grafana.settings = { server.http_port = 3001;'
+                            ' users.allow_sign_up = false; security.secret_key = "x"; };',
+                            "c.services.grafana.settings")
+        self.assertEqual(got["server"]["http_port"], 3001)
+        self.assertEqual(got["users"]["allow_sign_up"], True)
+        self.assertEqual(got["users"]["default_theme"], "light")
+
+    def test_postgres(self):
+        got = self.evaluate("services.postgresql.settings", 1, {"work_mem": "16MB", "password_encryption": "md5"},
+                            'services.postgresql.enable = true; services.postgresql.settings.port = 5433;'
+                            ' services.postgresql.settings.password_encryption = "scram-sha-256";',
+                            "c.services.postgresql.settings")
+        self.assertEqual(got["port"], 5433)
+        self.assertEqual(got["work_mem"], "16MB")
+        # Reserved, so validation refuses it; here it only shows the priority.
+        self.assertEqual(got["password_encryption"], "md5")
+
+    def test_lldap_and_garage(self):
+        got = self.evaluate("services.lldap.settings", "any", {"smtp_options": {"server": "mail"}, "verbose": True},
+                            'services.lldap.enable = true; services.lldap.settings = { ldap_port = 3891; ldap_base_dn = "dc=lab";'
+                            ' smtp_options.port = 25; ldap_user_pass_file = "/x"; };',
+                            "c.services.lldap.settings")
+        self.assertEqual((got["ldap_port"], got["verbose"]), (3891, True))
+        self.assertEqual(got["smtp_options"], {"server": "mail", "port": 25})
+        got = self.evaluate("services.garage.settings", "any", {"s3_api": {"root_domain": ".s3"}},
+                            'services.garage.enable = true; services.garage.package = pkgs.garage_2;'
+                            ' services.garage.settings = { replication_factor = 1; s3_api.s3_region = "garage"; };',
+                            "c.services.garage.settings")
+        self.assertEqual(got["s3_api"], {"root_domain": ".s3", "s3_region": "garage"})
+
+    def test_nats_conf_is_checked(self):
+        """nats.nix's option, its lines in nats.conf, and nats-server -t on
+        the whole file when the unit is built: good values build, a key
+        nats-server doesn't know stops the build (decision 12)."""
+        import jinja2
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        role = env.from_string((ROOT / "roles/nats/templates/nats.nix.j2").read_text()).render(
+            nats_vm_name="nats", nats_port=4222, nats_monitor_port=8222, nats_max_memory="64MB", nats_max_file="1GB")
+        image = subprocess.run(["docker", "image", "inspect", "-f", "{{.Id}}", "nixos-lab:nix"],
+                               capture_output=True, text=True).stdout.split(":")[-1][:12]
+        for values, ok in (({"max_payload": 2097152, "write_deadline": "10s"}, True), ({"no_such_setting": 1}, False)):
+            with self.subTest(values=values):
+                cfg = pathlib.Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, cfg)
+                vm = {"app_settings_option": "nixlab.nats.settings", "app_settings_depth": "any"}
+                tmpl = jinja2.Environment(undefined=jinja2.StrictUndefined)
+                tmpl.filters["to_json"] = json.dumps
+                (cfg / "app-settings.nix").write_text(tmpl.from_string(
+                    (ROOT / "roles/nixos_base/templates/app-settings.nix.j2").read_text()).render(vm=vm))
+                (cfg / "app-settings.json").write_text(json.dumps(values))
+                (cfg / "nats.nix").write_text(role)
+                (cfg / "configuration.nix").write_text(
+                    '{ imports = [ ./app-settings.nix ./nats.nix ]; services.nats.enable = true;'
+                    ' fileSystems."/" = { device = "/dev/sda1"; fsType = "ext4"; };'
+                    ' boot.loader.grub.devices = [ "/dev/sda" ]; system.stateVersion = "26.05"; }\n')
+                expr = ('let f = builtins.getFlake "path:/repo"; c = (f.inputs.nixpkgs.lib.nixosSystem {'
+                        ' system = "x86_64-linux"; modules = [ /cfg/configuration.nix ]; }).config;'
+                        ' in c.systemd.units."nats.service".unit')
+                result = subprocess.run(
+                    ["docker", "run", "--rm", "-v", f"{ROOT}:/repo:ro", "-v", f"{cfg}:/cfg:ro",
+                     "-v", f"nixos-lab-nix-{image}:/nix", "nixos-lab:nix", "nix", "--extra-experimental-features",
+                     "nix-command flakes", "build", "--no-link", "--print-build-logs", "--impure", "--expr", expr],
+                    capture_output=True, text=True, timeout=1800)
+                if ok:
+                    self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("no_such_setting", result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

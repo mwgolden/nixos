@@ -1,0 +1,28 @@
+# How garage hosts take application settings: per-host values for
+# garage.toml, kept in app-settings/<network>/<host>.yaml beside the network
+# files (docs/plans/APP-SETTINGS.md). Read by plugins/filter/network_config.py.
+#
+# Checked against the garage module of the nixpkgs flake.nix pins
+# (nixos-26.05): services.garage.settings is pkgs.formats.toml, with
+# top-level keys and tables such as [s3_api], so values go as deep as the
+# file does. roles/garage sets the single-node layout, where the data
+# lives, RPC and the S3 API's address. Garage has no complete reference of
+# its keys to check against.
+
+option: services.garage.settings
+depth: any
+docs: https://garagehq.deuxfleurs.fr/documentation/reference-manual/configuration/
+
+reserved:
+  - {path: [replication_factor]}
+  - {path: [db_engine]}
+  - {path: [metadata_dir]}
+  - {path: [data_dir]}
+  - {path: [rpc_bind_addr]}
+  - {path: [rpc_public_addr]}
+  - {path: [rpc_secret_file]}
+  - {path: [s3_api, api_bind_addr], use: settings.s3_port}
+  - {path: [s3_api, s3_region], use: settings.s3_region}
+  - {path: [admin]}
+
+not_secret: []

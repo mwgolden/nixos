@@ -1,0 +1,35 @@
+# How monitoring hosts take application settings: per-host values for
+# Grafana's grafana.ini, kept in app-settings/<network>/<host>.yaml beside
+# the network files (docs/plans/APP-SETTINGS.md). Read by
+# plugins/filter/network_config.py.
+#
+# Checked against the grafana module of the nixpkgs flake.nix pins
+# (nixos-26.05): services.grafana.settings is pkgs.formats.ini, so every
+# value is in a section. The module and roles/monitoring set the server's
+# address and port, [paths], and the admin login and secret key, which come
+# from files through Grafana's $__file{...} syntax.
+
+option: services.grafana.settings
+depth: 2
+docs: https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/
+
+reserved:
+  - {path: [server, http_port], use: settings.http_port}
+  - {path: [server, root_url], use: settings.root_url}
+  - {path: [server, http_addr]}
+  - {path: [server, protocol]}
+  - {path: [server, socket]}
+  - {path: [paths]}
+  - {path: [database]}
+  - {path: [security, admin_user]}
+  - {path: [security, admin_password]}
+  - {path: [security, secret_key]}
+
+not_secret: []
+
+# Grafana reads $__file{path}, $__env{NAME} and $__vault{...} into the
+# setting at start-up: a setting holding one would show a secret, such as
+# the admin password's file, wherever Grafana shows that setting.
+refuse_values:
+  pattern: "\\$__(file|env|vault)\\{"
+  why: Grafana reads files, environment variables and Vault secrets into a setting written so.

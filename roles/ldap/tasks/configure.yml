@@ -48,6 +48,9 @@
   ansible.builtin.include_role:
     name: nixos_base
     tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop lldap answering.
+    nixos_base_app_settings_health: "http://127.0.0.1:{{ ldap_http_port }}/health"
 
 # The switch only restarts lldap when its configuration changed, so apply
 # a new password or JWT secret here.

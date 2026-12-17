@@ -46,6 +46,9 @@
   ansible.builtin.include_role:
     name: nixos_base
     tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop NATS answering.
+    nixos_base_app_settings_health: "http://127.0.0.1:{{ nats_monitor_port }}/healthz"
 
 - name: Check the data disk is mounted
   ansible.builtin.command:

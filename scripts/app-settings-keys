@@ -4,6 +4,8 @@
 # from the application's own reference in the nixpkgs flake.nix pins.
 #
 #   scripts/app-settings-keys gitea
+#   scripts/app-settings-keys monitoring     # Grafana
+#   scripts/app-settings-keys postgres       # the role's default major version
 #
 # Run it again after updating flake.lock: scripts/check-flake.sh says when
 # a catalogue's version differs from the pinned one. Uses Nix when it's
@@ -11,34 +13,40 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 kind="${1:-}"
+# What the reference is: a file in the package's source, or a command's output.
 case "$kind" in
-  gitea) package=gitea; reference=custom/conf/app.example.ini; format=ini-example ;;
-  *) echo "usage: scripts/app-settings-keys <type>; known types: gitea" >&2; exit 2 ;;
+  gitea) package=gitea; format=ini-example; how="src custom/conf/app.example.ini" ;;
+  monitoring) package=grafana; format=ini-example; how="src conf/defaults.ini" ;;
+  postgres)
+    version=$(sed -n 's/^  version: \([0-9]*\).*/\1/p' roles/postgres/defaults/main.yml | head -n 1)
+    package="postgresql_$version"; format=pg-describe; how="run bin/postgres --describe-config" ;;
+  *) echo "usage: scripts/app-settings-keys <type>; known types: gitea, monitoring, postgres" >&2; exit 2 ;;
 esac
 
-# Prints the package's version, then its reference file's path in the store.
+# Prints the package's version, then the reference.
 find_reference='
 set -e
 nix() { command nix --extra-experimental-features "nix-command flakes" "$@"; }
 pkgs="(builtins.getFlake \"path:$PWD\").inputs.nixpkgs.legacyPackages.x86_64-linux"
 nix eval --raw --impure --expr "$pkgs.$1.version"; echo
-src=$(nix build --no-link --print-out-paths --impure --expr "$pkgs.$1.src" | tail -n 1)
-echo "$src/$2"
+case "$2" in
+  src) src=$(nix build --no-link --print-out-paths --impure --expr "$pkgs.$1.src" | tail -n 1); cat "$src/$3" ;;
+  run) out=$(nix build --no-link --print-out-paths --impure --expr "$pkgs.$1" | tail -n 1); shift 2; "$out/$@" ;;
+esac
 '
 
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+# shellcheck disable=SC2086 # $how is the words find_reference takes
 if command -v nix >/dev/null; then
-  out=$(sh -c "$find_reference" sh "$package" "$reference")
-  version=$(echo "$out" | sed -n 1p); file=$(echo "$out" | sed -n 2p)
-  python3 scripts/app_settings_keys.py "$kind" "$format" "$file" "$package" "$version"
+  sh -c "$find_reference" sh "$package" $how > "$tmp/found"
 else
   image_id="$(docker image inspect -f '{{.Id}}' nixos-lab:nix 2>/dev/null | cut -d: -f2 | cut -c1-12)" || true
   if [ -z "$image_id" ]; then
     echo "error: neither Nix nor the nixos-lab:nix image (./bootstrap.sh builds it) is here." >&2
     exit 1
   fi
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-  run() { docker run --rm -v "$PWD:/workspace:ro" -v "nixos-lab-nix-$image_id:/nix" -w /workspace nixos-lab:nix "$@"; }
-  run sh -c "$find_reference" sh "$package" "$reference" > "$tmp/found"
-  run cat "$(sed -n 2p "$tmp/found")" > "$tmp/reference"
-  python3 scripts/app_settings_keys.py "$kind" "$format" "$tmp/reference" "$package" "$(sed -n 1p "$tmp/found")"
+  docker run --rm -v "$PWD:/workspace:ro" -v "nixos-lab-nix-$image_id:/nix" -w /workspace nixos-lab:nix \
+    sh -c "$find_reference" sh "$package" $how > "$tmp/found"
 fi
+sed -n '2,$p' "$tmp/found" > "$tmp/reference"
+python3 scripts/app_settings_keys.py "$kind" "$format" "$tmp/reference" "$package" "$(sed -n 1p "$tmp/found")"

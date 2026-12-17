@@ -24,6 +24,9 @@
   ansible.builtin.include_role:
     name: nixos_base
     tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop Garage starting.
+    nixos_base_app_settings_health: "tcp://127.0.0.1:{{ garage_s3_port }}"
 
 - name: Check the data disk is mounted
   ansible.builtin.command:

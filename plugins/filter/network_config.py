@@ -407,8 +407,10 @@ def app_settings_problems(spec, values, where, kind):
             if key in reported and len(reserved["path"]) < len(path):
                 continue
             reported.add(key)
-            what = shown if len(reserved["path"]) >= len(path) else \
-                f"{_app_path(reserved['path'], depth) if len(reserved['path']) > 1 else '[' + reserved['path'][0] + ']'}"
+            # A whole reserved section: [database] in ini-like settings.
+            whole = reserved["path"]
+            what = shown if len(whole) >= len(path) else \
+                (f"[{whole[0]}]" if depth == 2 and len(whole) == 1 else _app_path(whole, depth))
             use = reserved.get("use")
             errors.append(f"{where}: {what} is set by the {kind} role" +
                           (f"; use {use} in the host's entry in its network file instead." if use
@@ -429,7 +431,33 @@ def app_settings_problems(spec, values, where, kind):
     catalogue = spec.get("catalogue")
     if catalogue and depth == 2 and not errors:
         warnings += _app_catalogue_warnings(catalogue, leaves, where, kind)
+    elif catalogue and depth == 1 and not errors:
+        warnings += _app_flat_catalogue_warnings(catalogue, leaves, where, kind)
     return errors, warnings
+
+
+def _app_flat_catalogue_warnings(catalogue, leaves, where, kind):
+    """Warnings for one-level settings (postgresql.conf) against their
+    catalogue: unknown names, and true/false where it isn't one or the
+    other. Numbers aren't checked: postgres's take units, such as 64MB."""
+    import difflib
+    keys = catalogue.get("keys", {})
+    app = catalogue.get("application", kind)
+    out = []
+    for path, value in leaves:
+        key = path[0]
+        if key not in keys:
+            near = difflib.get_close_matches(key, list(keys), n=1, cutoff=0.7)
+            out.append(f"{where}: {key} isn't a setting {app} {catalogue.get('version', '')} knows, so it may "
+                       f"stop it starting.{f' Did you mean {near[0]}?' if near else ''}".replace("  ", " "))
+            continue
+        wanted = keys[key]
+        if wanted == "bool" and not (isinstance(value, bool) or str(value).lower() in
+                                     ("on", "off", "true", "false", "yes", "no", "1", "0")):
+            out.append(f"{where}: {key} is on or off in {app}, not {value!r}.")
+        elif wanted == "num" and isinstance(value, bool):
+            out.append(f"{where}: {key} is a number in {app}, not {value!r}.")
+    return out
 
 
 def _app_catalogue_warnings(catalogue, leaves, where, kind):

@@ -1,0 +1,36 @@
+# How nats hosts take application settings: per-host values for
+# nats-server's configuration, kept in app-settings/<network>/<host>.yaml
+# beside the network files (docs/plans/APP-SETTINGS.md). Read by
+# plugins/filter/network_config.py.
+#
+# roles/nats writes its own nats.conf rather than the NixOS module's
+# settings, so the password comes from the environment, and checks it with
+# `nats-server -t` when the configuration is built. The values go into
+# nixlab.nats.settings, an option its nats.nix declares, and are added to
+# that file before the check: a key nats-server doesn't know, or a bad
+# value, stops the deploy before the switch. NATS has no complete reference
+# of its keys to check against.
+
+option: nixlab.nats.settings
+depth: any
+docs: https://docs.nats.io/running-a-nats-service/configuration
+
+reserved:
+  - {path: [server_name]}
+  - {path: [host]}
+  - {path: [listen]}
+  - {path: [port], use: settings.port}
+  - {path: [http]}
+  - {path: [http_port]}
+  - {path: [https]}
+  - {path: [https_port]}
+  - {path: [jetstream], use: settings.jetstream}
+  - {path: [authorization]}
+  - {path: [accounts]}
+  - {path: [tls]}
+  - {path: [cluster]}
+  - {path: [gateway]}
+  - {path: [leafnodes]}
+  - {path: [include]}
+
+not_secret: []

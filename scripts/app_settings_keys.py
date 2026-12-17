@@ -9,6 +9,10 @@ Formats:
   ini-example  an example app.ini whose settings are commented out, as
                gitea's custom/conf/app.example.ini: ";[section]" (or
                "; [section]") and ";KEY = default" lines, ";;" comments.
+               Grafana's conf/defaults.ini, with its keys not commented
+               out and "#" comments, reads the same way.
+  pg-describe  postgres --describe-config: one parameter a line, tab
+               separated, its type fourth. A flat catalogue (depth 1).
 """
 
 import json
@@ -51,7 +55,21 @@ def parse_ini_example(text):
     return {s: k for s, k in keys.items() if k}
 
 
-FORMATS = {"ini-example": parse_ini_example}
+def parse_pg_describe(text):
+    """{name: type} from postgres --describe-config. Its integer and real
+    parameters take units ("64MB"), so they're "num", which validation
+    only checks isn't true or false."""
+    kinds = {"boolean": "bool", "integer": "num", "real": "num", "string": "string", "enum": "string"}
+    keys = {}
+    for line in text.splitlines():
+        fields = line.split("\t")
+        if len(fields) >= 4 and fields[0]:
+            keys[fields[0]] = kinds.get(fields[3].lower(), "string")  # BOOLEAN, INTEGER, …
+    return keys
+
+
+FORMATS = {"ini-example": parse_ini_example, "pg-describe": parse_pg_describe}
+DEPTH = {"pg-describe": 1}
 
 
 def main(argv):
@@ -60,11 +78,12 @@ def main(argv):
     kind, fmt, reference, package, version = argv[1:]
     keys = FORMATS[fmt](pathlib.Path(reference).read_text())
     out = pathlib.Path(__file__).resolve().parents[1] / "roles" / kind / "app-settings-keys.json"
-    data = {"application": package, "package": package, "version": version,
+    depth = DEPTH.get(fmt, 2)
+    data = {"application": package, "package": package, "version": version, "depth": depth,
             "made_by": "scripts/app-settings-keys", "keys": keys}
     out.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
-    print(f"{out.relative_to(out.parents[2])}: {sum(len(k) for k in keys.values())} keys "
-          f"in {len(keys)} sections, {package} {version}")
+    count = len(keys) if depth == 1 else f"{sum(len(k) for k in keys.values())} keys in {len(keys)} sections"
+    print(f"{out.relative_to(out.parents[2])}: {count}, {package} {version}")
 
 
 if __name__ == "__main__":

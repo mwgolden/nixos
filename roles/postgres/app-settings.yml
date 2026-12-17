@@ -1,0 +1,34 @@
+# How postgres hosts take application settings: per-host postgresql.conf
+# parameters, kept in app-settings/<network>/<host>.yaml beside the network
+# files (docs/plans/APP-SETTINGS.md). Read by plugins/filter/network_config.py.
+#
+# Checked against the postgresql module of the nixpkgs flake.nix pins
+# (nixos-26.05): services.postgresql.settings is flat, one parameter per
+# key, written as "name = value". The module sets hba_file, ident_file,
+# log_destination and listen_addresses, and with checkConfig (on by
+# default) checks postgresql.conf when the configuration is built, so a
+# misspelled parameter or a bad value stops the deploy before the switch.
+
+option: services.postgresql.settings
+depth: 1
+docs: https://www.postgresql.org/docs/current/runtime-config.html
+
+reserved:
+  - {path: [port], use: settings.port}
+  - {path: [listen_addresses]}
+  - {path: [hba_file], use: settings.allowed_networks}
+  - {path: [ident_file]}
+  - {path: [data_directory]}
+  - {path: [config_file]}
+  - {path: [external_pid_file]}
+  - {path: [unix_socket_directories]}
+  - {path: [unix_socket_group]}
+  - {path: [unix_socket_permissions]}
+  - {path: [log_destination]}
+  - {path: [password_encryption]}
+  - {path: [include]}
+  - {path: [include_dir]}
+  - {path: [include_if_exists]}
+  - {path: [ssl]}
+
+not_secret: []

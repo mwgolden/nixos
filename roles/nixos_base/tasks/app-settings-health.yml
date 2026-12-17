@@ -1,5 +1,7 @@
 # After a deploy that changed the host's application settings: checks its
-# service with the role's health URL (nixos_base_app_settings_health), and
+# service with the role's health check (nixos_base_app_settings_health: an
+# http(s):// URL that must answer 200, or tcp://<host>:<port> that must
+# accept connections, for services without HTTP), and
 # when it fails, rolls back to the previous NixOS generation with the
 # settings the VM had (app-settings.json.prev), checks again, and fails the
 # run naming the changed keys (docs/plans/APP-SETTINGS.md, decision 13).
@@ -10,6 +12,12 @@
 # Needs nixos_base_app_settings_change from app-settings.yml.
 
 - name: Check the service, rolling back if it fails
+  vars:
+    nixos_base_app_settings_tcp: "{{ nixos_base_app_settings_health is match('tcp://') }}"
+    nixos_base_app_settings_tcp_host: "{{ nixos_base_app_settings_health | regex_replace('^tcp://([^:/]+):.*$', '\\1') }}"
+    nixos_base_app_settings_tcp_port: "{{ nixos_base_app_settings_health | regex_replace('^tcp://[^:/]+:(\\d+).*$', '\\1') }}"
+    nixos_base_app_settings_tcp_wait: >-
+      {{ (nixos_base_app_settings_health_retries | int + 1) * (nixos_base_app_settings_health_delay | int) + 1 }}
   block:
     - name: Wait for the service to pass its health check
       ansible.builtin.uri:
@@ -19,6 +27,14 @@
       until: nixos_base_app_settings_health_result.status | default(0) == 200
       retries: "{{ nixos_base_app_settings_health_retries }}"
       delay: "{{ nixos_base_app_settings_health_delay }}"
+      when: not nixos_base_app_settings_tcp | bool
+
+    - name: Wait for the service to accept connections
+      ansible.builtin.wait_for:
+        host: "{{ nixos_base_app_settings_tcp_host }}"
+        port: "{{ nixos_base_app_settings_tcp_port | int }}"
+        timeout: "{{ nixos_base_app_settings_tcp_wait | int }}"
+      when: nixos_base_app_settings_tcp | bool
 
   rescue:
     - name: Roll back to the previous NixOS generation
@@ -56,6 +72,24 @@
       retries: "{{ nixos_base_app_settings_health_retries }}"
       delay: "{{ nixos_base_app_settings_health_delay }}"
       failed_when: false
+      when: not nixos_base_app_settings_tcp | bool
+
+    - name: Check the service accepts connections again after the rollback
+      ansible.builtin.wait_for:
+        host: "{{ nixos_base_app_settings_tcp_host }}"
+        port: "{{ nixos_base_app_settings_tcp_port | int }}"
+        timeout: "{{ nixos_base_app_settings_tcp_wait | int }}"
+      register: nixos_base_app_settings_tcp_after
+      # Not failed_when: false, which would make a timeout look like success.
+      ignore_errors: true
+      when: nixos_base_app_settings_tcp | bool
+
+    - name: Note whether the service is healthy after the rollback
+      ansible.builtin.set_fact:
+        nixos_base_app_settings_healthy_after: >-
+          {{ (nixos_base_app_settings_tcp_after is succeeded and nixos_base_app_settings_tcp_after is not skipped)
+             if nixos_base_app_settings_tcp | bool
+             else (nixos_base_app_settings_health_after.status | default(0) == 200) }}
 
     - name: Report the rollback
       ansible.builtin.fail:
@@ -65,7 +99,7 @@
           {{ nixos_base_app_settings_change.lines | join('; ') }}.
           Rolled back to the previous NixOS generation, with the settings it had{{
           ', and the service is healthy again.'
-          if nixos_base_app_settings_health_after.status | default(0) == 200
+          if nixos_base_app_settings_healthy_after | bool
           else ', but the service still fails its health check, so the cause may not be the settings.' }}
           Anything else this deploy changed on the VM was rolled back too. Fix or remove the
           values in app-settings/{{ vm.network.name | default('') }}/{{ vm.name | default('') }}.yaml

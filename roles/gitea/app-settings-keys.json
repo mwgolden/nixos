@@ -1,5 +1,6 @@
 {
  "application": "gitea",
+ "depth": 2,
  "keys": {
   "actions": {
    "ABANDONED_JOB_TIMEOUT": "string",
