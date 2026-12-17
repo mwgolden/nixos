@@ -23,6 +23,19 @@ hosts:
 
 The defaults, including the AdventureWorks repo and commit, are in [defaults/main.yml](defaults/main.yml).
 
+## Application settings
+
+The rest of `postgresql.conf` is set per host in `app-settings/<network>/<host>.yaml`, beside the network files ([networks/README.md](../../networks/README.md#application-settings)), merged into `services.postgresql.settings`: one parameter per key. They apply on the host's next deploy, and the web UI's host panel edits them.
+
+```yaml
+# app-settings/lab/postgres.yaml
+shared_buffers: 256MB
+work_mem: 16MB
+log_min_duration_statement: 500
+```
+
+[app-settings.yml](app-settings.yml) lists the keys the role or the NixOS module sets, which are refused: `port` (use `settings.port`), `listen_addresses`, `hba_file` (use `settings.allowed_networks`), `ident_file`, the data folder, sockets and PID file, `log_destination`, `password_encryption`, `ssl` and the `include` directives. Parameters PostgreSQL 17.11 doesn't have, and on/off parameters given something else, are warned about ([app-settings-keys.json](app-settings-keys.json); `scripts/app-settings-keys postgres` after a nixpkgs update). The NixOS module also checks `postgresql.conf` when the configuration is built (`checkConfig`), so a misspelled parameter or a bad value stops the deploy before anything changes on the VM. After a deploy that changes them, PostgreSQL must accept connections on its port within a minute, or the VM is rolled back to its previous generation and settings.
+
 ## Admin login
 
 Copy [env.example](env.example) to `secrets/<network>/<host>.env`, such as `secrets/lab/postgres.env`:
@@ -116,6 +129,7 @@ Edit the host's entry or the files here and redeploy. An existing VM is updated 
 | `templates/postgres.nix.j2` | Generated settings: version, port, allowed networks, firewall |
 | `templates/users.sql.j2` | SQL for [database users](USERS.md) |
 | `env.example`, `users-env.example` | Templates for the admin and users' secrets files |
+| `app-settings.yml` | How [application settings](#application-settings) are merged, and the keys the role sets. `app-settings-keys.json` is the catalogue of known keys |
 | `tasks/` | `prepare.yml` (secrets), `configure.yml` (disk, switch, admin, AdventureWorks, users), `users-prepare.yml` and `users-apply.yml` (database users, also used by `playbooks/postgres-users.yaml`), `verify.yml`, `ports.yml` |
 
 ## Removing it

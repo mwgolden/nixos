@@ -24,7 +24,7 @@ Planned. Not started. Decided with the owner (2026-12-17): a file per deployed h
   - **Decision 12's check is built in for two types:** the PostgreSQL module's `checkConfig` checks `postgresql.conf` when the configuration is built, and `roles/nats` already ran `nats-server -t` on its `nats.conf` when built, so its values are added to that file and checked with it. Neither needed a `check:` field; no type does yet.
   - **nats** doesn't use `services.nats.settings`: its role writes its own `nats.conf` (the password comes from the environment) and forces `ExecStart`. Its `nats.nix` declares `nixlab.nats.settings` (`pkgs.formats.json` type, so per-value priorities work), whose values become `"key": <JSON>` lines at the end of the file.
   - **Grafana** reads `$__file{…}`, `$__env{…}` and `$__vault{…}` into a setting, as gitea does `#name#`: such values are refused (`refuse_values`).
-- [ ] Phase 5: docs
+- [x] Phase 5: docs. [networks/README.md](../../networks/README.md#application-settings) (a section, and the intro, `settings` row, derived and validation lists), each supporting role's README (a section with its option, reserved keys, catalogue and health check, and `app-settings.yml` in its Files table; gitea's import instructions now use application settings, the old settings marked deprecated), [roles/README.md](../../roles/README.md) (how a type turns them on), [ui/README.md](../../ui/README.md#topology), and [ARCHITECTURE.md](../ARCHITECTURE.md) decision 21. Relative links checked.
 - [ ] Phase 6: live, on `home.gitea`
 - [ ] Phase 7: a Claude skill for adding hosts and host types
 

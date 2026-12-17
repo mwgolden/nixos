@@ -48,6 +48,18 @@ Besides the steps every host goes through, the deploy:
 3. Waits for NATS to report healthy with JetStream on, through its monitoring endpoint on `127.0.0.1:8222`.
 4. Checks the client port answers (from the router, on an isolated network) and prints how to connect.
 
+## Application settings
+
+The rest of nats-server's configuration is set per host in `app-settings/<network>/<host>.yaml`, beside the network files ([networks/README.md](../../networks/README.md#application-settings)), merged into `nixlab.nats.settings`: top-level keys, and blocks such as `mqtt`. They apply on the host's next deploy, and the web UI's host panel edits them.
+
+```yaml
+# app-settings/lab/nats.yaml
+max_payload: 2097152
+write_deadline: 10s
+```
+
+[app-settings.yml](app-settings.yml) lists the keys the role or the NixOS module sets, which are refused: `server_name`, the addresses and ports (use `settings.port`), the monitor port, `jetstream` (use `settings.jetstream`), `authorization`, `accounts`, `tls`, `cluster`, `gateway`, `leafnodes` and `include`. The role writes its own `nats.conf` and checks it with `nats-server -t` when the configuration is built; the values are added to that file, as `key: <JSON>` lines, through the `nixlab.nats.settings` option its `nats.nix` declares, so a key nats-server doesn't know, or a bad value, stops the deploy before anything changes on the VM. After a deploy that changes them, NATS must answer `/healthz` on its monitor port within a minute, or the VM is rolled back to its previous generation and settings.
+
 ## Quickstart
 
 A walk-through with the [nats CLI](https://github.com/nats-io/natscli), for a host on the home network:
@@ -200,8 +212,9 @@ Edit the host's entry or the files here and redeploy. An existing VM is updated 
 | File | Purpose |
 |---|---|
 | `files/configuration.nix` | NixOS configuration: the NATS service, its login file and the data disk mount |
-| `templates/nats.nix.j2` | Generated NATS configuration: port, JetStream limits, login, firewall |
+| `templates/nats.nix.j2` | Generated NATS configuration: port, JetStream limits, login, application settings, firewall; checked with `nats-server -t` when built |
 | `env.example` | Template for the client login's secrets file |
+| `app-settings.yml` | How [application settings](#application-settings) are merged, and the keys the role sets |
 | `tasks/` | `prepare.yml` (secrets, settings), `configure.yml` (disk, login, switch, health), `verify.yml`, `ports.yml` |
 
 ## Removing it

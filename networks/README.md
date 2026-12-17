@@ -1,6 +1,6 @@
 # Network files
 
-Each `<name>.yaml` describes one network and the VMs on it. The file's name must match `network.name`. The files show your addresses, port forwards and users, so they're never in this repository: git ignores them here.
+Each `<name>.yaml` describes one network and the VMs on it. The file's name must match `network.name`. Beside them, `app-settings/<network>/<host>.yaml` holds a host's [application settings](#application-settings). The files show your addresses, port forwards and users, so they're never in this repository: git ignores them here.
 
 On the [home core](../README.md#the-home-core) they're a git repository of their own on the UI machine, `/var/lib/nixlab/networks`. The web UI commits each save, deploys run only from a selected release (a tag), and the repository's remote, such as home's gitea, gets every commit and release ([ui/README.md](../ui/README.md#remote)). On a workstation they're in this folder, or wherever `NIXLAB_NETWORKS_DIR` says. [tests/fixtures/networks/](../tests/fixtures/networks/) has small examples of a network on the home LAN (`home.yaml`) and an isolated one behind the router VM (`lab.yaml`).
 
@@ -61,7 +61,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `data_disk` | postgres, gitea, garage, nats, openbao, monitoring; optional for gitea_runner | `size_gb` and `storage`. It can grow but never shrink. |
 | `expose` | no, isolated networks only | Ports forwarded to this host from its router's WAN address. Each entry has `port` (on the host), and optionally `wan_port` (on the router, defaults to `port`), `proto` (`tcp` or `udp`, defaults to `tcp`) and `name` (needed when a host has more than one). Redeploy the router after changing these. |
 | `proxy` | no | Web services on this host for the network's `proxy` host to serve over HTTPS. Each entry has `name`, one DNS label, served as `<name>.<domain>`, and `port`, the port on this host. `external: true` also publishes it through the router's TCP 443 and 80 (isolated networks only; off by default). Needs a host of type `proxy` on the same network. See [roles/proxy](../roles/proxy/README.md). |
-| `settings` | no | Settings for this host type. The defaults are in the host type's role, and [schema/](schema/) lists each type's settings with their types. |
+| `settings` | no | Settings for this host type. The defaults are in the host type's role, and [schema/](schema/) lists each type's settings with their types. The application's own configuration, such as gitea's `app.ini`, goes in its [application settings](#application-settings) instead. |
 
 ## CPU type, cores and memory
 
@@ -168,6 +168,28 @@ Validation warns, without stopping, about a host that is published but still on 
 
 Postgres's `settings.allowed_networks` takes network names as well as subnets. Left unset, it is the host's own network, plus the upstream network when the host has `expose:` entries.
 
+## Application settings
+
+`settings:` holds what the project works things out from: ports, HTTPS, routes, firewall rules, addresses. Everything else in an application's own configuration, such as gitea's `app.ini` or `postgresql.conf`, goes in the host's **application settings**: `app-settings/<network>/<host>.yaml`, beside the network files ([docs/plans/APP-SETTINGS.md](../docs/plans/APP-SETTINGS.md)). Any key the application takes can be set there without a change to this project.
+
+```yaml
+# app-settings/home/gitea.yaml: merged into services.gitea.settings, so each top-level key is an app.ini section
+migrations:
+  ALLOW_LOCALNETWORKS: true
+  ALLOWED_DOMAINS: git.agent-developer.home.arpa
+repository:
+  DEFAULT_BRANCH: main
+```
+
+- **One file per host,** for hosts whose type takes them: `gitea`, `monitoring` (Grafana's `grafana.ini`), `postgres` (`postgresql.conf`), `ldap` (lldap's `lldap_config.toml`), `garage` (`garage.toml`) and `nats`. Each type's `roles/<type>/app-settings.yml` says which NixOS option they're merged into, how deep the file goes (a section then a key for ini files, one level for `postgresql.conf`, as deep as needed for TOML), and which keys the role sets itself. The router and `openbao` take none.
+- **Values** are text, numbers or true/false, as the application's file writes them. A comma-separated value is one string. A list, an empty value or a line break is refused; to unset a key, delete it, and the default applies again.
+- **Keys the role sets**, such as gitea's `[server] HTTP_PORT`, are refused, naming the `settings:` entry to use instead. So are keys whose last word looks like a secret (`PASSWD`, `PASSWORD`, `SECRET`, `TOKEN`, `KEY`): the files are in git and every UI user can read them, so secrets stay in `roles/<type>/secrets.yaml` and the host's secret store. Values that would read a secret into a setting, gitea's `#name#` and Grafana's `$__file{…}`, are refused too.
+- **Unknown keys** are warned about, with the closest known one, for gitea, Grafana and PostgreSQL, whose catalogues of keys (`roles/<type>/app-settings-keys.json`, made by `scripts/app-settings-keys <type>`) come from the version `flake.lock` pins. The others have no reference to check against. PostgreSQL and nats also check their configuration file when it's built, so a bad value stops the deploy before anything changes on the VM.
+- **They apply when the host is deployed.** Each deploy writes them to the VM (`/etc/nixos/app-settings.json`), says what changed, and switches. If the service then fails its health check, the deploy rolls the VM back to its previous NixOS generation and settings, and fails, naming the keys. Everything else that deploy changed on the VM goes back too.
+- **In the web UI,** the host's panel and the editor show and change them; a save commits them with the network file ([ui/README.md](../ui/README.md#topology)).
+
+A file whose host is gone, or whose network is, is an error: move it with the host, or delete it.
+
 ## Security
 
 An optional `security:` block in `network:` says which authorities the network uses. Without it, the network behaves as it always has: static SSH keys, its own `openbao` host for secrets if it has one (otherwise the `.env` files), and the proxy's internal CA. The design is in [docs/ARCHITECTURE.md §12](../docs/ARCHITECTURE.md#12-identity-secrets-and-certificate-authorities); the plans are [docs/plans/completed/NETWORK-SECURITY.md](../docs/plans/completed/NETWORK-SECURITY.md) and, for TLS certificates, [docs/plans/completed/INTERNAL-CA.md](../docs/plans/completed/INTERNAL-CA.md).
@@ -236,6 +258,7 @@ Validation rejects, among other things: an `instance` that isn't an `openbao` ho
 | Postgres password logins | `settings.allowed_networks`, or the networks that can reach the host, including DMZ hosts with a DMZ rule to it, and the routers of isolated networks whose upstream rules name it |
 | The router's DMZ rules | Proxy routes from a DMZ proxy to LAN hosts, and `reach:` entries naming a LAN host |
 | The router's upstream rules, and DNS records for the upstream hosts they name | `reach:` entries naming `<upstream>.<host>` |
+| Each host's `/etc/nixos/app-settings.json` and `app-settings.nix` | Its [application settings](#application-settings), `app-settings/<network>/<host>.yaml` |
 | The diagrams in `docs/network-diagrams/` | Everything above, plus which hosts exist in Proxmox. Written by deploys and destroys, or by `playbooks/diagram-network.yaml` |
 
 ## What validation checks
@@ -250,8 +273,12 @@ Checked in the files, by [plugins/filter/network_config.py](../plugins/filter/ne
 - Host names are unique within each network.
 - VM IDs, addresses (including routers' `wan_ip`) and bridges are unique across all networks.
 - Subnets don't overlap.
+- [Application settings](#application-settings): each file's network and host exist and its type takes them; the file's shape; no key the role sets, no secret-looking key, no value that reads a secret.
 
 Reported as warnings, which don't stop a deploy:
+
+- Application settings keys their application's catalogue doesn't know, or of the wrong kind.
+- `settings:` that moved to application settings (gitea's `migrations_*`).
 
 - A host's `settings:` against its type's schema in [schema/](schema/) (`<type>.json`, JSON Schema): a setting the role doesn't know, which it would ignore (often a typo), or a value of the wrong type or outside its range. They're warnings because all the files are checked together, so an error in one would stop deploys of every network. Settings the checks above already validate, such as an `openbao` host's `tls` and `pki`, are reported there, as errors.
 

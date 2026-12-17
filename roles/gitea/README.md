@@ -19,24 +19,40 @@ hosts:
       public_host: ""
       public_http_port: ""
       public_ssh_port: ""
-      # Imports and mirrors; see "Importing from other servers".
-      migrations_allow_local_networks: false
-      migrations_allowed_domains: []
 ```
+
+Anything else in `app.ini` goes in the host's [application settings](#application-settings).
 
 The web interface is on `http_port`. Git works over HTTP, or over SSH as `gitea@<host>` on the VM's normal SSH port, 22.
 
-## Importing from other servers
+## Application settings
 
-Gitea refuses to import or mirror a repository from a private or loopback address (`192.168.x`, `10.x`, …), with "You cannot import from disallowed hosts". To import from another Gitea on your networks, allow private addresses and name the hosts, then redeploy this host:
+The rest of gitea's `app.ini` is set per host in `app-settings/<network>/<host>.yaml`, beside the network files ([networks/README.md](../../networks/README.md#application-settings)), merged into `services.gitea.settings`: each top-level key is a section, then its keys. They apply on the host's next deploy, and the web UI's host panel edits them.
 
 ```yaml
-    settings:
-      migrations_allow_local_networks: true
-      migrations_allowed_domains: [192.168.1.20]   # or *.home.arpa, or 192.168.1.0/24
+# app-settings/home/gitea.yaml
+repository:
+  DEFAULT_BRANCH: main
+"repository.pull-request":     # a section name with a dot: one name
+  DEFAULT_MERGE_STYLE: squash
 ```
 
-These set `[migrations] ALLOW_LOCALNETWORKS` and `ALLOWED_DOMAINS`. With `migrations_allowed_domains` set, only those hosts are allowed, public ones such as GitHub too: add them, or leave the list empty to allow any public host plus every private one. Set them back once the import is done, unless you keep mirrors. Gitea has to reach the address: a host behind an isolated network's router is reached at the router's `wan_ip` and an `expose:` port.
+[app-settings.yml](app-settings.yml) lists the keys the role or the NixOS module sets, which are refused: the server's address, ports and HTTPS (use `settings:`), `[database]`, `[storage]`, paths, `[security] INSTALL_LOCK`, and `START_SSH_SERVER`. `APP_NAME`, `RUN_USER`, `RUN_MODE` and `WORK_PATH` sit outside any section, where the module writes them itself, so they can't be set. Secret-looking keys are refused, and so are values with `#name#` in them, which gitea's start-up replaces with a secret. Keys gitea 1.27.3's `app.example.ini` doesn't list are warned about ([app-settings-keys.json](app-settings-keys.json); `scripts/app-settings-keys gitea` after a nixpkgs update). After a deploy that changes them, gitea must answer `/api/healthz` within a minute, or the VM is rolled back.
+
+### Importing from other servers
+
+Gitea refuses to import or mirror a repository from a private or loopback address (`192.168.x`, `10.x`, …), with "You cannot import from disallowed hosts". To import from another Gitea on your networks, allow private addresses and name the hosts in its application settings, then redeploy this host:
+
+```yaml
+# app-settings/home/gitea.yaml
+migrations:
+  ALLOW_LOCALNETWORKS: true
+  ALLOWED_DOMAINS: git.agent-developer.home.arpa   # or *.home.arpa, or 192.168.1.0/24; comma-separated
+```
+
+With `ALLOWED_DOMAINS` set, only those hosts are allowed, public ones such as GitHub too: add them, or leave it out to allow any public host plus every private one. Remove them once the import is done, unless you keep mirrors. Gitea has to reach the address and resolve its name: a host behind an isolated network's router is reached at the router's `wan_ip`, through an `expose:` port or an external proxy route, whose name needs a record on the home router.
+
+The settings `migrations_allow_local_networks` and `migrations_allowed_domains` did the same before application settings existed. They still work, with a warning; setting a key both ways is an error.
 
 ## Admin login
 
@@ -157,6 +173,7 @@ Edit the host's entry or the files here and redeploy. An existing VM is updated 
 | `templates/gitea.nix.j2` | Generated settings: addresses, ports, sign-up, proxy, firewall |
 | `defaults/main.yml` | Settings and how the address is worked out |
 | `env.example` | Template for the admin secrets file |
+| `app-settings.yml` | How [application settings](#application-settings) are merged, and the keys the role sets. `app-settings-keys.json` is the catalogue of known keys |
 | `tasks/` | `prepare.yml` (secrets), `configure.yml` (disk, switch, admin), `verify.yml`, `ports.yml` |
 
 ## Removing it

@@ -45,6 +45,8 @@ roles/<type>/
   secrets.yaml              how a deploy makes each of those secrets (required with env.example)
   files/configuration.nix   the VM's NixOS configuration
   templates/<type>.nix.j2   parts of the configuration made from settings, if any
+  app-settings.yml          how it takes application settings, if it does (see below)
+  app-settings-keys.json    its application's known keys, made by scripts/app-settings-keys, if there's a reference
   tasks/prepare.yml         required
   tasks/configure.yml       required
   tasks/verify.yml          required
@@ -88,9 +90,27 @@ Every `configure.yml` follows the same outline:
   ansible.builtin.include_role:
     name: nixos_base
     tasks_from: switch
+  vars:
+    # Only for a type with application settings: rolls back a deploy whose
+    # settings stop the service answering. http(s)://… must answer 200;
+    # tcp://<host>:<port> must accept connections.
+    nixos_base_app_settings_health: "http://127.0.0.1:{{ <type>_port }}/health"
 ```
 
 The switch can move the VM to a new address and bridge. Tasks after it run on the VM's final address.
+
+### Application settings
+
+A type whose service has a free-form NixOS `settings` option can take [application settings](../networks/README.md#application-settings): any key of the application's own configuration, per host, in `app-settings/<network>/<host>.yaml`, with no change here. `app-settings.yml` turns it on ([docs/plans/APP-SETTINGS.md](../docs/plans/APP-SETTINGS.md); [gitea's](gitea/app-settings.yml) is a full example):
+
+- `option`: the NixOS option the values are merged into, each value above the role's own definitions, such as `services.gitea.settings`.
+- `depth`: `2` for an ini file (a section, then a key), `1` for flat settings, `any` for TOML or JSON.
+- `docs`: the application's reference, which the web UI links to.
+- `reserved`: every key the role or the NixOS module sets, as `{path: [section, key], use: settings.<name>}`; a path of one name reserves a whole section, and no `use` means it can't be changed. Read the module in the pinned nixpkgs for what it fills itself.
+- `not_secret`: keys whose last word looks secret (`KEY`, `TOKEN`, …) but whose value isn't.
+- `refuse_values`: a pattern for values that would read a secret into a setting, such as gitea's `#name#`.
+
+Give the switch a health check, as above. Where the application lists its keys (an example config file, or a command such as `postgres --describe-config`), add the type to `scripts/app-settings-keys` for its catalogue. A type that writes its own configuration file, as nats does, declares its own option and adds the values to that file.
 
 ### configuration.nix
 

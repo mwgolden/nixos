@@ -82,6 +82,19 @@ sudo garage key create other-app
 sudo garage bucket allow --read --write backups --key other-app
 ```
 
+## Application settings
+
+The rest of `garage.toml` is set per host in `app-settings/<network>/<host>.yaml`, beside the network files ([networks/README.md](../../networks/README.md#application-settings)), merged into `services.garage.settings`: top-level keys, and tables such as `s3_api`. They apply on the host's next deploy, and the web UI's host panel edits them.
+
+```yaml
+# app-settings/lab/garage.yaml
+block_size: 10M
+s3_api:
+  root_domain: .s3.lab.home.arpa
+```
+
+[app-settings.yml](app-settings.yml) lists the keys the role or the NixOS module sets, which are refused: the single-node layout (`replication_factor`, `db_engine`), the data and metadata folders, RPC, the S3 API's address and region (use `settings.s3_port` and `settings.s3_region`), and `[admin]`. Garage has no complete list of its keys to warn against. After a deploy that changes them, Garage must accept connections on its S3 port within a minute, or the VM is rolled back to its previous generation and settings.
+
 ## On an isolated network
 
 The network's VMs and VPN clients use `http://garage.lab.home.arpa:3900`. To reach it from home, forward the S3 port in the host's entry and redeploy the router:
@@ -119,6 +132,7 @@ Edit the host's entry or the files here and redeploy. An existing VM is updated 
 | `files/configuration.nix` | NixOS configuration: Garage and the data disk mount |
 | `templates/garage.nix.j2` | Generated settings: S3 port, region, firewall |
 | `env.example` | Template for the access key's secrets file |
+| `app-settings.yml` | How [application settings](#application-settings) are merged, and the keys the role sets |
 | `tasks/` | `prepare.yml` (secrets), `configure.yml` (disk, switch, layout, key, buckets), `verify.yml`, `ports.yml` |
 
 ## Removing it

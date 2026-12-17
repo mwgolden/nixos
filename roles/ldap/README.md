@@ -19,6 +19,21 @@ hosts:
       http_port: 17170
 ```
 
+## Application settings
+
+The rest of lldap's `lldap_config.toml` is set per host in `app-settings/<network>/<host>.yaml`, beside the network files ([networks/README.md](../../networks/README.md#application-settings)), merged into `services.lldap.settings`: top-level keys, and tables such as `smtp_options`. They apply on the host's next deploy, and the web UI's host panel edits them.
+
+```yaml
+# app-settings/lab/ldap.yaml
+verbose: true
+smtp_options:
+  enable_password_reset: true
+  server: smtp.example.org
+  port: 587
+```
+
+[app-settings.yml](app-settings.yml) lists the keys the role or the NixOS module sets, which are refused: the addresses and ports (use `settings.ldap_port` and `settings.http_port`), `http_url`, the base DN (`settings.base_dn`), the admin login and its password and JWT secret files, `key_file`, `database_url` and `ldaps_options`. Secret-looking keys, such as `smtp_options.password`, are refused. lldap has no complete list of its keys to warn against. After a deploy that changes them, lldap must answer `/health` within a minute, or the VM is rolled back to its previous generation and settings.
+
 ## Secrets
 
 Copy [env.example](env.example) to `secrets/<network>/<host>.env` and set:
