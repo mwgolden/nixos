@@ -278,7 +278,7 @@
           { }
         dest: "/etc/nixos/{{ item }}"
         mode: "0644"
-      loop: [ssh-trust.nix, openbao-client.nix, pki-trust.nix]
+      loop: [ssh-trust.nix, openbao-client.nix, pki-trust.nix, app-settings.nix]
 
     # The root that home's OpenBao and the UI's own certificate chain to,
     # for the renewal's requests and its check of what it gets back.

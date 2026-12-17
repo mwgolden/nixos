@@ -275,5 +275,233 @@ class UiServer(unittest.TestCase):
         self.assertTrue(any("HTTP_PORT is set by the gitea role" in e for e in errors), errors)
 
 
+
+class Diff(unittest.TestCase):
+    def test_changes(self):
+        got = nc.app_settings_diff({"ui": {"A": 1, "B": "x"}, "old": {"C": True}},
+                                   {"ui": {"A": 2, "B": "x", "D": False}, "new": {"E": "y"}})
+        self.assertTrue(got["changed"])
+        self.assertEqual(got["lines"], ["+ [new] E = y", "- [old] C (was true)", "~ [ui] A: 1 -> 2",
+                                        "+ [ui] D = false"])
+        self.assertEqual(got["changes"][0], {"op": "+", "path": ["new", "E"], "old": None, "new": "y"})
+
+    def test_a_type_change_is_a_change(self):
+        self.assertEqual(nc.app_settings_diff({"a": {"B": 1}}, {"a": {"B": "1"}})["lines"], ['~ [a] B: 1 -> 1'])
+        self.assertEqual(nc.app_settings_diff({"a": {"B": True}}, {"a": {"B": 1}})["lines"], ["~ [a] B: true -> 1"])
+
+    def test_nothing(self):
+        self.assertEqual(nc.app_settings_diff({}, {}), {"changed": False, "lines": [], "changes": []})
+        self.assertFalse(nc.app_settings_diff({"a": {"B": 1}}, {"a": {"B": 1}})["changed"])
+
+
+class MovedSettings(unittest.TestCase):
+    """gitea's migrations_* settings moved to application settings
+    (decision 10): deprecated, and an error when set both ways."""
+
+    def setUp(self):
+        self.files = load_networks()
+        gitea_host = next(h for f in self.files if f["file"] == "home"
+                          for h in f["config"]["hosts"] if h["name"] == "gitea")
+        gitea_host.setdefault("settings", {})["migrations_allow_local_networks"] = True
+
+    def test_deprecated(self):
+        warnings = nc.network_config_warnings(self.files, TEMPLATE_VM_ID, TEMPLATE_IP)
+        self.assertIn("host gitea (network home): settings.migrations_allow_local_networks is deprecated: set "
+                      "[migrations] ALLOW_LOCALNETWORKS in app-settings/home/gitea.yaml instead, and remove it here.",
+                      warnings)
+
+    def test_both(self):
+        errors = nc.network_config_errors(self.files, TEMPLATE_VM_ID, TEMPLATE_IP,
+                                          gitea({"migrations": {"ALLOW_LOCALNETWORKS": True}}))
+        self.assertTrue(any("set the same thing. Remove settings.migrations_allow_local_networks" in e
+                            for e in errors), errors)
+
+    def test_default_values_are_fine(self):
+        for h in (h for f in self.files for h in f["config"]["hosts"] if h["name"] == "gitea"):
+            h["settings"]["migrations_allow_local_networks"] = False
+        self.assertFalse(any("deprecated" in w for w in nc.network_config_warnings(
+            self.files, TEMPLATE_VM_ID, TEMPLATE_IP)))
+
+
+ANSIBLE_PLAYBOOK = ROOT / ".venv" / "bin" / "ansible-playbook"
+
+
+def run_play(directory, tasks, extra, env=None, check=False):
+    import os
+    play = directory / "play.yaml"
+    play.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "tasks": tasks}]))
+    (directory / "extra.json").write_text(json.dumps(extra))
+    full = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_"))}
+    full.update(ANSIBLE_NOCOLOR="1", ANSIBLE_CONFIG=str(ROOT / "ansible.cfg"), **(env or {}))
+    args = [str(ANSIBLE_PLAYBOOK), str(play), "-e", f"@{directory / 'extra.json'}"] + (["--check"] if check else [])
+    return subprocess.run(args, cwd=ROOT, env=full, capture_output=True, text=True, timeout=300)
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class Install(unittest.TestCase):
+    """roles/nixos_base/tasks/app-settings.yml, on localhost into a scratch
+    folder in place of /etc/nixos."""
+
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.etc = self.dir / "etc"
+        self.etc.mkdir()
+
+    def install(self, values, option="services.gitea.settings", check=False):
+        vm = {"id": "home.gitea", "name": "gitea", "network": {"name": "home"},
+              "app_settings": values, "app_settings_option": option, "app_settings_depth": 2}
+        tasks = [{"ansible.builtin.include_role": {"name": "nixos_base", "tasks_from": "app-settings"}},
+                 {"ansible.builtin.copy": {"content": "{{ nixos_base_app_settings_change | to_json }}",
+                                           "dest": str(self.dir / "change.json")}, "check_mode": False}]
+        result = run_play(self.dir, tasks, {"vm": vm, "nixos_base_etc_dir": str(self.etc)}, check=check,
+                          env={"NIXLAB_EVENTS_FILE": str(self.dir / "events.jsonl")})
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:])
+        return result.stdout, json.loads((self.dir / "change.json").read_text())
+
+    def test_first_install_then_a_change(self):
+        out, change = self.install({"ui": {"DEFAULT_THEME": "gitea-dark"}})
+        self.assertEqual(change["lines"], ["+ [ui] DEFAULT_THEME = gitea-dark"])
+        self.assertEqual(change["host"], "home.gitea")
+        self.assertIn("home.gitea application settings:", out)
+        self.assertEqual(json.loads((self.etc / "app-settings.json").read_text()), {"ui": {"DEFAULT_THEME": "gitea-dark"}})
+        self.assertFalse((self.etc / "app-settings.json.prev").exists())
+        nix = (self.etc / "app-settings.nix").read_text()
+        self.assertIn('"services"."gitea"."settings" = settings;', nix)
+        self.assertIn("settings = override 2 values;", nix)
+
+        # The run's events carry the change, for the web UI (plugins/callback/nixlab_events.py).
+        events = [json.loads(line) for line in (self.dir / "events.jsonl").read_text().splitlines()]
+        carried = [e["app_settings"] for e in events if "app_settings" in e]
+        self.assertEqual(carried[0]["lines"], ["+ [ui] DEFAULT_THEME = gitea-dark"])
+        self.assertEqual(carried[0]["host"], "home.gitea")
+
+        _, change = self.install({"ui": {"DEFAULT_THEME": "arc-green"}})
+        self.assertEqual(change["lines"], ["~ [ui] DEFAULT_THEME: gitea-dark -> arc-green"])
+        self.assertEqual(json.loads((self.etc / "app-settings.json.prev").read_text()),
+                         {"ui": {"DEFAULT_THEME": "gitea-dark"}})
+
+    def test_unchanged_is_ok(self):
+        self.install({"ui": {"DEFAULT_THEME": "gitea-dark"}})
+        out, change = self.install({"ui": {"DEFAULT_THEME": "gitea-dark"}})
+        self.assertFalse(change["changed"])
+        # The one change is this test's own copy of the result.
+        self.assertIn("changed=1 ", out)
+
+    def test_check_mode_writes_nothing(self):
+        out, change = self.install({"ui": {"DEFAULT_THEME": "gitea-dark"}}, check=True)
+        self.assertEqual(change["lines"], ["+ [ui] DEFAULT_THEME = gitea-dark"])
+        self.assertIn("home.gitea application settings:", out)
+        self.assertFalse((self.etc / "app-settings.json").exists())
+
+    def test_a_type_without_application_settings(self):
+        self.install({}, option="")
+        self.assertIn("{ }", (self.etc / "app-settings.nix").read_text())
+        self.assertEqual(json.loads((self.etc / "app-settings.json").read_text()), {})
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class Rollback(unittest.TestCase):
+    """roles/nixos_base/tasks/app-settings-health.yml, on localhost with a
+    stand-in nixos-rebuild and a local health URL."""
+
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.etc = self.dir / "etc"
+        self.etc.mkdir()
+        (self.etc / "app-settings.json").write_text('{"ui": {"A": 2}}\n')
+        (self.etc / "app-settings.json.prev").write_text('{"ui": {"A": 1}}\n')
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "nixos-rebuild"
+        fake.write_text(f'#!/bin/sh\necho "$@" >> {self.dir}/rebuild.log\n')
+        fake.chmod(0o755)
+        self.path = f"{bin_dir}:" + __import__("os").environ["PATH"]
+
+    def health(self, url):
+        vm = {"id": "home.gitea", "name": "gitea", "network": {"name": "home"}}
+        change = {"changed": True, "lines": ["~ [ui] A: 1 -> 2"]}
+        tasks = [{"ansible.builtin.include_role": {"name": "nixos_base", "tasks_from": "app-settings-health"}}]
+        # The local connection runs modules with the controller's PATH.
+        return run_play(self.dir, tasks, {"vm": vm, "nixos_base_etc_dir": str(self.etc),
+                                          "nixos_base_app_settings_change": change,
+                                          "nixos_base_app_settings_health": url,
+                                          "nixos_base_app_settings_health_retries": 1,
+                                          "nixos_base_app_settings_health_delay": 0},
+                        env={"PATH": self.path})
+
+    def test_failing_check_rolls_back(self):
+        import socket
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        result = self.health(f"http://127.0.0.1:{port}/api/healthz")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.dir / "rebuild.log").read_text(), "switch --rollback\n")
+        self.assertEqual(json.loads((self.etc / "app-settings.json").read_text()), {"ui": {"A": 1}})
+        out = " ".join(result.stdout.split())
+        self.assertIn("home.gitea didn't pass its health check", out)
+        self.assertIn("~ [ui] A: 1 -> 2", out)
+        self.assertIn("still fails its health check, so the cause may not be the settings", out)
+        self.assertIn("app-settings/home/gitea.yaml", out)
+
+    def test_passing_check_changes_nothing(self):
+        import http.server
+        import threading
+        server = http.server.HTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        result = self.health(f"http://127.0.0.1:{server.server_address[1]}/")
+        self.assertEqual(result.returncode, 0, result.stdout[-2000:])
+        self.assertFalse((self.dir / "rebuild.log").exists())
+        self.assertEqual(json.loads((self.etc / "app-settings.json").read_text()), {"ui": {"A": 2}})
+
+
+@unittest.skipUnless(__import__("os").environ.get("NIXLAB_TEST_NIX") == "1", "set NIXLAB_TEST_NIX=1 to evaluate with Nix")
+class NixEvaluation(unittest.TestCase):
+    """app-settings.nix merged with what the gitea role sets, in the nixpkgs
+    flake.nix pins: the file's values win key by key, and the role's other
+    keys in the same section stay (decision 5)."""
+
+    def test_gitea(self):
+        import jinja2
+        cfg = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, cfg)
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        env.filters["to_json"] = json.dumps
+        vm = {"app_settings_option": "services.gitea.settings", "app_settings_depth": 2}
+        (cfg / "app-settings.nix").write_text(
+            env.from_string((ROOT / "roles/nixos_base/templates/app-settings.nix.j2").read_text()).render(vm=vm))
+        (cfg / "app-settings.json").write_text(json.dumps(
+            {"server": {"LANDING_PAGE": "explore"}, "actions": {"ENABLED": False},
+             "migrations": {"ALLOW_LOCALNETWORKS": True, "ALLOWED_DOMAINS": "git.lab.home.arpa"}}))
+        (cfg / "configuration.nix").write_text(
+            '{ imports = [ ./app-settings.nix ]; services.gitea.enable = true;'
+            ' services.gitea.settings = { server.HTTP_PORT = 3001; server.DOMAIN = "git.home.arpa";'
+            ' actions.ENABLED = true; };'
+            ' fileSystems."/" = { device = "/dev/sda1"; fsType = "ext4"; };'
+            ' boot.loader.grub.devices = [ "/dev/sda" ]; system.stateVersion = "26.05"; }\n')
+        image = subprocess.run(["docker", "image", "inspect", "-f", "{{.Id}}", "nixos-lab:nix"],
+                               capture_output=True, text=True).stdout.split(":")[-1][:12]
+        expr = ('let f = builtins.getFlake "path:/repo"; c = (f.inputs.nixpkgs.lib.nixosSystem {'
+                ' system = "x86_64-linux"; modules = [ /cfg/configuration.nix ]; }).config;'
+                ' in { s = c.services.gitea.settings.server; a = c.services.gitea.settings.actions;'
+                ' m = c.services.gitea.settings.migrations; }')
+        result = subprocess.run(
+            ["docker", "run", "--rm", "-v", f"{ROOT}:/repo:ro", "-v", f"{cfg}:/cfg:ro",
+             "-v", f"nixos-lab-nix-{image}:/nix", "nixos-lab:nix", "nix", "--extra-experimental-features",
+             "nix-command flakes", "eval", "--json", "--impure", "--expr", expr],
+            capture_output=True, text=True, timeout=1200)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        got = json.loads(result.stdout)
+        self.assertEqual(got["s"]["LANDING_PAGE"], "explore")
+        # Not the module's defaults (3000, localhost): the role's whole
+        # [server] section must stay beside the file's key.
+        self.assertEqual(got["s"]["HTTP_PORT"], 3001)
+        self.assertEqual(got["s"]["DOMAIN"], "git.home.arpa")
+        self.assertIs(got["a"]["ENABLED"], False)
+        self.assertEqual(got["m"], {"ALLOW_LOCALNETWORKS": True, "ALLOWED_DOMAINS": "git.lab.home.arpa"})
+
 if __name__ == "__main__":
     unittest.main()

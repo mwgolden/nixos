@@ -329,6 +329,43 @@ def _app_leaves(values, depth, path=()):
     return leaves, problems
 
 
+def _app_flat(values, depth, path=()):
+    """{path: value} of every value, for comparing two files' values."""
+    out = {}
+    for key, value in (values or {}).items():
+        here = path + (key,)
+        if isinstance(value, dict) and (depth == "any" or len(here) < depth):
+            out.update(_app_flat(value, depth, here))
+        else:
+            out[here] = value
+    return out
+
+
+def app_settings_diff(old, new, depth=2):
+    """What a deploy changes in a host's application settings, old being
+    what the VM has (/etc/nixos/app-settings.json) and new what it gets:
+    {"changed": bool, "lines": ["+ [s] K = v", "~ [s] K: a -> b", "- [s] K
+    (was v)"], "changes": [{"op", "path", "old", "new"}]}, in path order."""
+    before, after = _app_flat(old, depth), _app_flat(new, depth)
+    changes, lines = [], []
+
+    def show(value):
+        return json.dumps(value) if isinstance(value, (bool, list, dict)) or value is None else str(value)
+
+    for path in sorted(set(before) | set(after), key=lambda p: [str(x) for x in p]):
+        shown = _app_path(path, depth)
+        if path not in before:
+            changes.append({"op": "+", "path": list(path), "old": None, "new": after[path]})
+            lines.append(f"+ {shown} = {show(after[path])}")
+        elif path not in after:
+            changes.append({"op": "-", "path": list(path), "old": before[path], "new": None})
+            lines.append(f"- {shown} (was {show(before[path])})")
+        elif before[path] != after[path] or _app_type_of(before[path]) != _app_type_of(after[path]):
+            changes.append({"op": "~", "path": list(path), "old": before[path], "new": after[path]})
+            lines.append(f"~ {shown}: {show(before[path])} -> {show(after[path])}")
+    return {"changed": bool(changes), "lines": lines, "changes": changes}
+
+
 def _app_value_problem(value):
     if isinstance(value, bool) or isinstance(value, int):
         return None
@@ -1434,6 +1471,34 @@ class _Checker:
                 errors, warnings = app_settings_problems(spec, values, where, kind)
                 self.errors += errors
                 self.warnings += warnings
+        self.check_moved_settings(app_settings)
+
+    # settings: that moved to application settings (docs/plans/APP-SETTINGS.md,
+    # decision 10): (type, setting, its default, the application setting).
+    MOVED_SETTINGS = (
+        ("gitea", "migrations_allow_local_networks", False, ("migrations", "ALLOW_LOCALNETWORKS")),
+        ("gitea", "migrations_allowed_domains", [], ("migrations", "ALLOWED_DOMAINS")),
+    )
+
+    def check_moved_settings(self, app_settings):
+        files = (app_settings or {}).get("files", {})
+        for network, hosts in sorted(self.hosts_by_network.items()):
+            for host in hosts:
+                settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+                for kind, setting, default, path in self.MOVED_SETTINGS:
+                    if host.get("type") != kind or settings.get(setting, default) == default:
+                        continue
+                    name = host.get("name")
+                    where = f"host {name} (network {network})"
+                    app_file = f"{APP_SETTINGS_DIR}/{network}/{name}.yaml"
+                    values = files.get(network, {}).get(name, {})
+                    section = values.get(path[0]) if isinstance(values, dict) else None
+                    if isinstance(section, dict) and path[1] in section:
+                        self.error(where, f"settings.{setting} and [{path[0]}] {path[1]} in {app_file} set the "
+                                          f"same thing. Remove settings.{setting}.")
+                    else:
+                        self.warn(where, f"settings.{setting} is deprecated: set [{path[0]}] {path[1]} in "
+                                         f"{app_file} instead, and remove it here.")
 
     def run(self, network_files, app_settings=None):
         self.pending_wan = []
@@ -1900,6 +1965,7 @@ def network_config_inventory(network_configs):
                 # its type merges them into ("" when it takes none).
                 "app_settings": (config.get("app_settings") or {}).get(h["name"], {}),
                 "app_settings_option": (app_settings_spec(h["type"]) or {}).get("option", ""),
+                "app_settings_depth": (app_settings_spec(h["type"]) or {}).get("depth", 2),
                 "reached_from": [v for _, v in sorted(reached_from.get(host_id(name, h["name"]), {}).items())],
                 "dns_name": f"{h['name']}.{net['domain']}" if net["type"] == "isolated" else "",
                 "aliases": list(h.get("aliases") or []),
@@ -2617,6 +2683,7 @@ class FilterModule:
             "network_config_inventory": network_config_inventory,
             "network_config_with_app_settings": network_config_with_app_settings,
             "app_settings_load": app_settings_load,
+            "app_settings_diff": app_settings_diff,
             "network_config_cpu_type_errors": network_config_cpu_type_errors,
             "proxmox_hardware_state": proxmox_hardware_state,
             "proxmox_hardware_changes": proxmox_hardware_changes,

@@ -75,6 +75,12 @@ class CallbackModule(CallbackBase):
                     msg = json.dumps(msg, default=str)
                 if msg and len(msg) > MAX_MSG:
                     msg = msg[:MAX_MSG] + "…"
+        # What a deploy changes in the host's application settings
+        # (roles/nixos_base), for the run view and the host's panel. Never
+        # secret: secret-looking keys can't be saved there.
+        facts = data.get("ansible_facts") or {}
+        if isinstance(facts.get("nixos_base_app_settings_change"), dict):
+            extra = {**extra, "app_settings": facts["nixos_base_app_settings_change"]}
         self.emit("result", status=status, host=result.host.get_name(), changed=bool(data.get("changed")),
                   msg=msg, **self._task(result.task), **extra)
 

@@ -5,6 +5,19 @@ nixos_base_hostname: ""
 # '' for none. Matches proxmox_vm_data_disk.serial in the proxmox_vm role.
 nixos_base_data_disk_serial: ""
 
+# A URL on the VM that answers 200 when its service is healthy, given by
+# roles whose type takes application settings. After a deploy that changed
+# them, a failing check rolls the VM back (tasks/switch.yml). '' for none.
+nixos_base_app_settings_health: ""
+
+# How long the health check waits for the service to start: 12 tries, 5
+# seconds apart.
+nixos_base_app_settings_health_retries: 12
+nixos_base_app_settings_health_delay: 5
+
+# Where the NixOS configuration is. Only tests change it.
+nixos_base_etc_dir: /etc/nixos
+
 # The workstation's user, whose principals come from the network's
 # administrative_identity.principals.operator. '' on other host types.
 nixos_base_operator_user: ""

@@ -14,7 +14,9 @@ Planned. Not started. Decided with the owner (2026-12-17): a file per deployed h
   - Found in the pinned nixpkgs (nixos-26.05): the gitea module writes `APP_NAME`, `RUN_USER`, `RUN_MODE` and `WORK_PATH` itself, before `generators.toINI` of `settings`, so section-less keys can't be set at all; depth 2 refuses them. It fills `[database]`, `[repository] ROOT`, `[lfs] PATH`, `[packages] CHUNKED_UPLOAD_PATH`, `[log] ROOT_PATH` and the secrets, which are reserved. It writes secrets as `#name#` placeholders its start-up replaces, so a value holding one would show a secret: refused (`refuse_values` in `app-settings.yml`). Values go through `mkKeyValueDefault`: booleans as `true`/`false`, strings unquoted, so a line break is refused.
   - Gitea's `app.example.ini` writes some sections as `; [actions]` and leaves out some keys the module sets (`[packages] CHUNKED_UPLOAD_PATH`), so the catalogue warns, never refuses, as planned.
   - The findings are recorded in `roles/gitea/app-settings.yml`'s comments; the README's section comes with phase 5.
-- [ ] Phase 2: delivery to NixOS, gitea first
+- [x] Phase 2: delivery to NixOS, gitea first. `roles/nixos_base/tasks/app-settings.yml` writes `app-settings.json` and `app-settings.nix` on every host, prints the difference, keeps `app-settings.json.prev`, and writes nothing in check mode; `common.nix` imports `app-settings.nix` (also written empty by `ui-host.yaml` and the template's installer). `tasks/app-settings-health.yml` checks gitea's `/api/healthz` after a switch that changed them and rolls back on failure. The run events carry the difference (`app_settings` on the result). `migrations_*` deprecated. Tested on localhost (install, unchanged, check mode, rollback with a stand-in `nixos-rebuild`, events) and with a Nix evaluation of the gitea module (`NIXLAB_TEST_NIX=1`).
+  - **The Nix evaluation caught decision 5's risk:** `mkOverride 50` on the whole set is pushed down one level only, to each section, so the file's `[server]` replaced the role's whole `[server]` (`DOMAIN` became gitea's default, `localhost`). The module now gives each value its own `mkOverride 50`, the fallback decision 5 named, and the test uses a role port other than gitea's default so a lost role value can't pass by chance.
+  - Not covered: a deploy whose build fails after the new `app-settings.json` is written leaves the file ahead of the running generation until the next deploy, so that deploy's difference is against the unswitched values.
 - [ ] Phase 3: web UI
 - [ ] Phase 4: more host types
 - [ ] Phase 5: docs
@@ -89,18 +91,23 @@ A type without this file has no application settings, and a file for one of its 
 
 **4. Precedence.** The values are merged at a higher priority than the role's (`lib.mkOverride 50`, between normal definitions and `mkForce`). So a user value replaces a role default such as gitea's `actions.ENABLED = true` without a Nix "conflicting definitions" error. Reserved keys are refused at validation, so they can't override what the role works out.
 
-**5. Getting them to NixOS.** The deploy writes the values as JSON to `/etc/nixos/app-settings.json`, plus a fixed module, `/etc/nixos/app-settings.nix`:
+**5. Getting them to NixOS.** The deploy writes the values as JSON to `/etc/nixos/app-settings.json`, plus a module, `/etc/nixos/app-settings.nix`, that gives **each value** its own priority:
 
 ```nix
 { lib, ... }:
+let
+  values = builtins.fromJSON (builtins.readFile ./app-settings.json);
+  override = n: v: if n == 0 then lib.mkOverride 50 v else lib.mapAttrs (_: override (n - 1)) v;
+  settings = override 2 values;   # the role's depth
+in
 {
-  services.gitea.settings = lib.mkOverride 50 (builtins.fromJSON (builtins.readFile ./app-settings.json));
+  "services"."gitea"."settings" = settings;
 }
 ```
 
-`mkOverride` on the whole set is pushed down to each key by the module system, so a file that sets `server.LANDING_PAGE` replaces that one key and leaves the role's other `server` keys alone. Phase 2's Nix evaluation must prove this with a section both sides set; if it doesn't hold, the module maps `mkOverride 50` over each key instead.
+Each value, not the whole set: `mkOverride` on the whole set is pushed down one level only, to each section, and a section with the higher priority replaces the role's whole section. Phase 2's Nix evaluation showed it: a file setting `[server] LANDING_PAGE` dropped the role's `DOMAIN`, leaving gitea's default `localhost`.
 
-The option path comes from decision 3. Nix reads the values as JSON, so no value is ever spliced into Nix source: quotes, `${…}` and newlines can't escape it. The host's `configuration.nix` imports `./app-settings.nix`, which the deploy always writes, with `{}` when there are no settings, so the import never breaks.
+The option path comes from decision 3. Nix reads the values as JSON, so no value is ever spliced into Nix source: quotes, `${…}` and newlines can't escape it. `common.nix` imports `./app-settings.nix`, which the deploy writes on every host, `{ }` for types without application settings, so no role's `configuration.nix` needs to change. `ui-host.yaml` and the template's installer, which also install `common.nix`, write an empty one.
 
 **6. What's excluded.**
 - **Secrets:** a key whose **last word** (split on `_`, `.`, `:`, `-`) is `PASSWD`, `PASSWORD`, `PASS`, `SECRET`, `TOKEN`, `KEY` or `APIKEY`, in any case (grafana's are lowercase), is refused, other than reserved ones. The last word only: a plain substring match refuses dozens of harmless gitea keys (`KEYWORDS`, `MIN_PASSWORD_LENGTH`, `KEY_FILE`, `ACCESS_TOKEN_EXPIRATION_TIME`). A harmless key that still matches is listed in the role's `not_secret:` with why (gitea's `[repository.signing] SIGNING_KEY`, a key ID). They go through `roles/<type>/secrets.yaml` and OpenBao, as now. The application settings file is in git, readable by every UI viewer.
@@ -174,7 +181,7 @@ A value can pass every check and still stop the application starting, or leave i
 2. It puts the previous `/etc/nixos/app-settings.json` back too. The deploy keeps a copy (`app-settings.json.prev`) before writing the new one, because `/etc/nixos` isn't part of a generation: without this, the next deploy's difference (decision 9) would compare against values that aren't running.
 3. It runs the health check again, and fails the run either way, naming the keys that changed: "home.gitea didn't pass its health check with these application settings: `~ repository.DEFAULT_BRANCH`. Rolled back; gitea is running the previous settings." If the check still fails after the rollback, it says so: then the cause wasn't the settings.
 
-- **Where the health check runs.** `host_deploy` runs a role's `verify.yml` on localhost after `configure.yml` has finished, too late to roll back from. So the role names a check that runs **on the VM**, right after the switch, in `app-settings.yml`: `health: "curl -fsk https://127.0.0.1:{http_port}/api/healthz"` for gitea (plain `http://` when it doesn't serve HTTPS), retried for up to a minute while gitea starts. `verify.yml` stays as it is.
+- **Where the health check runs.** `host_deploy` runs a role's `verify.yml` on localhost after `configure.yml` has finished, too late to roll back from. So the role passes a URL **on the VM** to the switch, `nixos_base_app_settings_health`, checked right after it with Ansible's `uri` module (the VMs have no `curl`): `https://127.0.0.1:<http_port>/api/healthz` for gitea (plain `http://` when it doesn't serve HTTPS), retried for up to a minute while gitea starts. It's a variable of the role's `configure.yml`, not a field of `app-settings.yml`, because it's worked out from the role's own settings. `verify.yml` stays as it is.
 - **What's rolled back.** The previous generation, as a whole: anything else the same deploy changed on that VM, such as a new role version or certificate, goes back too. The run's message says so. The next deploy puts those back, once the bad value is fixed.
 - Only for deploys that changed application settings. A failed deploy for any other reason behaves as now, since rolling back a network or certificate change can do more harm than good.
 - The file in the network repository keeps the bad value. The run says what to fix, and the next deploy tries again.

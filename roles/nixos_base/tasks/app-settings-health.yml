@@ -1,0 +1,72 @@
+# After a deploy that changed the host's application settings: checks its
+# service with the role's health URL (nixos_base_app_settings_health), and
+# when it fails, rolls back to the previous NixOS generation with the
+# settings the VM had (app-settings.json.prev), checks again, and fails the
+# run naming the changed keys (docs/plans/APP-SETTINGS.md, decision 13).
+# The whole generation goes back, so anything else the deploy changed on
+# the VM does too; the next deploy puts it back once the value is fixed.
+#
+# Included by switch.yml, on the VM with become: true, after the switch.
+# Needs nixos_base_app_settings_change from app-settings.yml.
+
+- name: Check the service, rolling back if it fails
+  block:
+    - name: Wait for the service to pass its health check
+      ansible.builtin.uri:
+        url: "{{ nixos_base_app_settings_health }}"
+        validate_certs: false
+      register: nixos_base_app_settings_health_result
+      until: nixos_base_app_settings_health_result.status | default(0) == 200
+      retries: "{{ nixos_base_app_settings_health_retries }}"
+      delay: "{{ nixos_base_app_settings_health_delay }}"
+
+  rescue:
+    - name: Roll back to the previous NixOS generation
+      ansible.builtin.command:
+        cmd: nixos-rebuild switch --rollback
+      changed_when: true
+
+    - name: Look for the application settings the VM had
+      ansible.builtin.stat:
+        path: "{{ nixos_base_etc_dir }}/app-settings.json.prev"
+      register: nixos_base_app_settings_prev
+
+    # So the next deploy compares against what is running.
+    - name: Put back the application settings the VM had
+      ansible.builtin.copy:
+        src: "{{ nixos_base_etc_dir }}/app-settings.json.prev"
+        dest: "{{ nixos_base_etc_dir }}/app-settings.json"
+        remote_src: true
+        mode: "0644"
+      when: nixos_base_app_settings_prev.stat.exists
+
+    - name: Note the VM had no application settings
+      ansible.builtin.copy:
+        content: "{}\n"
+        dest: "{{ nixos_base_etc_dir }}/app-settings.json"
+        mode: "0644"
+      when: not nixos_base_app_settings_prev.stat.exists
+
+    - name: Check the service again after the rollback
+      ansible.builtin.uri:
+        url: "{{ nixos_base_app_settings_health }}"
+        validate_certs: false
+      register: nixos_base_app_settings_health_after
+      until: nixos_base_app_settings_health_after.status | default(0) == 200
+      retries: "{{ nixos_base_app_settings_health_retries }}"
+      delay: "{{ nixos_base_app_settings_health_delay }}"
+      failed_when: false
+
+    - name: Report the rollback
+      ansible.builtin.fail:
+        msg: >-
+          {{ vm.id | default(inventory_hostname) }} didn't pass its health check
+          ({{ nixos_base_app_settings_health }}) with these application settings:
+          {{ nixos_base_app_settings_change.lines | join('; ') }}.
+          Rolled back to the previous NixOS generation, with the settings it had{{
+          ', and the service is healthy again.'
+          if nixos_base_app_settings_health_after.status | default(0) == 200
+          else ', but the service still fails its health check, so the cause may not be the settings.' }}
+          Anything else this deploy changed on the VM was rolled back too. Fix or remove the
+          values in app-settings/{{ vm.network.name | default('') }}/{{ vm.name | default('') }}.yaml
+          and deploy again.

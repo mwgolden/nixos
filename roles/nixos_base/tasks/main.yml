@@ -35,6 +35,11 @@
     dest: /etc/nixos/common.nix
     mode: "0644"
 
+# The host's application settings, and what changes in them
+# (docs/plans/APP-SETTINGS.md).
+- name: Install the application settings
+  ansible.builtin.include_tasks: app-settings.yml
+
 - name: Install network configuration
   ansible.builtin.template:
     src: "{{ role_path }}/../../modules/network.nix.j2"

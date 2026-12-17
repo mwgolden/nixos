@@ -28,6 +28,17 @@
     cmd: nixos-rebuild switch
   when: connect.ip == final.ip
 
+# A service that fails its health check with new application settings is
+# rolled back (app-settings-health.yml). Not when the VM moved address:
+# rolling back would move it back.
+- name: Check the service with its new application settings
+  ansible.builtin.include_tasks: app-settings-health.yml
+  when:
+    - connect.ip == final.ip
+    - not ansible_check_mode
+    - nixos_base_app_settings_health | length > 0
+    - (nixos_base_app_settings_change | default({})).changed | default(false)
+
 - name: Switch to NixOS configuration and move the VM
   when: connect.ip != final.ip
   block:

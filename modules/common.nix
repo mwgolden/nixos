@@ -6,8 +6,9 @@
   # Which SSH CAs this host trusts and its host certificate (ssh-trust.nix),
   # its read-only OpenBao token (openbao-client.nix), and the TLS root it
   # trusts (pki-trust.nix). All written by roles/nixos_base from the
-  # network's settings.
-  imports = [ ./ssh-trust.nix ./openbao-client.nix ./pki-trust.nix ];
+  # network's settings. app-settings.nix holds the host's application
+  # settings, written for every host ({ } when its type takes none).
+  imports = [ ./ssh-trust.nix ./openbao-client.nix ./pki-trust.nix ./app-settings.nix ];
 
   environment.systemPackages = with pkgs; [
               python3

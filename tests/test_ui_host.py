@@ -499,7 +499,7 @@ def render_configuration(out, tls):
     for src, dst in (("ui-host/configuration.nix.j2", "configuration.nix"), ("modules/common.nix", "common.nix"),
                      ("modules/network.nix.j2", "network.nix")):
         (out / dst).write_text(env.from_string((ROOT / src).read_text()).render(**values))
-    for name in ("ssh-trust.nix", "openbao-client.nix", "pki-trust.nix"):
+    for name in ("ssh-trust.nix", "openbao-client.nix", "pki-trust.nix", "app-settings.nix"):
         (out / name).write_text("{ }\n")
     (out / "hardware-configuration.nix").write_text(
         '{ fileSystems."/" = { device = "/dev/sda1"; fsType = "ext4"; }; }\n')

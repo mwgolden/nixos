@@ -1,0 +1,50 @@
+# Installs the host's application settings: its
+# app-settings/<network>/<host>.yaml (vm.app_settings) as app-settings.json,
+# and app-settings.nix, which common.nix imports (docs/plans/APP-SETTINGS.md).
+# Says what changes, and keeps the values the VM had in
+# app-settings.json.prev so a failed health check after the switch can put
+# them back (app-settings-health.yml). Writes nothing in check mode.
+#
+# Included by main.yml, on the VM with become: true. Sets
+# nixos_base_app_settings_change: app_settings_diff's result, with host.
+
+- name: Read the application settings the VM has
+  ansible.builtin.slurp:
+    src: "{{ nixos_base_etc_dir }}/app-settings.json"
+  register: nixos_base_app_settings_old
+  failed_when: false
+
+- name: Note what changes in the application settings
+  ansible.builtin.set_fact:
+    nixos_base_app_settings_change: >-
+      {{ (nixos_base_app_settings_old.content | default('e30=') | b64decode | from_json)
+         | app_settings_diff(vm.app_settings | default({}), vm.app_settings_depth | default(2))
+         | combine({'host': vm.id | default(inventory_hostname)}) }}
+
+- name: Show what changes in the application settings
+  ansible.builtin.debug:
+    msg: "{{ [vm.id | default(inventory_hostname) ~ ' application settings:']
+             + (nixos_base_app_settings_change.lines | map('regex_replace', '^', '  ') | list) }}"
+  changed_when: true
+  when: nixos_base_app_settings_change.changed
+
+- name: Keep the application settings the VM had
+  ansible.builtin.copy:
+    src: "{{ nixos_base_etc_dir }}/app-settings.json"
+    dest: "{{ nixos_base_etc_dir }}/app-settings.json.prev"
+    remote_src: true
+    mode: "0644"
+  when: nixos_base_app_settings_change.changed and nixos_base_app_settings_old.content is defined
+
+- name: Install the application settings
+  ansible.builtin.copy:
+    content: "{{ vm.app_settings | default({}) | to_nice_json }}\n"
+    dest: "{{ nixos_base_etc_dir }}/app-settings.json"
+    mode: "0644"
+
+- name: Install the application settings module
+  ansible.builtin.template:
+    src: app-settings.nix.j2
+    dest: "{{ nixos_base_etc_dir }}/app-settings.nix"
+    mode: "0644"
+

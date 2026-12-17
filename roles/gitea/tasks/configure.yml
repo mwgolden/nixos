@@ -24,6 +24,10 @@
   ansible.builtin.include_role:
     name: nixos_base
     tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop Gitea answering.
+    nixos_base_app_settings_health: >-
+      {{ 'https' if gitea_https | bool else 'http' }}://127.0.0.1:{{ gitea_http_port }}/api/healthz
 
 # Gitea reads its certificate when it starts; a renewed one leaves its
 # configuration as it was, so the switch doesn't restart it.
