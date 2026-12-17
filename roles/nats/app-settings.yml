@@ -15,6 +15,9 @@ option: nixlab.nats.settings
 depth: any
 docs: https://docs.nats.io/running-a-nats-service/configuration
 
+# Why there's no catalogue of known keys (app-settings-keys.json).
+no_catalogue: nats-server has no file or command that lists its keys; its build-time check (nats-server -t) refuses unknown ones instead.
+
 reserved:
   - {path: [server_name]}
   - {path: [host]}

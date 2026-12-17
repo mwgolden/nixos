@@ -13,6 +13,9 @@ option: services.garage.settings
 depth: any
 docs: https://garagehq.deuxfleurs.fr/documentation/reference-manual/configuration/
 
+# Why there's no catalogue of known keys (app-settings-keys.json).
+no_catalogue: Garage's keys are only in its reference manual, not in a file or command that lists them.
+
 reserved:
   - {path: [replication_factor]}
   - {path: [db_engine]}

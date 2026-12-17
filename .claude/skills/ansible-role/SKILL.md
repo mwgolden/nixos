@@ -40,7 +40,9 @@ Merge `vm.settings` over the defaults in `defaults/main.yml`, then give each set
 <type>_port: "{{ <type>_settings.port }}"
 ```
 
-The validator doesn't reject unknown keys, so check them in `prepare.yml`.
+Every setting goes in `networks/schema/<type>.json` too (`additionalProperties: false`, a `description` each). The validator checks `settings:` against it, but as **warnings**: all the files are checked together, so an error would stop every network's deploys. Check values the role can't work with in `prepare.yml`, failing with the file and setting to fix.
+
+Keys of the application's own configuration that the project doesn't work anything out from don't belong in `settings:`: they're the host's **application settings** (`roles/<type>/app-settings.yml`; see the `host-types` skill).
 
 ### Secrets
 
@@ -69,12 +71,7 @@ Logic beyond a few lines of Jinja goes in a Python filter in `plugins/filter/`, 
 
 ## Outside the role
 
-A new host type also needs:
-- `HOST_TYPES` (and the `data_disk` list if it needs one) in `plugins/filter/network_config.py`
-- `networks/README.md`: the `type` row and maybe the `data_disk` row
-- `secrets/README.md`: a row for its secrets file
-- `README.md`: the host type list and **Services**
-- `roles/<type>/README.md`: what it runs, its settings, its secrets, how to reach it
+A new host type also needs registering in the validator, a schema, the lists that name types by hand, application settings where its module has a `settings` option, docs and tests. The `host-types` skill has the checklist, and `tests/test_host_types.py` fails until most of it is done.
 
 ## Checking your work
 

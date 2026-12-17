@@ -14,6 +14,9 @@ option: services.lldap.settings
 depth: any
 docs: https://github.com/lldap/lldap/blob/main/lldap_config.docker_template.toml
 
+# Why there's no catalogue of known keys (app-settings-keys.json).
+no_catalogue: lldap publishes only an example of some keys (lldap_config.docker_template.toml), not a complete list.
+
 reserved:
   - {path: [ldap_host]}
   - {path: [ldap_port], use: settings.ldap_port}
