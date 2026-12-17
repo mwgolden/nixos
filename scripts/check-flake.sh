@@ -21,4 +21,18 @@ if [ -z "${NIXOS_INSTALLER_AUTHORIZED_KEY:-}" ]; then
     exit 1
   fi
 fi
+# Each catalogue of an application's settings (roles/<type>/app-settings-keys.json,
+# docs/plans/APP-SETTINGS.md decision 11) records the version it was made
+# from. Say when the pinned one differs. Not an error: a stale catalogue
+# only warns about keys added since.
+for keys in roles/*/app-settings-keys.json; do
+  [ -e "$keys" ] || continue
+  read -r package made < <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["package"], d["version"])' "$keys")
+  pinned=$(nix --extra-experimental-features "nix-command flakes" eval --raw --impure --expr \
+    "(builtins.getFlake \"path:$PWD\").inputs.nixpkgs.legacyPackages.x86_64-linux.$package.version" 2>/dev/null || echo "?")
+  if [ "$pinned" != "$made" ]; then
+    type=$(basename "$(dirname "$keys")")
+    echo "warning: $keys is for $package $made, but flake.lock pins $pinned. Run scripts/app-settings-keys $type." >&2
+  fi
+done
 exec nix --extra-experimental-features "nix-command flakes" flake check --no-build --impure "$@"

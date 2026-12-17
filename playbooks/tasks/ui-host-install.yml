@@ -363,6 +363,24 @@
           loop_control:
             label: "{{ item.path | basename }}"
 
+        # Each host's application settings, beside the network files
+        # (docs/plans/APP-SETTINGS.md).
+        - name: Look for application settings
+          ansible.builtin.stat:
+            path: "{{ ui_host_networks_src }}/app-settings"
+          register: ui_host_app_settings_src
+          delegate_to: localhost
+          become: false
+
+        - name: Copy the application settings
+          when: ui_host_app_settings_src.stat.isdir | default(false)
+          ansible.builtin.copy:
+            src: "{{ ui_host_networks_src }}/app-settings"
+            dest: "{{ ui_host_networks }}/"
+            owner: "{{ ui_host_user }}"
+            group: "{{ ui_host_user }}"
+            mode: "u=rwX,go="
+
         - name: Make them the network repository's first commit
           ansible.builtin.command:
             argv: "{{ ui_host_as + ['sh', '-ec', script] }}"
@@ -371,6 +389,7 @@
               cd {{ ui_host_networks }}
               git init -q -b main
               git add -- *.yaml
+              if [ -d app-settings ]; then git add -- app-settings; fi
               git -c user.name='nixlab web UI' -c user.email=nixlab@nixlab-ui \
                 commit -q -m "Network files from {{ ui_host_networks_from }}"
   always:

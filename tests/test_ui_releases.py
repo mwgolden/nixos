@@ -293,8 +293,8 @@ class TestSelection(ReleaseTestCase):
         release = self.releases.make(code_name="one")
         # Today's code is stricter: a release that passed then fails now.
         original = self.releases.networks._check
-        def stricter(texts):
-            files, parse_errors, errors, warnings = original(texts)
+        def stricter(texts, app_texts=None):
+            files, parse_errors, errors, warnings = original(texts, app_texts)
             return files, parse_errors, errors + ["network lab: a new rule fails"], warnings
         self.releases.networks._check = stricter
         with self.assertRaises(ReleaseError) as caught:

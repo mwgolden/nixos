@@ -1,0 +1,60 @@
+# How gitea hosts take application settings: per-host values for app.ini,
+# kept in app-settings/<network>/<host>.yaml beside the network files
+# (docs/plans/APP-SETTINGS.md). Read by plugins/filter/network_config.py.
+#
+# Checked against the gitea module of the nixpkgs flake.nix pins
+# (nixos-26.05, gitea 1.27.3):
+# - app.ini is generators.toINI of services.gitea.settings, after APP_NAME,
+#   RUN_USER, RUN_MODE and WORK_PATH, which the module writes itself from
+#   its own options. So every value is in a section, and those four can't
+#   be set here.
+# - The module fills [database], [repository] ROOT, [security] and other
+#   secrets as #placeholders# its start-up replaces, [lfs] PATH,
+#   [packages] CHUNKED_UPLOAD_PATH and [log] ROOT_PATH. They're reserved
+#   below, as is everything roles/gitea/templates/gitea.nix.j2 works out.
+
+# Where the values are merged, at a higher priority than the role's own.
+option: services.gitea.settings
+# Section, then key.
+depth: 2
+docs: https://docs.gitea.com/administration/config-cheat-sheet
+
+# Set by the role or the NixOS module. `use` says what to set instead; with
+# none, it can't be changed. A path of one name reserves the whole section.
+reserved:
+  - {path: [server, HTTP_PORT], use: settings.http_port}
+  - {path: [server, HTTP_ADDR]}
+  - {path: [server, PROTOCOL], use: settings.https}
+  - {path: [server, CERT_FILE], use: settings.https}
+  - {path: [server, KEY_FILE], use: settings.https}
+  - {path: [server, REDIRECT_OTHER_PORT], use: settings.https}
+  - {path: [server, PORT_TO_REDIRECT], use: settings.https}
+  - {path: [server, ROOT_URL], use: settings.public_host}
+  - {path: [server, DOMAIN], use: settings.public_host}
+  - {path: [server, SSH_DOMAIN], use: settings.public_host}
+  - {path: [server, SSH_PORT], use: settings.public_ssh_port}
+  - {path: [server, START_SSH_SERVER]}
+  - {path: [server, DISABLE_SSH]}
+  - {path: [server, STATIC_ROOT_PATH]}
+  - {path: [server, APP_DATA_PATH]}
+  - {path: [server, LFS_START_SERVER]}
+  - {path: [session, COOKIE_SECURE], use: settings.https}
+  - {path: [service, DISABLE_REGISTRATION], use: settings.allow_registration}
+  - {path: [security, INSTALL_LOCK]}
+  - {path: [database]}
+  - {path: [repository, ROOT]}
+  - {path: [lfs, PATH]}
+  - {path: [log, ROOT_PATH]}
+  - {path: [packages, CHUNKED_UPLOAD_PATH]}
+  - {path: [storage]}
+
+# Keys whose last word looks secret but whose value isn't.
+not_secret:
+  - [repository.signing, SIGNING_KEY]   # which GPG key signs: "default", "none" or a key ID
+
+# The module puts secrets into app.ini as #name# placeholders, which gitea's
+# start-up replaces with their values. A setting holding one would show the
+# secret wherever gitea shows that setting.
+refuse_values:
+  pattern: "#[A-Za-z0-9_]+#"
+  why: gitea's start-up replaces #name# with a secret's value.

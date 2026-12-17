@@ -205,6 +205,229 @@ def schema_problems(schema, value, where, skip=()):
     return problems
 
 
+# Application settings (docs/plans/APP-SETTINGS.md): per-host values for an
+# application's own configuration, in app-settings/<network>/<host>.yaml
+# beside the network files. A host type that supports them says how in
+# roles/<type>/app-settings.yml, and may have a catalogue of its
+# application's keys, roles/<type>/app-settings-keys.json, made by
+# scripts/app-settings-keys.
+ROLES_DIR = pathlib.Path(__file__).resolve().parents[2] / "roles"
+APP_SETTINGS_DIR = "app-settings"
+# The last word of a key that holds a secret: SECRET_KEY, INTERNAL_TOKEN,
+# PASSWD, admin_password. Only the last word, so MIN_PASSWORD_LENGTH,
+# KEYWORDS and KEY_FILE aren't caught.
+APP_SETTINGS_SECRET_WORDS = {"PASSWD", "PASSWORD", "PASS", "SECRET", "TOKEN", "KEY", "APIKEY"}
+APP_SETTINGS_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]*$")
+_APP_SPECS = {}
+
+
+def app_settings_spec(kind):
+    """How a host type takes application settings, from
+    roles/<kind>/app-settings.yml, with its catalogue of known keys under
+    "catalogue" when it has one; None when the type takes none."""
+    if kind not in _APP_SPECS:
+        spec = None
+        if isinstance(kind, str) and re.match(r"^[a-z_]+$", kind):
+            path = ROLES_DIR / kind / "app-settings.yml"
+            if path.is_file():
+                import yaml
+                spec = yaml.safe_load(path.read_text()) or {}
+                spec["reserved"] = [dict(r, path=list(r["path"])) for r in spec.get("reserved") or []]
+                spec["not_secret"] = [list(p) for p in spec.get("not_secret") or []]
+                keys = ROLES_DIR / kind / "app-settings-keys.json"
+                spec["catalogue"] = json.loads(keys.read_text()) if keys.is_file() else None
+        _APP_SPECS[kind] = spec
+    return _APP_SPECS[kind]
+
+
+def app_settings_parse(texts):
+    """texts: {path under app-settings/: YAML text}, such as
+    {"home/gitea.yaml": "..."}. Returns {"files": {network: {host:
+    values}}, "errors": [...]}: a file that doesn't parse, or isn't at
+    <network>/<host>.yaml, is an error and left out."""
+    import yaml
+    files, errors = {}, []
+    for rel, text in sorted(texts.items()):
+        where = f"{APP_SETTINGS_DIR}/{rel}"
+        parts = rel.split("/")
+        if len(parts) != 2 or not parts[1].endswith(".yaml"):
+            errors.append(f"{where}: application settings files go at {APP_SETTINGS_DIR}/<network>/<host>.yaml.")
+            continue
+        network, host = parts[0], parts[1][:-5]
+        if not NAME_RE.match(network) or not NAME_RE.match(host):
+            errors.append(f"{where}: {APP_SETTINGS_DIR}/<network>/<host>.yaml must use a network's and a host's names.")
+            continue
+        try:
+            values = yaml.safe_load(text)
+        except yaml.YAMLError as err:
+            errors.append(f"{where} is not valid YAML: {err}")
+            continue
+        if values is None:
+            values = {}
+        if not isinstance(values, dict):
+            errors.append(f"{where} must be a mapping of the application's settings, not {type(values).__name__}.")
+            continue
+        files.setdefault(network, {})[host] = values
+    return {"files": files, "errors": errors}
+
+
+def app_settings_load(directory):
+    """Reads <directory>/app-settings/, the folder beside the network files,
+    with app_settings_parse. A missing folder is no settings."""
+    base = pathlib.Path(directory) / APP_SETTINGS_DIR
+    texts = {}
+    if base.is_dir():
+        for path in sorted(base.rglob("*")):
+            if path.is_file() and not path.name.startswith("."):
+                texts[path.relative_to(base).as_posix()] = path.read_text()
+    return app_settings_parse(texts)
+
+
+def network_config_with_app_settings(network_configs, app_settings):
+    """network_configs ({name: parsed file}) with each file's application
+    settings under "app_settings" ({host: values}), for
+    network_config_inventory. Only valid files reach here."""
+    files = (app_settings or {}).get("files", {})
+    return {name: dict(config, app_settings=files.get(name, {})) for name, config in network_configs.items()}
+
+
+def _app_path(path, depth):
+    """How a key's path is shown: [section] KEY for ini-like settings."""
+    if depth == 2 and len(path) == 2:
+        return f"[{path[0]}] {path[1]}"
+    return ".".join(str(p) for p in path)
+
+
+def _app_leaves(values, depth, path=()):
+    """(path, value) of every value, and (path, problem) of every shape
+    error, for a mapping that must be depth levels deep ("any": nested
+    mappings and lists of values allowed)."""
+    leaves, problems = [], []
+    for key, value in values.items():
+        here = path + (key,)
+        if not isinstance(key, str) or not APP_SETTINGS_NAME_RE.match(key):
+            problems.append((here, f"{key!r} isn't a name the application's file can hold: use letters, digits, "
+                                   "'_', '.', ':' and '-'."))
+            continue
+        level = len(here)
+        if isinstance(value, dict) and (depth == "any" or level < depth):
+            if not value:
+                problems.append((here, "is empty; delete it instead."))
+            sub_leaves, sub_problems = _app_leaves(value, depth, here)
+            leaves += sub_leaves
+            problems += sub_problems
+        elif depth != "any" and level < depth:
+            problems.append((here, f"needs {depth - level} more level(s) of names here, "
+                                   f"such as section: {{KEY: value}}, not a value."))
+        elif isinstance(value, dict):
+            problems.append((here, "is one level too deep: a value goes here, not a mapping."))
+        elif isinstance(value, list) and depth == "any":
+            for i, item in enumerate(value):
+                leaves.append((here + (i,), item))
+        else:
+            leaves.append((here, value))
+    return leaves, problems
+
+
+def _app_value_problem(value):
+    if isinstance(value, bool) or isinstance(value, int):
+        return None
+    if isinstance(value, float):
+        return None if value == value and value not in (float("inf"), float("-inf")) else "isn't a usable number."
+    if isinstance(value, str):
+        return "can't contain a line break." if "\n" in value or "\r" in value else None
+    if value is None:
+        return "is empty. To unset it, delete it: the default applies again."
+    if isinstance(value, list):
+        return "is a list, which this application's settings can't take. Write it as one string, such as a,b."
+    return f"is a {type(value).__name__}, not text, a number or true/false. Quote it to make it text."
+
+
+def _app_type_of(value):
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return "int"
+    return "string"
+
+
+def app_settings_problems(spec, values, where, kind):
+    """(errors, warnings) in one host's application settings, against its
+    type's spec."""
+    errors, warnings = [], []
+    depth = spec.get("depth", 2)
+    leaves, shape = _app_leaves(values, depth)
+    for path, problem in shape:
+        errors.append(f"{where}: {_app_path(path, depth)} {problem}")
+    refuse = spec.get("refuse_values") or {}
+    refuse_re = re.compile(refuse["pattern"]) if refuse.get("pattern") else None
+    reported = set()
+    for path, value in leaves:
+        shown = _app_path(path, depth)
+        reserved = next((r for r in spec["reserved"] if list(path[:len(r["path"])]) == r["path"]), None)
+        if reserved is not None:
+            key = tuple(reserved["path"])
+            if key in reported and len(reserved["path"]) < len(path):
+                continue
+            reported.add(key)
+            what = shown if len(reserved["path"]) >= len(path) else \
+                f"{_app_path(reserved['path'], depth) if len(reserved['path']) > 1 else '[' + reserved['path'][0] + ']'}"
+            use = reserved.get("use")
+            errors.append(f"{where}: {what} is set by the {kind} role" +
+                          (f"; use {use} in the host's entry in its network file instead." if use
+                           else ", and can't be changed here."))
+            continue
+        last = str(path[-1] if not isinstance(path[-1], int) else path[-2])
+        word = re.split(r"[_.:-]", last)[-1].upper()
+        if word in APP_SETTINGS_SECRET_WORDS and list(path) not in spec["not_secret"]:
+            errors.append(f"{where}: {shown} looks like a secret. Application settings are in git and every UI "
+                          f"user can read them; secrets go in roles/{kind}/secrets.yaml and the host's secret store.")
+            continue
+        problem = _app_value_problem(value)
+        if problem:
+            errors.append(f"{where}: {shown} {problem}")
+            continue
+        if refuse_re and isinstance(value, str) and refuse_re.search(value):
+            errors.append(f"{where}: {shown} can't contain {refuse_re.search(value).group(0)}: {refuse.get('why', '')}".rstrip(": "))
+    catalogue = spec.get("catalogue")
+    if catalogue and depth == 2 and not errors:
+        warnings += _app_catalogue_warnings(catalogue, leaves, where, kind)
+    return errors, warnings
+
+
+def _app_catalogue_warnings(catalogue, leaves, where, kind):
+    import difflib
+    keys = catalogue.get("keys", {})
+    app = catalogue.get("application", kind)
+    out = []
+    for path, value in leaves:
+        section, key = path[0], path[1]
+        shown = _app_path(path, 2)
+        if section not in keys:
+            elsewhere = sorted(s for s, ks in keys.items() if key in ks)
+            near = difflib.get_close_matches(section, list(keys), n=1, cutoff=0.6)
+            hint = (f" {key} is in [{elsewhere[0]}]." if len(elsewhere) == 1 else
+                    f" Did you mean [{near[0]}]?" if near else "")
+            out.append(f"{where}: [{section}] isn't a section {app} {catalogue.get('version', '')} knows, "
+                       f"so {shown} may have no effect.{hint}".replace("  ", " "))
+            continue
+        known = keys[section]
+        if key not in known:
+            near = difflib.get_close_matches(key, list(known), n=1, cutoff=0.6)
+            elsewhere = sorted(s for s, ks in keys.items() if key in ks)
+            hint = (f" Did you mean {_app_path((section, near[0]), 2)}?" if near else
+                    f" It's in [{elsewhere[0]}]." if len(elsewhere) == 1 else "")
+            out.append(f"{where}: {shown} isn't a setting {app} {catalogue.get('version', '')} knows, "
+                       f"so it may have no effect.{hint}".replace("  ", " "))
+            continue
+        wanted, got = known[key], _app_type_of(value)
+        if wanted == "bool" and got != "bool":
+            out.append(f"{where}: {shown} is true or false in {app}, not {value!r}.")
+        elif wanted == "int" and (got == "bool" or (got == "string" and not re.match(r"^-?\d+$", value.strip()))):
+            out.append(f"{where}: {shown} is a whole number in {app}, not {value!r}.")
+    return out
+
+
 def pki_settings(settings):
     """An openbao host's settings.pki with the defaults filled in, or {}
     when it isn't a PKI authority. Tolerates invalid values, which the
@@ -336,6 +559,9 @@ class _Checker:
         net = config["network"]
         for key in sorted(set(net) - NETWORK_KEYS):
             self.error(where, f"unknown setting network.{key}.")
+        if "app_settings" in config:
+            self.error(where, f"app_settings: doesn't go in a network file. Each host's application settings "
+                              f"go in {APP_SETTINGS_DIR}/{file}/<host>.yaml.")
 
         name = net.get("name")
         if name != file:
@@ -1180,7 +1406,36 @@ class _Checker:
 
     # Driver
 
-    def run(self, network_files):
+    def check_app_settings(self, app_settings):
+        """Each app-settings/<network>/<host>.yaml: its host exists, its
+        type takes application settings, and the values pass its spec."""
+        app_settings = app_settings or {}
+        for message in app_settings.get("errors", []):
+            self.errors.append(message)
+        for network, hosts in sorted(app_settings.get("files", {}).items()):
+            if network not in self.hosts_by_network:
+                self.errors.append(f"{APP_SETTINGS_DIR}/{network}/: there's no network {network}. "
+                                   "Delete the folder, or move its files to the network the hosts are on.")
+                continue
+            by_name = {h.get("name"): h for h in self.hosts_by_network[network]}
+            for name, values in sorted(hosts.items()):
+                where = f"{APP_SETTINGS_DIR}/{network}/{name}.yaml"
+                host = by_name.get(name)
+                if host is None:
+                    self.errors.append(f"{where}: network {network} has no host {name}. Move the file to the "
+                                       "host's new name, or delete it.")
+                    continue
+                kind = host.get("type")
+                spec = app_settings_spec(kind)
+                if spec is None:
+                    self.errors.append(f"{where}: {name} is a {kind} host, and {kind} hosts take no application "
+                                       "settings. Delete the file.")
+                    continue
+                errors, warnings = app_settings_problems(spec, values, where, kind)
+                self.errors += errors
+                self.warnings += warnings
+
+    def run(self, network_files, app_settings=None):
         self.pending_wan = []
         self.pending_vpn_ports = []
         self.pending_reach = []
@@ -1253,17 +1508,19 @@ class _Checker:
             upstream = self.networks.get(net["upstream"])
             if upstream is not None:
                 self.check_address(upstream, where, "wan_ip", wan_ip)
+        self.check_app_settings(app_settings)
         return self.errors
 
 
-def network_config_errors(network_files, template_vm_id=None, template_ip=None):
-    return _Checker(template_vm_id, template_ip).run(network_files)
+def network_config_errors(network_files, template_vm_id=None, template_ip=None, app_settings=None):
+    """app_settings: what app_settings_load read beside the files."""
+    return _Checker(template_vm_id, template_ip).run(network_files, app_settings)
 
 
-def network_config_warnings(network_files, template_vm_id=None, template_ip=None):
+def network_config_warnings(network_files, template_vm_id=None, template_ip=None, app_settings=None):
     """Things in valid files that work but are likely mistakes."""
     checker = _Checker(template_vm_id, template_ip)
-    checker.run(network_files)
+    checker.run(network_files, app_settings)
     return checker.warnings
 
 
@@ -1639,6 +1896,10 @@ def network_config_inventory(network_configs):
                           + ([{"interface": "net2", "bridge": net["dmz"]["bridge"]}] if net["dmz"] else []))
                          if is_router else []),
                 "expose": _expose_entries(h),
+                # From app-settings/<network>/<host>.yaml, and the option
+                # its type merges them into ("" when it takes none).
+                "app_settings": (config.get("app_settings") or {}).get(h["name"], {}),
+                "app_settings_option": (app_settings_spec(h["type"]) or {}).get("option", ""),
                 "reached_from": [v for _, v in sorted(reached_from.get(host_id(name, h["name"]), {}).items())],
                 "dns_name": f"{h['name']}.{net['domain']}" if net["type"] == "isolated" else "",
                 "aliases": list(h.get("aliases") or []),
@@ -2354,6 +2615,8 @@ class FilterModule:
             "network_config_proxmox_errors": network_config_proxmox_errors,
             "network_config_summary": network_config_summary,
             "network_config_inventory": network_config_inventory,
+            "network_config_with_app_settings": network_config_with_app_settings,
+            "app_settings_load": app_settings_load,
             "network_config_cpu_type_errors": network_config_cpu_type_errors,
             "proxmox_hardware_state": proxmox_hardware_state,
             "proxmox_hardware_changes": proxmox_hardware_changes,

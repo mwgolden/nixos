@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Makes roles/<type>/app-settings-keys.json, the catalogue of known keys
+# that validation warns against (docs/plans/APP-SETTINGS.md, decision 11),
+# from the application's own reference in the nixpkgs flake.nix pins.
+#
+#   scripts/app-settings-keys gitea
+#
+# Run it again after updating flake.lock: scripts/check-flake.sh says when
+# a catalogue's version differs from the pinned one. Uses Nix when it's
+# installed, else the nixos-lab:nix container that bootstrap.sh builds.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+kind="${1:-}"
+case "$kind" in
+  gitea) package=gitea; reference=custom/conf/app.example.ini; format=ini-example ;;
+  *) echo "usage: scripts/app-settings-keys <type>; known types: gitea" >&2; exit 2 ;;
+esac
+
+# Prints the package's version, then its reference file's path in the store.
+find_reference='
+set -e
+nix() { command nix --extra-experimental-features "nix-command flakes" "$@"; }
+pkgs="(builtins.getFlake \"path:$PWD\").inputs.nixpkgs.legacyPackages.x86_64-linux"
+nix eval --raw --impure --expr "$pkgs.$1.version"; echo
+src=$(nix build --no-link --print-out-paths --impure --expr "$pkgs.$1.src" | tail -n 1)
+echo "$src/$2"
+'
+
+if command -v nix >/dev/null; then
+  out=$(sh -c "$find_reference" sh "$package" "$reference")
+  version=$(echo "$out" | sed -n 1p); file=$(echo "$out" | sed -n 2p)
+  python3 scripts/app_settings_keys.py "$kind" "$format" "$file" "$package" "$version"
+else
+  image_id="$(docker image inspect -f '{{.Id}}' nixos-lab:nix 2>/dev/null | cut -d: -f2 | cut -c1-12)" || true
+  if [ -z "$image_id" ]; then
+    echo "error: neither Nix nor the nixos-lab:nix image (./bootstrap.sh builds it) is here." >&2
+    exit 1
+  fi
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  run() { docker run --rm -v "$PWD:/workspace:ro" -v "nixos-lab-nix-$image_id:/nix" -w /workspace nixos-lab:nix "$@"; }
+  run sh -c "$find_reference" sh "$package" "$reference" > "$tmp/found"
+  run cat "$(sed -n 2p "$tmp/found")" > "$tmp/reference"
+  python3 scripts/app_settings_keys.py "$kind" "$format" "$tmp/reference" "$package" "$(sed -n 1p "$tmp/found")"
+fi

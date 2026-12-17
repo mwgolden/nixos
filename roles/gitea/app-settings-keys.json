@@ -1,0 +1,968 @@
+{
+ "application": "gitea",
+ "keys": {
+  "actions": {
+   "ABANDONED_JOB_TIMEOUT": "string",
+   "ARTIFACT_RETENTION_DAYS": "int",
+   "DEFAULT_ACTIONS_URL": "string",
+   "ENABLED": "bool",
+   "ENDLESS_TASK_TIMEOUT": "string",
+   "LOG_COMPRESSION": "string",
+   "LOG_RETENTION_DAYS": "int",
+   "MAX_CONCURRENT_TASK_PICKS": "int",
+   "MAX_RERUN_ATTEMPTS": "int",
+   "SCOPED_WORKFLOW_DIRS": "string",
+   "SKIP_WORKFLOW_STRINGS": "string",
+   "WORKFLOW_DIRS": "string",
+   "ZOMBIE_TASK_TIMEOUT": "string"
+  },
+  "admin": {
+   "DEFAULT_EMAIL_NOTIFICATIONS": "string",
+   "DISABLE_REGULAR_ORG_CREATION": "bool",
+   "USER_DISABLED_FEATURES": "string"
+  },
+  "api": {
+   "DEFAULT_GIT_TREES_PER_PAGE": "int",
+   "DEFAULT_MAX_BLOB_SIZE": "int",
+   "DEFAULT_MAX_RESPONSE_SIZE": "int",
+   "DEFAULT_PAGING_NUM": "int",
+   "ENABLE_SWAGGER": "bool",
+   "MAX_RESPONSE_ITEMS": "int"
+  },
+  "attachment": {
+   "ALLOWED_TYPES": "string",
+   "AZURE_BLOB_ACCOUNT_KEY": "string",
+   "AZURE_BLOB_ACCOUNT_NAME": "string",
+   "AZURE_BLOB_BASE_PATH": "string",
+   "AZURE_BLOB_CONTAINER": "string",
+   "AZURE_BLOB_ENDPOINT": "string",
+   "ENABLED": "bool",
+   "MAX_FILES": "int",
+   "MAX_SIZE": "int",
+   "MINIO_ACCESS_KEY_ID": "string",
+   "MINIO_BASE_PATH": "string",
+   "MINIO_BUCKET": "string",
+   "MINIO_BUCKET_LOOKUP_TYPE": "string",
+   "MINIO_CHECKSUM_ALGORITHM": "string",
+   "MINIO_ENDPOINT": "string",
+   "MINIO_IAM_ENDPOINT": "string",
+   "MINIO_INSECURE_SKIP_VERIFY": "bool",
+   "MINIO_LOCATION": "string",
+   "MINIO_SECRET_ACCESS_KEY": "string",
+   "MINIO_USE_SSL": "bool",
+   "PATH": "string",
+   "SERVE_DIRECT": "bool",
+   "STORAGE_TYPE": "string"
+  },
+  "cache": {
+   "ADAPTER": "string",
+   "HOST": "string",
+   "INTERVAL": "int",
+   "ITEM_TTL": "string"
+  },
+  "cache.last_commit": {
+   "COMMITS_COUNT": "int",
+   "ITEM_TTL": "string"
+  },
+  "camo": {
+   "ALWAYS": "bool",
+   "ENABLED": "bool",
+   "HMAC_KEY": "string",
+   "SERVER_URL": "string"
+  },
+  "cors": {
+   "ALLOW_CREDENTIALS": "bool",
+   "ALLOW_DOMAIN": "string",
+   "ENABLED": "bool",
+   "HEADERS": "string",
+   "MAX_AGE": "string",
+   "METHODS": "string"
+  },
+  "cron": {
+   "ENABLED": "bool",
+   "RUN_AT_START": "bool"
+  },
+  "cron.archive_cleanup": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "OLDER_THAN": "string",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.cancel_abandoned_jobs": {
+   "ENABLED": "bool",
+   "NO_SUCCESS_NOTICE": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.check_repo_stats": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.cleanup_actions": {
+   "ENABLED": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.cleanup_hook_task_table": {
+   "CLEANUP_TYPE": "string",
+   "ENABLED": "bool",
+   "NUMBER_TO_KEEP": "int",
+   "OLDER_THAN": "string",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.cleanup_packages": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "OLDER_THAN": "string",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.delete_generated_repository_avatars": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.delete_inactive_accounts": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "OLDER_THAN": "string",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.delete_missing_repos": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.delete_old_actions": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "OLDER_THAN": "string",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.delete_old_system_notices": {
+   "ENABLED": "bool",
+   "NO_SUCCESS_NOTICE": "bool",
+   "OLDER_THAN": "string",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.delete_repo_archives": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.deleted_branches_cleanup": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "OLDER_THAN": "string",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.gc_lfs": {
+   "ENABLED": "bool",
+   "LAST_UPDATED_MORE_THAN_AGO": "string",
+   "NUMBER_TO_CHECK_PER_REPO": "int",
+   "OLDER_THAN": "string",
+   "PROPORTION_TO_CHECK_PER_REPO": "string",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.git_gc_repos": {
+   "ARGS": "string",
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string",
+   "TIMEOUT": "string"
+  },
+  "cron.rebuild_issue_indexer": {
+   "ENABLED": "bool",
+   "NO_SUCCESS_NOTICE": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.reinit_missing_repos": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.repo_health_check": {
+   "ARGS": "string",
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string",
+   "TIMEOUT": "string"
+  },
+  "cron.resync_all_hooks": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.resync_all_sshkeys": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.resync_all_sshprincipals": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.start_schedule_tasks": {
+   "ENABLED": "bool",
+   "NO_SUCCESS_NOTICE": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.stop_endless_tasks": {
+   "ENABLED": "bool",
+   "NO_SUCCESS_NOTICE": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.stop_zombie_tasks": {
+   "ENABLED": "bool",
+   "NO_SUCCESS_NOTICE": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.sync_external_users": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string",
+   "UPDATE_EXISTING": "bool"
+  },
+  "cron.sync_repo_licenses": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.update_checker": {
+   "ENABLED": "bool",
+   "ENABLE_SUCCESS_NOTICE": "bool",
+   "HTTP_ENDPOINT": "string",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.update_migration_poster_id": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "cron.update_mirrors": {
+   "ENABLED": "bool",
+   "NOTICE_ON_SUCCESS": "bool",
+   "PULL_LIMIT": "int",
+   "PUSH_LIMIT": "int",
+   "RUN_AT_START": "bool",
+   "SCHEDULE": "string"
+  },
+  "database": {
+   "AUTO_MIGRATION": "bool",
+   "CHARSET_COLLATION": "string",
+   "CONN_MAX_LIFETIME": "string",
+   "DB_RETRIES": "int",
+   "DB_RETRY_BACKOFF": "string",
+   "DB_TYPE": "string",
+   "HOST": "string",
+   "ITERATE_BUFFER_SIZE": "int",
+   "LOG_SQL": "bool",
+   "MAX_IDLE_CONNS": "int",
+   "MAX_OPEN_CONNS": "int",
+   "NAME": "string",
+   "PASSWD": "string",
+   "PATH": "string",
+   "SCHEMA": "string",
+   "SLOW_QUERY_THRESHOLD": "string",
+   "SQLITE_JOURNAL_MODE": "string",
+   "SQLITE_TIMEOUT": "string",
+   "SSL_MODE": "string",
+   "USER": "string"
+  },
+  "email.incoming": {
+   "DELETE_HANDLED_MESSAGE": "bool",
+   "ENABLED": "bool",
+   "HOST": "string",
+   "MAILBOX": "string",
+   "MAXIMUM_MESSAGE_SIZE": "int",
+   "PASSWORD": "string",
+   "PORT": "string",
+   "REPLY_TO_ADDRESS": "string",
+   "SKIP_TLS_VERIFY": "bool",
+   "USERNAME": "string",
+   "USE_TLS": "bool"
+  },
+  "federation": {
+   "ALGORITHMS": "string",
+   "DIGEST_ALGORITHM": "string",
+   "ENABLED": "bool",
+   "GET_HEADERS": "string",
+   "MAX_SIZE": "int",
+   "POST_HEADERS": "string",
+   "SHARE_USER_STATISTICS": "bool"
+  },
+  "git": {
+   "BRANCHES_RANGE_SIZE": "int",
+   "COMMITS_RANGE_SIZE": "int",
+   "DIFF_RENAME_SIMILARITY_THRESHOLD": "string",
+   "DISABLE_CORE_PROTECT_NTFS": "bool",
+   "DISABLE_DIFF_HIGHLIGHT": "bool",
+   "DISABLE_PARTIAL_CLONE": "bool",
+   "ENABLE_AUTO_GIT_WIRE_PROTOCOL": "bool",
+   "GC_ARGS": "string",
+   "HOME_PATH": "string",
+   "LARGE_OBJECT_THRESHOLD": "int",
+   "MAX_GIT_DIFF_FILES": "int",
+   "MAX_GIT_DIFF_LINES": "int",
+   "MAX_GIT_DIFF_LINE_CHARACTERS": "int",
+   "PATH": "string",
+   "PULL_REQUEST_PUSH_MESSAGE": "bool"
+  },
+  "git.config": {
+   "core.logAllRefUpdates": "bool",
+   "diff.algorithm": "string",
+   "gc.reflogExpire": "int"
+  },
+  "git.timeout": {
+   "GC": "int",
+   "MIGRATE": "int",
+   "MIRROR": "int"
+  },
+  "global_lock": {
+   "SERVICE_CONN_STR": "string",
+   "SERVICE_TYPE": "string"
+  },
+  "i18n": {
+   "LANGS": "string",
+   "NAMES": "string"
+  },
+  "indexer": {
+   "ISSUE_INDEXER_CONN_STR": "string",
+   "ISSUE_INDEXER_NAME": "string",
+   "ISSUE_INDEXER_PATH": "string",
+   "ISSUE_INDEXER_TYPE": "string",
+   "MAX_FILE_SIZE": "int",
+   "REPO_INDEXER_CONN_STR": "string",
+   "REPO_INDEXER_ENABLED": "bool",
+   "REPO_INDEXER_EXCLUDE": "string",
+   "REPO_INDEXER_INCLUDE": "string",
+   "REPO_INDEXER_NAME": "string",
+   "REPO_INDEXER_PATH": "string",
+   "REPO_INDEXER_REPO_TYPES": "string",
+   "REPO_INDEXER_TYPE": "string",
+   "STARTUP_TIMEOUT": "string",
+   "TYPE_BLEVE_MAX_FUZZINESS": "int"
+  },
+  "lfs": {
+   "AZURE_BLOB_BASE_PATH": "string",
+   "MINIO_BASE_PATH": "string",
+   "PATH": "string",
+   "SERVE_DIRECT": "bool",
+   "STORAGE_TYPE": "string"
+  },
+  "lfs_client": {
+   "BATCH_OPERATION_CONCURRENCY": "int",
+   "BATCH_SIZE": "int"
+  },
+  "log": {
+   "ACCESS_LOG_TEMPLATE": "string",
+   "BUFFER_LEN": "int",
+   "ENABLE_SSH_LOG": "bool",
+   "LEVEL": "string",
+   "MODE": "string",
+   "REQUEST_ID_HEADERS": "string",
+   "ROOT_PATH": "string",
+   "STACKTRACE_LEVEL": "string",
+   "logger.access.MODE": "string",
+   "logger.router.MODE": "string",
+   "logger.xorm.MODE": "string"
+  },
+  "log.conn": {
+   "ADDR": "string",
+   "PROTOCOL": "string",
+   "RECONNECT": "bool",
+   "RECONNECT_ON_MSG": "bool"
+  },
+  "log.console": {
+   "STDERR": "bool"
+  },
+  "log.file": {
+   "COMPRESS": "bool",
+   "COMPRESSION_LEVEL": "int",
+   "DAILY_ROTATE": "bool",
+   "FILE_NAME": "string",
+   "LOG_ROTATE": "bool",
+   "MAX_DAYS": "int",
+   "MAX_SIZE_SHIFT": "int"
+  },
+  "mailer": {
+   "CLIENT_CERT_FILE": "string",
+   "CLIENT_KEY_FILE": "string",
+   "EMBED_ATTACHMENT_IMAGES": "bool",
+   "ENABLED": "bool",
+   "ENABLE_HELO": "bool",
+   "ENVELOPE_FROM": "string",
+   "FORCE_TRUST_SERVER_CERT": "bool",
+   "FROM": "string",
+   "FROM_DISPLAY_NAME_FORMAT": "string",
+   "HELO_HOSTNAME": "string",
+   "PASSWD": "string",
+   "PROTOCOL": "string",
+   "SENDMAIL_ARGS": "string",
+   "SENDMAIL_CONVERT_CRLF": "bool",
+   "SENDMAIL_PATH": "string",
+   "SENDMAIL_TIMEOUT": "string",
+   "SEND_AS_PLAIN_TEXT": "bool",
+   "SEND_BUFFER_LEN": "int",
+   "SMTP_ADDR": "string",
+   "SMTP_PORT": "string",
+   "SUBJECT_PREFIX": "string",
+   "USER": "string",
+   "USE_CLIENT_CERT": "bool"
+  },
+  "mailer.override_header": {
+   "Content-Type": "string",
+   "In-Reply-To": "string",
+   "Reply-To": "string"
+  },
+  "markdown": {
+   "CUSTOM_URL_SCHEMES": "string",
+   "ENABLE_MATH": "bool",
+   "FILE_EXTENSIONS": "string",
+   "MATH_CODE_BLOCK_DETECTION": "string",
+   "RENDER_OPTIONS_COMMENT": "string",
+   "RENDER_OPTIONS_REPO_FILE": "string",
+   "RENDER_OPTIONS_WIKI": "string"
+  },
+  "markup": {
+   "MERMAID_MAX_SOURCE_CHARACTERS": "int"
+  },
+  "markup.asciidoc": {
+   "ENABLED": "bool",
+   "FILE_EXTENSIONS": "string",
+   "IS_INPUT_FILE": "bool",
+   "NEED_POST_PROCESS": "bool",
+   "RENDER_COMMAND": "string",
+   "RENDER_CONTENT_MODE": "string",
+   "RENDER_CONTENT_SANDBOX": "string"
+  },
+  "markup.sanitizer.1": {
+   "ALLOW_ATTR": "string",
+   "ELEMENT": "string",
+   "REGEXP": "string"
+  },
+  "metrics": {
+   "ENABLED": "bool",
+   "ENABLED_ISSUE_BY_LABEL": "bool",
+   "ENABLED_ISSUE_BY_REPOSITORY": "bool",
+   "TOKEN": "string"
+  },
+  "migrations": {
+   "ALLOWED_DOMAINS": "string",
+   "ALLOW_LOCALNETWORKS": "bool",
+   "BLOCKED_DOMAINS": "string",
+   "MAX_ATTEMPTS": "int",
+   "RETRY_BACKOFF": "int"
+  },
+  "mirror": {
+   "DEFAULT_INTERVAL": "string",
+   "DISABLE_NEW_PULL": "bool",
+   "DISABLE_NEW_PUSH": "bool",
+   "ENABLED": "bool",
+   "MIN_INTERVAL": "string"
+  },
+  "oauth2": {
+   "ACCESS_TOKEN_EXPIRATION_TIME": "int",
+   "CUSTOM_SCHEMES": "string",
+   "DEFAULT_APPLICATIONS": "string",
+   "ENABLED": "bool",
+   "INVALIDATE_REFRESH_TOKENS": "bool",
+   "JWT_CLAIM_ISSUER": "string",
+   "JWT_SECRET": "string",
+   "JWT_SECRET_URI": "string",
+   "JWT_SIGNING_ALGORITHM": "string",
+   "JWT_SIGNING_PRIVATE_KEY_FILE": "string",
+   "MAX_TOKEN_LENGTH": "int",
+   "REFRESH_TOKEN_EXPIRATION_TIME": "int"
+  },
+  "oauth2_client": {
+   "ACCOUNT_LINKING": "string",
+   "ENABLE_AUTO_REGISTRATION": "bool",
+   "OPENID_CONNECT_SCOPES": "string",
+   "REGISTER_EMAIL_CONFIRM": "string",
+   "UPDATE_AVATAR": "bool",
+   "USERNAME": "string"
+  },
+  "openid": {
+   "BLACKLISTED_URIS": "string",
+   "ENABLE_OPENID_SIGNIN": "bool",
+   "WHITELISTED_URIS": "string"
+  },
+  "other": {
+   "ENABLE_FEED": "bool",
+   "ENABLE_SITEMAP": "bool",
+   "SHOW_FOOTER_POWERED_BY": "bool",
+   "SHOW_FOOTER_TEMPLATE_LOAD_TIME": "bool",
+   "SHOW_FOOTER_VERSION": "bool"
+  },
+  "packages": {
+   "AZURE_BLOB_BASE_PATH": "string",
+   "DEFAULT_RPM_SIGN_ENABLED": "bool",
+   "ENABLED": "bool",
+   "LIMIT_SIZE_ALPINE": "int",
+   "LIMIT_SIZE_CARGO": "int",
+   "LIMIT_SIZE_CHEF": "int",
+   "LIMIT_SIZE_COMPOSER": "int",
+   "LIMIT_SIZE_CONAN": "int",
+   "LIMIT_SIZE_CONDA": "int",
+   "LIMIT_SIZE_CONTAINER": "int",
+   "LIMIT_SIZE_CRAN": "int",
+   "LIMIT_SIZE_DEBIAN": "int",
+   "LIMIT_SIZE_GENERIC": "int",
+   "LIMIT_SIZE_GO": "int",
+   "LIMIT_SIZE_HELM": "int",
+   "LIMIT_SIZE_MAVEN": "int",
+   "LIMIT_SIZE_NPM": "int",
+   "LIMIT_SIZE_NUGET": "int",
+   "LIMIT_SIZE_PUB": "int",
+   "LIMIT_SIZE_PYPI": "int",
+   "LIMIT_SIZE_RPM": "int",
+   "LIMIT_SIZE_RUBYGEMS": "int",
+   "LIMIT_SIZE_SWIFT": "int",
+   "LIMIT_SIZE_TERRAFORM_STATE": "int",
+   "LIMIT_SIZE_VAGRANT": "int",
+   "LIMIT_TOTAL_OWNER_COUNT": "int",
+   "LIMIT_TOTAL_OWNER_SIZE": "int",
+   "MINIO_BASE_PATH": "string",
+   "SERVE_DIRECT": "bool",
+   "STORAGE_TYPE": "string"
+  },
+  "picture": {
+   "AVATAR_MAX_FILE_SIZE": "int",
+   "AVATAR_MAX_HEIGHT": "int",
+   "AVATAR_MAX_ORIGIN_SIZE": "int",
+   "AVATAR_MAX_WIDTH": "int",
+   "AVATAR_RENDERED_SIZE_FACTOR": "int",
+   "AVATAR_UPLOAD_PATH": "string",
+   "DISABLE_GRAVATAR": "bool",
+   "ENABLE_FEDERATED_AVATAR": "bool",
+   "GRAVATAR_SOURCE": "string",
+   "REPOSITORY_AVATAR_FALLBACK": "string",
+   "REPOSITORY_AVATAR_FALLBACK_IMAGE": "string",
+   "REPOSITORY_AVATAR_UPLOAD_PATH": "string"
+  },
+  "project": {
+   "PROJECT_BOARD_BASIC_KANBAN_TYPE": "string",
+   "PROJECT_BOARD_BUG_TRIAGE_TYPE": "string"
+  },
+  "proxy": {
+   "PROXY_ENABLED": "bool",
+   "PROXY_HOSTS": "string",
+   "PROXY_URL": "string"
+  },
+  "qos": {
+   "ENABLED": "bool",
+   "MAX_INFLIGHT": "string",
+   "MAX_WAITING": "int",
+   "TARGET_WAIT_TIME": "string"
+  },
+  "queue": {
+   "BATCH_LENGTH": "int",
+   "CONN_STR": "string",
+   "DATADIR": "string",
+   "LENGTH": "int",
+   "MAX_WORKERS": "string",
+   "QUEUE_NAME": "string",
+   "SET_NAME": "string",
+   "TYPE": "string"
+  },
+  "repo-archive": {
+   "AZURE_BLOB_BASE_PATH": "string",
+   "MINIO_BASE_PATH": "string",
+   "PATH": "string",
+   "STORAGE_TYPE": "string"
+  },
+  "repository": {
+   "ACCESS_CONTROL_ALLOW_ORIGIN": "string",
+   "ALLOW_ADOPTION_OF_UNADOPTED_REPOSITORIES": "bool",
+   "ALLOW_DELETION_OF_UNADOPTED_REPOSITORIES": "bool",
+   "ALLOW_FORK_INTO_SAME_OWNER": "bool",
+   "ALLOW_FORK_WITHOUT_MAXIMUM_LIMIT": "bool",
+   "ANSI_CHARSET": "string",
+   "DEFAULT_BRANCH": "string",
+   "DEFAULT_CLOSE_ISSUES_VIA_COMMITS_IN_ANY_BRANCH": "bool",
+   "DEFAULT_FORK_REPO_UNITS": "string",
+   "DEFAULT_MIRROR_REPO_UNITS": "string",
+   "DEFAULT_PRIVATE": "string",
+   "DEFAULT_PUSH_CREATE_PRIVATE": "bool",
+   "DEFAULT_REPO_UNITS": "string",
+   "DEFAULT_TEMPLATE_REPO_UNITS": "string",
+   "DETECTED_CHARSETS_ORDER": "string",
+   "DISABLED_REPO_UNITS": "string",
+   "DISABLE_DOWNLOAD_SOURCE_ARCHIVES": "bool",
+   "DISABLE_HTTP_GIT": "bool",
+   "DISABLE_MIGRATIONS": "bool",
+   "DISABLE_STARS": "bool",
+   "ENABLE_PUSH_CREATE_ORG": "bool",
+   "ENABLE_PUSH_CREATE_USER": "bool",
+   "FORCE_PRIVATE": "bool",
+   "GO_GET_CLONE_URL_PROTOCOL": "string",
+   "MAX_CREATION_LIMIT": "int",
+   "ORG_MAX_CREATION_LIMIT": "int",
+   "PREFERRED_LICENSES": "string",
+   "PREFIX_ARCHIVE_FILES": "bool",
+   "ROOT": "string",
+   "SCRIPT_TYPE": "string",
+   "USER_MAX_CREATION_LIMIT": "int",
+   "USE_COMPAT_SSH_URI": "bool"
+  },
+  "repository.editor": {
+   "LINE_WRAP_EXTENSIONS": "string"
+  },
+  "repository.issue": {
+   "LOCK_REASONS": "string",
+   "MAX_PINNED": "int"
+  },
+  "repository.pull-request": {
+   "ADD_CO_COMMITTER_TRAILERS": "bool",
+   "CLOSE_KEYWORDS": "string",
+   "DEFAULT_DELETE_BRANCH_AFTER_MERGE": "bool",
+   "DEFAULT_MERGE_MESSAGE_ALL_AUTHORS": "bool",
+   "DEFAULT_MERGE_MESSAGE_COMMITS_LIMIT": "int",
+   "DEFAULT_MERGE_MESSAGE_MAX_APPROVERS": "int",
+   "DEFAULT_MERGE_MESSAGE_OFFICIAL_APPROVERS_ONLY": "bool",
+   "DEFAULT_MERGE_MESSAGE_SIZE": "int",
+   "DEFAULT_MERGE_STYLE": "string",
+   "DEFAULT_TITLE_SOURCE": "string",
+   "DELAY_CHECK_FOR_INACTIVE_DAYS": "int",
+   "POPULATE_SQUASH_COMMENT_WITH_COMMIT_MESSAGES": "bool",
+   "REOPEN_KEYWORDS": "string",
+   "RETARGET_CHILDREN_ON_MERGE": "bool",
+   "WORK_IN_PROGRESS_PREFIXES": "string"
+  },
+  "repository.release": {
+   "ALLOWED_TYPES": "string",
+   "DEFAULT_PAGING_NUM": "int",
+   "FILE_MAX_SIZE": "int",
+   "MAX_FILES": "int"
+  },
+  "repository.signing": {
+   "CRUD_ACTIONS": "string",
+   "DEFAULT_TRUST_MODEL": "string",
+   "INITIAL_COMMIT": "string",
+   "MERGES": "string",
+   "SIGNING_EMAIL": "string",
+   "SIGNING_FORMAT": "string",
+   "SIGNING_KEY": "string",
+   "SIGNING_NAME": "string",
+   "TRUSTED_SSH_KEYS": "string",
+   "WIKI": "string"
+  },
+  "repository.upload": {
+   "ALLOWED_TYPES": "string",
+   "ENABLED": "bool",
+   "FILE_MAX_SIZE": "int",
+   "MAX_FILES": "int"
+  },
+  "security": {
+   "ALLOWED_HOST_LIST": "string",
+   "CONTENT_SECURITY_POLICY_GENERAL": "string",
+   "COOKIE_REMEMBER_NAME": "string",
+   "COOKIE_USERNAME": "string",
+   "DISABLE_GIT_HOOKS": "bool",
+   "DISABLE_QUERY_AUTH_TOKEN": "bool",
+   "DISABLE_WEBHOOKS": "bool",
+   "IMPORT_LOCAL_PATHS": "bool",
+   "INSTALL_LOCK": "bool",
+   "INTERNAL_TOKEN": "string",
+   "INTERNAL_TOKEN_URI": "string",
+   "LOGIN_REMEMBER_DAYS": "int",
+   "MIN_PASSWORD_LENGTH": "int",
+   "ONLY_ALLOW_PUSH_IF_GITEA_ENVIRONMENT_SET": "bool",
+   "PASSWORD_CHECK_PWN": "bool",
+   "PASSWORD_COMPLEXITY": "string",
+   "PASSWORD_HASH_ALGO": "string",
+   "REVERSE_PROXY_AUTHENTICATION_EMAIL": "string",
+   "REVERSE_PROXY_AUTHENTICATION_FULL_NAME": "string",
+   "REVERSE_PROXY_AUTHENTICATION_USER": "string",
+   "REVERSE_PROXY_LIMIT": "int",
+   "REVERSE_PROXY_LOGOUT_REDIRECT": "string",
+   "REVERSE_PROXY_TRUSTED_PROXIES": "string",
+   "SECRET_KEY": "string",
+   "SECRET_KEY_URI": "string",
+   "SUCCESSFUL_TOKENS_CACHE_SIZE": "int",
+   "TWO_FACTOR_AUTH": "string",
+   "X_CONTENT_TYPE_OPTIONS": "string",
+   "X_FRAME_OPTIONS": "string"
+  },
+  "server": {
+   "ACME_ACCEPTTOS": "bool",
+   "ACME_CA_ROOT": "string",
+   "ACME_DIRECTORY": "string",
+   "ACME_EMAIL": "string",
+   "ACME_URL": "string",
+   "ALLOW_GRACEFUL_RESTARTS": "bool",
+   "APP_DATA_PATH": "string",
+   "APP_TEMP_PATH": "string",
+   "BUILTIN_SSH_SERVER_USER": "string",
+   "CERT_FILE": "string",
+   "DISABLE_SSH": "bool",
+   "DOMAIN": "string",
+   "ENABLE_ACME": "bool",
+   "ENABLE_GZIP": "bool",
+   "ENABLE_PPROF": "bool",
+   "GRACEFUL_HAMMER_TIME": "string",
+   "HTTP_ADDR": "string",
+   "HTTP_PORT": "int",
+   "KEY_FILE": "string",
+   "LANDING_PAGE": "string",
+   "LFS_ALLOW_PURE_SSH": "bool",
+   "LFS_HTTP_AUTH_EXPIRY": "string",
+   "LFS_JWT_SECRET": "string",
+   "LFS_JWT_SECRET_URI": "string",
+   "LFS_LOCKS_PAGING_NUM": "int",
+   "LFS_MAX_BATCH_SIZE": "int",
+   "LFS_MAX_FILE_SIZE": "int",
+   "LFS_START_SERVER": "bool",
+   "LOCAL_ROOT_URL": "string",
+   "LOCAL_USE_PROXY_PROTOCOL": "string",
+   "MINIMUM_KEY_SIZE_CHECK": "bool",
+   "PER_WRITE_PER_KB_TIMEOUT": "string",
+   "PER_WRITE_TIMEOUT": "string",
+   "PORT_TO_REDIRECT": "int",
+   "PPROF_DATA_PATH": "string",
+   "PROTOCOL": "string",
+   "PROXY_PROTOCOL_ACCEPT_UNKNOWN": "bool",
+   "PROXY_PROTOCOL_HEADER_TIMEOUT": "string",
+   "PROXY_PROTOCOL_TLS_BRIDGING": "bool",
+   "PUBLIC_URL_DETECTION": "string",
+   "REDIRECTOR_USE_PROXY_PROTOCOL": "string",
+   "REDIRECT_OTHER_PORT": "bool",
+   "ROOT_URL": "string",
+   "SSH_AUTHORIZED_KEYS_BACKUP": "bool",
+   "SSH_AUTHORIZED_PRINCIPALS_ALLOW": "string",
+   "SSH_AUTHORIZED_PRINCIPALS_BACKUP": "bool",
+   "SSH_CREATE_AUTHORIZED_KEYS_FILE": "bool",
+   "SSH_CREATE_AUTHORIZED_PRINCIPALS_FILE": "bool",
+   "SSH_DOMAIN": "string",
+   "SSH_EXPOSE_ANONYMOUS": "bool",
+   "SSH_LISTEN_HOST": "string",
+   "SSH_LISTEN_PORT": "string",
+   "SSH_PER_WRITE_PER_KB_TIMEOUT": "string",
+   "SSH_PER_WRITE_TIMEOUT": "string",
+   "SSH_PORT": "int",
+   "SSH_ROOT_PATH": "string",
+   "SSH_SERVER_CIPHERS": "string",
+   "SSH_SERVER_HOST_KEYS": "string",
+   "SSH_SERVER_KEY_EXCHANGES": "string",
+   "SSH_SERVER_MACS": "string",
+   "SSH_SERVER_USE_PROXY_PROTOCOL": "bool",
+   "SSH_TRUSTED_USER_CA_KEYS": "string",
+   "SSH_TRUSTED_USER_CA_KEYS_FILENAME": "string",
+   "SSH_USER": "string",
+   "SSL_CIPHER_SUITES": "string",
+   "SSL_CURVE_PREFERENCES": "string",
+   "SSL_MAX_VERSION": "string",
+   "SSL_MIN_VERSION": "string",
+   "STARTUP_TIMEOUT": "int",
+   "START_SSH_SERVER": "bool",
+   "STATIC_CACHE_TIME": "string",
+   "STATIC_ROOT_PATH": "string",
+   "STATIC_URL_PREFIX": "string",
+   "UNIX_SOCKET_PERMISSION": "int",
+   "USE_PROXY_PROTOCOL": "bool",
+   "USE_SUB_URL_PATH": "bool"
+  },
+  "service": {
+   "ACTIVE_CODE_LIVE_MINUTES": "int",
+   "ALLOWED_USER_VISIBILITY_MODES": "string",
+   "ALLOW_CROSS_REPOSITORY_DEPENDENCIES": "bool",
+   "ALLOW_ONLY_EXTERNAL_REGISTRATION": "bool",
+   "ALLOW_ONLY_INTERNAL_REGISTRATION": "bool",
+   "AUTO_WATCH_NEW_REPOS": "bool",
+   "AUTO_WATCH_ON_CHANGES": "bool",
+   "CAPTCHA_TYPE": "string",
+   "CF_TURNSTILE_SECRET": "string",
+   "CF_TURNSTILE_SITEKEY": "string",
+   "DEFAULT_ALLOW_CREATE_ORGANIZATION": "bool",
+   "DEFAULT_ALLOW_ONLY_CONTRIBUTORS_TO_TRACK_TIME": "bool",
+   "DEFAULT_ENABLE_DEPENDENCIES": "bool",
+   "DEFAULT_ENABLE_TIMETRACKING": "bool",
+   "DEFAULT_KEEP_EMAIL_PRIVATE": "bool",
+   "DEFAULT_ORG_MEMBER_VISIBLE": "bool",
+   "DEFAULT_ORG_VISIBILITY": "string",
+   "DEFAULT_USER_IS_RESTRICTED": "bool",
+   "DEFAULT_USER_VISIBILITY": "string",
+   "DISABLE_REGISTRATION": "bool",
+   "EMAIL_DOMAIN_ALLOWLIST": "string",
+   "EMAIL_DOMAIN_BLOCKLIST": "string",
+   "ENABLE_BASIC_AUTHENTICATION": "bool",
+   "ENABLE_CAPTCHA": "bool",
+   "ENABLE_NOTIFY_MAIL": "bool",
+   "ENABLE_PASSKEY_AUTHENTICATION": "bool",
+   "ENABLE_PASSWORD_SIGNIN_FORM": "bool",
+   "ENABLE_REVERSE_PROXY_AUTHENTICATION": "bool",
+   "ENABLE_REVERSE_PROXY_AUTHENTICATION_API": "bool",
+   "ENABLE_REVERSE_PROXY_AUTO_REGISTRATION": "bool",
+   "ENABLE_REVERSE_PROXY_EMAIL": "bool",
+   "ENABLE_REVERSE_PROXY_FULL_NAME": "bool",
+   "ENABLE_TIMETRACKING": "bool",
+   "ENABLE_USER_HEATMAP": "bool",
+   "HCAPTCHA_SECRET": "string",
+   "HCAPTCHA_SITEKEY": "string",
+   "MCAPTCHA_SECRET": "string",
+   "MCAPTCHA_SITEKEY": "string",
+   "MCAPTCHA_URL": "string",
+   "NO_REPLY_ADDRESS": "string",
+   "RECAPTCHA_SECRET": "string",
+   "RECAPTCHA_SITEKEY": "string",
+   "RECAPTCHA_URL": "string",
+   "REGISTER_EMAIL_CONFIRM": "bool",
+   "REGISTER_MANUAL_CONFIRM": "bool",
+   "REQUIRE_CAPTCHA_FOR_LOGIN": "bool",
+   "REQUIRE_SIGNIN_VIEW": "bool",
+   "RESET_PASSWD_CODE_LIVE_MINUTES": "int",
+   "SHOW_MILESTONES_DASHBOARD_PAGE": "bool",
+   "SHOW_REGISTRATION_BUTTON": "bool",
+   "USER_DELETE_WITH_COMMENTS_MAX_TIME": "int",
+   "USER_LOCATION_MAP_URL": "string",
+   "VALID_SITE_URL_SCHEMES": "string"
+  },
+  "service.explore": {
+   "DISABLE_CODE_PAGE": "bool",
+   "DISABLE_ORGANIZATIONS_PAGE": "bool",
+   "DISABLE_USERS_PAGE": "bool",
+   "REQUIRE_SIGNIN_VIEW": "bool"
+  },
+  "session": {
+   "COOKIE_NAME": "string",
+   "COOKIE_SECURE": "string",
+   "GC_INTERVAL_TIME": "int",
+   "PROVIDER": "string",
+   "PROVIDER_CONFIG": "string",
+   "SAME_SITE": "string",
+   "SESSION_LIFE_TIME": "int"
+  },
+  "ssh.minimum_key_sizes": {
+   "DSA": "string",
+   "ECDSA": "int",
+   "ED25519": "int",
+   "RSA": "string"
+  },
+  "storage": {
+   "STORAGE_TYPE": "string"
+  },
+  "storage.actions_log": {
+   "STORAGE_TYPE": "string"
+  },
+  "storage.azureblob": {
+   "AZURE_BLOB_ACCOUNT_KEY": "string",
+   "AZURE_BLOB_ACCOUNT_NAME": "string",
+   "AZURE_BLOB_CONTAINER": "string",
+   "AZURE_BLOB_ENDPOINT": "string",
+   "STORAGE_TYPE": "string"
+  },
+  "storage.minio": {
+   "MINIO_ACCESS_KEY_ID": "string",
+   "MINIO_BUCKET": "string",
+   "MINIO_BUCKET_LOOKUP_TYPE": "string",
+   "MINIO_ENDPOINT": "string",
+   "MINIO_IAM_ENDPOINT": "string",
+   "MINIO_INSECURE_SKIP_VERIFY": "bool",
+   "MINIO_LOCATION": "string",
+   "MINIO_SECRET_ACCESS_KEY": "string",
+   "MINIO_USE_SSL": "bool",
+   "STORAGE_TYPE": "string"
+  },
+  "storage.packages": {
+   "STORAGE_TYPE": "string"
+  },
+  "storage.repo-archive": {
+   "STORAGE_TYPE": "string"
+  },
+  "time": {
+   "DEFAULT_UI_LOCATION": "string"
+  },
+  "ui": {
+   "AMBIGUOUS_UNICODE_DETECTION": "bool",
+   "CODE_COMMENT_LINES": "int",
+   "CUSTOM_EMOJIS": "string",
+   "DEFAULT_SHOW_FULL_NAME": "bool",
+   "DEFAULT_THEME": "string",
+   "ENABLED_EMOJIS": "string",
+   "EXPLORE_PAGING_DEFAULT_SORT": "string",
+   "EXPLORE_PAGING_NUM": "int",
+   "FEED_MAX_COMMIT_NUM": "int",
+   "FEED_PAGING_NUM": "int",
+   "FILE_ICON_THEME": "string",
+   "FOLDER_ICON_THEME": "string",
+   "GRAPH_MAX_COMMIT_NUM": "int",
+   "ISSUE_PAGING_NUM": "int",
+   "MAX_DISPLAY_FILE_SIZE": "int",
+   "ONLY_SHOW_RELEVANT_REPOS": "bool",
+   "PREFERRED_TIMESTAMP_TENSE": "string",
+   "REACTIONS": "string",
+   "REACTION_MAX_USER_NUM": "int",
+   "SEARCH_REPO_DESCRIPTION": "bool",
+   "SHOW_USER_EMAIL": "bool",
+   "SITEMAP_PAGING_NUM": "int",
+   "THEMES": "string"
+  },
+  "ui.admin": {
+   "NOTICE_PAGING_NUM": "int",
+   "ORG_PAGING_NUM": "int",
+   "REPO_PAGING_NUM": "int",
+   "USER_PAGING_NUM": "int"
+  },
+  "ui.csv": {
+   "MAX_FILE_SIZE": "int",
+   "MAX_ROWS": "int"
+  },
+  "ui.meta": {
+   "AUTHOR": "string",
+   "DESCRIPTION": "string",
+   "KEYWORDS": "string"
+  },
+  "ui.notification": {
+   "EVENT_SOURCE_UPDATE_TIME": "string",
+   "MAX_TIMEOUT": "string",
+   "MIN_TIMEOUT": "string",
+   "TIMEOUT_STEP": "string"
+  },
+  "ui.svg": {
+   "ENABLE_RENDER": "bool"
+  },
+  "ui.user": {
+   "ORG_PAGING_NUM": "int",
+   "REPO_PAGING_NUM": "int"
+  },
+  "webhook": {
+   "DELIVER_TIMEOUT": "int",
+   "PAGING_NUM": "int",
+   "PROXY_HOSTS": "string",
+   "PROXY_URL": "string",
+   "QUEUE_LENGTH": "int",
+   "SKIP_TLS_VERIFY": "bool"
+  }
+ },
+ "made_by": "scripts/app-settings-keys",
+ "package": "gitea",
+ "version": "1.27.3"
+}

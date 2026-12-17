@@ -1,0 +1,71 @@
+"""Makes roles/<type>/app-settings-keys.json, the catalogue of an
+application's settings that validation warns against (docs/plans/
+APP-SETTINGS.md, decision 11). Run through scripts/app-settings-keys,
+which finds the application's reference file in the nixpkgs flake.nix pins.
+
+    python3 scripts/app_settings_keys.py <type> <format> <reference file> <package> <version>
+
+Formats:
+  ini-example  an example app.ini whose settings are commented out, as
+               gitea's custom/conf/app.example.ini: ";[section]" (or
+               "; [section]") and ";KEY = default" lines, ";;" comments.
+"""
+
+import json
+import pathlib
+import re
+import sys
+
+SECTION_RE = re.compile(r"^;?\s*\[([^\]]+)\]\s*$")
+KEY_RE = re.compile(r"^;?\s*([A-Za-z0-9_][A-Za-z0-9_.-]*)\s*=\s*(.*?)\s*$")
+
+
+def value_type(default):
+    if default.lower() in ("true", "false"):
+        return "bool"
+    if re.match(r"^-?\d+$", default):
+        return "int"
+    return "string"
+
+
+def parse_ini_example(text):
+    """{section: {KEY: type}}. Keys before the first section (APP_NAME,
+    RUN_USER, …) and templated sections ([log.%(WriterMode)]) are left out:
+    application settings can't set them."""
+    keys, section = {}, None
+    for line in text.splitlines():
+        if line.startswith(";;"):
+            continue
+        match = SECTION_RE.match(line)
+        if match:
+            name = match.group(1).strip()
+            section = None if "%(" in name or "<" in name else name
+            if section:
+                keys.setdefault(section, {})
+            continue
+        match = KEY_RE.match(line)
+        if match and section:
+            key, kind = match.group(1), value_type(match.group(2))
+            known = keys[section].get(key)
+            keys[section][key] = kind if known in (None, kind) else "string"
+    return {s: k for s, k in keys.items() if k}
+
+
+FORMATS = {"ini-example": parse_ini_example}
+
+
+def main(argv):
+    if len(argv) != 6 or argv[2] not in FORMATS:
+        sys.exit(__doc__)
+    kind, fmt, reference, package, version = argv[1:]
+    keys = FORMATS[fmt](pathlib.Path(reference).read_text())
+    out = pathlib.Path(__file__).resolve().parents[1] / "roles" / kind / "app-settings-keys.json"
+    data = {"application": package, "package": package, "version": version,
+            "made_by": "scripts/app-settings-keys", "keys": keys}
+    out.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
+    print(f"{out.relative_to(out.parents[2])}: {sum(len(k) for k in keys.values())} keys "
+          f"in {len(keys)} sections, {package} {version}")
+
+
+if __name__ == "__main__":
+    main(sys.argv)

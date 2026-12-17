@@ -40,10 +40,16 @@
   loop_control:
     label: "{{ item.path | basename }}"
 
+# Each host's application settings, app-settings/<network>/<host>.yaml
+# beside the network files (docs/plans/APP-SETTINGS.md). Checked with them.
+- name: Read the application settings
+  ansible.builtin.set_fact:
+    network_config_app_settings: "{{ network_config_dir_used | app_settings_load }}"
+
 - name: Check the network files
   ansible.builtin.set_fact:
     network_config_errors: >-
-      {{ network_config_files | network_config_errors(template_vm_id, template_ip)
+      {{ network_config_files | network_config_errors(template_vm_id, template_ip, network_config_app_settings)
          + (vm_cpu_type | network_config_cpu_type_errors) }}
 
 - name: Report problems in the network files
@@ -56,7 +62,7 @@
 - name: Check the network files for likely mistakes
   ansible.builtin.set_fact:
     network_config_warnings: >-
-      {{ network_config_files | network_config_warnings(template_vm_id, template_ip) }}
+      {{ network_config_files | network_config_warnings(template_vm_id, template_ip, network_config_app_settings) }}
 
 - name: Show likely mistakes in the network files
   ansible.builtin.debug:
@@ -67,7 +73,8 @@
   ansible.builtin.set_fact:
     network_configs: >-
       {{ dict(network_config_files | map(attribute='file')
-              | zip(network_config_files | map(attribute='config'))) }}
+              | zip(network_config_files | map(attribute='config')))
+         | network_config_with_app_settings(network_config_app_settings) }}
 
 - name: Select network {{ network_config_name }}
   when: network_config_name | length > 0

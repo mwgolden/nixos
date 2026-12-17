@@ -200,15 +200,24 @@ class Networks:
             files.append({"file": name, "config": config})
         return files, parse_errors
 
-    def _check(self, texts):
+    def app_settings(self, app_texts=None):
+        """Each host's application settings (docs/plans/APP-SETTINGS.md):
+        app_texts ({path under app-settings/: text}) when given, such as
+        a commit's, else app-settings/ beside the network files."""
+        if app_texts is not None:
+            return self.nc.app_settings_parse(app_texts)
+        return self.nc.app_settings_load(self.dir)
+
+    def _check(self, texts, app_texts=None):
         files, parse_errors = self._parse(texts)
+        app = self.app_settings(app_texts)
         template_vm_id = self.vars.get("template_vm_id")
         template_ip = self.vars.get("template_ip")
-        errors = self.nc.network_config_errors(files, template_vm_id, template_ip)
+        errors = self.nc.network_config_errors(files, template_vm_id, template_ip, app)
         errors += self.nc.network_config_cpu_type_errors(self.vars.get("vm_cpu_type"))
         # Warnings are only computed for valid files, as the playbooks do.
         warnings = [] if errors or parse_errors else \
-            self.nc.network_config_warnings(files, template_vm_id, template_ip)
+            self.nc.network_config_warnings(files, template_vm_id, template_ip, app)
         return files, parse_errors, errors, warnings
 
     # How the checker names where a problem is (see _Checker in
@@ -218,6 +227,7 @@ class Networks:
         re.compile(r"^networks/([^/:]+)\.yaml\b"),
         re.compile(r"^host [^:]*?\(network ([a-z][a-z0-9-]*)\)"),
         re.compile(r"^network ([a-z][a-z0-9-]*)\b"),
+        re.compile(r"^app-settings/([a-z][a-z0-9-]*)/"),
     )
 
     @classmethod
@@ -317,7 +327,8 @@ class Networks:
         files, parse_errors, errors, _ = self._check(texts)
         if parse_errors or errors:
             raise InvalidNetworks(list(parse_errors.values()) + errors)
-        return self.nc.network_config_inventory({f["file"]: f["config"] for f in files})
+        configs = {f["file"]: f["config"] for f in files}
+        return self.nc.network_config_inventory(self.nc.network_config_with_app_settings(configs, self.app_settings()))
 
     # Topology
 

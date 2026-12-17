@@ -210,13 +210,21 @@ class Releases:
         return {n[:-5]: self.repo.git("show", f"{commit}:{n}", strip=False)
                 for n in names.splitlines() if n.endswith(".yaml")}
 
+    def committed_app_texts(self, commit="HEAD"):
+        """path under app-settings/ -> text of each application settings
+        file at commit (docs/plans/APP-SETTINGS.md)."""
+        prefix = self.networks.nc.APP_SETTINGS_DIR + "/"
+        names = self.repo.git("ls-tree", "-r", "--name-only", commit, "--", prefix) or ""
+        return {n[len(prefix):]: self.repo.git("show", f"{commit}:{n}", strip=False)
+                for n in names.splitlines() if n.startswith(prefix)}
+
     def check(self, commit="HEAD"):
         """The checks on the files at commit, as validate-network does
         them: (errors, warnings)."""
         texts = self.committed_texts(commit)
         if not texts:
             return ["There are no network files in this commit."], []
-        _, parse_errors, errors, warnings = self.networks._check(texts)
+        _, parse_errors, errors, warnings = self.networks._check(texts, self.committed_app_texts(commit))
         return list(parse_errors.values()) + errors, warnings
 
     def make(self, code_name="", notes="", author=None):
