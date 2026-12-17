@@ -31,6 +31,15 @@
     session.COOKIE_SECURE = false;
 {% endif %}
     service.DISABLE_REGISTRATION = {{ 'false' if gitea_allow_registration | bool else 'true' }};
+{% if gitea_settings.migrations_allow_local_networks | bool or gitea_settings.migrations_allowed_domains %}
+    # Where repositories may be imported and mirrored from.
+    migrations = {
+      ALLOW_LOCALNETWORKS = {{ 'true' if gitea_settings.migrations_allow_local_networks | bool else 'false' }};
+{% if gitea_settings.migrations_allowed_domains %}
+      ALLOWED_DOMAINS = {{ gitea_settings.migrations_allowed_domains | join(',') | to_json }};
+{% endif %}
+    };
+{% endif %}
   };
 {% if gitea_https | bool %}
 

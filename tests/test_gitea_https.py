@@ -118,6 +118,17 @@ class TestTemplate(unittest.TestCase):
                 self.assertNotIn(unwanted, text, kw)
             self.assertIn("session.COOKIE_SECURE = false;", text)
 
+    def test_migrations(self):
+        text, _ = self.render()
+        self.assertNotIn("migrations", text)
+        text, _ = self.render(settings={"migrations_allow_local_networks": True,
+                                        "migrations_allowed_domains": ["192.168.1.20", "*.home.arpa"]})
+        self.assertIn("ALLOW_LOCALNETWORKS = true;", text)
+        self.assertIn('ALLOWED_DOMAINS = "192.168.1.20,*.home.arpa";', text)
+        text, _ = self.render(settings={"migrations_allow_local_networks": True})
+        self.assertIn("ALLOW_LOCALNETWORKS = true;", text)
+        self.assertNotIn("ALLOWED_DOMAINS", text)
+
     @unittest.skipUnless(os.environ.get("NIXLAB_TEST_NIX") == "1", "set NIXLAB_TEST_NIX=1 to evaluate with Nix")
     def test_evaluates(self):
         text, _ = self.render(settings={"public_host": "git.home.arpa"})

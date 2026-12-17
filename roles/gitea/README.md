@@ -19,9 +19,24 @@ hosts:
       public_host: ""
       public_http_port: ""
       public_ssh_port: ""
+      # Imports and mirrors; see "Importing from other servers".
+      migrations_allow_local_networks: false
+      migrations_allowed_domains: []
 ```
 
 The web interface is on `http_port`. Git works over HTTP, or over SSH as `gitea@<host>` on the VM's normal SSH port, 22.
+
+## Importing from other servers
+
+Gitea refuses to import or mirror a repository from a private or loopback address (`192.168.x`, `10.x`, …), with "You cannot import from disallowed hosts". To import from another Gitea on your networks, allow private addresses and name the hosts, then redeploy this host:
+
+```yaml
+    settings:
+      migrations_allow_local_networks: true
+      migrations_allowed_domains: [192.168.1.20]   # or *.home.arpa, or 192.168.1.0/24
+```
+
+These set `[migrations] ALLOW_LOCALNETWORKS` and `ALLOWED_DOMAINS`. With `migrations_allowed_domains` set, only those hosts are allowed, public ones such as GitHub too: add them, or leave the list empty to allow any public host plus every private one. Set them back once the import is done, unless you keep mirrors. Gitea has to reach the address: a host behind an isolated network's router is reached at the router's `wan_ip` and an `expose:` port.
 
 ## Admin login
 

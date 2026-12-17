@@ -26,6 +26,12 @@ gitea_settings_defaults:
   # (443, and 80 redirecting there; both forwarded to http_port, where
   # Gitea serves HTTPS too). false keeps plain HTTP on http_port.
   https: true
+  # Imports and mirrors ([migrations] in app.ini). Gitea refuses private
+  # and loopback addresses unless migrations_allow_local_networks is true.
+  # migrations_allowed_domains, when not empty, allows only those hosts
+  # (names with * wildcards, addresses or CIDR ranges), public ones too.
+  migrations_allow_local_networks: false
+  migrations_allowed_domains: []
 
 gitea_settings: "{{ gitea_settings_defaults | combine(vm.settings) }}"
 

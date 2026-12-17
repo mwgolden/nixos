@@ -44,6 +44,20 @@
       "type": "boolean",
       "description": "On a home network whose certificates come from OpenBao, serve HTTPS with the host's own certificate at https://<public_host or address>/ (443, with 80 redirecting there). false keeps plain HTTP on http_port.",
       "default": true
+    },
+    "migrations_allow_local_networks": {
+      "type": "boolean",
+      "description": "Let Gitea import and mirror repositories from private and loopback addresses (192.168.x, 10.x and so on), such as another Gitea on your networks. Gitea refuses them by default. Pair it with migrations_allowed_domains to allow only the hosts you import from.",
+      "default": false
+    },
+    "migrations_allowed_domains": {
+      "type": "array",
+      "description": "Hosts Gitea may import and mirror from, as names (with * wildcards), addresses or CIDR ranges, such as 192.168.1.20 or *.home.arpa. Empty allows any public host. When set, only these are allowed, GitHub included; a private address also needs migrations_allow_local_networks.",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9*.:/_-]+$"
+      },
+      "default": []
     }
   },
   "additionalProperties": false
