@@ -102,14 +102,30 @@ class LayoutRequest(BaseModel):
     positions: dict[str, dict[str, float]]  # diagram node id -> {"x", "y"}
 
 
+class AppSettingsDraft(BaseModel):
+    """A draft of one host's application settings file: its text (else the
+    file on disk, or nothing), changes made to that, or deleted."""
+    text: str | None = None
+    changes: list[dict] = []
+    delete: bool = False
+
+
 class PreviewRequest(BaseModel):
     text: str | None = None
     changes: list[dict] = []
+    # Hosts' application settings, by host name (docs/plans/APP-SETTINGS.md).
+    app_settings: dict[str, AppSettingsDraft] = {}
+
+
+class AppSettingsSave(BaseModel):
+    base_hash: str = ""  # "" for a file that doesn't exist yet
+    text: str | None = None  # None deletes it
 
 
 class SaveRequest(BaseModel):
     base_hash: str
     text: str
+    app_settings: dict[str, AppSettingsSave] = {}
 
 
 class SignRequest(BaseModel):
@@ -322,7 +338,44 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         if text is None:
             raise HTTPException(404, f"There is no {networks.label(name)}.")
         return {"name": name, "file": networks.label(name), "text": text, "hash": editor.text_hash(text),
-                "data": editor.data(text), **networks.validate(name, text)}
+                "data": editor.data(text), "app_settings": app_settings_files(name, {}),
+                **networks.validate(name, text)}
+
+    def app_settings_files(name, drafts):
+        """Each host's application settings file on disk with its draft
+        (drafts: {host: text, or None for deleted}): {host: {file, text,
+        hash (on disk, "" when it isn't), exists, changed, diff, values}}."""
+        disk = networks.app_texts(name)
+        out = {}
+        for host in sorted(set(disk) | set(drafts)):
+            before = disk.get(host)
+            after = drafts[host] if host in drafts else before
+            label = networks.app_rel(name, host)
+            out[host] = {"file": label, "text": after or "", "hash": editor.text_hash(before) if before is not None else "",
+                         "exists": after is not None, "changed": after != before,
+                         "diff": editor.diff(before or "", after or "", name, label) if after != before else "",
+                         "values": (editor.data(after) or {}) if after else {}}
+        return out
+
+    def app_settings_drafts(name, requested):
+        """The texts of a preview's drafts: {host: text, or None}. Raises
+        HTTPException for a bad name or change."""
+        disk = networks.app_texts(name)
+        drafts = {}
+        for host, draft in requested.items():
+            if networks.app_path(name, host) is None:
+                raise HTTPException(400, f"'{host}' isn't a host name.")
+            if draft.delete:
+                drafts[host] = None
+                continue
+            text = draft.text if draft.text is not None else disk.get(host, "")
+            if draft.changes:
+                try:
+                    text = editor.prune_empty(editor.apply(text, draft.changes))
+                except editor.EditError as err:
+                    raise HTTPException(400, f"{networks.app_rel(name, host)}: {err}")
+            drafts[host] = text
+        return drafts
 
     @api.get("/api/repo")
     def repo_state():
@@ -481,6 +534,10 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         """Each host type's settings, for the editor's forms."""
         return {"host_types": networks.nc.HOST_TYPES, "data_disk_types": networks.nc.DATA_DISK_TYPES,
                 "settings": {kind: networks.nc.settings_schema(kind) for kind in networks.nc.HOST_TYPES},
+                # How each type takes application settings, with its
+                # catalogue of known keys; types without them are left out.
+                "app_settings": {kind: spec for kind in networks.nc.HOST_TYPES
+                                 if (spec := networks.nc.app_settings_spec(kind)) is not None},
                 "next_vm_id": networks.next_vm_id()}
 
     @api.post("/api/networks/{name}/preview")
@@ -500,12 +557,26 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             raise HTTPException(400, str(err))
         found = editor.hosts_changed(disk, text)
         network_changed, changes = found if found else (False, [])
+        drafts = app_settings_drafts(name, request.app_settings)
+        files = app_settings_files(name, drafts)
+        changed_apps = sorted(h for h, f in files.items() if f["changed"])
         return {"name": name, "text": text, "data": editor.data(text), "hash": editor.text_hash(disk),
                 "diff": editor.diff(disk, text, name),
                 # What saving would commit, and as what.
-                "summary": editor.change_summary(name, disk, text) if text != disk else None,
-                "changes": {"network": network_changed, "hosts": {verb: names for verb, names in changes if names}},
-                **networks.validate(name, text)}
+                "summary": save_message(name, disk, text, changed_apps) if text != disk or changed_apps else None,
+                "changes": {"network": network_changed, "hosts": {verb: names for verb, names in changes if names},
+                            "app_settings": changed_apps},
+                "app_settings": files,
+                **networks.validate(name, text, drafts)}
+
+    def save_message(name, old, new, app_hosts):
+        """The commit message's first line for a save of the network file
+        and the named hosts' application settings."""
+        apps = f"application settings of {', '.join(app_hosts)}" if app_hosts else ""
+        if old == new:
+            return f"{name}: change {apps}"
+        line = editor.change_summary(name, old, new)
+        return f"{line}; {apps}" if apps else line
 
     @api.put("/api/networks/{name}")
     def save(name: str, request: SaveRequest, raw: Request):
@@ -516,22 +587,37 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         if editor.text_hash(disk) != request.base_hash:
             return JSONResponse({"detail": f"{networks.label(name)} changed on disk since you opened it. "
                                            "Reload it, then make your changes again."}, status_code=409)
+        on_disk = networks.app_texts(name)
+        drafts = {}
+        for host, app in request.app_settings.items():
+            if networks.app_path(name, host) is None:
+                raise HTTPException(400, f"'{host}' isn't a host name.")
+            before = on_disk.get(host)
+            if (editor.text_hash(before) if before is not None else "") != app.base_hash:
+                return JSONResponse({"detail": f"{networks.app_rel(name, host)} changed on disk since you opened it. "
+                                               "Reload, then make your changes again."}, status_code=409)
+            if app.text != before:
+                drafts[host] = app.text
         busy = locks.busy("network", name)
         if busy:
             return JSONResponse({"detail": f"Not saved while a run uses the network. {busy}"}, status_code=409)
-        checks = networks.validate(name, request.text)
+        checks = networks.validate(name, request.text, drafts)
         if not checks["valid"]:
-            return JSONResponse({"detail": "Not saved: the file would have problems, and every deploy checks "
+            return JSONResponse({"detail": "Not saved: the files would have problems, and every deploy checks "
                                            "all the network files.",
                                  "errors": checks["errors"] + checks["other_errors"]}, status_code=422)
         networks.write_text(name, request.text)
+        for host, text in drafts.items():
+            networks.write_app_text(name, host, text)
+        files = app_settings_files(name, {})
         result = {"name": name, "hash": editor.text_hash(request.text), "text": request.text,
-                  "commit": None, "commit_error": None, "push_error": None}
+                  "app_settings": files, "commit": None, "commit_error": None, "push_error": None}
         repo = Repo(networks.dir)
         if repo.why_not() is None:
             try:
-                result["commit"] = repo.commit_file(f"{name}.yaml", editor.change_summary(name, disk, request.text),
-                                                    author=who(raw)[1])
+                result["commit"] = repo.commit_files(
+                    [f"{name}.yaml"] + [networks.app_rel(name, h) for h in sorted(drafts)],
+                    save_message(name, disk, request.text, sorted(drafts)), author=who(raw)[1])
             except GitError as err:
                 result["commit_error"] = f"Saved, but not committed: {err}"
             if result["commit"]:
@@ -549,14 +635,29 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         repo = Repo(networks.dir)
         if repo.why_not() is not None:
             return {"commits": [], "repository": False}
-        commits = []
+        commits = {}
         for c in repo.file_log(f"{name}.yaml"):
             found = editor.hosts_changed(c.pop("parent_text") or "{}", c.pop("text") or "{}")
             network_changed, changes = found if found else (False, [])
             c["network"] = network_changed
             c["hosts"] = {verb: names for verb, names in changes if names}
-            commits.append(c)
-        return {"commits": commits, "repository": True}
+            c["app_settings"] = []
+            commits[c["commit"]] = c
+        # Commits to the hosts' application settings, whose History shows
+        # them too (docs/plans/APP-SETTINGS.md).
+        folder = f"{networks.nc.APP_SETTINGS_DIR}/{name}/"
+        out = repo.git("log", "-30", "--format=%x01%H%x00%h%x00%s%x00%an%x00%aI", "--name-only", "--", folder,
+                       check=False) or ""
+        for chunk in out.split("\x01")[1:]:
+            head, _, paths = chunk.partition("\n")
+            commit, short, subject, author, date = head.split("\0")
+            hosts = sorted(pathlib.PurePosixPath(p).stem for p in paths.split() if p.startswith(folder))
+            c = commits.setdefault(commit, {"commit": commit, "short": short, "subject": subject, "author": author,
+                                            "date": date, "network": False, "hosts": {}, "app_settings": []})
+            c["app_settings"] = hosts
+        # git's own order: commits in the same second keep it.
+        order = (repo.git("log", "-30", "--format=%H", "--", f"{name}.yaml", folder, check=False) or "").split()
+        return {"commits": [commits[h] for h in order if h in commits], "repository": True}
 
     # New networks, and deleting one with its VMs.
 
@@ -614,9 +715,15 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
 
     def remove_network_file(name, author):
         """Deletes networks/<name>.yaml and its layout, committing that. Returns a message."""
-        files = [f"{name}.yaml", f"{name}.layout.json"]
+        # With the hosts' application settings (docs/plans/APP-SETTINGS.md).
+        apps = [networks.app_rel(name, host) for host in networks.app_texts(name)]
+        files = [f"{name}.yaml", f"{name}.layout.json"] + apps
         for f in files:
             (networks.dir / f).unlink(missing_ok=True)
+        try:
+            (networks.dir / networks.nc.APP_SETTINGS_DIR / name).rmdir()
+        except OSError:
+            pass
         repo = Repo(networks.dir)
         if repo.why_not() is not None:
             return f"Deleted {networks.label(name)}."
@@ -740,7 +847,23 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                                 status_code=409)
         if data is None:
             raise HTTPException(404, f"There is no {networks.label(name)}.")
-        return {**data, "proxmox": {k: state[k] for k in ("available", "error", "age")}}
+        return {**data, "proxmox": {k: state[k] for k in ("available", "error", "age")}, **app_settings_state(name)}
+
+    def app_settings_state(name):
+        """app_settings_pending: hosts whose saved application settings
+        differ from what the newest run that deployed them without failing
+        installed; app_settings_applied: {host: {run, finished, lines}},
+        that run and what it changed. Hosts no kept run deployed are left
+        out of both: what they have isn't known."""
+        try:
+            saved = {h["name"]: h.get("app_settings") or {} for h in networks.inventory()["hosts"].values()
+                     if h["network"]["name"] == name and h.get("app_settings_option")}
+        except InvalidNetworks:
+            return {"app_settings_pending": [], "app_settings_applied": {}}
+        applied = runs.applied_app_settings([f"{name}.{h}" for h in saved])
+        found = {h: applied[f"{name}.{h}"] for h in saved if f"{name}.{h}" in applied}
+        return {"app_settings_pending": sorted(h for h, a in found.items() if a["values"] != saved[h]),
+                "app_settings_applied": {h: {k: a[k] for k in ("run", "finished", "lines")} for h, a in found.items()}}
 
     @api.get("/api/proxmox")
     def proxmox_state(refresh: bool = False):

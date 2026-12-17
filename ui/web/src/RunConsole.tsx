@@ -180,6 +180,26 @@ function Recap({ events, host, onHost }: { events: RunEvent[]; host: string | nu
   );
 }
 
+/** What a deploy changed in each host's application settings (docs/plans/APP-SETTINGS.md), from the run's events. */
+function AppSettingsChanges({ events, host }: { events: RunEvent[]; host: string | null }) {
+  const byHost = new Map<string, string[]>();
+  for (const e of events) {
+    const c = e.app_settings;
+    if (c?.changed && (!host || c.host === host)) byHost.set(c.host, c.lines);
+  }
+  if (!byHost.size) return null;
+  return (
+    <div className="app-settings-changes">
+      {[...byHost].map(([h, lines]) => (
+        <details key={h} className="small" open={byHost.size === 1}>
+          <summary><code>{h}</code>: application settings, {lines.length} change{lines.length === 1 ? "" : "s"}</summary>
+          <pre className="app-settings-diff">{lines.join("\n")}</pre>
+        </details>
+      ))}
+    </div>
+  );
+}
+
 /** One run in full, streamed: for the console. */
 export function RunView({ id, compact, onActivity }: {
   id: string; compact?: boolean; onActivity?: (id: string, a: Map<string, HostActivity>, run: Run | null) => void;
@@ -253,6 +273,7 @@ export function RunDetails({ run, output, events, setRun, compact, head = true }
         </div>
       )}
       <Recap events={events} host={host} onHost={setHost} />
+      <AppSettingsChanges events={events} host={host} />
       <div className="log-tools">
         <label className="check small"><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Follow</label>
         <input type="search" placeholder="Search the output" value={search} onChange={(e) => setSearch(e.target.value)}

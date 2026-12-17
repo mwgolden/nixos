@@ -15,7 +15,7 @@ import { TemplatePage } from "./Template";
 import { Workbench } from "./diagram/Workbench";
 import { DeleteNetworkDialog, NewNetworkDialog } from "./Networks";
 import type { Pins } from "./diagram/layout";
-import type { LastDeploy, MenuItem } from "./diagram/NetworkGraph";
+import type { LastDeploy, Mark, MenuItem } from "./diagram/NetworkGraph";
 import { RunConsoleProvider, useRunConsole } from "./RunConsole";
 import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
 import { ReviewDrawer, type DeployTarget } from "./Review";
@@ -265,14 +265,25 @@ function useDraftDiagram(name: string, draft: Draft) {
     return () => { alive = false; window.clearTimeout(t); };
   }, [name, text, valid]);
   const marks = useMemo(() => {
-    const m = new Map<string, "added" | "changed">();
+    const m = new Map<string, Mark>();
     if (!text) return m;
     const h = draft.state?.changes?.hosts ?? {};
     for (const n of h.add ?? []) m.set(`${name}.${n}`, "added");
-    for (const n of h.change ?? []) m.set(`${name}.${n}`, "changed");
+    for (const n of [...(h.change ?? []), ...(draft.state?.changes?.app_settings ?? [])]) {
+      if (!m.has(`${name}.${n}`)) m.set(`${name}.${n}`, "changed");
+    }
     return m;
   }, [name, text, draft.state?.changes]);
   return { diagram: text ? diagram : null, note, marks };
+}
+
+/** The draft's marks, and "not applied" on hosts whose saved application settings their last deploy didn't install. */
+function withPending(name: string, d: Diagram, marks: Map<string, Mark>): Map<string, Mark> {
+  const pending = d.app_settings_pending ?? [];
+  if (!pending.length) return marks;
+  const m = new Map(marks);
+  for (const h of pending) if (!m.has(`${name}.${h}`)) m.set(`${name}.${h}`, "pending");
+  return m;
 }
 
 /** Each host's last deploy from this UI, from the network's run history: its own deploys and the network's. */
@@ -472,6 +483,10 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
             This stops and permanently deletes the VM of {confirm.host} in {name}, with its data disk. Its entry stays in the
             network file, so the next deploy creates it again.
           </p>
+          {draft.state?.app_settings?.[confirm.host]?.exists && (
+            <p>Its application settings, <code>{draft.state.app_settings[confirm.host].file}</code>, stay too, and are
+              applied again when it's redeployed.</p>
+          )}
         </ConfirmDialog>
       )}
 
@@ -514,7 +529,7 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
             {draftView.note && <p className="muted small">{draftView.note}</p>}
             {layoutError && <div className="notice warn">Where the hosts were moved to wasn't saved: {layoutError}</div>}
             <Workbench network={name} diagram={draftView.diagram ?? d} draft={draft} selected={selected}
-                       onSelect={setSelected} activity={activity} marks={draftView.marks} runs={history.data?.runs ?? []}
+                       onSelect={setSelected} activity={activity} marks={withPending(name, d, draftView.marks)} runs={history.data?.runs ?? []}
                        canEdit={canOperate} canRun={canRun} onDeploy={deployHost}
                        pins={pins} onPinsChange={canOperate ? savePins : undefined}
                        lastDeploy={lastDeploy} menuFor={menuFor} />
@@ -525,6 +540,9 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
               <li><span className="line link" /> network connection</li>
               <li><span className="line flow" /> allowed traffic (hover for details)</li>
               <li><span className="line blocked" /> blocked</li>
+              {(d.app_settings_pending ?? []).length > 0 && (
+                <li><span className="badge warn">not applied</span> application settings saved, not deployed yet</li>
+              )}
             </ul>
           </>
         )}

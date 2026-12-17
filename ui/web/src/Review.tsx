@@ -1,6 +1,9 @@
-// The review drawer: what saving a draft of a network file would change,
-// before anything is written. Lists the hosts it adds, removes or changes,
-// the commit it makes, the checks and the diff.
+// The review drawer: what saving a draft of a network file, and of its
+// hosts' application settings files, would change, before anything is
+// written. Lists the hosts it adds, removes or changes, those whose
+// application settings change, the commit it makes, the checks and the
+// diffs. A removed host's application settings file is moved to a host the
+// draft adds, or deleted, here.
 //
 // Then, if asked, it takes the change to a deploy. When the network folder
 // is a repository, deploys use only the selected release (ui/server/runs.py,
@@ -98,7 +101,11 @@ function ReviewStage({ draft, network, focus, canDeploy, releases, deployBlocked
   const removed = hosts.remove ?? [];
   const changed = hosts.change ?? [];
   const problems = [...state.errors, ...state.other_errors];
-  const touched = [...added, ...changed];
+  const apps = Object.entries(state.app_settings ?? {}).filter(([, f]) => f.changed);
+  const appHosts = state.changes?.app_settings ?? [];
+  const touched = [...new Set([...added, ...changed, ...appHosts])];
+  // A removed host whose application settings file is still in the draft: it has to move or go.
+  const stranded = removed.filter((h) => state.app_settings?.[h]?.exists);
   // One host added or changed and nothing else: offer that host's deploy too.
   const targets: DeployTarget[] = [];
   if (focus) targets.push(focus);
@@ -116,15 +123,18 @@ function ReviewStage({ draft, network, focus, canDeploy, releases, deployBlocked
           {state.summary && <>; saving commits it as <q>{state.summary}</q></>}.
           {releases && " Deploys use the selected release, so deploying this change takes a new release made from it."}
         </p>
-        {(added.length > 0 || removed.length > 0 || changed.length > 0 || state.changes?.network) && (
+        {(added.length > 0 || removed.length > 0 || changed.length > 0 || appHosts.length > 0 || state.changes?.network) && (
           <dl className="facts review-hosts">
             {state.changes?.network && <><dt>Network</dt><dd>its settings change</dd></>}
             {added.length > 0 && <><dt>Adds</dt><dd>{added.map((h) => <code key={h}>{h}</code>)}</dd></>}
             {changed.length > 0 && <><dt>Changes</dt><dd>{changed.map((h) => <code key={h}>{h}</code>)}</dd></>}
             {removed.length > 0 && <><dt>Removes</dt><dd>{removed.map((h) => <code key={h}>{h}</code>)}
               <div className="muted small">Removing a host from the file doesn't delete its VM. Destroy it from the host table.</div></dd></>}
+            {appHosts.length > 0 && <><dt>Application settings</dt><dd>{appHosts.map((h) => <code key={h}>{h}</code>)}
+              <div className="muted small">They apply when each host is next deployed.</div></dd></>}
           </dl>
         )}
+        {stranded.map((h) => <Stranded key={h} host={h} added={added} draft={draft} />)}
         {problems.length > 0 && (
           <section className="messages error"><h3>Problems, fix them to save</h3><ul>{problems.map((m, i) => <li key={i}>{m}</li>)}</ul></section>
         )}
@@ -138,7 +148,8 @@ function ReviewStage({ draft, network, focus, canDeploy, releases, deployBlocked
           </div>
         )}
         <h3>Diff</h3>
-        <DiffView diff={state.diff} />
+        {state.diff ? <DiffView diff={state.diff} /> : apps.length > 0 && <p className="muted small">No change to {draft.fileLabel}.</p>}
+        {apps.map(([h, f]) => <DiffView key={h} diff={f.diff} />)}
       </div>
       <div className="drawer-foot">
         <button onClick={onClose}>Keep editing</button>
@@ -158,6 +169,31 @@ function ReviewStage({ draft, network, focus, canDeploy, releases, deployBlocked
         </button>
       </div>
     </>
+  );
+}
+
+/** A host the draft removes still has an application settings file: move it to a host the draft adds, or delete it. */
+function Stranded({ host, added, draft }: { host: string; added: string[]; draft: Draft }) {
+  const [to, setTo] = useState(added[0] ?? "");
+  const file = draft.state?.app_settings?.[host]?.file ?? host;
+  return (
+    <div className="notice warn">
+      The draft removes {host}, but <code>{file}</code> is still there, and a file whose host is gone can't be saved.
+      <div className="actions">
+        {added.length > 0 && (
+          <>
+            <label>Move it to{" "}
+              <select value={to} onChange={(e) => setTo(e.target.value)}>
+                {added.map((h) => <option key={h} value={h}>{h}</option>)}
+              </select>
+            </label>
+            <button className="small-button" onClick={() => draft.moveApp(host, to)} disabled={!to}>Move</button>
+          </>
+        )}
+        <button className="small-button danger" onClick={() => draft.setAppText(host, null)}>Delete it</button>
+      </div>
+      {added.length > 0 && <div className="muted small">Moving keeps its values, for a renamed host. They must suit the new host's type.</div>}
+    </div>
   );
 }
 

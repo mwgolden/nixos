@@ -200,6 +200,61 @@ class Networks:
             files.append({"file": name, "config": config})
         return files, parse_errors
 
+    # Application settings (docs/plans/APP-SETTINGS.md):
+    # app-settings/<network>/<host>.yaml beside the network files.
+
+    def app_path(self, network, host):
+        """A host's application settings file, or None for names a file
+        couldn't have (which also keeps paths inside the folder)."""
+        if not (NAME_RE.match(network or "") and NAME_RE.match(host or "")):
+            return None
+        return self.dir / self.nc.APP_SETTINGS_DIR / network / f"{host}.yaml"
+
+    def app_rel(self, network, host):
+        """The file's path in the network repository."""
+        return f"{self.nc.APP_SETTINGS_DIR}/{network}/{host}.yaml"
+
+    def app_texts(self, network):
+        """{host: text} of a network's application settings files."""
+        folder = self.dir / self.nc.APP_SETTINGS_DIR / network
+        if not NAME_RE.match(network or "") or not folder.is_dir():
+            return {}
+        return {p.stem: p.read_text() for p in sorted(folder.glob("*.yaml")) if p.is_file()}
+
+    def app_texts_with(self, network, drafts=None):
+        """Every application settings file, as app_settings_parse takes
+        them, with drafts ({host: text, or None for deleted}) in place of
+        network's own."""
+        base = self.dir / self.nc.APP_SETTINGS_DIR
+        texts = {}
+        if base.is_dir():
+            for path in sorted(base.rglob("*")):
+                if path.is_file() and not path.name.startswith("."):
+                    texts[path.relative_to(base).as_posix()] = path.read_text()
+        for host, text in (drafts or {}).items():
+            rel = f"{network}/{host}.yaml"
+            if text is None:
+                texts.pop(rel, None)
+            else:
+                texts[rel] = text
+        return texts
+
+    def write_app_text(self, network, host, text):
+        """Writes, or with text None deletes, a host's application settings
+        file, removing the network's folder when it's left empty."""
+        path = self.app_path(network, host)
+        if text is None:
+            path.unlink(missing_ok=True)
+            try:
+                path.parent.rmdir()
+            except OSError:
+                pass
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.tmp")
+        tmp.write_text(text)
+        tmp.replace(path)
+
     def app_settings(self, app_texts=None):
         """Each host's application settings (docs/plans/APP-SETTINGS.md):
         app_texts ({path under app-settings/: text}) when given, such as
@@ -295,13 +350,14 @@ class Networks:
             "valid": not errors and not parse_errors,
         }
 
-    def validate(self, name, text):
+    def validate(self, name, text, app_drafts=None):
         """Checks unsaved text for networks/<name>.yaml together with the
         other files as they are on disk. Nothing is written."""
         names = set(self.names()) | {name}
         texts = {n: (self.dir / f"{n}.yaml").read_text() for n in names if n != name}
         texts[name] = text
-        _, parse_errors, errors, warnings = self._check(texts)
+        app_texts = self.app_texts_with(name, app_drafts) if app_drafts else None
+        _, parse_errors, errors, warnings = self._check(texts, app_texts)
         errors_by = self._split(errors, names)
         warnings_by = self._split(warnings, names)
         file_errors = ([parse_errors[name]] if name in parse_errors else []) + errors_by[name]

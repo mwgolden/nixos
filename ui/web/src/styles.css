@@ -575,6 +575,9 @@ pre.run-log:focus-visible { outline: 2px solid var(--accent); }
 .g-node.mark-added .g-mark rect { fill: var(--surface); stroke: var(--accent); }
 .g-mark text { font-size: 10px; font-weight: 600; fill: var(--warn); }
 .g-node.mark-added .g-mark text { fill: var(--accent); }
+/* Saved application settings not deployed yet: dotted, so it reads apart from "edited" without colour. */
+.g-node.mark-pending rect:first-of-type { stroke: var(--warn); stroke-dasharray: 2 3; }
+.g-mark.mark-pending rect { stroke-dasharray: 2 2; }
 dialog.drop-dialog { max-width: 440px; }
 dialog.drop-dialog label small { display: block; margin-top: 2px; }
 dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6px 8px; font: inherit; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
@@ -614,3 +617,24 @@ dialog.new-network .two-col { display: grid; grid-template-columns: 1fr 1fr; gap
 dialog.new-network label small { display: block; margin-top: 2px; }
 dialog.new-network pre.yaml { max-height: 240px; overflow: auto; font-size: 0.8em; }
 @media (max-width: 600px) { dialog.new-network .two-col { grid-template-columns: 1fr; } }
+
+/* Application settings (docs/plans/APP-SETTINGS.md): the host panel's and the editor's section. */
+.app-settings { margin-top: 18px; }
+.app-settings h3 { display: flex; align-items: center; gap: 8px; }
+.app-settings-rows .kv-row code { overflow-wrap: anywhere; }
+.app-settings .kv-row input, .app-settings .kv-row select {
+  font: inherit; font-size: 0.9em; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface); color: var(--text); min-width: 0; }
+.app-settings .kv-row input[readonly], .app-settings .kv-row select:disabled { background: var(--code-bg); }
+.app-settings .kv-row input[aria-invalid="true"] { border-color: var(--bad); }
+.app-settings .inline-messages + .kv, .app-settings .notice + .kv { margin-top: 10px; }
+.app-settings-add { grid-template-columns: 1fr 1fr auto; margin-top: 8px; }
+.app-settings-name, .app-settings-value { display: flex; gap: 4px; min-width: 0; }
+.app-settings-name input, .app-settings-value input { flex: 1 1 0; min-width: 0; }
+.app-settings-value select:first-child { flex: 0 0 auto; width: auto; max-width: 7em; }
+.app-settings details { margin-top: 10px; }
+pre.app-settings-diff { font-size: 0.82em; margin: 6px 0 0; padding: 6px 8px; background: var(--code-bg); border-radius: 6px;
+  white-space: pre-wrap; overflow-wrap: anywhere; }
+.app-settings-changes { margin: 8px 0; display: flex; flex-direction: column; gap: 4px; }
+.link-button.danger-text { color: var(--bad); }
+@media (max-width: 520px) { .app-settings-add { grid-template-columns: 1fr; } }

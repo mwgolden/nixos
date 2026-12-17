@@ -503,5 +503,134 @@ class NixEvaluation(unittest.TestCase):
         self.assertIs(got["a"]["ENABLED"], False)
         self.assertEqual(got["m"], {"ALLOW_LOCALNETWORKS": True, "ALLOWED_DOMAINS": "git.lab.home.arpa"})
 
+
+try:
+    from test_ui_server import ORIGIN, UiTestCase
+except ImportError:  # the web UI's packages aren't installed
+    UiTestCase = None
+
+
+@unittest.skipIf(UiTestCase is None, "needs the web UI's packages")
+class Endpoints(UiTestCase if UiTestCase else unittest.TestCase):
+    """The web UI's preview, save, history, delete and diagram with
+    application settings (phase 3)."""
+
+    def setUp(self):
+        super().setUp()
+        self.sign_in()
+        self.nets = self.repo / "networks"
+        self.git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.nets, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=self.nets, check=True)
+        subprocess.run(self.git + ["commit", "-q", "-m", "start"], cwd=self.nets, check=True)
+
+    def write(self, host, text, network="home"):
+        path = self.nets / "app-settings" / network / f"{host}.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_schema_describes_gitea(self):
+        spec = self.client.get("/api/schema").json()["app_settings"]
+        self.assertEqual(list(spec), ["gitea"])
+        self.assertEqual(spec["gitea"]["option"], "services.gitea.settings")
+        self.assertIn("migrations", spec["gitea"]["catalogue"]["keys"])
+
+    def test_open_lists_the_files(self):
+        self.write("gitea", "ui:\n  DEFAULT_THEME: gitea-dark\n")
+        files = self.client.get("/api/networks/home").json()["app_settings"]
+        self.assertEqual(files["gitea"]["values"], {"ui": {"DEFAULT_THEME": "gitea-dark"}})
+        self.assertEqual(files["gitea"]["file"], "app-settings/home/gitea.yaml")
+        self.assertFalse(files["gitea"]["changed"])
+
+    def test_preview_a_change(self):
+        change = {"op": "set", "path": ["migrations", "ALLOW_LOCALNETWORKS"], "value": True}
+        data = self.client.post("/api/networks/home/preview", json={"app_settings": {"gitea": {"changes": [change]}}},
+                                headers=ORIGIN).json()
+        gitea = data["app_settings"]["gitea"]
+        self.assertTrue(gitea["changed"] and gitea["exists"])
+        self.assertEqual(gitea["values"], {"migrations": {"ALLOW_LOCALNETWORKS": True}})
+        self.assertIn("+++ app-settings/home/gitea.yaml (edited)", gitea["diff"])
+        self.assertEqual(gitea["hash"], "")
+        self.assertEqual(data["changes"]["app_settings"], ["gitea"])
+        self.assertEqual(data["summary"], "home: change application settings of gitea")
+        self.assertTrue(data["valid"])
+        self.assertFalse((self.nets / "app-settings").exists())
+
+    def test_preview_checks_the_draft(self):
+        change = {"op": "set", "path": ["server", "HTTP_PORT"], "value": 1}
+        data = self.client.post("/api/networks/home/preview", json={"app_settings": {"gitea": {"changes": [change]}}},
+                                headers=ORIGIN).json()
+        self.assertFalse(data["valid"])
+        self.assertTrue(any("HTTP_PORT is set by the gitea role" in e for e in data["errors"]), data["errors"])
+
+    def test_deleting_the_last_key_removes_its_section(self):
+        self.write("gitea", "ui:\n  DEFAULT_THEME: gitea-dark\nmigrations:\n  MAX_ATTEMPTS: 3\n")
+        change = {"op": "delete", "path": ["ui", "DEFAULT_THEME"]}
+        data = self.client.post("/api/networks/home/preview", json={"app_settings": {"gitea": {"changes": [change]}}},
+                                headers=ORIGIN).json()
+        self.assertEqual(data["app_settings"]["gitea"]["text"], "migrations:\n  MAX_ATTEMPTS: 3\n")
+
+    def test_save_commits_both_files_together(self):
+        opened = self.client.get("/api/networks/home").json()
+        body = {"base_hash": opened["hash"], "text": opened["text"],
+                "app_settings": {"gitea": {"base_hash": "", "text": "ui:\n  DEFAULT_THEME: gitea-dark\n"}}}
+        response = self.client.put("/api/networks/home", json=body, headers=ORIGIN)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((self.nets / "app-settings/home/gitea.yaml").read_text(), "ui:\n  DEFAULT_THEME: gitea-dark\n")
+        self.assertTrue(response.json()["commit"])
+        log = subprocess.run(["git", "log", "-1", "--format=%s", "--name-only"], cwd=self.nets,
+                             capture_output=True, text=True).stdout
+        self.assertIn("home: change application settings of gitea", log)
+        self.assertIn("app-settings/home/gitea.yaml", log)
+
+        history = self.client.get("/api/networks/home/history").json()["commits"]
+        self.assertEqual(history[0]["app_settings"], ["gitea"])
+
+        # Deleting it.
+        opened = self.client.get("/api/networks/home").json()
+        body = {"base_hash": opened["hash"], "text": opened["text"],
+                "app_settings": {"gitea": {"base_hash": opened["app_settings"]["gitea"]["hash"], "text": None}}}
+        response = self.client.put("/api/networks/home", json=body, headers=ORIGIN)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse((self.nets / "app-settings" / "home").exists())
+
+    def test_save_refuses_a_stale_file_and_problems(self):
+        opened = self.client.get("/api/networks/home").json()
+        self.write("gitea", "ui:\n  DEFAULT_THEME: x\n")
+        body = {"base_hash": opened["hash"], "text": opened["text"],
+                "app_settings": {"gitea": {"base_hash": "", "text": "ui:\n  DEFAULT_THEME: y\n"}}}
+        response = self.client.put("/api/networks/home", json=body, headers=ORIGIN)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("app-settings/home/gitea.yaml changed on disk", response.json()["detail"])
+
+        (self.nets / "app-settings/home/gitea.yaml").unlink()
+        body["app_settings"]["gitea"]["text"] = "security:\n  SECRET_KEY: abc\n"
+        response = self.client.put("/api/networks/home", json=body, headers=ORIGIN)
+        self.assertEqual(response.status_code, 422)
+        self.assertFalse((self.nets / "app-settings/home/gitea.yaml").exists())
+
+    def test_roles(self):
+        """Decision 8: viewers read and preview; saving needs operator."""
+        from ui.server.access import needed_role
+        self.assertEqual(needed_role("GET", "/api/networks/home"), "viewer")
+        self.assertEqual(needed_role("POST", "/api/networks/home/preview"), "viewer")
+        self.assertEqual(needed_role("PUT", "/api/networks/home"), "operator")
+
+    def test_pending_after_a_deploy(self):
+        self.write("gitea", "ui:\n  DEFAULT_THEME: gitea-dark\n")
+        run = self.repo / "ui-runs" / "20261217-080000-deploy-host-abcdef"
+        run.mkdir(parents=True)
+        (run / "run.json").write_text(json.dumps({"id": run.name, "status": "succeeded",
+                                                  "finished": "2026-12-17T08:01:00"}))
+        events = [{"type": "result", "status": "ok", "host": "home.gitea",
+                   "app_settings": {"host": "home.gitea", "changed": True, "values": {"ui": {"DEFAULT_THEME": "auto"}}}},
+                  {"type": "stats", "hosts": {"home.gitea": {"failures": 0, "unreachable": 0}}}]
+        (run / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+        self.assertEqual(self.client.get("/api/networks/home/diagram").json()["app_settings_pending"], ["gitea"])
+        events[0]["app_settings"]["values"] = {"ui": {"DEFAULT_THEME": "gitea-dark"}}
+        (run / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+        self.assertEqual(self.client.get("/api/networks/home/diagram").json()["app_settings_pending"], [])
+
 if __name__ == "__main__":
     unittest.main()

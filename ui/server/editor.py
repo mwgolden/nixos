@@ -164,9 +164,31 @@ def data(text):
         return None
 
 
-def diff(old, new, name):
+def diff(old, new, name, label=None):
+    """A unified diff; label is the file's name in it, networks/<name>.yaml by default."""
+    label = label or f"networks/{name}.yaml"
     return "".join(difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True),
-                                        fromfile=f"networks/{name}.yaml", tofile=f"networks/{name}.yaml (edited)"))
+                                        fromfile=label, tofile=f"{label} (edited)"))
+
+
+def prune_empty(text):
+    """text without mappings left empty, such as an application settings
+    section whose last key was deleted. Unchanged when there are none."""
+    doc = load(text)
+
+    def prune(node):
+        found = False
+        if isinstance(node, dict):
+            for key in list(node):
+                found = prune(node[key]) or found
+                if isinstance(node[key], dict) and not node[key]:
+                    del node[key]
+                    found = True
+        return found
+
+    if doc is None or not prune(doc):
+        return text
+    return "" if not doc else dump(doc, text)
 
 
 def hosts_changed(old, new):

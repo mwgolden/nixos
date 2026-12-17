@@ -6,7 +6,8 @@
 # them back (app-settings-health.yml). Writes nothing in check mode.
 #
 # Included by main.yml, on the VM with become: true. Sets
-# nixos_base_app_settings_change: app_settings_diff's result, with host.
+# nixos_base_app_settings_change: app_settings_diff's result, with host and
+# values (what it installs). The web UI reads it from the run's events.
 
 - name: Read the application settings the VM has
   ansible.builtin.slurp:
@@ -19,7 +20,7 @@
     nixos_base_app_settings_change: >-
       {{ (nixos_base_app_settings_old.content | default('e30=') | b64decode | from_json)
          | app_settings_diff(vm.app_settings | default({}), vm.app_settings_depth | default(2))
-         | combine({'host': vm.id | default(inventory_hostname)}) }}
+         | combine({'host': vm.id | default(inventory_hostname), 'values': vm.app_settings | default({})}) }}
 
 - name: Show what changes in the application settings
   ansible.builtin.debug:

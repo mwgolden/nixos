@@ -6,15 +6,19 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Change, Schemas } from "./api";
-import { SaveNotices, useDraft, useUndoKeys } from "./draft";
+import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
+import { AppSettings } from "./diagram/AppSettings";
 import { ReviewDrawer } from "./Review";
 import { DiffView, Field, HostFields, NETWORK_FIELDS, type Json } from "./forms";
 import { SyncNotice } from "./Repo";
 import { useCan } from "./Role";
 
 function HostCard({
-  index, host, schemas, problems, warnings, onChange, onRemove, netType, focus, hosts,
+  index, host, schemas, problems, warnings, onChange, onRemove, netType, focus, hosts, draft, network, canEdit,
 }: {
+  draft: Draft;
+  network: string;
+  canEdit: boolean;
   hosts: Json[];
   netType: string;
   focus: boolean;
@@ -46,6 +50,10 @@ function HostCard({
       <HostFields index={index} host={host} schemas={schemas} netType={netType} onChange={onChange}
                   problems={[...problems, ...warnings]} hosts={hosts} />
       <p className="muted small">expose:, proxy: and reach: are edited in the YAML tab.</p>
+      {host?.name && (
+        <AppSettings network={network} host={String(host.name)} type={type} draft={draft}
+                     spec={schemas.app_settings?.[type]} canEdit={canEdit} />
+      )}
       <button className="danger small-button" onClick={onRemove}>Remove {host?.name || "host"} from the file</button>
     </details>
   );
@@ -68,7 +76,11 @@ export function EditorPage({ name }: { name: string }) {
   const hosts: Json[] = Array.isArray(state.data?.hosts) ? state.data.hosts : [];
   const net = state.data?.network ?? {};
   const forHost = (list: string[], host: Json) => list.filter((m) => host?.name && m.includes(`host ${host.name} (network`));
-  const hostMessages = new Set(hosts.flatMap((h) => [...forHost(state.errors, h), ...forHost(state.warnings, h)]));
+  // Messages about a host's application settings file show in its card, with the file.
+  const appFile = (list: string[], host: Json) =>
+    list.filter((m) => host?.name && m.startsWith(`app-settings/${name}/${host.name}.yaml`));
+  const hostMessages = new Set(hosts.flatMap((h) => [...forHost(state.errors, h), ...forHost(state.warnings, h),
+                                                      ...appFile(state.errors, h), ...appFile(state.warnings, h)]));
   const otherErrors = state.errors.filter((m) => !hostMessages.has(m));
   const otherWarnings = state.warnings.filter((m) => !hostMessages.has(m));
   const dirty = draft.dirty;
@@ -131,7 +143,7 @@ export function EditorPage({ name }: { name: string }) {
               <HostCard key={`${i}-${h?.name}`} index={i} host={h} schemas={schemas} netType={String(net.type ?? "")}
                         focus={!!focusHost && h?.name === focusHost} hosts={hosts}
                         problems={forHost(state.errors, h)} warnings={forHost(state.warnings, h)}
-                        onChange={change}
+                        onChange={change} draft={draft} network={name} canEdit={canEdit}
                         onRemove={() => window.confirm(`Remove ${h?.name ?? "this host"} from ${fileLabel}? Its VM isn't touched.`)
                           && change([{ op: "delete", path: ["hosts", i] }])} />
             ))}

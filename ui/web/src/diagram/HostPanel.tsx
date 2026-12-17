@@ -1,12 +1,14 @@
 // The panel beside the topology for the selected host: its state and
-// actions, its settings as a form (edits go to the page's draft of the
-// network file), and its history (runs, and commits of the network file
-// that changed it: GET /api/networks/{name}/history).
+// actions, its settings as a form and its application settings (edits go to
+// the page's draft of the network file and those files), and its history
+// (runs, and commits of the network file or its application settings that
+// changed it: GET /api/networks/{name}/history).
 
 import { useEffect, useRef, useState } from "react";
 import { api, type DiagramModel, type FileCommit, type HostState, type Run } from "../api";
 import type { Draft } from "../draft";
 import { HostFields, type Json } from "../forms";
+import { AppSettings } from "./AppSettings";
 import { edgeLabel } from "./layout";
 import { STATE_LABEL, stateOf } from "./state";
 
@@ -24,11 +26,13 @@ interface Props {
   runs: Run[];
   canEdit: boolean;
   canRun: boolean;
+  appPending?: boolean; // its saved application settings aren't deployed yet
+  appApplied?: { run: string; finished: string | null; lines: string[] }; // its last deploy, and what that changed in them
   onDeploy: (host: string) => void;
   onClose: () => void;
 }
 
-export function HostPanel({ network, hostId, host, known, model, draft, runs, canEdit, canRun, onDeploy, onClose }: Props) {
+export function HostPanel({ network, hostId, host, known, model, draft, runs, canEdit, canRun, appPending, appApplied, onDeploy, onClose }: Props) {
   const name = hostId.slice(network.length + 1);
   const [tab, setTab] = useState<"settings" | "history">("settings");
   const [width, setWidth] = useState(() => Number(localStorage.getItem(WIDTH_KEY)) || 420);
@@ -93,15 +97,17 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
       </div>
       <div className="panel-body">
         {tab === "settings"
-          ? <Settings name={name} draft={draft} canEdit={canEdit} model={model} hostId={hostId} network={network} />
+          ? <Settings name={name} draft={draft} canEdit={canEdit} model={model} hostId={hostId} network={network}
+                      appPending={appPending} appApplied={appApplied} />
           : <History network={network} name={name} runs={runs} savedAt={draft.saved} />}
       </div>
     </aside>
   );
 }
 
-function Settings({ name, draft, canEdit, model, hostId, network }: {
+function Settings({ name, draft, canEdit, model, hostId, network, appPending, appApplied }: {
   name: string; draft: Draft; canEdit: boolean; model: DiagramModel; hostId: string; network: string;
+  appPending?: boolean; appApplied?: Props["appApplied"];
 }) {
   const { state, schemas } = draft;
   if (draft.error && !state) return <div className="notice error" role="alert">{draft.error}</div>;
@@ -129,6 +135,9 @@ function Settings({ name, draft, canEdit, model, hostId, network }: {
         <HostFields index={index} host={hosts[index]} schemas={schemas} netType={String(state.data?.network?.type ?? "")}
                     onChange={draft.change} problems={[...problems, ...warnings]} hosts={hosts} />
       </fieldset>
+      <AppSettings network={network} host={name} type={String(hosts[index]?.type ?? "")} draft={draft}
+                   spec={schemas.app_settings?.[String(hosts[index]?.type ?? "")]} canEdit={canEdit}
+                   pending={appPending} applied={appApplied} />
       <h3>Traffic</h3>
       {traffic.length === 0 ? <p className="muted small">No forwarded or blocked traffic involves {name}.</p> : (
         <ul className="panel-list">
@@ -168,8 +177,14 @@ function History({ network, name, runs, savedAt }: { network: string; name: stri
   }, [network, savedAt]);
 
   const mine = runs.filter((r) => r.host === name || (r.network === network && !r.host)).slice(0, 10);
-  const touched = (commits ?? []).filter((c) => Object.values(c.hosts).some((names) => names?.includes(name)));
+  const touched = (commits ?? []).filter((c) => Object.values(c.hosts).some((names) => names?.includes(name))
+    || c.app_settings?.includes(name));
   const verbOf = (c: FileCommit) => (Object.entries(c.hosts).find(([, names]) => names?.includes(name)) ?? ["change"])[0];
+  const what = (c: FileCommit) => {
+    const inFile = Object.values(c.hosts).some((names) => names?.includes(name));
+    const verb = verbOf(c) === "add" ? "added" : verbOf(c) === "remove" ? "removed" : "changed";
+    return [inFile ? verb : null, c.app_settings?.includes(name) ? "application settings changed" : null].filter(Boolean).join(", ");
+  };
   return (
     <>
       <h3>Runs</h3>
@@ -190,13 +205,13 @@ function History({ network, name, runs, savedAt }: { network: string; name: stri
       {error ? <div className="notice error">{error}</div>
         : commits === null ? <p className="muted small">Loading…</p>
         : !repository ? <p className="muted small">The network folder isn't a git repository, so there's no history of changes.</p>
-        : touched.length === 0 ? <p className="muted small">No commits in the last {commits.length} of the file changed {name}.</p>
+        : touched.length === 0 ? <p className="muted small">No commits in the last {commits.length} of the file or its application settings changed {name}.</p>
         : (
           <ul className="panel-list">
             {touched.map((c) => (
               <li key={c.commit}>
                 <code title={c.commit}>{c.short}</code> {c.subject}
-                <div className="muted small">{verbOf(c) === "add" ? "added" : verbOf(c) === "remove" ? "removed" : "changed"} · {c.author}, {new Date(c.date).toLocaleString()}</div>
+                <div className="muted small">{what(c)} · {c.author}, {new Date(c.date).toLocaleString()}</div>
               </li>
             ))}
           </ul>

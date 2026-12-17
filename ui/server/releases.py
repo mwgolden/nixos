@@ -342,7 +342,7 @@ class Selection:
         release = self._find(tag)
         errors, warnings = self.releases.check(release["commit"])
         current = self.current()
-        diff, older, dropped = "", False, []
+        diff, older, dropped, app_hosts = "", False, [], []
         if current and current["commit"] != release["commit"]:
             diff = self.repo.git("diff", current["commit"], release["commit"], "--", "*.yaml", strip=False) or ""
             older = self.repo.git("merge-base", "--is-ancestor", release["commit"], current["commit"],
@@ -351,8 +351,15 @@ class Selection:
             after = _hosts(self.releases.committed_texts(release["commit"]))
             dropped = sorted(f"{net}.{host}" for net, hosts in before.items()
                              for host in hosts - after.get(net, set()))
+            # Hosts whose application settings it changes (docs/plans/APP-SETTINGS.md),
+            # applied when each is next deployed.
+            prefix = self.releases.networks.nc.APP_SETTINGS_DIR + "/"
+            names = self.repo.git("diff", "--name-only", current["commit"], release["commit"], "--", prefix,
+                                  check=False) or ""
+            app_hosts = sorted(".".join(n[len(prefix):-5].split("/")) for n in names.splitlines()
+                               if n.startswith(prefix) and n.endswith(".yaml") and n.count("/") == 2)
         return {"release": release, "errors": errors, "warnings": warnings, "current": current,
-                "diff": diff, "older": older, "dropped_hosts": dropped}
+                "diff": diff, "older": older, "dropped_hosts": dropped, "app_settings_hosts": app_hosts}
 
     def select(self, tag, by=""):
         """Checks out tag read-only and points releases/selected at it.

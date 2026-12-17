@@ -289,6 +289,20 @@ class TestSelection(ReleaseTestCase):
         self.assertTrue(back["older"])
         self.assertEqual(back["dropped_hosts"], [])
 
+    def test_names_hosts_whose_application_settings_change(self):
+        first = self.releases.make(code_name="one")
+        self.selection.select(first["tag"])
+        folder = self.nets / "app-settings" / "home"
+        folder.mkdir(parents=True)
+        (folder / "gitea.yaml").write_text("ui:\n  DEFAULT_THEME: gitea-dark\n")
+        git(self.nets, "add", "-A")
+        git(self.nets, "commit", "-q", "-m", "Theme")
+        second = self.releases.make(code_name="two")
+        preview = self.selection.preview(second["tag"])
+        self.assertEqual(preview["errors"], [])
+        self.assertEqual(preview["app_settings_hosts"], ["home.gitea"])
+        self.assertEqual(self.selection.preview(first["tag"])["app_settings_hosts"], [])
+
     def test_refuses_what_fails_todays_checks(self):
         release = self.releases.make(code_name="one")
         # Today's code is stricter: a release that passed then fails now.

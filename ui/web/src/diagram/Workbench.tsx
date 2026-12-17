@@ -11,7 +11,7 @@ import type { HostActivity } from "../RunConsole";
 import { changesFor, itemLabel, targetsFor, type PaletteItem, type Target } from "./drop";
 import { HostPanel } from "./HostPanel";
 import type { Pins } from "./layout";
-import { NetworkGraph, type HitTest, type LastDeploy, type MenuItem } from "./NetworkGraph";
+import { NetworkGraph, type HitTest, type LastDeploy, type Mark, type MenuItem } from "./NetworkGraph";
 import { DropDialog, Palette } from "./Palette";
 
 interface Drag { item: PaletteItem; x: number; y: number; over: Target | null; moved: boolean }
@@ -28,7 +28,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
   selected: string | null;
   onSelect: (id: string | null) => void;
   activity?: Map<string, HostActivity>;
-  marks?: Map<string, "added" | "changed">;
+  marks?: Map<string, Mark>;
   runs: Run[];
   canEdit: boolean;
   canRun: boolean;
@@ -92,6 +92,8 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
         {selected && (
           <HostPanel network={network} hostId={selected} host={d.hosts.find((h) => h.id === selected)} known={d.deployed_known}
                      model={d.model} draft={draft} runs={runs} canEdit={canEdit} canRun={canRun}
+                     appPending={(diagram.app_settings_pending ?? []).includes(selected.slice(network.length + 1))}
+                     appApplied={diagram.app_settings_applied?.[selected.slice(network.length + 1)]}
                      onDeploy={onDeploy} onClose={() => onSelect(null)} />
         )}
       </div>

@@ -42,6 +42,36 @@ export interface NetworkFile extends Validation {
   text: string;
   hash: string;
   data: any;
+  app_settings?: Record<string, AppSettingsFile>; // by host name
+}
+
+/** A host's application settings file (docs/plans/APP-SETTINGS.md), on disk and in the draft. */
+export interface AppSettingsFile {
+  file: string; // app-settings/<network>/<host>.yaml
+  text: string; // the draft's, "" when it doesn't exist
+  hash: string; // the file on disk's, "" when there's none
+  exists: boolean; // in the draft
+  changed: boolean; // the draft differs from the disk
+  diff: string;
+  values: Record<string, any>;
+}
+
+/** How a host type takes application settings: roles/<type>/app-settings.yml with its catalogue. */
+export interface AppSettingsSpec {
+  option: string;
+  depth: number | "any";
+  docs?: string;
+  reserved: { path: string[]; use?: string }[];
+  not_secret: string[][];
+  refuse_values?: { pattern: string; why?: string };
+  catalogue: { application: string; version: string; keys: Record<string, Record<string, "bool" | "int" | "string">> } | null;
+}
+
+/** A draft of one host's application settings for a preview. */
+export interface AppSettingsDraft {
+  text?: string;
+  changes?: Change[];
+  delete?: boolean;
 }
 
 export interface Preview extends Validation {
@@ -50,7 +80,8 @@ export interface Preview extends Validation {
   diff: string;
   data: any;
   summary?: string | null; // the commit message saving would use; null when nothing changed
-  changes?: { network: boolean; hosts: { add?: string[]; remove?: string[]; change?: string[] } };
+  changes?: { network: boolean; hosts: { add?: string[]; remove?: string[]; change?: string[] }; app_settings?: string[] };
+  app_settings?: Record<string, AppSettingsFile>; // by host name
 }
 
 export interface Change {
@@ -81,6 +112,7 @@ export interface Schemas {
   host_types: string[];
   data_disk_types?: string[]; // types that must have a data_disk
   settings: Record<string, { description: string; properties: Record<string, SchemaProp> }>;
+  app_settings?: Record<string, AppSettingsSpec>; // the types that take application settings
   next_vm_id: number;
 }
 
@@ -92,6 +124,7 @@ export interface FileCommit {
   date: string;
   network: boolean; // whether the network: block changed
   hosts: { add?: string[]; remove?: string[]; change?: string[] };
+  app_settings?: string[]; // hosts whose application settings it changed
 }
 
 export interface DiagramNode {
@@ -149,6 +182,10 @@ export interface Diagram {
   model: DiagramModel;
   hosts: HostState[];
   proxmox: ProxmoxState;
+  // Hosts whose saved application settings differ from what their last deploy installed,
+  // and that deploy: its run and what it changed.
+  app_settings_pending?: string[];
+  app_settings_applied?: Record<string, { run: string; finished: string | null; lines: string[] }>;
 }
 
 export interface Run {
@@ -191,6 +228,15 @@ export interface RunEvent {
   msg?: string | null;
   handler?: boolean;
   hosts?: Record<string, Record<string, number>>;
+  // What a deploy changed in a host's application settings (roles/nixos_base).
+  app_settings?: AppSettingsChange;
+}
+
+export interface AppSettingsChange {
+  host: string;
+  changed: boolean;
+  lines: string[];
+  values?: Record<string, any>;
 }
 
 export interface RunUpdate {
@@ -342,6 +388,7 @@ export interface ReleasePreview {
   diff: string;
   older: boolean;
   dropped_hosts: string[];
+  app_settings_hosts?: string[]; // host IDs whose application settings it changes
 }
 
 export interface AccountsState {
@@ -520,18 +567,20 @@ export const api = {
   previewRelease: (tag: string) => call<ReleasePreview>(`/api/releases/${encodeURIComponent(tag)}/preview`),
   selectRelease: (tag: string) =>
     call<ReleasePreview & { selected: Selected }>(`/api/releases/${encodeURIComponent(tag)}/select`, { method: "POST" }),
-  preview: (name: string, body: { text?: string; changes?: Change[] }) =>
+  preview: (name: string, body: { text?: string; changes?: Change[]; app_settings?: Record<string, AppSettingsDraft> }) =>
     call<Preview>(`/api/networks/${encodeURIComponent(name)}/preview`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
-  save: (name: string, baseHash: string, text: string) =>
-    call<{ name: string; hash: string; text: string; commit: string | null; commit_error: string | null; push_error: string | null }>(
+  save: (name: string, baseHash: string, text: string,
+         appSettings: Record<string, { base_hash: string; text: string | null }> = {}) =>
+    call<{ name: string; hash: string; text: string; commit: string | null; commit_error: string | null; push_error: string | null;
+           app_settings: Record<string, AppSettingsFile> }>(
       `/api/networks/${encodeURIComponent(name)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ base_hash: baseHash, text }),
+      body: JSON.stringify({ base_hash: baseHash, text, app_settings: appSettings }),
     }),
   template: (refresh = false) => call<TemplateStatus>(`/api/template${refresh ? "?refresh=true" : ""}`),
   locks: () => call<LockStatus>("/api/locks"),

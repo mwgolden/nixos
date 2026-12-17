@@ -46,7 +46,8 @@ interface Props {
   lastDeploy?: Map<string, LastDeploy>; // by host id, for tooltips and the overlay
   menuFor?: (hostId: string) => MenuItem[]; // a host's context menu
   activity?: Map<string, HostActivity>; // hosts a run is touching (RunConsole), by host id
-  marks?: Map<string, "added" | "changed">; // hosts the draft adds or changes, by host id
+  // Hosts the draft adds or changes, and those whose saved application settings aren't deployed yet, by host id.
+  marks?: Map<string, Mark>;
   drop?: { targets: Map<string, { ok: boolean }>; over: string | null } | null; // while a palette item is dragged
   hitRef?: React.MutableRefObject<HitTest | null>;
   model: DiagramModel;
@@ -55,6 +56,11 @@ interface Props {
   selected: string | null;
   onSelect: (hostId: string | null) => void;
 }
+
+/** A host's mark: the draft adds or changes it, or its saved application settings aren't deployed yet. */
+export type Mark = "added" | "changed" | "pending";
+const MARK_TEXT: Record<Mark, string> = { added: "unsaved", changed: "edited", pending: "not applied" };
+const MARK_W: Record<Mark, number> = { added: 54, changed: 44, pending: 70 };
 
 export function NetworkGraph({ model, hosts, known, selected, onSelect, activity, marks, drop, hitRef,
                               pins = {}, onPinsChange, lastDeploy, menuFor }: Props) {
@@ -406,7 +412,7 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
   onDragStart?: (n: DiagramNode, e: React.PointerEvent) => void;
   onMenu?: (clientX: number, clientY: number) => void;
   activity?: HostActivity;
-  mark?: "added" | "changed";
+  mark?: Mark;
   extra?: string;
   node: DiagramNode;
   box: Box;
@@ -424,7 +430,8 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
   const live = opensNetwork(node) || selectable(node);
   const hasDot = node.deployed !== undefined;
   const textX = centre ? box.w / 2 : 12;
-  const label = [...node.lines, STATE_LABEL[state], mark === "added" ? "unsaved" : mark === "changed" ? "edited, unsaved" : null,
+  const label = [...node.lines, STATE_LABEL[state], mark === "added" ? "unsaved" : mark === "changed" ? "edited, unsaved"
+    : mark === "pending" ? "application settings not applied" : null,
     last && `last deploy ${last.ok ? "succeeded" : "failed"} ${new Date(last.when).toLocaleString()}`,
     activity && (activity === "running" ? "a run is working on it" : activity === "ok" ? "its last run succeeded" : "its last run failed")]
     .filter((x, i, all) => x && all.indexOf(x) === i).join(", ");
@@ -449,9 +456,9 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
       <title>{label.replace(/, /g, "\n")}</title>
       <rect width={box.w} height={box.h} rx={round ? box.h / 2 : 8} />
       {mark && (
-        <g className="g-mark" transform={`translate(${box.w - 8},${-8})`}>
-          <rect x={-(mark === "added" ? 54 : 44)} width={mark === "added" ? 54 : 44} height={16} rx={8} />
-          <text x={-(mark === "added" ? 27 : 22)} y={12} textAnchor="middle">{mark === "added" ? "unsaved" : "edited"}</text>
+        <g className={`g-mark mark-${mark}`} transform={`translate(${box.w - 8},${-8})`}>
+          <rect x={-MARK_W[mark]} width={MARK_W[mark]} height={16} rx={8} />
+          <text x={-MARK_W[mark] / 2} y={12} textAnchor="middle">{MARK_TEXT[mark]}</text>
         </g>
       )}
       {hasDot && !centre && <circle className={`g-dot state-${state}`} cx={16} cy={19} r={4.5} />}

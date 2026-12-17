@@ -402,6 +402,46 @@ class Runs:
 
     # Reading a run as it goes
 
+    def applied_app_settings(self, host_ids):
+        """{host ID: {"values", "run", "finished"}}: the application settings
+        the newest run that reached each host without failing on it
+        installed (docs/plans/APP-SETTINGS.md; roles/nixos_base sets
+        nixos_base_app_settings_change, which the run's events carry). A host
+        no kept run deployed is left out: what it has isn't known here."""
+        wanted, found = set(host_ids), {}
+        for run in self.list():
+            if not wanted - set(found):
+                break
+            if run.get("status") in ("running", "cancelling"):
+                continue
+            path = self.path(run.get("id", ""))
+            if path is None:
+                continue
+            changes, failed = {}, set()
+            try:
+                lines = (path / "events.jsonl").read_text(errors="replace").splitlines()
+            except OSError:
+                continue
+            for line in lines:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if event.get("type") == "result":
+                    change = event.get("app_settings")
+                    if isinstance(change, dict) and change.get("host") in wanted:
+                        changes[change["host"]] = change
+                elif event.get("type") == "stats":
+                    failed = {h for h, s in (event.get("hosts") or {}).items()
+                              if s.get("failures") or s.get("unreachable")}
+            for host, change in changes.items():
+                # A host that failed may have been rolled back, or not
+                # switched: an older run says what it has.
+                if host not in found and host not in failed and run.get("status") != "cancelled":
+                    found[host] = {"values": change.get("values") or {}, "lines": change.get("lines") or [],
+                                   "run": run.get("id"), "finished": run.get("finished")}
+        return found
+
     def read_from(self, run_id, output_pos=0, events_pos=0):
         """New output and events since the given byte offsets."""
         path = self.path(run_id)

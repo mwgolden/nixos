@@ -56,6 +56,12 @@ export function ReleasePreviewView({ preview, error }: { preview: ReleasePreview
               orphaned and asks before deleting them: {preview.dropped_hosts.map((h) => <code key={h}>{h} </code>)}
             </div>
           )}
+          {(preview.app_settings_hosts ?? []).length > 0 && (
+            <div className="notice">
+              It changes the application settings of {preview.app_settings_hosts!.map((h) => <code key={h}>{h} </code>)}.
+              They apply when each is next deployed.
+            </div>
+          )}
           {preview.current
             ? <><h3>Changes from {preview.current.tag}</h3><DiffView diff={preview.diff} /></>
             : <p>No release is selected yet: deploys will use this one.</p>}
