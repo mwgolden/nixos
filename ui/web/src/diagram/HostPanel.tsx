@@ -1,16 +1,18 @@
 // The panel beside the topology for the selected host: its state and
 // actions, its settings as a form and its application settings (edits go to
-// the page's draft of the network file and those files), and its history
+// the page's draft of the network file and those files), what it uses and
+// what uses it (Uses.tsx), and its history
 // (runs, and commits of the network file or its application settings that
 // changed it: GET /api/networks/{name}/history).
 
 import { useEffect, useRef, useState } from "react";
-import { api, type DiagramModel, type FileCommit, type HostState, type Run } from "../api";
+import { api, type DiagramModel, type FileCommit, type HostState, type Relation, type Run, type Suggestion } from "../api";
 import type { Draft } from "../draft";
 import { HostFields, type Json } from "../forms";
 import { AppSettings } from "./AppSettings";
 import { edgeLabel } from "./layout";
 import { STATE_LABEL, stateOf } from "./state";
+import { UsesSection } from "./Uses";
 
 const WIDTH_KEY = "nixlab.panelWidth";
 const MIN_W = 320;
@@ -28,16 +30,21 @@ interface Props {
   canRun: boolean;
   appPending?: boolean; // its saved application settings aren't deployed yet
   appApplied?: { run: string; finished: string | null; lines: string[] }; // its last deploy, and what that changed in them
+  relations: Relation[]; // host_relations edges of the network's hosts
+  suggestions: Suggestion[];
   onDeploy: (host: string) => void;
   onClose: () => void;
 }
 
-export function HostPanel({ network, hostId, host, known, model, draft, runs, canEdit, canRun, appPending, appApplied, onDeploy, onClose }: Props) {
+export function HostPanel({ network, hostId, host, known, model, draft, runs, canEdit, canRun, appPending, appApplied,
+                           relations, suggestions, onDeploy, onClose }: Props) {
   const name = hostId.slice(network.length + 1);
   const [tab, setTab] = useState<"settings" | "history">("settings");
   const [width, setWidth] = useState(() => Number(localStorage.getItem(WIDTH_KEY)) || 420);
   const node = model.nodes.find((n) => n.host === hostId);
   const state = node ? stateOf(node, host, known) : "unknown";
+  // Uses its router would drop: deploying it stops until the files open them.
+  const blocked = node?.deploy_blocked ?? [];
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [hostId]);
 
@@ -84,13 +91,20 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
       </div>
       <div className="actions panel-actions">
         {canEdit && (
-          <button onClick={() => onDeploy(name)} disabled={!canRun && !draft.dirty}
-                  title={draft.dirty ? "Review and save the changes first" : !canRun ? "Not while the file has problems or a run uses the network" : undefined}>
+          <button onClick={() => onDeploy(name)} disabled={(!canRun && !draft.dirty) || blocked.length > 0}
+                  title={blocked.length ? "Its deploy would stop: a use its router drops (see below)"
+                    : draft.dirty ? "Review and save the changes first" : !canRun ? "Not while the file has problems or a run uses the network" : undefined}>
             {draft.dirty ? "Save and deploy…" : "Deploy host"}
           </button>
         )}
         <a className="button-link" href={`#/networks/${network}/edit/${encodeURIComponent(name)}`}>Open in editor</a>
       </div>
+      {blocked.length > 0 && (
+        <div className="notice warn panel-blocked">
+          Deploying {name} stops before changing anything until these are fixed in the network files:
+          <ul>{blocked.map((m, i) => <li key={i}>{m}</li>)}</ul>
+        </div>
+      )}
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "settings"} onClick={() => setTab("settings")}>Settings</button>
         <button role="tab" aria-selected={tab === "history"} onClick={() => setTab("history")}>History</button>
@@ -98,16 +112,16 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
       <div className="panel-body">
         {tab === "settings"
           ? <Settings name={name} draft={draft} canEdit={canEdit} model={model} hostId={hostId} network={network}
-                      appPending={appPending} appApplied={appApplied} />
+                      appPending={appPending} appApplied={appApplied} relations={relations} suggestions={suggestions} />
           : <History network={network} name={name} runs={runs} savedAt={draft.saved} />}
       </div>
     </aside>
   );
 }
 
-function Settings({ name, draft, canEdit, model, hostId, network, appPending, appApplied }: {
+function Settings({ name, draft, canEdit, model, hostId, network, appPending, appApplied, relations, suggestions }: {
   name: string; draft: Draft; canEdit: boolean; model: DiagramModel; hostId: string; network: string;
-  appPending?: boolean; appApplied?: Props["appApplied"];
+  appPending?: boolean; appApplied?: Props["appApplied"]; relations: Relation[]; suggestions: Suggestion[];
 }) {
   const { state, schemas } = draft;
   if (draft.error && !state) return <div className="notice error" role="alert">{draft.error}</div>;
@@ -119,11 +133,12 @@ function Settings({ name, draft, canEdit, model, hostId, network, appPending, ap
   }
   const mine = (list: string[]) => list.filter((m) => m.includes(`host ${name} (network`));
   const problems = mine(state.errors);
-  const warnings = mine(state.warnings);
   const node = model.nodes.find((n) => n.host === hostId);
+  // Uses that stop its deploy have their own notice at the top of the panel.
+  const warnings = mine(state.warnings).filter((m) => !(node?.deploy_blocked ?? []).includes(m));
   const nodeId = node?.id;
   const reachedFrom = node?.reached_from ?? [];
-  const traffic = model.edges.filter((e) => e.kind !== "link" && (e.from === nodeId || e.to === nodeId));
+  const traffic = model.edges.filter((e) => e.kind !== "link" && e.kind !== "uses" && (e.from === nodeId || e.to === nodeId));
   const nodeName = (id: string) => model.nodes.find((n) => n.id === id)?.lines[0]
     ?? model.groups.find((g) => g.id === id)?.lines[0] ?? id;
   return (
@@ -138,12 +153,14 @@ function Settings({ name, draft, canEdit, model, hostId, network, appPending, ap
       <AppSettings network={network} host={name} type={String(hosts[index]?.type ?? "")} draft={draft}
                    spec={schemas.app_settings?.[String(hosts[index]?.type ?? "")]} canEdit={canEdit}
                    pending={appPending} applied={appApplied} />
+      <UsesSection network={network} name={name} hostId={hostId} relations={relations} suggestions={suggestions}
+                   draft={draft} canEdit={canEdit} />
       <h3>Traffic</h3>
       {traffic.length === 0 ? <p className="muted small">No forwarded or blocked traffic involves {name}.</p> : (
         <ul className="panel-list">
           {traffic.map((e, i) => (
             <li key={i}>
-              <span className={`line ${e.kind}`} aria-hidden /> {e.kind === "flow" ? "allowed" : e.kind === "uses" ? "uses" : "blocked"}:{" "}
+              <span className={`line ${e.kind}`} aria-hidden /> {e.kind === "flow" ? "allowed" : "blocked"}:{" "}
               {nodeName(e.from)} → {nodeName(e.to)}
               {e.lines.length > 0 && <div className="muted small">{edgeLabel(e)}</div>}
             </li>
@@ -159,8 +176,8 @@ function Settings({ name, draft, canEdit, model, hostId, network, appPending, ap
         </div>
       )}
       <p className="muted small">
-        Add web routes, port forwards and DMZ or upstream access with the palette. expose:, proxy: and reach: are
-        changed or removed in the <a href={`#/networks/${network}/edit/${encodeURIComponent(name)}`}>editor</a>'s YAML tab.
+        Add web routes, port forwards, DMZ or upstream access and dependencies with the palette. expose:, proxy: and
+        reach: are changed or removed in the <a href={`#/networks/${network}/edit/${encodeURIComponent(name)}`}>editor</a>'s YAML tab.
       </p>
     </>
   );

@@ -151,8 +151,8 @@ class Unopened(Base):
         self.web([{"host": "home.gitea", "port": 3000}])
         self.assertEqual(self.errors(), [])
         [w] = self.unopened()
-        self.assertIn("host web (network lab): uses home.gitea (tcp 3000) on another network, which its router, "
-                      "router, drops. Add {host: home.gitea, port: 3000} to its reach:", w)
+        self.assertIn("host web (network lab): uses home.gitea (tcp 3000) on another network, which lab.router "
+                      "drops. Add {host: home.gitea, port: 3000} to its reach:, then redeploy lab.router.", w)
         self.assertEqual(self.inventory()["hosts"]["lab.web"]["deploy_blocked"], [w])
 
     def test_upstream_with_reach(self):
@@ -195,7 +195,7 @@ class Unopened(Base):
     def test_home_to_isolated_without_expose(self):
         self.web([{"host": "lab.postgres", "port": 9187}], network="home")
         [w] = self.unopened()
-        self.assertIn("which lab's router, router, lets in only through a port forward. Add an expose: entry for "
+        self.assertIn("which lab.router lets in only through a port forward. Add an expose: entry for "
                       "tcp 9187 to postgres in networks/lab.yaml", w)
 
     def test_home_to_isolated_router(self):
@@ -207,7 +207,7 @@ class Unopened(Base):
         self.add("lab", {"name": "app", "type": "webserver", "zone": "dmz", "vm_id": 141, "ip": "10.1.1.41",
                          "uses": [{"host": "postgres", "port": 5432}]})
         [w] = self.unopened()
-        self.assertIn("from the DMZ, which its router, router, drops. Add {host: postgres, port: 5432}", w)
+        self.assertIn("from the DMZ, which lab.router drops. Add {host: postgres, port: 5432}", w)
 
     def test_dmz_to_lan_with_reach(self):
         add_dmz(self.configs)

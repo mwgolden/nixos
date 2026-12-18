@@ -323,6 +323,46 @@ class DiagramApi(UiTestCase):
         self.assertIn({"from": "h_router", "to": "lan", "kind": "link", "lines": ["ens19 LAN 10.1.0.1"]},
                       model["edges"])
 
+    def test_relations_and_suggestions(self):
+        # docs/plans/HOST-DEPENDENCIES.md: the panel's Uses and Suggestions.
+        from ui.server import editor
+        text = (self.repo / "networks" / "lab.yaml").read_text()
+        draft = editor.apply(text, [{"op": "append", "path": ["hosts"], "value": {
+            "name": "web2", "type": "workstation", "vm_id": 140, "ip": "10.1.0.40",
+            "uses": [{"host": "home.gitea", "port": 3000}],
+            "settings": {"environment": {"PG": "10.1.0.12:5432"}}}}])
+        data = self.client.post("/api/networks/lab/diagram/preview", json={"text": draft}, headers=ORIGIN).json()
+        uses = [e for e in data["relations"] if e["source"] == "uses"]
+        self.assertEqual([(e["from"], e["to"], e["opened"]) for e in uses], [("lab.web2", "home.gitea", "")])
+        self.assertTrue(all(e["from"].startswith("lab.") or e["to"].startswith("lab.") for e in data["relations"]))
+        self.assertEqual([(f["from"], f["to"], f["ignored"]) for f in data["suggestions"]],
+                         [("lab.web2", "lab.postgres", False)])
+        node = next(n for n in data["model"]["nodes"] if n.get("host") == "lab.web2")
+        self.assertEqual(len(node["deploy_blocked"]), 1)
+
+    def test_panel_edits(self):
+        # The edits the panel's buttons send (ui/web/src/diagram/Uses.tsx):
+        # Add the reach: entry, Declare and Ignore, through the preview.
+        from ui.server import editor
+        text = (self.repo / "networks" / "lab.yaml").read_text()
+        text = editor.apply(text, [{"op": "append", "path": ["hosts"], "value": {
+            "name": "web2", "type": "workstation", "vm_id": 140, "ip": "10.1.0.40",
+            "uses": [{"host": "home.gitea", "port": 3000}],
+            "settings": {"environment": {"PG": "10.1.0.12:5432", "WEB": "http://192.168.1.11/"}}}}])
+        i = 2  # router, postgres, web2
+        preview = self.client.post("/api/networks/lab/preview", headers=ORIGIN, json={"text": text, "changes": [
+            {"op": "append", "path": ["hosts", i, "reach"], "value": {"host": "home.gitea", "port": 3000}},
+            {"op": "append", "path": ["hosts", i, "uses"], "value": {"host": "postgres", "port": 5432}},
+            {"op": "append", "path": ["hosts", i, "uses_ignore"], "value": {"host": "home.webserver", "why": "a link"}},
+        ]}).json()
+        self.assertEqual(preview["errors"], [])
+        data = self.client.post("/api/networks/lab/diagram/preview", json={"text": preview["text"]}, headers=ORIGIN).json()
+        self.assertEqual(sorted((e["to"], e["opened"]) for e in data["relations"] if e["source"] == "uses"),
+                         [("home.gitea", "reach"), ("lab.postgres", "none needed")])
+        self.assertEqual([(f["to"], f["ignored"]) for f in data["suggestions"]], [("home.webserver", True)])
+        node = next(n for n in data["model"]["nodes"] if n.get("host") == "lab.web2")
+        self.assertNotIn("deploy_blocked", node)
+
     def test_proxmox_unavailable(self):
         self.proxmox.available = False
         data = self.client.get("/api/networks/lab/diagram").json()

@@ -11,7 +11,8 @@ export type PaletteItem =
   | { kind: "route" } // a proxy: entry, served by the network's proxy host
   | { kind: "forward" } // an expose: entry, forwarded from the router's WAN address
   | { kind: "reach" } // a reach: entry, from a DMZ host to a LAN host
-  | { kind: "upstream_reach" }; // a reach: entry naming <upstream>.<host>, from any host of an isolated network
+  | { kind: "upstream_reach" } // a reach: entry naming <upstream>.<host>, from any host of an isolated network
+  | { kind: "use" }; // a uses: entry, on the host that depends on another (Uses.tsx's dialog)
 
 export interface Target { id: string; label: string; ok: boolean; why?: string; zone?: "lan" | "dmz"; host?: string }
 
@@ -20,7 +21,7 @@ const ONE_PER_NETWORK = new Set(["proxy", "openbao", "router"]);
 
 export const itemLabel = (item: PaletteItem) =>
   item.kind === "vm" ? item.type : item.kind === "route" ? "Web route" : item.kind === "forward" ? "Port forward"
-    : item.kind === "reach" ? "DMZ access" : "Upstream access";
+    : item.kind === "reach" ? "DMZ access" : item.kind === "use" ? "Dependency" : "Upstream access";
 
 const draftHosts = (data: Json): Json[] => (Array.isArray(data?.hosts) ? data.hosts : []);
 
@@ -51,6 +52,7 @@ export function targetsFor(item: PaletteItem, model: DiagramModel, data: Json): 
         return model.type !== "isolated" ? { id: n.id, label, ok: false, why: "Port forwards are for isolated networks", host: label }
           : { id: n.id, label, ok: true, host: label };
       }
+      if (item.kind === "use") return { id: n.id, label, ok: true, host: label };
       if (item.kind === "upstream_reach") {
         return model.type !== "isolated" ? { id: n.id, label, ok: false, why: "Home hosts reach each other already", host: label }
           : { id: n.id, label, ok: true, zone: dmz ? "dmz" as const : "lan" as const, host: label };

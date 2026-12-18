@@ -187,6 +187,33 @@ export interface Diagram {
   // and that deploy: its run and what it changed.
   app_settings_pending?: string[];
   app_settings_applied?: Record<string, { run: string; finished: string | null; lines: string[] }>;
+  // What its hosts use and are used by, and relationships found but not
+  // declared (docs/plans/HOST-DEPENDENCIES.md).
+  relations?: Relation[];
+  suggestions?: Suggestion[];
+}
+
+/** An edge of host_relations (plugins/filter/network_config.py). */
+export interface Relation {
+  from: string; // host IDs
+  to: string;
+  port: number | null;
+  proto: string;
+  source: "uses" | "router" | "secrets" | "pki" | "runner" | "proxy" | "monitoring";
+  why: string;
+  where: string;
+  order: boolean;
+  opened?: "none needed" | "reach" | "expose" | ""; // uses edges: what lets it through; "" nothing yet
+  blocked?: string; // uses edges that nothing opens: what to add
+}
+
+/** A finding of host_relations_suggested: a relationship nothing declares. */
+export interface Suggestion {
+  from: string;
+  to: string;
+  key: string;
+  ignored: boolean;
+  evidence: { where: string; key: string; value: string; port: number | null; what: string }[];
 }
 
 export interface Run {

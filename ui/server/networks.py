@@ -398,6 +398,10 @@ class Networks:
         playbooks do with network_config_check_proxmox=false. text: an
         unsaved draft of the file, drawn instead of the file on disk.
 
+        relations: the host_relations edges from or to its hosts;
+        suggestions: the host_relations_suggested findings for its hosts,
+        ignored ones included (docs/plans/HOST-DEPENDENCIES.md).
+
         Raises InvalidNetworks if the files have errors, since the model
         is built from the playbooks' inventory, which needs valid files."""
         if name not in self.names():
@@ -418,7 +422,11 @@ class Networks:
                 "deployed": (host["id"] in deployed) if known else None,
                 "status": status.get((host["vm_id"], host["name"])) if known else None,
             })
-        return {"name": name, "deployed_known": known, "model": model, "hosts": hosts}
+        mine = {h["id"] for h in hosts}
+        relations = self.nc.host_relations(inventory)
+        return {"name": name, "deployed_known": known, "model": model, "hosts": hosts,
+                "relations": [e for e in relations if e["from"] in mine or e["to"] in mine],
+                "suggestions": [f for f in self.nc.host_relations_suggested(inventory, relations) if f["from"] in mine]}
 
 
 class InvalidNetworks(Exception):

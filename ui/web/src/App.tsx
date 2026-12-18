@@ -324,6 +324,14 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
   const endName = (id: string) => nodeNames.get(id) ?? groupNames.get(id) ?? id;
   const flows = d?.model.edges.filter((e) => e.kind !== "link") ?? [];
   const deployedCount = d?.hosts.filter((h) => h.deployed).length ?? 0;
+  // docs/plans/HOST-DEPENDENCIES.md: hosts whose deploy would stop on a use
+  // their router drops (in the draft, when there is one), relationships
+  // found but not declared, and what uses a host.
+  const shown = draftView.diagram ?? d;
+  const blockedHosts = (shown?.model.nodes ?? []).filter((n) => n.host && n.deploy_blocked?.length);
+  const isBlocked = (hostId: string) => blockedHosts.some((n) => n.host === hostId);
+  const openSuggestions = (shown?.suggestions ?? []).filter((s) => !s.ignored);
+  const usersOf = (host: string) => (d?.relations ?? []).filter((e) => e.to === `${name}.${host}` && e.source !== "router");
   const locks = useLoad<LockStatus>(api.locks, [name]);
   const history = useLoad<{ runs: Run[] }>(() => api.runs(name), [name]);
   const busy = locks.data?.networks[name] ?? null;
@@ -362,7 +370,8 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
     const items: MenuItem[] = [{ label: "Show its settings", onSelect: () => setSelected(hostId) }];
     if (canOperate) {
       items.push({ label: draft.dirty ? "Save and deploy host…" : "Deploy host", onSelect: () => deployHost(host),
-                   disabled: !canRun && !draft.dirty });
+                   disabled: (!canRun && !draft.dirty) || isBlocked(hostId),
+                   title: isBlocked(hostId) ? "Its deploy would stop: a use its router drops. See its panel." : undefined });
       items.push({ label: "Verify network", onSelect: () => start({ action: "verify", network: name }), disabled: !canRun });
     }
     if (draftView.marks.has(hostId)) items.push({ label: "View the changes…", onSelect: () => setReview({ focus: null }) });
@@ -399,6 +408,13 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
         {busy && <div className="notice warn">{busy}</div>}
         {startError && <div className="notice error" role="alert">{startError}</div>}
         {file.data && !file.data.valid && <div className="notice warn">Fix the problems above before running anything.</div>}
+        {blockedHosts.length > 0 && (
+          <div className="notice warn">
+            Deploying the network stops before changing anything: {blockedHosts.map((n) => n.name).join(", ")}{" "}
+            {blockedHosts.length === 1 ? "uses a host" : "use hosts"} its router would drop. Select{" "}
+            {blockedHosts.length === 1 ? "it" : "each"} on the topology to add the missing rule.
+          </div>
+        )}
         {!canOperate && <p className="muted small">Running anything needs the operator role.</p>}
         {releases && release.data && (
           <p className="muted small release-line">
@@ -410,8 +426,10 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
           </p>
         )}
         <div className="actions">
-          <button onClick={() => deployOrReview({ kind: "network" })} disabled={!canRun && !(draft.dirty && canOperate)}
-                  title={draft.dirty ? "Review and save the changes first" : undefined}>
+          <button onClick={() => deployOrReview({ kind: "network" })}
+                  disabled={(!canRun && !(draft.dirty && canOperate)) || blockedHosts.length > 0}
+                  title={blockedHosts.length ? "Its deploy would stop: see the warning above"
+                    : draft.dirty ? "Review and save the changes first" : undefined}>
             {draft.dirty ? "Save and deploy network…" : "Deploy network"}
           </button>
           <button onClick={() => start({ action: "verify", network: name })} disabled={!canRun}>Verify</button>
@@ -475,6 +493,13 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
             <p><strong>{confirm.host} is a core host.</strong> Deleting it takes everything in it with it: for OpenBao,
               every secret and CA (a snapshot is saved first).</p>
           )}
+          {usersOf(confirm.host).length > 0 && (
+            <p>These hosts use {confirm.host} and stop working without it:{" "}
+              {usersOf(confirm.host).map((e, i) => (
+                <span key={i}>{i > 0 ? ", " : ""}<code>{e.from.startsWith(`${name}.`) ? e.from.slice(name.length + 1) : e.from}</code>
+                  {e.why ? ` (${e.why})` : ""}</span>
+              ))}. Their entries stay in the network files.</p>
+          )}
           {reachedFrom(confirm.host).length > 0 && (
             <p>Hosts on {reachedFrom(confirm.host).join(", ")} reach {confirm.host} through their router's upstream
               rules. Those rules stay, pointing at its address, until the entries are removed and the routers redeployed.</p>
@@ -500,6 +525,12 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                   ? `${deployedCount} of ${d.hosts.length} hosts deployed · Proxmox read ${Math.round(d.proxmox.age)}s ago`
                   : "Deployed state unknown"}
               </span>
+            )}
+            {openSuggestions.length > 0 && (
+              <button className="small-button" onClick={() => setSelected(openSuggestions[0].from)}
+                      title="Relationships found in the hosts' settings that no uses: entry declares. Opens the first host with one.">
+                <span className="badge warn">{openSuggestions.length}</span> suggested {openSuggestions.length === 1 ? "dependency" : "dependencies"}
+              </button>
             )}
             <button onClick={() => setRefresh((r) => r + 1)} disabled={diagram.loading}>
               {diagram.loading ? "Reading…" : "Read Proxmox again"}
@@ -540,6 +571,8 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
               <li><span className="line link" /> network connection</li>
               <li><span className="line flow" /> allowed traffic (hover for details)</li>
               <li><span className="line blocked" /> blocked</li>
+              {shown?.model.edges.some((e) => e.kind === "uses") && <li><span className="line uses" /> uses (a host's uses: entry)</li>}
+              {blockedHosts.length > 0 && <li><span className="badge bad">won't deploy</span> a use its router drops</li>}
               {(d.app_settings_pending ?? []).length > 0 && (
                 <li><span className="badge warn">not applied</span> application settings saved, not deployed yet</li>
               )}
@@ -565,8 +598,10 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                       <td className="num">{h.vm_id}</td><td><code>{h.ip}</code></td>
                       <td><span className={`dot state-${cls}`} /> {label}</td>
                       <td className="row-actions" onClick={(e) => e.stopPropagation()}>
-                        <button className="small-button" disabled={!canRun && !(draft.dirty && canOperate)}
-                                onClick={() => deployHost(h.name)} title={draft.dirty ? "Review and save the changes first" : undefined}>
+                        <button className="small-button" disabled={(!canRun && !(draft.dirty && canOperate)) || isBlocked(h.id)}
+                                onClick={() => deployHost(h.name)}
+                                title={isBlocked(h.id) ? "Its deploy would stop: a use its router drops. See its panel."
+                                  : draft.dirty ? "Review and save the changes first" : undefined}>
                           Deploy
                         </button>
                         {canDestroy && <button className="small-button danger" disabled={!canRun || !armed || h.deployed === false} title={destroyTitle}

@@ -11,7 +11,7 @@
   --bad-bg: #fbe4e1; --bad: #9b2216;
   --code-bg: #f0f0ec;
   --run: #2e8b4a; --stop: #c98a12; --missing: #9a9a92;
-  --edge-link: #6f6f68; --edge-flow: #2f5fb3; --edge-blocked: #b3372a;
+  --edge-link: #6f6f68; --edge-flow: #2f5fb3; --edge-blocked: #b3372a; --edge-uses: #7a4bb0;
   --group-lan: rgba(47, 95, 179, 0.05); --group-dmz: rgba(201, 138, 18, 0.07);
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
 }
@@ -29,7 +29,7 @@
     --bad-bg: #3d1712; --bad: #f2a397;
     --code-bg: #262623;
     --run: #5cc27a; --stop: #e0ad45; --missing: #77776f;
-    --edge-link: #9a9a92; --edge-flow: #86a9ec; --edge-blocked: #ef8a7b;
+    --edge-link: #9a9a92; --edge-flow: #86a9ec; --edge-blocked: #ef8a7b; --edge-uses: #c3a3ee;
     --group-lan: rgba(134, 169, 236, 0.07); --group-dmz: rgba(224, 173, 69, 0.08);
   }
 }
@@ -184,6 +184,9 @@ td.wrap { white-space: normal; }
 .g-edge.hot .g-edge-line { stroke-width: 2.6; }
 .g-marker-flow path { fill: var(--edge-flow); }
 .g-marker-blocked path { fill: none; stroke: var(--edge-blocked); stroke-width: 1.6; }
+/* uses: entries, what a host depends on: dash-dot, an open arrow. */
+.g-edge.edge-uses .g-edge-line { stroke: var(--edge-uses); stroke-width: 1.6; stroke-dasharray: 8 3 2 3; }
+.g-marker-uses path { fill: none; stroke: var(--edge-uses); stroke-width: 1.6; }
 .g-edge-label rect { fill: var(--surface); stroke: var(--border); }
 .g-edge-label text { font-size: 11px; }
 
@@ -286,6 +289,13 @@ fieldset.subform > legend { padding: 0 4px; }
 .panel-list .line { display: inline-block; width: 20px; height: 0; vertical-align: middle; border-top: 2px solid var(--edge-link); }
 .panel-list .line.flow { border-top: 1.5px dashed var(--edge-flow); }
 .panel-list .line.blocked { border-top: 1.5px dotted var(--edge-blocked); }
+.panel-list .evidence { list-style: none; padding: 0; margin: 4px 0 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.panel-list .actions { margin-top: 6px; gap: 6px; }
+.panel-list form.actions input { flex: 1 1 140px; min-width: 0; }
+.panel-body details.ignored { margin-top: 10px; }
+.panel-body details.ignored .panel-list { margin-top: 6px; }
+.panel-blocked { margin: 10px 14px 0; font-size: 0.9em; }
+.panel-blocked ul { margin: 6px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 @media (max-width: 900px) {
   .network-work { flex-direction: column; }
@@ -305,6 +315,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .legend .line { display: inline-block; width: 26px; height: 0; margin-right: 6px; border-top: 2px solid var(--edge-link); }
 .legend .line.flow { border-top: 1.5px dashed var(--edge-flow); }
 .legend .line.blocked { border-top: 1.5px dotted var(--edge-blocked); }
+.legend .line.uses { border-top: 2px dashed var(--edge-uses); }
 
 /* Actions and runs */
 .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
@@ -578,6 +589,8 @@ pre.run-log:focus-visible { outline: 2px solid var(--accent); }
 /* Saved application settings not deployed yet: dotted, so it reads apart from "edited" without colour. */
 .g-node.mark-pending rect:first-of-type { stroke: var(--warn); stroke-dasharray: 2 3; }
 .g-mark.mark-pending rect { stroke-dasharray: 2 2; }
+.g-node .g-mark.mark-blocked rect { fill: var(--bad-bg); stroke: var(--bad); stroke-dasharray: none; }
+.g-mark.mark-blocked text { fill: var(--bad); }
 dialog.drop-dialog { max-width: 440px; }
 dialog.drop-dialog label small { display: block; margin-top: 2px; }
 dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6px 8px; font: inherit; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }

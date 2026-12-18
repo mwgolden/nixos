@@ -13,8 +13,31 @@ import { HostPanel } from "./HostPanel";
 import type { Pins } from "./layout";
 import { NetworkGraph, type HitTest, type LastDeploy, type Mark, type MenuItem } from "./NetworkGraph";
 import { DropDialog, Palette } from "./Palette";
+import { AddUseDialog } from "./Uses";
 
 interface Drag { item: PaletteItem; x: number; y: number; over: Target | null; moved: boolean }
+
+/** Add… for a dependency: which host uses another. Then AddUseDialog. */
+function UseHostPicker({ hosts, onPick, onClose }: { hosts: string[]; onPick: (host: string) => void; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [host, setHost] = useState(hosts[0] ?? "");
+  useEffect(() => { ref.current?.showModal(); }, []);
+  return (
+    <dialog ref={ref} className="confirm drop-dialog" onClose={onClose} onCancel={onClose}>
+      <form method="dialog" onSubmit={(e) => { e.preventDefault(); if (host) onPick(host); }}>
+        <h2>Add a dependency</h2>
+        <label>Which host uses another
+          <select value={host} onChange={(e) => setHost(e.target.value)} autoFocus>{hosts.map((h) => <option key={h}>{h}</option>)}</select>
+          {hosts.length === 0 && <small className="field-problem">This network has no hosts besides its router yet.</small>}
+        </label>
+        <div className="dialog-buttons">
+          <button type="button" onClick={() => ref.current?.close()}>Cancel</button>
+          <button type="submit" className="primary" disabled={!host}>Next</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
 
 export function Workbench({ network, diagram, draft, selected, onSelect, activity, marks, runs, canEdit, canRun, onDeploy,
                             pins, onPinsChange, lastDeploy, menuFor }: {
@@ -94,6 +117,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
                      model={d.model} draft={draft} runs={runs} canEdit={canEdit} canRun={canRun}
                      appPending={(diagram.app_settings_pending ?? []).includes(selected.slice(network.length + 1))}
                      appApplied={diagram.app_settings_applied?.[selected.slice(network.length + 1)]}
+                     relations={diagram.relations ?? []} suggestions={diagram.suggestions ?? []}
                      onDeploy={onDeploy} onClose={() => onSelect(null)} />
         )}
       </div>
@@ -105,7 +129,14 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
           {!drag.over && <span className="muted">Esc cancels</span>}
         </div>
       )}
-      {dialog && schemas && data && (
+      {dialog?.item.kind === "use" && data && (
+        dialog.target?.host
+          ? <AddUseDialog network={network} name={dialog.target.host} draft={draft} onClose={() => setDialog(null)} />
+          : <UseHostPicker hosts={targetsFor(dialog.item, d.model, data).map((t) => t.host!).filter(Boolean)}
+                           onPick={(host) => setDialog({ item: dialog.item, target: { id: host, label: host, ok: true, host } })}
+                           onClose={() => setDialog(null)} />
+      )}
+      {dialog && dialog.item.kind !== "use" && schemas && data && (
         <DropDialog item={dialog.item} target={dialog.target} model={d.model} data={data} schemas={schemas}
                     onSubmit={(target, form) => draft.change(changesFor(dialog.item, target, form, data))}
                     onClose={() => setDialog(null)} />

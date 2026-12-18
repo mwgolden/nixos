@@ -2506,17 +2506,17 @@ def _use_opening(src, dst, use):
         if any(r["src_host"] == src["name"] and r["dst_host"] == target and fits(r["port"], r["proto"])
                for r in rules):
             return "reach", ""
-        router = src["network"]["router"]
+        router = src["network"]["router_id"]
         where = "from the DMZ" if same else "on another network"
         proto_text = "" if proto == "tcp" else f", proto: {proto}"
-        return "", (f"{lead} {where}, which its router, {router}, drops. Add {{host: {target}, "
+        return "", (f"{lead} {where}, which {router} drops. Add {{host: {target}, "
                     f"port: {port_text}{proto_text}}} to its reach:, then redeploy {router}.{tail}")
     if any(fits(e["port"], e["proto"]) for e in dst["expose"]):
         return "expose", ""
-    router = dst["network"]["router"]
-    return "", (f"{lead}, which {dst['network']['name']}'s router, {router}, lets in only through a port "
-                f"forward. Add an expose: entry for {proto} {port_text} to {dst['name']} in "
-                f"networks/{dst['network']['name']}.yaml, then redeploy {router}.{tail}")
+    router = dst["network"]["router_id"]
+    return "", (f"{lead}, which {router} lets in only through a port forward. Add an expose: entry for "
+                f"{proto} {port_text} to {dst['name']} in networks/{dst['network']['name']}.yaml, then "
+                f"redeploy {router}.{tail}")
 
 
 def host_relations(inventory):

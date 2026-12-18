@@ -4,7 +4,8 @@
 // events on the <svg> and reports the transform. Operators can drag hosts
 // to new places, kept in the network's <name>.layout.json; / searches;
 // the overlay colours hosts by their last deploy; right-click (or Shift+F10)
-// opens a host's menu.
+// opens a host's menu. uses: edges (docs/plans/HOST-DEPENDENCIES.md) can be
+// hidden, and a host whose deploy would stop on one carries a badge.
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { select } from "d3-selection";
@@ -61,6 +62,7 @@ interface Props {
 export type Mark = "added" | "changed" | "pending";
 const MARK_TEXT: Record<Mark, string> = { added: "unsaved", changed: "edited", pending: "not applied" };
 const MARK_W: Record<Mark, number> = { added: 54, changed: 44, pending: 70 };
+const BLOCKED_W = 76;
 
 export function NetworkGraph({ model, hosts, known, selected, onSelect, activity, marks, drop, hitRef,
                               pins = {}, onPinsChange, lastDeploy, menuFor }: Props) {
@@ -80,6 +82,8 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   const [dragPin, setDragPin] = useState<{ id: string; x: number; y: number } | null>(null);
   const [query, setQuery] = useState("");
   const [overlay, setOverlay] = useState(false);
+  const [showUses, setShowUses] = useState(() => localStorage.getItem("nixlab.showUses") !== "hidden");
+  const hasUses = model.edges.some((e) => e.kind === "uses");
   const [menu, setMenu] = useState<{ hostId: string; x: number; y: number } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const justDragged = useRef(false);
@@ -279,6 +283,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   // zoom or pan doesn't rebuild it.
   const content = useMemo(() => {
     const paths = model.edges.map((e, i) => {
+      if (e.kind === "uses" && !showUses) return null;
       const a = boxes.get(e.from);
       const b = boxes.get(e.to);
       if (!a || !b) return null;
@@ -347,7 +352,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
       </>
     );
     // activate only closes over onSelect, a state setter on the page.
-  }, [model, boxes, byHost, known, selected, near, hoverEdge, uid, activity, marks, drop, matches, dragPin, overlay, lastDeploy, hasMenu, onPinsChange, pins]);
+  }, [model, boxes, byHost, known, selected, near, hoverEdge, uid, activity, marks, drop, matches, dragPin, overlay, lastDeploy, hasMenu, onPinsChange, pins, showUses]);
 
   return (
     <div className="graph" ref={boxRef}>
@@ -364,6 +369,10 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
             <path d="M5,0 L5,10" />
             <path d="M1,2 L9,8 M1,8 L9,2" />
           </marker>
+          <marker id={`${uid}-uses`} className="g-marker-uses" viewBox="0 0 10 10" refX={9} refY={5}
+                  markerWidth={8} markerHeight={8} orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10" />
+          </marker>
         </defs>
         <g transform={transform.toString()}>{content}</g>
       </svg>
@@ -374,6 +383,11 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
         {lastDeploy && (
           <button type="button" aria-pressed={overlay} onClick={() => setOverlay(!overlay)}
                   title="Colour hosts by their last deploy from this UI: green succeeded, red failed, grey none">Last deploy</button>
+        )}
+        {hasUses && (
+          <button type="button" aria-pressed={showUses}
+                  onClick={() => setShowUses((s) => { localStorage.setItem("nixlab.showUses", s ? "hidden" : "shown"); return !s; })}
+                  title="Show or hide what each host uses (its uses: entries)">Uses</button>
         )}
         {onPinsChange && Object.keys(pins).length > 0 && (
           <button type="button" onClick={() => { onPinsChange({}); moved.current = false; }}
@@ -433,7 +447,8 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
   const label = [...node.lines, STATE_LABEL[state], mark === "added" ? "unsaved" : mark === "changed" ? "edited, unsaved"
     : mark === "pending" ? "application settings not applied" : null,
     last && `last deploy ${last.ok ? "succeeded" : "failed"} ${new Date(last.when).toLocaleString()}`,
-    activity && (activity === "running" ? "a run is working on it" : activity === "ok" ? "its last run succeeded" : "its last run failed")]
+    activity && (activity === "running" ? "a run is working on it" : activity === "ok" ? "its last run succeeded" : "its last run failed"),
+    node.deploy_blocked?.length ? "deploying it stops: a use its router drops" : null]
     .filter((x, i, all) => x && all.indexOf(x) === i).join(", ");
   const cls = `g-node kind-${node.kind} shape-${node.shape} state-${state}${selected ? " selected" : ""}${dim ? " dim" : ""}${live ? " live" : ""}${activity ? ` act-${activity}` : ""}${mark ? ` mark-${mark}` : ""}${extra}`;
   return (
@@ -459,6 +474,12 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
         <g className={`g-mark mark-${mark}`} transform={`translate(${box.w - 8},${-8})`}>
           <rect x={-MARK_W[mark]} width={MARK_W[mark]} height={16} rx={8} />
           <text x={-MARK_W[mark] / 2} y={12} textAnchor="middle">{MARK_TEXT[mark]}</text>
+        </g>
+      )}
+      {!!node.deploy_blocked?.length && (
+        <g className="g-mark mark-blocked" transform={`translate(${box.w - 8},${box.h - 8})`}>
+          <rect x={-BLOCKED_W} width={BLOCKED_W} height={16} rx={8} />
+          <text x={-BLOCKED_W / 2} y={12} textAnchor="middle">won't deploy</text>
         </g>
       )}
       {hasDot && !centre && <circle className={`g-dot state-${state}`} cx={16} cy={19} r={4.5} />}

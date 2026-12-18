@@ -14,6 +14,7 @@ const SERVICES: { item: PaletteItem; text: string }[] = [
   { item: { kind: "forward" }, text: "A port forwarded to a host from the router's WAN address." },
   { item: { kind: "reach" }, text: "Lets a DMZ host connect to a LAN host on one port." },
   { item: { kind: "upstream_reach" }, text: "Lets a host connect to one host on the upstream network on one port." },
+  { item: { kind: "use" }, text: "Records that a host depends on another. Drop it on the host that uses the other." },
 ];
 
 const firstSentence = (s?: string) => (s ? s.split(/(?<=\.)\s/)[0] : "");
