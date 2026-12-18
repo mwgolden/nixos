@@ -99,6 +99,16 @@
         dest: /mnt/etc/nixos/common.nix
         mode: "0644"
 
+    # The template's network: its address comes from the VM's cloud-init
+    # drive at boot. configuration.nix imports first-address.nix, which
+    # runs first-address.py.
+    - name: Install the first-boot address service
+      ansible.builtin.copy:
+        src: "../template/{{ item }}"
+        dest: "/mnt/etc/nixos/{{ item }}"
+        mode: "0644"
+      loop: [first-address.nix, first-address.py]
+
     # common.nix imports them. The template trusts no SSH CA or TLS root,
     # has no OpenBao token and no application settings; each VM's deploy
     # writes its own (roles/nixos_base).
@@ -120,17 +130,7 @@
             imports = [
               ./hardware-configuration.nix
               ./common.nix
-            ];
-
-            networking.interfaces.ens18.ipv4.addresses = [{
-              address = "{{ template_ip }}";
-              prefixLength = {{ network_prefix_length }};
-            }];
-
-            networking.defaultGateway = "{{ network_gateway }}";
-
-            networking.nameservers = [
-              "{{ network_nameserver }}"
+              ./first-address.nix
             ];
           }
 
@@ -170,6 +170,25 @@
         iso_image: none
         state: present
       delegate_to: localhost
+
+    # The installed system has no address of its own: give the template VM
+    # the installer's, through its cloud-init drive, so the checks below
+    # find it there. This tests first-address.py on every template build.
+    - name: Give the template VM the installer's address through cloud-init
+      ansible.builtin.uri:
+        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ template_vm_id }}/config"
+        method: PUT
+        headers:
+          Authorization: >-
+            PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
+        body_format: form-urlencoded
+        body:
+          ipconfig0: "ip={{ template_ip }}/{{ network_prefix_length }},gw={{ network_gateway }}"
+          nameserver: "{{ network_nameserver }}"
+        validate_certs: "{{ proxmox_validate_certs }}"
+      delegate_to: localhost
+      no_log: true
+      changed_when: true
 
     - name: Boot installed system
       community.proxmox.proxmox_kvm:
@@ -222,7 +241,8 @@
 
   tasks:
     # Only the installed system has the admin user with the deployment key,
-    # so logging in proves the VM booted from disk and not the installer ISO.
+    # so logging in proves the VM booted from disk and not the installer ISO,
+    # and that first-address.py gave it its cloud-init address.
     - name: Log in to installed system as admin
       ansible.builtin.wait_for_connection:
         timeout: 300
@@ -237,6 +257,22 @@
       ansible.builtin.debug:
         msg: "Installed system is up: NixOS {{ nixos_version.stdout }}"
 
+    - name: Read what the first-boot address service did
+      ansible.builtin.command:
+        cmd: journalctl -b -u nixlab-first-address -o cat --no-pager
+      register: first_address_log
+      changed_when: false
+      become: true
+
+    - name: Require the first-boot address service to have set the address
+      ansible.builtin.assert:
+        that:
+          - first_address_log.stdout is search('ens18 is ' ~ template_ip ~ '/')
+        fail_msg: >-
+          nixlab-first-address didn't set {{ template_ip }} on ens18:
+          {{ first_address_log.stdout_lines | last | default('no output') }}
+        quiet: true
+
     - name: Shut down VM
       community.proxmox.proxmox_kvm:
         node: "{{ proxmox_node }}"
@@ -245,6 +281,24 @@
         force: true
         timeout: 120
       delegate_to: localhost
+
+    # Each clone gets its own address from its deploy (roles/proxmox_vm), so
+    # the template keeps none: a clone made without one has no address,
+    # rather than the template's.
+    - name: Remove the installer's address from the template's cloud-init
+      ansible.builtin.uri:
+        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ template_vm_id }}/config"
+        method: PUT
+        headers:
+          Authorization: >-
+            PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
+        body_format: form-urlencoded
+        body:
+          delete: ipconfig0,nameserver
+        validate_certs: "{{ proxmox_validate_certs }}"
+      delegate_to: localhost
+      no_log: true
+      changed_when: true
 
     - name: Convert VM to template
       community.proxmox.proxmox_kvm:

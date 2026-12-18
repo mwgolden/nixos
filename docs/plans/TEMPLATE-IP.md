@@ -24,7 +24,7 @@ The Proxmox template stays generic: it has no address of its own. Each clone's a
 Phase 0 is done: the automation account needs no change, and the guest sees the cloud-init drive ([section 1](#phase-0-results-2026-12-18)). The decisions in [section 6](#6-decisions) were taken as recommended on 2026-12-18.
 
 - [x] Phase 0: test the automation account and a cloud-init drive on a throwaway clone. All calls answered 200 with the token as it is. Fixture: [tests/fixtures/cloudinit/network-config.yaml](../../tests/fixtures/cloudinit/network-config.yaml).
-- [ ] Phase 1: the template (cloud-init drive and first-boot address unit)
+- [x] Phase 1: the template (cloud-init drive and first-boot address unit). [proxmox/template/first-address.nix](../../proxmox/template/first-address.nix) and [first-address.py](../../proxmox/template/first-address.py), with tests in `tests/test_first_address.py`. `create-template.yaml` adds `ide0` (`template_cloudinit_storage`) and `citype: nocloud`. `install-nix.yaml` gives the template VM `template_ip` through cloud-init for its own checks, requires the unit's journal line, and clears the address before converting. Built as a throwaway template at VM 900 from the existing ISO (`-e template_vm_id=900`), with 110 untouched. A linked clone given 192.168.1.240 answered SSH there 21 s after start, with its route and DNS set and nothing on 192.168.1.10.
 - [ ] Phase 2: the deploy sets cloud-init and the bridge before the first start, and finds the clone on its final address
 - [ ] Phase 3: the static side (`network.nix`, validation, `template_ip`)
 - [ ] Phase 4: `ui-host.yaml`
@@ -93,8 +93,8 @@ The addresses, prefixes, gateways and nameservers are the ones `network.nix.j2` 
 
 [install-nix.yaml](../../proxmox/scripts/install-nix.yaml) writes the installed system's `configuration.nix`. Its static `template_ip` block is replaced by a first-boot unit (decision 1):
 
-- **`nixlab-first-address.service`**, a oneshot in the template's configuration, before `network.target`. It runs only while `/etc/nixos/network.nix` doesn't exist, which means the machine has never been deployed. It mounts the `cidata` drive and reads `network-config`. It finds the entry whose `mac_address` is `ens18`'s, then applies the address, the default route and the nameserver with `ip` and `resolv.conf`. If the drive is missing or holds no entry for `ens18`, it logs why and does nothing, and the VM isn't reachable. The deploy's wait then fails with a message saying so (section 2.3).
-- The parser is a short script with a unit test against the dump captured in phase 0.
+- **`nixlab-first-address.service`**, a oneshot in the template's configuration, before `network.target`. It is only in the template's system, so the first deploy's switch removes it. It has no "already deployed" check: a deploy interrupted after writing `network.nix` but before switching still boots on its cloud-init address. It mounts the `cidata` drive and reads `network-config`. It finds the entry whose `mac_address` is `ens18`'s, then applies the address, the default route and the nameserver with `ip` and `resolv.conf`. If the drive is missing or holds no entry for `ens18`, it logs why and does nothing, and the VM isn't reachable. The deploy's wait then fails with a message saying so (section 2.3).
+- The parser is a short script with a unit test against the dump captured in phase 0. The guest has no YAML library, so the module runs it with `python3.withPackages (ps: [ ps.pyyaml ])`. It also sets `networking.useDHCP = false`.
 
 The template no longer has an address after it is installed. `install-nix.yaml`'s second half connects to the installed system to verify it and convert it to a template. That works the same way: before rebooting into the installed system, the play sets the template VM's own `ipconfig0` to `template_ip` and connects there. The template build then tests the first-boot unit every time it runs.
 

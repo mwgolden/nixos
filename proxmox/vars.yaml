@@ -24,6 +24,8 @@ template_cores: 2
 vm_cpu_type: x86-64-v2-AES
 template_disk_size_gb: 20
 template_disk_storage: "local-lvm"
+# Storage for the cloud-init drive (4 MB) of the template and each clone.
+template_cloudinit_storage: "local-lvm"
 network_bridge: "vmbr0"
 
 # Default bridge for scripts/isolated-bridge.yaml when run without
