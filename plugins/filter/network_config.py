@@ -73,11 +73,16 @@ CORES_RANGE = (1, 64)
 MEMORY_MB_RANGE = (512, 262144)
 
 HOST_KEYS = {"name", "type", "vm_id", "ip", "wan_ip", "full_clone", "cpu", "cores", "memory_mb",
-             "data_disk", "settings", "expose", "proxy", "zone", "reach", "core", "aliases", "uses"}
+             "data_disk", "settings", "expose", "proxy", "zone", "reach", "core", "aliases", "uses",
+             "uses_ignore"}
 ZONES = ("lan", "dmz")
 REACH_KEYS = {"host", "port", "proto"}
 # uses: entries (docs/plans/HOST-DEPENDENCIES.md). port is optional.
 USES_KEYS = {"host", "port", "proto", "why"}
+USES_IGNORE_KEYS = {"host", "why"}
+# Settings that list who may connect to a host, not whom it connects to.
+# host_relations_suggested reads them the other way round.
+CLIENT_SETTINGS = {"postgres": "allowed_networks", "openbao": "admin_sources"}
 EXPOSE_KEYS = {"name", "proto", "port", "wan_port"}
 PROXY_KEYS = {"name", "port", "external"}
 # Router ports forwarded to the proxy when a route on its network is external.
@@ -847,6 +852,9 @@ class _Checker:
         if "uses" in host:
             self.check_uses(net, where, host, kind)
 
+        if "uses_ignore" in host:
+            self.check_uses_ignore(net, where, host)
+
         if kind == "router":
             wan_ip = _addr(host.get("wan_ip"))
             if wan_ip is None:
@@ -1074,6 +1082,52 @@ class _Checker:
             seen.add(key)
             self.pending_uses.append((net, where, host, label, target, port, proto))
 
+    def check_uses_ignore(self, net, where, host):
+        """uses_ignore: detected relationships that aren't real
+        (host_relations_suggested): "all", or entries with host and an
+        optional why. Targets are checked in run()."""
+        ignore = host.get("uses_ignore")
+        if ignore == "all":
+            return
+        if not isinstance(ignore, list):
+            self.error(where, "uses_ignore must be a list, or all.")
+            return
+        seen = set()
+        for entry in ignore:
+            if not isinstance(entry, dict):
+                self.error(where, f"uses_ignore entry {entry!r} must be a mapping with host, and optionally why.")
+                continue
+            target = entry.get("host")
+            label = f"uses_ignore entry {target}"
+            for key in sorted(set(entry) - USES_IGNORE_KEYS):
+                self.error(where, f"{label}: unknown setting {key}.")
+            if not isinstance(target, str) or not target:
+                self.error(where, f"{label}: host must be a host's name, or <network>.<host> for a host "
+                                  "on another network.")
+                continue
+            if "why" in entry and not isinstance(entry["why"], str):
+                self.error(where, f"{label}: why must be text.")
+            if target in seen:
+                self.error(where, f"{label}: listed twice.")
+                continue
+            seen.add(target)
+            self.pending_ignores.append((net, where, host, label, target))
+
+    def check_ignore_target(self, net, where, host, label, target):
+        """A uses_ignore entry names an existing host, and not one the host
+        declares it uses."""
+        network, name = target.partition(".")[::2] if "." in target else (net["name"], target)
+        if not any(h.get("name") == name for h in self.hosts_by_network.get(network, [])):
+            self.error(where, f"{label}: {name} isn't a host of network {network}.")
+            return
+        for use in host.get("uses") or []:
+            other = use.get("host") if isinstance(use, dict) else None
+            if isinstance(other, str) and (other.partition(".")[::2] if "." in other
+                                           else (net["name"], other)) == (network, name):
+                self.error(where, f"{label}: {target} is in uses too. A host either uses another or not; "
+                                  "remove one of the two.")
+                return
+
     def check_use_target(self, net, where, host, label, target, port, proto):
         """A uses: entry's target: an existing host other than this one, on a
         network a rule could open the way to. Warns when the port isn't one
@@ -1102,16 +1156,32 @@ class _Checker:
             self.warn(where, f"{label}: {target} isn't known to listen on tcp {port}. "
                              "Check the port, or ignore this if its role listens there without a setting.")
 
-    def check_unopened_uses(self, parsed):
-        """Uses a router would drop, from the inventory of files that are
-        otherwise valid. Warnings here, since the files can be saved on the
-        way to a fix; deploying the host stops on them (deploy_blocked)."""
+    def check_relations(self, parsed, app_settings):
+        """What only the inventory of valid files shows, as warnings: uses a
+        router would drop (deploying the host stops on them, see
+        deploy_blocked, but the files can be saved on the way to a fix),
+        relationships detected but not declared, and uses_ignore entries
+        with nothing left to ignore (host_relations_suggested)."""
+        configs = {net["name"]: config for net, config in parsed}
         try:
-            inventory = network_config_inventory({net["name"]: config for net, config in parsed})
+            inventory = network_config_inventory(network_config_with_app_settings(configs, app_settings)
+                                                 if app_settings else configs)
         except Exception:  # pylint: disable=broad-except
             return  # Only valid files make an inventory; their errors are reported already.
         for h in inventory["hosts"].values():
             self.warnings.extend(h["deploy_blocked"])
+        findings = host_relations_suggested(inventory)
+        for f in findings:
+            if not f["ignored"]:
+                self.warnings.append(_finding_message(inventory, f))
+        evidence = {(f["from"], f["to"]) for f in findings}
+        for h in inventory["hosts"].values():
+            for entry in h["uses_ignore"]:
+                if (h["id"], entry["host"]) not in evidence:
+                    self.warnings.append(
+                        f"host {h['name']} (network {h['network']['name']}): uses_ignore entry "
+                        f"{_short(entry['host'], h)}: nothing suggests {h['name']} uses it any more. "
+                        "Remove the entry.")
 
     def check_upstream_reach(self, net, where, label, target, port, proto):
         """A reach: entry naming <network>.<host>: a host on this network's
@@ -1619,6 +1689,7 @@ class _Checker:
         self.pending_reach = []
         self.pending_upstream_reach = []
         self.pending_uses = []
+        self.pending_ignores = []
         parsed = []
         # Networks first, so hosts can check against any network's settings.
         for item in network_files:
@@ -1677,6 +1748,8 @@ class _Checker:
             self.check_upstream_reach(*args)
         for args in self.pending_uses:
             self.check_use_target(*args)
+        for args in self.pending_ignores:
+            self.check_ignore_target(*args)
         self.check_home_names()
         for net, config in parsed:
             self.check_security(net, config)
@@ -1691,7 +1764,7 @@ class _Checker:
                 self.check_address(upstream, where, "wan_ip", wan_ip)
         self.check_app_settings(app_settings)
         if not self.errors:
-            self.check_unopened_uses(parsed)
+            self.check_relations(parsed, app_settings)
         return self.errors
 
 
@@ -1901,8 +1974,14 @@ def network_config_inventory(network_configs):
                changes; it sees their connections from wan_ip.
       dns_name its name in its router's DNS server, <name>.<domain>, or ""
                on a home network, which has no DNS server here
+      reach    its reach: entries as written, {host, port, proto}
       uses     its uses: entries, {host (the host ID), port (None when
                not given), proto, why, opened (see host_relations)}
+      uses_ignore
+               its uses_ignore: entries, {host (the host ID), why}; [] for
+               "all", which uses_ignore_all says
+      uses_ignore_all
+               whether it ignores every detected relationship
       deploy_blocked
                why it can't be deployed yet, though the files are valid:
                each use a router would drop (host_relations). Deploys of
@@ -2097,10 +2176,16 @@ def network_config_inventory(network_configs):
                 # <name>.home.arpa and each alias, elsewhere <name>.<domain>.
                 "names": ([f"{n}.{HOME_SUFFIX}" for n in [h["name"]] + list(h.get("aliases") or [])]
                           if net["type"] == "home" else [f"{h['name']}.{net['domain']}"]),
+                "reach": [{"host": str(e["host"]), "port": int(e["port"]), "proto": e.get("proto", "tcp")}
+                          for e in h.get("reach") or []],
                 "uses": [{"host": str(u["host"]) if "." in str(u["host"]) else host_id(name, u["host"]),
                           "port": int(u["port"]) if u.get("port") is not None else None,
                           "proto": u.get("proto", "tcp"), "why": u.get("why", ""), "opened": ""}
                          for u in h.get("uses") or []],
+                "uses_ignore": [{"host": str(i["host"]) if "." in str(i["host"]) else host_id(name, i["host"]),
+                                 "why": i.get("why", "")}
+                                for i in (h.get("uses_ignore") if isinstance(h.get("uses_ignore"), list) else [])],
+                "uses_ignore_all": h.get("uses_ignore") == "all",
                 "deploy_blocked": [],
             }
     inventory = {"networks": networks, "hosts": hosts}
@@ -2516,6 +2601,149 @@ def host_relations(inventory):
             add(net["proxy_id"], host_id(net["name"], r["host"]), "proxy", f"route {r['name']}",
                 f"networks/{net['name']}.yaml: host {r['host']}, proxy", port=r["port"])
     return edges
+
+
+_IP_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])(?::(\d{1,5}))?")
+
+
+def _evidence_names(inventory):
+    """What counts as naming a host in a value, by host ID: its address
+    and full names (dns_name, <name>.home.arpa and aliases), and the full
+    names of the proxy routes to it, as (text, what it is). Bare names are
+    separate (_bare_name_re): they're common words."""
+    names = {}
+    for hid, h in inventory["hosts"].items():
+        own = [(h["ip"], f"{h['name']}'s address")]
+        for n in ([h["dns_name"]] if h.get("dns_name") else []) + list(h.get("names") or []):
+            own.append((n, f"{h['name']}'s name"))
+        names[hid] = own
+    for net in inventory["networks"].values():
+        for r in net["proxy_routes"]:
+            hid = host_id(net["name"], r["host"])
+            names[hid].append((r["fqdn"], f"{r['host']}'s proxy name"))
+    return names
+
+
+def _bare_name_re(name):
+    """A bare host name where only a host goes: name:port or scheme://name."""
+    n = re.escape(name)
+    return re.compile(rf"(?:(?<![A-Za-z0-9.@-]){n}:(\d{{1,5}})(?!\d)|://(?:[^/@\s]*@)?{n}(?![A-Za-z0-9.-])(?::(\d{{1,5}}))?)")
+
+
+def _values(values, path=()):
+    """(path, text) for every scalar in nested settings, path as a dotted
+    key with list indexes in brackets."""
+    if isinstance(values, dict):
+        for key, value in values.items():
+            yield from _values(value, path + (str(key),))
+    elif isinstance(values, list):
+        for i, value in enumerate(values):
+            yield from _values(value, path[:-1] + (f"{path[-1]}[{i}]",) if path else (f"[{i}]",))
+    elif values is not None and not isinstance(values, bool):
+        yield ".".join(path), str(values)
+
+
+def _find_in(text, hid, h, names, bare):
+    """[(port or None, what)] for each mention of host hid in text."""
+    found = []
+    for name, what in names[hid]:
+        if name == h["ip"]:
+            for m in _IP_RE.finditer(text):
+                if m.group(1) == name:
+                    found.append((_int(m.group(2)), what))
+        else:
+            pattern = re.compile(rf"(?<![A-Za-z0-9.-]){re.escape(name)}(?![A-Za-z0-9-]|\.[A-Za-z0-9])(?::(\d{{1,5}}))?")
+            found += [(_int(m.group(1)), what) for m in pattern.finditer(text)]
+    if bare is not None:
+        for m in bare.finditer(text):
+            found.append((_int(m.group(1) or m.group(2)), f"{h['name']}'s name"))
+    return found
+
+
+def host_relations_suggested(inventory, relations=None):
+    """Relationships nothing declares, found in the files
+    (docs/plans/HOST-DEPENDENCIES.md, section 3): another host's address,
+    full name or proxy name in a host's application settings or settings
+    (its bare name only as name:port or scheme://name), a client listed in
+    a postgres's allowed_networks or an openbao's admin_sources (an
+    address, or a subnet holding just that host), and reach: entries with
+    no uses: to the same host. A pair already joined by an edge of
+    host_relations, either way round, isn't suggested.
+
+    Returns one finding per pair, in host order: {from, to, key
+    (<from>-><to>), ignored (by the from host's uses_ignore), evidence:
+    [{where, key, value, port, what}]}."""
+    hosts = inventory["hosts"]
+    relations = host_relations(inventory) if relations is None else relations
+    joined = {(e["from"], e["to"]) for e in relations} | {(e["to"], e["from"]) for e in relations}
+    names = _evidence_names(inventory)
+    findings = {}
+
+    def note(src, dst, where, key, value, port, what):
+        if src == dst or (src, dst) in joined:
+            return
+        f = findings.setdefault((src, dst), {"from": src, "to": dst, "key": f"{src}->{dst}", "evidence": []})
+        item = {"where": where, "key": key, "value": value, "port": port, "what": what}
+        if item not in f["evidence"]:
+            f["evidence"].append(item)
+
+    for hid, h in hosts.items():
+        net = h["network"]["name"]
+        others = [(oid, o) for oid, o in hosts.items() if oid != hid and o["type"] != "router"]
+        bares = {oid: _bare_name_re(o["name"]) if o["network"]["name"] == net else None for oid, o in others}
+        client_key = CLIENT_SETTINGS.get(h["type"])
+        sources = [(f"app-settings/{net}/{h['name']}.yaml", "", h.get("app_settings") or {}),
+                   (f"networks/{net}.yaml: host {h['name']}", "settings.",
+                    {k: v for k, v in (h.get("settings") or {}).items() if k != client_key})]
+        for where, prefix, values in sources:
+            for key, text in _values(values):
+                for oid, o in others:
+                    for port, what in _find_in(text, oid, o, names, bares[oid]):
+                        note(hid, oid, where, prefix + key, text, port, what)
+        # Clients it lets in: each is a client using it.
+        for i, entry in enumerate((h.get("settings") or {}).get(client_key) or [] if client_key else []):
+            subnet = _net(entry) if isinstance(entry, str) and entry not in inventory["networks"] else None
+            if subnet is None:
+                continue
+            inside = [(oid, o) for oid, o in others if ipaddress.IPv4Address(o["ip"]) in subnet]
+            if len(inside) == 1:
+                oid, o = inside[0]
+                note(oid, hid, f"networks/{net}.yaml: host {h['name']}", f"settings.{client_key}[{i}]", entry,
+                     None, f"{o['name']}'s address")
+        for e in h.get("reach") or []:
+            target = str(e["host"]) if "." in str(e["host"]) else host_id(net, e["host"])
+            if target in hosts and not any(u["host"] == target for u in h.get("uses") or []):
+                note(hid, target, f"networks/{net}.yaml: host {h['name']}", "reach", f"{e['host']}:{e['port']}",
+                     int(e["port"]), "a reach: entry to it")
+    out = []
+    for (src, dst), f in findings.items():
+        ignore = hosts[src]
+        f["ignored"] = ignore.get("uses_ignore_all", False) or any(i["host"] == dst for i in ignore.get("uses_ignore") or [])
+        out.append(f)
+    return out
+
+
+def _short(target, h):
+    """A host ID as a host on h's network writes it: bare when it's there."""
+    network, _, name = target.partition(".")
+    return name if network == h["network"]["name"] else target
+
+
+def _finding_message(inventory, f):
+    """The warning for a finding of host_relations_suggested."""
+    src, dst = inventory["hosts"][f["from"]], inventory["hosts"][f["to"]]
+    target = _short(f["to"], src)
+    first = f["evidence"][0]
+    more = len(f["evidence"]) - 1
+    if first["key"] == "reach":
+        said = f"{first['where']} has reach: {first['value']}"
+    elif first["key"].startswith("settings.") and first["key"].split("[")[0].split(".")[1] in CLIENT_SETTINGS.values():
+        said = f"{first['where']} lets {src['name']} in ({first['key']}: {first['value']})"
+    else:
+        said = f"{first['where']} has {first['key']}: {first['value']}, which is {first['what']}"
+    return (f"host {src['name']} (network {src['network']['name']}): {said}"
+            f"{f' (and {more} more)' if more else ''}, but {src['name']} doesn't declare uses: {target}. "
+            f"Declare it, or add {{host: {target}}} to its uses_ignore.")
 
 
 def network_config_deploy_order(inventory, network, relations=None):
@@ -3045,6 +3273,7 @@ class FilterModule:
             "recorded_dns_name": recorded_dns_name,
             "network_config_deploy_order": network_config_deploy_order,
             "host_relations": host_relations,
+            "host_relations_suggested": host_relations_suggested,
             "network_secrets_store": network_secrets_store,
             "network_security": network_security,
             "openbao_ssh_roles": openbao_ssh_roles,

@@ -303,5 +303,152 @@ class Diagram(Base):
         self.assertNotIn("## Dependencies", nd.network_diagram(inv, "lab", nd.network_diagram_deployed(inv)))
 
 
+class Detection(Base):
+    """host_relations_suggested, uses_ignore and their warnings (phase 3)."""
+
+    def ws(self, environment, network="lab", **extra):
+        """A workstation whose settings.environment holds the values."""
+        ip = "10.1.0.40" if network == "lab" else "192.168.1.41"
+        return self.add(network, {"name": "ws", "type": "workstation", "vm_id": 140, "ip": ip,
+                                  "settings": {"environment": environment}, **extra})
+
+    def findings(self, app=None):
+        if app:
+            for network, hosts in app.items():
+                self.configs[network]["app_settings"] = hosts
+        return nc.host_relations_suggested(self.inventory())
+
+    def pairs(self, app=None):
+        return [(f["from"], f["to"]) for f in self.findings(app)]
+
+    def suggestions(self):
+        return [w for w in self.warnings() if "doesn't declare uses" in w]
+
+    def test_address_in_settings(self):
+        self.ws({"PG": "jdbc:postgresql://10.1.0.12:5432/db"})
+        [f] = self.findings()
+        self.assertEqual(f, {"from": "lab.ws", "to": "lab.postgres", "key": "lab.ws->lab.postgres", "ignored": False,
+                             "evidence": [{"where": "networks/lab.yaml: host ws", "key": "settings.environment.PG",
+                                           "value": "jdbc:postgresql://10.1.0.12:5432/db", "port": 5432,
+                                           "what": "postgres's address"}]})
+
+    def test_address_in_application_settings(self):
+        self.web([])
+        self.assertEqual(self.findings({"lab": {"web": {"database": {"HOST": "10.1.0.12"}}}})[0]["evidence"],
+                         [{"where": "app-settings/lab/web.yaml", "key": "database.HOST", "value": "10.1.0.12",
+                           "port": None, "what": "postgres's address"}])
+
+    def test_full_names_and_other_networks(self):
+        self.ws({"A": "postgres.lab.home.arpa:5432", "B": "https://gitea.home.arpa/x"})
+        self.assertEqual(self.pairs(), [("lab.ws", "lab.postgres"), ("lab.ws", "home.gitea")])
+
+    def test_proxy_name_points_at_the_backend(self):
+        add_dmz(self.configs)  # proxy route git.lab.home.arpa -> forge
+        self.ws({"GIT": "https://git.lab.home.arpa/"})
+        self.assertEqual(self.pairs(), [("lab.ws", "lab.forge")])
+        self.assertEqual(self.findings()[0]["evidence"][0]["what"], "forge's proxy name")
+
+    def test_bare_names_only_where_a_host_goes(self):
+        self.ws({"A": "postgres", "B": "my-postgres:5432", "C": "postgres-old:5432", "D": "user@postgres-x"})
+        self.assertEqual(self.pairs(), [])
+        for value in ("postgres:5432", "jdbc:postgresql://postgres/db", "http://user@postgres:5432/"):
+            with self.subTest(value=value):
+                self.configs["lab"]["hosts"][-1]["settings"]["environment"] = {"A": value}
+                self.assertEqual(self.pairs(), [("lab.ws", "lab.postgres")])
+
+    def test_bare_names_only_on_its_own_network(self):
+        self.ws({"A": "gitea:3000"})  # home's gitea is gitea.home.arpa from here
+        self.assertEqual(self.pairs(), [])
+
+    def test_no_partial_addresses(self):
+        self.ws({"A": "10.1.0.120", "B": "10.1.0.12.5", "C": "110.1.0.12"})
+        self.assertEqual(self.pairs(), [])
+
+    def test_own_address_and_routers_skipped(self):
+        self.ws({"SELF": "10.1.0.40:8080", "GW": "10.1.0.1"})
+        self.assertEqual(self.pairs(), [])
+
+    def test_covered_by_an_edge(self):
+        self.ws({"PG": "10.1.0.12:5432"}, uses=[{"host": "postgres", "port": 5432}])
+        self.assertEqual(self.pairs(), [])
+
+    def test_covered_by_an_edge_the_other_way(self):
+        # monitoring scrapes postgres; postgres naming monitoring is the same pair.
+        self.add("lab", {"name": "mon", "type": "monitoring", "vm_id": 141, "ip": "10.1.0.41",
+                         "settings": {"scrape": [{"job": "pg", "targets": ["10.1.0.12:9187"]}]}})
+        self.configs["lab"]["app_settings"] = {}
+        self.assertEqual([p for p in self.pairs() if "lab.mon" in p], [])
+
+    def test_allowed_networks_client(self):
+        self.ws({})
+        host(self.configs, "lab", "postgres")["settings"]["allowed_networks"] = ["10.1.0.40/32", "home", "10.1.0.0/24"]
+        [f] = self.findings()
+        self.assertEqual((f["from"], f["to"], f["evidence"][0]["key"]),
+                         ("lab.ws", "lab.postgres", "settings.allowed_networks[0]"))
+        self.assertIn("networks/lab.yaml: host postgres lets ws in (settings.allowed_networks[0]: 10.1.0.40/32)",
+                      self.suggestions()[0])
+
+    def test_reach_without_uses(self):
+        self.ws({}, reach=[{"host": "home.gitea", "port": 3000}])
+        [f] = self.findings()
+        self.assertEqual((f["from"], f["to"], f["evidence"][0]["value"]), ("lab.ws", "home.gitea", "home.gitea:3000"))
+        self.assertIn("has reach: home.gitea:3000, but ws doesn't declare uses: home.gitea.", self.suggestions()[0])
+
+    def test_reach_with_uses(self):
+        self.ws({}, reach=[{"host": "home.gitea", "port": 3000}], uses=[{"host": "home.gitea", "port": 3000}])
+        self.assertEqual(self.pairs(), [])
+
+    def test_evidence_grouped_per_pair(self):
+        self.ws({"A": "10.1.0.12:5432", "B": "postgres:5432"})
+        [f] = self.findings()
+        self.assertEqual(len(f["evidence"]), 2)
+        [w] = self.suggestions()
+        self.assertEqual(w, "host ws (network lab): networks/lab.yaml: host ws has settings.environment.A: "
+                            "10.1.0.12:5432, which is postgres's address (and 1 more), but ws doesn't declare "
+                            "uses: postgres. Declare it, or add {host: postgres} to its uses_ignore.")
+
+    def test_findings_are_warnings(self):
+        self.ws({"A": "10.1.0.12:5432"})
+        self.assertEqual(self.errors(), [])
+        self.assertEqual(len(self.suggestions()), 1)
+
+    def test_ignore_a_pair(self):
+        self.ws({"A": "10.1.0.12:5432", "B": "https://gitea.home.arpa/"},
+                uses_ignore=[{"host": "postgres", "why": "only a default"}])
+        self.assertEqual([(f["to"], f["ignored"]) for f in self.findings()],
+                         [("lab.postgres", True), ("home.gitea", False)])
+        [w] = self.suggestions()
+        self.assertIn("uses: home.gitea", w)
+
+    def test_ignore_all(self):
+        self.ws({"A": "10.1.0.12:5432", "B": "https://gitea.home.arpa/"}, uses_ignore="all")
+        self.assertTrue(all(f["ignored"] for f in self.findings()))
+        self.assertEqual(self.suggestions(), [])
+        self.assertTrue(self.inventory()["hosts"]["lab.ws"]["uses_ignore_all"])
+
+    def test_stale_ignore(self):
+        self.ws({}, uses_ignore=[{"host": "home.gitea"}])
+        self.assertIn("host ws (network lab): uses_ignore entry home.gitea: nothing suggests ws uses it any more. "
+                      "Remove the entry.", self.warnings())
+
+    def test_ignore_validation(self):
+        for value, fragment in (({"host": "postgres"}, "uses_ignore must be a list, or all"),
+                                (["postgres"], "must be a mapping with host"),
+                                ([{"host": "postgres", "reason": "x"}], "unknown setting reason"),
+                                ([{"why": "x"}], "host must be a host's name"),
+                                ([{"host": "postgres", "why": 1}], "why must be text"),
+                                ([{"host": "postgres"}, {"host": "postgres"}], "listed twice"),
+                                ([{"host": "mysql"}], "mysql isn't a host of network lab"),
+                                ([{"host": "home.nope"}], "nope isn't a host of network home")):
+            with self.subTest(value=value):
+                self.setUp()
+                self.ws({}, uses_ignore=value)
+                self.assertError(fragment)
+
+    def test_ignore_and_use_the_same_host(self):
+        self.ws({}, uses=[{"host": "lab.postgres", "port": 5432}], uses_ignore=[{"host": "postgres"}])
+        self.assertError("postgres is in uses too")
+
+
 if __name__ == "__main__":
     unittest.main()

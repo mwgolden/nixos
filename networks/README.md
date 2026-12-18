@@ -52,6 +52,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `zone` | no | `lan` (the default) or `dmz`, which puts the host on the network's [DMZ](#dmz) bridge. Not for routers. |
 | `reach` | no | Hosts this host may connect to through its router. Each entry has `host`, `port`, and optionally `proto` (`tcp` or `udp`, defaults to `tcp`). `host` is either a bare name, a LAN host on the same network, from a DMZ host only (see [DMZ](#dmz)); or a host ID, `<upstream>.<host>`, a host on the network's upstream, from any host of an isolated network but its router (see [Reaching upstream hosts](#reaching-upstream-hosts)). |
 | `uses` | no | Hosts this host depends on. Each entry has `host`, and optionally `port`, `proto` (`tcp` or `udp`, defaults to `tcp`) and `why`. `host` is a bare name for a host on this network, or a host ID, `<network>.<host>`, for one on another. It opens nothing: see [Dependencies](#dependencies). Not on routers. |
+| `uses_ignore` | no | Relationships that validation detects but that aren't real: entries with `host`, and optionally `why`, or `all`. See [Dependencies](#dependencies). |
 | `wan_ip` | routers only | The router's address on the upstream network |
 | `full_clone` | no | `true` for a full copy of the template instead of a linked clone. Defaults to `false`. |
 | `core` | no | `true` for a host of the home core, such as `openbao` or the git server ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 6.4): `destroy-network` refuses its network, and `destroy-host` asks twice (`-e confirm_core=<host>`, or typing `core <host>` in the web UI). Only on home networks. Defaults to `false`. |
@@ -195,6 +196,21 @@ A use without a `port` is opened by any rule between the two hosts.
 
 A use that no rule opens yet is **unopened**. Validation warns about it, so the file can still be saved, for example with the `reach:` still to come. Deploying the host stops before changing anything, and so does `deploy-network` on its network. Deploys of other hosts and networks aren't affected.
 
+Validation also looks for relationships nothing declares, and warns about each one, naming where it found it:
+
+- another host's address, full name (`<name>.<domain>`, `<name>.home.arpa`, aliases) or proxy name in a host's `settings:` or application settings. Its bare name counts only as `name:port` or `scheme://name`, for a host on the same network;
+- a client listed by address in a postgres's `allowed_networks` or an openbao's `admin_sources`;
+- a `reach:` entry with no `uses:` for the same host.
+
+Declare each one with `uses:`, or add it to `uses_ignore` when it isn't real:
+
+```yaml
+    uses_ignore:
+      - {host: monitoring, why: only a link in the page footer}
+```
+
+`uses_ignore: all` ignores everything detected for the host, for one whose settings are mostly addresses that don't matter. An entry for a pair with nothing left to find is reported, so it can be removed. A host can't both use and ignore the same host.
+
 Other settings already say what some hosts use, so these need no `uses:` entries. Every host uses its router, and the network's OpenBao for secrets and certificates. A `gitea_runner` uses its gitea and the proxy its jobs clone through. A proxy uses each route's host, and monitoring uses its scrape targets. Together with `uses:`, these are the network's relationships (`host_relations`). Deploys follow them: within a network, a host waits for the hosts it depends on. The diagrams draw `uses:` edges and list them under Dependencies. `destroy-host` lists the hosts that use the one it deletes.
 
 ## Application settings
@@ -313,6 +329,7 @@ Reported as warnings, which stop only deploys of the host they name:
 Reported as warnings, which don't stop a deploy:
 
 - A `uses:` port the target isn't known to listen on.
+- A relationship detected but not declared, and a `uses_ignore` entry with nothing left to ignore ([Dependencies](#dependencies)).
 - Application settings keys their application's catalogue doesn't know, or of the wrong kind.
 
 - A host's `settings:` against its type's schema in [schema/](schema/) (`<type>.json`, JSON Schema): a setting the role doesn't know, which it would ignore (often a typo), or a value of the wrong type or outside its range. They're warnings because all the files are checked together, so an error in one would stop deploys of every network. Settings the checks above already validate, such as an `openbao` host's `tls` and `pki`, are reported there, as errors.
