@@ -21,9 +21,9 @@ The Proxmox template stays generic: it has no address of its own. Each clone's a
 
 ## Progress
 
-Not started. The automation account has the privileges this needs on paper (section 1). It still has to be tested on a throwaway clone (phase 0) before any code changes. The decisions in [section 6](#6-decisions) were taken as recommended on 2026-12-18.
+Phase 0 is done: the automation account needs no change, and the guest sees the cloud-init drive ([section 1](#phase-0-results-2026-12-18)). The decisions in [section 6](#6-decisions) were taken as recommended on 2026-12-18.
 
-- [ ] Phase 0: test the automation account and a cloud-init drive on a throwaway clone
+- [x] Phase 0: test the automation account and a cloud-init drive on a throwaway clone. All calls answered 200 with the token as it is. Fixture: [tests/fixtures/cloudinit/network-config.yaml](../../tests/fixtures/cloudinit/network-config.yaml).
 - [ ] Phase 1: the template (cloud-init drive and first-boot address unit)
 - [ ] Phase 2: the deploy sets cloud-init and the bridge before the first start, and finds the clone on its final address
 - [ ] Phase 3: the static side (`network.nix`, validation, `template_ip`)
@@ -46,15 +46,26 @@ The deploys log in as `ansible@pve!automation` ([README.md](../../README.md#crea
 
 - Proxmox is **8.1.3**.
 - `GET /access/permissions` with the token lists, on `/vms`: `VM.Clone`, `VM.Config.Cloudinit`, `VM.Config.Network`, `VM.Config.Disk`, `VM.Config.Options` and `VM.Audit` (all from `PVEVMAdmin`). On `/storage/local-lvm` it lists `Datastore.AllocateSpace`. Privilege separation is off.
-- The managed VMs are **full clones** (disks `vm-<id>-disk-0`, not `base-110-…`), so the template can be rebuilt without touching them.
 
-**On paper the account needs no change.** Nothing here has used cloud-init yet, so phase 0 must prove it on a throwaway clone before any code changes. Ask before running it, because it creates and destroys VMs:
+**On paper the account needs no change.** Phase 0 proved it on throwaway VMs (results below). The steps it ran:
 
 1. Clone template 110 to a spare VM ID through the API with the token. Add `ide0: local-lvm:cloudinit`, set `citype=nocloud`, and set `ipconfig0`, `nameserver` and `searchdomain` to a free test address on `vmbr0`. Each call must answer 200. A 403 names the missing privilege, which then goes into the README's `pveum` steps.
 2. `GET cloudinit/dump?type=network` and keep the output. It is the fixture for the guest-side parser's tests (section 2.2), and it shows how Proxmox 8.1 writes the network config: format version, interface naming, MAC.
 3. Boot the clone, log in at today's template address as usual, and check that the drive is visible: `/dev/disk/by-label/cidata`, and `network-config` on it. Change `ipconfig0` while the clone is stopped, start it, and check the drive is regenerated with the new address.
 4. Then also clone a **template** that has the drive (make a throwaway template from the clone). Check that the clone gets its own cloud-init volume, and that removing the clone removes it (`destroy-host` / `proxmox_vm_remove`).
 5. Destroy the throwaway VMs and template.
+
+### Phase 0 results (2026-12-18)
+
+Run with the token, on throwaway VMs 900 (clone of 110, then a template), 901 (its full clone) and 902 (its linked clone), all on `vmbr0`. All three were destroyed afterwards; template 110 and every other VM were untouched. Nothing ran against agent-developer.
+
+- **Privileges.** Every call answered 200: the clone, `ide0=local-lvm:cloudinit`, `citype=nocloud`, `ipconfig0`, `nameserver`, `searchdomain`, `cloudinit/dump`, start, shutdown, converting to a template, full and linked clones, and destroying with `purge`. **No change to the account.**
+- **What Proxmox writes.** `network-config` is version 1 ([fixture](../../tests/fixtures/cloudinit/network-config.yaml)): one `physical` entry with `mac_address` and a `static` subnet (`address`, dotted `netmask`, `gateway`), and a `nameserver` entry with `address` and `search`. The card is called **`eth0`**, not `ens18`, so the guest has to match on the MAC (lower case, quoted). `user-data` sets the hostname, `manage_etc_hosts`, `package_upgrade` and the default user. The first-boot unit ignores all of it.
+- **In the guest.** The drive is `/dev/sr0`, ISO 9660, labelled `cidata` (`/dev/disk/by-label/cidata`), holding `meta-data`, `network-config`, `user-data` and `vendor-data`. The MAC in `network-config` is `ens18`'s.
+- **Regeneration.** `ipconfig0` changed while stopped shows up on the drive at the next start, with a new `instance-id`.
+- **Clones.** A full clone and a linked clone of a template with the drive each get their own 4 MB `vm-<id>-cloudinit` volume, with the template's cloud-init settings (the deploy overwrites them before the first start). Destroying with `purge`, as `proxmox_vm_remove` does, removes it.
+- **The guest has no YAML parser**: no PyYAML, `yq` or `jq`. The first-boot unit brings its own (`pkgs.python3.withPackages (ps: [ ps.pyyaml ])`) or parses this fixed format itself.
+- **Correction: linked clones.** An earlier check said the project's VMs are full clones because their disks are named `vm-<id>-disk-0`. That is wrong on LVM-thin: linked clone 902's disk was `vm-902-disk-0` too, and the API shows no parent for either kind. Since `full_clone` defaults to false, most project VMs are probably linked clones of 110. **That doesn't block rebuilding 110 in place.** Proxmox destroyed template 900, base disk included, while 902 still existed. Afterwards 902 booted and its whole disk read back without error. LVM-thin clones don't depend on their template once made. The comment in `create-template.yaml` ("Proxmox refuses this while linked clones of the template still exist") is wrong for this storage and gets fixed in phase 1.
 
 ### When Proxmox is upgraded to 9
 
@@ -170,7 +181,7 @@ All five were taken as recommended (2026-12-18): a small first-boot unit; `ipcon
 2. **Cloud-init settings after the first deploy.** Recommended: **keep `ipconfig0` in step with `vm.attach` on every deploy.** It is one cheap API call, and Proxmox's UI then always shows the VM's real address and gateway. It also makes a rebuilt or restored VM come up in the right place. The alternative removes the cloud-init drive after the first successful switch. That is tidier, but the address is then only in the VM's notes.
 3. **Does the installer ISO keep `template_ip`?** Recommended: **yes**. It is only up during a template build, and giving it cloud-init support means changing the ISO build. The alternative is a cloud-init address for the installer too, which removes `template_ip` from every file except the template build's vars.
 4. **Clones from the old template, interrupted on `template_ip`.** Recommended: **keep `(template_ip, template_bridge)` as a last candidate** for one release, then remove it. Today none exists (every project VM has a recorded address), so dropping it at once is also reasonable.
-5. **Rebuild the template in place, or build it under a new ID and switch `template_vm_id`?** Recommended: **in place** (`bootstrap.sh --force`), since no VM is linked to it. A new ID gives a rollback but leaves two templates to manage.
+5. **Rebuild the template in place, or build it under a new ID and switch `template_vm_id`?** Recommended: **in place** (`bootstrap.sh --force`). On LVM-thin, linked clones survive their template being destroyed (phase 0). A new ID gives a rollback but leaves two templates to manage.
 
 ## 7. Phases
 
