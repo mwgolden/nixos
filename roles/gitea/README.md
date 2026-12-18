@@ -52,7 +52,7 @@ migrations:
 
 With `ALLOWED_DOMAINS` set, only those hosts are allowed, public ones such as GitHub too: add them, or leave it out to allow any public host plus every private one. Remove them once the import is done, unless you keep mirrors. Gitea has to reach the address and resolve its name: a host behind an isolated network's router is reached at the router's `wan_ip`, through an `expose:` port or an external proxy route, whose name needs a record on the home router.
 
-The settings `migrations_allow_local_networks` and `migrations_allowed_domains` did the same before application settings existed. They still work, with a warning; setting a key both ways is an error.
+The settings `migrations_allow_local_networks` and `migrations_allowed_domains` did this before application settings existed. They're gone: a network file that still has one fails validation, naming the application setting to use.
 
 ## Admin login
 

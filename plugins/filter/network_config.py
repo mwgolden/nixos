@@ -911,6 +911,9 @@ class _Checker:
             self.error(where, "settings must be a mapping.")
         else:
             settings = host.get("settings") or {}
+            # Moved settings get their own error (check_moved_settings).
+            moved = {setting for k, setting, _ in self.MOVED_SETTINGS if k == kind}
+            settings = {k: v for k, v in settings.items() if k not in moved}
             schema = settings_schema(kind)
             if schema is not None:
                 for problem in schema_problems(schema, settings, "settings", SETTINGS_CHECKED_ELSEWHERE.get(kind, ())):
@@ -1502,31 +1505,25 @@ class _Checker:
         self.check_moved_settings(app_settings)
 
     # settings: that moved to application settings (docs/plans/APP-SETTINGS.md,
-    # decision 10): (type, setting, its default, the application setting).
+    # decision 10): (type, setting, the application setting). Their schema
+    # properties are gone; a file that still has one gets an error naming
+    # where it went, rather than the schema's "isn't a known setting" warning.
     MOVED_SETTINGS = (
-        ("gitea", "migrations_allow_local_networks", False, ("migrations", "ALLOW_LOCALNETWORKS")),
-        ("gitea", "migrations_allowed_domains", [], ("migrations", "ALLOWED_DOMAINS")),
+        ("gitea", "migrations_allow_local_networks", ("migrations", "ALLOW_LOCALNETWORKS")),
+        ("gitea", "migrations_allowed_domains", ("migrations", "ALLOWED_DOMAINS")),
     )
 
-    def check_moved_settings(self, app_settings):
-        files = (app_settings or {}).get("files", {})
+    def check_moved_settings(self, app_settings=None):
         for network, hosts in sorted(self.hosts_by_network.items()):
             for host in hosts:
                 settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
-                for kind, setting, default, path in self.MOVED_SETTINGS:
-                    if host.get("type") != kind or settings.get(setting, default) == default:
+                for kind, setting, path in self.MOVED_SETTINGS:
+                    if host.get("type") != kind or setting not in settings:
                         continue
                     name = host.get("name")
-                    where = f"host {name} (network {network})"
-                    app_file = f"{APP_SETTINGS_DIR}/{network}/{name}.yaml"
-                    values = files.get(network, {}).get(name, {})
-                    section = values.get(path[0]) if isinstance(values, dict) else None
-                    if isinstance(section, dict) and path[1] in section:
-                        self.error(where, f"settings.{setting} and [{path[0]}] {path[1]} in {app_file} set the "
-                                          f"same thing. Remove settings.{setting}.")
-                    else:
-                        self.warn(where, f"settings.{setting} is deprecated: set [{path[0]}] {path[1]} in "
-                                         f"{app_file} instead, and remove it here.")
+                    self.error(f"host {name} (network {network})",
+                               f"settings.{setting} moved to application settings: set [{path[0]}] {path[1]} in "
+                               f"{APP_SETTINGS_DIR}/{network}/{name}.yaml instead, and remove it here.")
 
     def run(self, network_files, app_settings=None):
         self.pending_wan = []

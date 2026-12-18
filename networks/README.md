@@ -274,11 +274,11 @@ Checked in the files, by [plugins/filter/network_config.py](../plugins/filter/ne
 - VM IDs, addresses (including routers' `wan_ip`) and bridges are unique across all networks.
 - Subnets don't overlap.
 - [Application settings](#application-settings): each file's network and host exist and its type takes them; the file's shape; no key the role sets, no secret-looking key, no value that reads a secret.
+- No `settings:` that moved to application settings (gitea's `migrations_*`).
 
 Reported as warnings, which don't stop a deploy:
 
 - Application settings keys their application's catalogue doesn't know, or of the wrong kind.
-- `settings:` that moved to application settings (gitea's `migrations_*`).
 
 - A host's `settings:` against its type's schema in [schema/](schema/) (`<type>.json`, JSON Schema): a setting the role doesn't know, which it would ignore (often a typo), or a value of the wrong type or outside its range. They're warnings because all the files are checked together, so an error in one would stop deploys of every network. Settings the checks above already validate, such as an `openbao` host's `tls` and `pki`, are reported there, as errors.
 

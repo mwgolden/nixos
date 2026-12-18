@@ -296,31 +296,34 @@ class Diff(unittest.TestCase):
 
 class MovedSettings(unittest.TestCase):
     """gitea's migrations_* settings moved to application settings
-    (decision 10): deprecated, and an error when set both ways."""
+    (decision 10): a file that still has one is refused, naming where it
+    went, without the schema's unknown-setting warning as well."""
 
     def setUp(self):
         self.files = load_networks()
-        gitea_host = next(h for f in self.files if f["file"] == "home"
-                          for h in f["config"]["hosts"] if h["name"] == "gitea")
-        gitea_host.setdefault("settings", {})["migrations_allow_local_networks"] = True
+        self.host = next(h for f in self.files if f["file"] == "home"
+                         for h in f["config"]["hosts"] if h["name"] == "gitea")
 
-    def test_deprecated(self):
-        warnings = nc.network_config_warnings(self.files, TEMPLATE_VM_ID, TEMPLATE_IP)
-        self.assertIn("host gitea (network home): settings.migrations_allow_local_networks is deprecated: set "
-                      "[migrations] ALLOW_LOCALNETWORKS in app-settings/home/gitea.yaml instead, and remove it here.",
-                      warnings)
+    def test_moved(self):
+        for setting, value, key in (("migrations_allow_local_networks", False, "ALLOW_LOCALNETWORKS"),
+                                    ("migrations_allowed_domains", ["192.168.1.31"], "ALLOWED_DOMAINS")):
+            with self.subTest(setting):
+                self.host.setdefault("settings", {})[setting] = value
+                errors = nc.network_config_errors(self.files, TEMPLATE_VM_ID, TEMPLATE_IP)
+                self.assertIn(f"host gitea (network home): settings.{setting} moved to application settings: "
+                              f"set [migrations] {key} in app-settings/home/gitea.yaml instead, and remove it here.",
+                              errors)
+                warnings = nc.network_config_warnings(self.files, TEMPLATE_VM_ID, TEMPLATE_IP)
+                self.assertFalse([w for w in warnings if setting in w], warnings)
+                del self.host["settings"][setting]
 
-    def test_both(self):
-        errors = nc.network_config_errors(self.files, TEMPLATE_VM_ID, TEMPLATE_IP,
-                                          gitea({"migrations": {"ALLOW_LOCALNETWORKS": True}}))
-        self.assertTrue(any("set the same thing. Remove settings.migrations_allow_local_networks" in e
-                            for e in errors), errors)
+    def test_gone_from_schema(self):
+        props = json.loads((ROOT / "networks" / "schema" / "gitea.json").read_text())["properties"]
+        self.assertFalse([k for k in props if k.startswith("migrations_")])
 
-    def test_default_values_are_fine(self):
-        for h in (h for f in self.files for h in f["config"]["hosts"] if h["name"] == "gitea"):
-            h["settings"]["migrations_allow_local_networks"] = False
-        self.assertFalse(any("deprecated" in w for w in nc.network_config_warnings(
-            self.files, TEMPLATE_VM_ID, TEMPLATE_IP)))
+    def test_none_without(self):
+        errors = nc.network_config_errors(self.files, TEMPLATE_VM_ID, TEMPLATE_IP)
+        self.assertFalse([e for e in errors if "moved to application settings" in e], errors)
 
 
 ANSIBLE_PLAYBOOK = ROOT / ".venv" / "bin" / "ansible-playbook"
