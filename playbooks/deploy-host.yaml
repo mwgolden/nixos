@@ -64,6 +64,17 @@
       vars:
         network_config_deploy: ["{{ network }}.{{ host }}"]
 
+    # Valid files can still describe something that shouldn't go live yet,
+    # such as a use its router would drop (docs/plans/HOST-DEPENDENCIES.md,
+    # section 4). Fixing it is a change to the files.
+    - name: Require nothing to block deploying {{ host }}
+      ansible.builtin.assert:
+        that:
+          - nixlab.hosts[network ~ '.' ~ host].deploy_blocked | length == 0
+        fail_msg: "{{ ['Nothing was changed. Fix these in the network files first:']
+                      + nixlab.hosts[network ~ '.' ~ host].deploy_blocked }}"
+        quiet: true
+
 - name: Deploy {{ host }}
   hosts: nixlab_deploy
   serial: 1

@@ -15,6 +15,7 @@ This plan adds three things:
 The decisions in [section 7](#7-decisions) are taken.
 
 - [x] Phase 1: the graph and deploy order. `host_relations` in [network_config.py](../../plugins/filter/network_config.py) gives the router, secrets, pki, runner, proxy and monitoring edges. A runner also gets an edge to the proxy its jobs clone through. Only router, secrets, pki and runner edges (and later `uses:`) order deploys: a proxy and its backends, or monitoring and its targets, can go in either order. Tests in `tests/test_host_relations.py`. Deploy order compared on every real network file. One network's order changed: agent-developer's `gitea-runner` now comes right after its `gitea`, not last, because nothing else on that network has to come first. The README's "runners last" now reads "after its gitea, and its proxy".
+- [x] Phase 2: `uses:`. Validation (`check_uses`, `check_use_target`), with targets on other networks that no rule can open refused. Unopened uses are worked out on the inventory (`_use_path`, `_use_opening`). Each one goes in its host's `deploy_blocked` and, as a warning, in validation's output. `deploy-host` stops on its host's, and `deploy-network` stops on any of its network's before pruning. Each `uses:` entry in the inventory carries `opened`. Diagrams draw `uses` edges (Mermaid `==>`, labelled "not opened" when nothing opens them) to the hosts drawn on that network's diagram, and list them under Dependencies. Host nodes carry `deploy_blocked`. `destroy-host` lists the hosts that use the one it deletes. Postgres's default client networks get each home host on another network that uses it. The web UI only knows the new edge kind so far (phase 4). Tests in `tests/test_uses.py`; the `uses` row and a Dependencies section in [networks/README.md](../../networks/README.md).
 
 ## 1. Target
 
@@ -174,7 +175,7 @@ Viewers see all of this and change nothing.
 ## 8. Phases
 
 - [x] **Phase 1: the graph.** `host_relations` from named and implied sources only, without schema changes. Deploy order uses it, with the order of existing networks unchanged; the test checks this.
-- [ ] **Phase 2: `uses:`.** Schema, validation (section 4 without findings), the deploy level and the stop in `deploy-host` and `deploy-network`, the graph, diagrams, the destroy listing, postgres client networks.
+- [x] **Phase 2: `uses:`.** Schema, validation (section 4 without findings), the deploy level and the stop in `deploy-host` and `deploy-network`, the graph, diagrams, the destroy listing, postgres client networks.
 - [ ] **Phase 3: detection.** `host_relations_suggested`, `uses_ignore`, the warnings and stale ignores. Run it against `tests/fixtures/networks/` and the real networks, then tune out noise before shipping.
 - [ ] **Phase 4: the UI.** The panel section, drag to add, suggestions with Declare and Ignore, edges, the destroy dialog, the header count.
 - [ ] **Phase 5: backfill and docs.** Declare or ignore every finding on the real networks (decision 6). Docs.

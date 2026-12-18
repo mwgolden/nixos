@@ -140,12 +140,13 @@ export interface DiagramNode {
   deployed?: boolean;
   network?: string; // router_ref, upstream and upstream_host: the network it opens
   reached_from?: string[]; // isolated networks whose upstream rules name this host
+  deploy_blocked?: string[]; // why deploying it stops, though the files are valid
 }
 
 export interface DiagramEdge {
   from: string;
   to: string;
-  kind: "link" | "flow" | "blocked";
+  kind: "link" | "flow" | "blocked" | "uses";
   lines: string[];
 }
 

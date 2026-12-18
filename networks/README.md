@@ -51,6 +51,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `ip` | yes | Fixed address inside `cidr` (or `dmz.cidr` for a DMZ host), outside the DHCP range, and unique across all networks. A router's `ip` is its LAN address and must equal `gateway`. |
 | `zone` | no | `lan` (the default) or `dmz`, which puts the host on the network's [DMZ](#dmz) bridge. Not for routers. |
 | `reach` | no | Hosts this host may connect to through its router. Each entry has `host`, `port`, and optionally `proto` (`tcp` or `udp`, defaults to `tcp`). `host` is either a bare name, a LAN host on the same network, from a DMZ host only (see [DMZ](#dmz)); or a host ID, `<upstream>.<host>`, a host on the network's upstream, from any host of an isolated network but its router (see [Reaching upstream hosts](#reaching-upstream-hosts)). |
+| `uses` | no | Hosts this host depends on. Each entry has `host`, and optionally `port`, `proto` (`tcp` or `udp`, defaults to `tcp`) and `why`. `host` is a bare name for a host on this network, or a host ID, `<network>.<host>`, for one on another. It opens nothing: see [Dependencies](#dependencies). Not on routers. |
 | `wan_ip` | routers only | The router's address on the upstream network |
 | `full_clone` | no | `true` for a full copy of the template instead of a linked clone. Defaults to `false`. |
 | `core` | no | `true` for a host of the home core, such as `openbao` or the git server ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 6.4): `destroy-network` refuses its network, and `destroy-host` asks twice (`-e confirm_core=<host>`, or typing `core <host>` in the web UI). Only on home networks. Defaults to `false`. |
@@ -168,6 +169,34 @@ Validation warns, without stopping, about a host that is published but still on 
 
 Postgres's `settings.allowed_networks` takes network names as well as subnets. Left unset, it is the host's own network, plus the upstream network when the host has `expose:` entries.
 
+## Dependencies
+
+`uses:` says which hosts a host depends on ([docs/plans/HOST-DEPENDENCIES.md](../docs/plans/HOST-DEPENDENCIES.md)). `reach:` and `expose:` open the firewall, and `uses:` only records the dependency. A use that a router would drop needs both:
+
+```yaml
+# networks/agent-developer.yaml (upstream: home)
+  - name: web
+    uses:
+      - {host: postgres, port: 5432, why: app database}   # same LAN: nothing to open
+      - {host: home.gitea, port: 443, why: clones its site}
+    reach:
+      - {host: home.gitea, port: 443}                     # opens the router for the use above
+```
+
+| From → to | Opened by |
+|---|---|
+| Hosts on the same network, LAN → DMZ, or between home networks | Nothing needed |
+| DMZ → LAN on the same network | A bare-name `reach:` entry, or a proxy route when the source is the DMZ proxy |
+| An isolated network's host → a host on its upstream | A `<upstream>.<host>` `reach:` entry |
+| A home host → a host on an isolated network | An `expose:` entry on the target for the port |
+| An isolated network → any other network | Can't be opened: validation refuses it |
+
+A use without a `port` is opened by any rule between the two hosts.
+
+A use that no rule opens yet is **unopened**. Validation warns about it, so the file can still be saved, for example with the `reach:` still to come. Deploying the host stops before changing anything, and so does `deploy-network` on its network. Deploys of other hosts and networks aren't affected.
+
+Other settings already say what some hosts use, so these need no `uses:` entries. Every host uses its router, and the network's OpenBao for secrets and certificates. A `gitea_runner` uses its gitea and the proxy its jobs clone through. A proxy uses each route's host, and monitoring uses its scrape targets. Together with `uses:`, these are the network's relationships (`host_relations`). Deploys follow them: within a network, a host waits for the hosts it depends on. The diagrams draw `uses:` edges and list them under Dependencies. `destroy-host` lists the hosts that use the one it deletes.
+
 ## Application settings
 
 `settings:` holds what the project works things out from: ports, HTTPS, routes, firewall rules, addresses. Everything else in an application's own configuration, such as gitea's `app.ini` or `postgresql.conf`, goes in the host's **application settings**: `app-settings/<network>/<host>.yaml`, beside the network files ([docs/plans/completed/APP-SETTINGS.md](../docs/plans/completed/APP-SETTINGS.md)). Any key the application takes can be set there without a change to this project.
@@ -255,17 +284,18 @@ Validation rejects, among other things: an `instance` that isn't an `openbao` ho
 | The router's port forwards | `expose:` on the network's hosts |
 | The router's DNS records | Every host on the network, under `domain`, plus each proxy route at the proxy's address |
 | The proxy's sites | `proxy:` on the network's hosts |
-| Postgres password logins | `settings.allowed_networks`, or the networks that can reach the host, including DMZ hosts with a DMZ rule to it, and the routers of isolated networks whose upstream rules name it |
+| Postgres password logins | `settings.allowed_networks`, or the networks that can reach the host, including DMZ hosts with a DMZ rule to it, the routers of isolated networks whose upstream rules name it, and home hosts on other networks whose `uses:` name it |
 | The router's DMZ rules | Proxy routes from a DMZ proxy to LAN hosts, and `reach:` entries naming a LAN host |
 | The router's upstream rules, and DNS records for the upstream hosts they name | `reach:` entries naming `<upstream>.<host>` |
 | Each host's `/etc/nixos/app-settings.json` and `app-settings.nix` | Its [application settings](#application-settings), `app-settings/<network>/<host>.yaml` |
+| The deploy order within a network | The router, then the `openbao` host, then file order, except that a host waits for those it depends on ([Dependencies](#dependencies)) |
 | The diagrams in `docs/network-diagrams/` | Everything above, plus which hosts exist in Proxmox. Written by deploys and destroys, or by `playbooks/diagram-network.yaml` |
 
 ## What validation checks
 
 Checked in the files, by [plugins/filter/network_config.py](../plugins/filter/network_config.py):
 
-- Every setting above, including `expose:`, `proxy:`, `domain`, `dmz`, `zone` and `reach:`.
+- Every setting above, including `expose:`, `proxy:`, `domain`, `dmz`, `zone`, `reach:` and `uses:` (its target exists and isn't the host itself, and a rule could open the way to it).
 - A DMZ's bridge and subnet are unique like a network's, and each host's `ip` is in its zone's subnet.
 - A network with `proxy:` routes has exactly one `proxy` host, and no route has a host's name.
 - A network's `security:` block, as in [Security](#security).
@@ -276,8 +306,13 @@ Checked in the files, by [plugins/filter/network_config.py](../plugins/filter/ne
 - [Application settings](#application-settings): each file's network and host exist and its type takes them; the file's shape; no key the role sets, no secret-looking key, no value that reads a secret.
 - No `settings:` that moved to application settings (gitea's `migrations_*`).
 
+Reported as warnings, which stop only deploys of the host they name:
+
+- A use that no rule opens yet ([Dependencies](#dependencies)).
+
 Reported as warnings, which don't stop a deploy:
 
+- A `uses:` port the target isn't known to listen on.
 - Application settings keys their application's catalogue doesn't know, or of the wrong kind.
 
 - A host's `settings:` against its type's schema in [schema/](schema/) (`<type>.json`, JSON Schema): a setting the role doesn't know, which it would ignore (often a typo), or a value of the wrong type or outside its range. They're warnings because all the files are checked together, so an error in one would stop deploys of every network. Settings the checks above already validate, such as an `openbao` host's `tls` and `pki`, are reported there, as errors.

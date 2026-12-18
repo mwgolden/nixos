@@ -73,9 +73,11 @@ CORES_RANGE = (1, 64)
 MEMORY_MB_RANGE = (512, 262144)
 
 HOST_KEYS = {"name", "type", "vm_id", "ip", "wan_ip", "full_clone", "cpu", "cores", "memory_mb",
-             "data_disk", "settings", "expose", "proxy", "zone", "reach", "core", "aliases"}
+             "data_disk", "settings", "expose", "proxy", "zone", "reach", "core", "aliases", "uses"}
 ZONES = ("lan", "dmz")
 REACH_KEYS = {"host", "port", "proto"}
+# uses: entries (docs/plans/HOST-DEPENDENCIES.md). port is optional.
+USES_KEYS = {"host", "port", "proto", "why"}
 EXPOSE_KEYS = {"name", "proto", "port", "wan_port"}
 PROXY_KEYS = {"name", "port", "external"}
 # Router ports forwarded to the proxy when a route on its network is external.
@@ -842,6 +844,9 @@ class _Checker:
         if "reach" in host:
             self.check_reach(net, where, host, zone)
 
+        if "uses" in host:
+            self.check_uses(net, where, host, kind)
+
         if kind == "router":
             wan_ip = _addr(host.get("wan_ip"))
             if wan_ip is None:
@@ -1024,6 +1029,89 @@ class _Checker:
                                   "Bare names are for DMZ hosts reaching the LAN; LAN hosts already reach the DMZ.")
             else:
                 self.pending_reach.append((net, where, label, target))
+
+    def check_uses(self, net, where, host, kind):
+        """uses: entries, the hosts this one depends on
+        (docs/plans/HOST-DEPENDENCIES.md). A bare name is a host on this
+        network, <network>.<host> one on another. Targets are checked in
+        run(), once every network's hosts are known."""
+        uses = host.get("uses")
+        if not isinstance(uses, list):
+            self.error(where, "uses must be a list.")
+            return
+        if kind == "router":
+            self.error(where, "uses isn't used on a router; set it on the host that depends on the other.")
+            return
+        seen = set()
+        for entry in uses:
+            if not isinstance(entry, dict):
+                self.error(where, f"uses entry {entry!r} must be a mapping with host, and optionally port, proto and why.")
+                continue
+            target = entry.get("host")
+            label = f"uses entry {target}" + (f":{entry['port']}" if "port" in entry else "")
+            for key in sorted(set(entry) - USES_KEYS):
+                self.error(where, f"{label}: unknown setting {key}.")
+            if not isinstance(target, str) or not target:
+                self.error(where, f"{label}: host must be a host's name, or <network>.<host> for a host "
+                                  "on another network.")
+                continue
+            port = None
+            if "port" in entry:
+                port = _int(entry["port"])
+                if port is None or not 1 <= port <= 65535:
+                    self.error(where, f"{label}: port must be from 1 to 65535.")
+                    continue
+            proto = entry.get("proto", "tcp")
+            if proto not in ("tcp", "udp"):
+                self.error(where, f"{label}: proto must be tcp or udp.")
+                continue
+            if "why" in entry and not isinstance(entry["why"], str):
+                self.error(where, f"{label}: why must be text.")
+            key = (target, port, proto)
+            if key in seen:
+                self.error(where, f"{label}: listed twice.")
+                continue
+            seen.add(key)
+            self.pending_uses.append((net, where, host, label, target, port, proto))
+
+    def check_use_target(self, net, where, host, label, target, port, proto):
+        """A uses: entry's target: an existing host other than this one, on a
+        network a rule could open the way to. Warns when the port isn't one
+        the target is known to listen on. Whether the rule exists is checked
+        on the inventory, as a problem that blocks deploying the host
+        (host_relations, unopened uses)."""
+        network, name = target.partition(".")[::2] if "." in target else (net["name"], target)
+        other_net = self.networks.get(network)
+        if other_net is None:
+            self.error(where, f"{label}: there is no network {network}.")
+            return
+        other = next((h for h in self.hosts_by_network.get(network, []) if h.get("name") == name), None)
+        if other is None:
+            self.error(where, f"{label}: {name} isn't a host of network {network}.")
+            return
+        if network == net["name"] and name == host.get("name"):
+            self.error(where, f"{label}: a host can't use itself.")
+            return
+        path = _use_path(net, host.get("zone", "lan"), other_net, other.get("zone", "lan"), other.get("type") == "router")
+        if path is None:
+            self.error(where, f"{label}: hosts on {net['name']} can't reach network {network}. An isolated "
+                              f"network's router lets its hosts reach only its upstream "
+                              f"({net.get('upstream')}), with reach:. Isolated networks don't reach each other.")
+            return
+        if port is not None and proto == "tcp" and port not in _known_ports(other, self.hosts_by_network.get(network, [])):
+            self.warn(where, f"{label}: {target} isn't known to listen on tcp {port}. "
+                             "Check the port, or ignore this if its role listens there without a setting.")
+
+    def check_unopened_uses(self, parsed):
+        """Uses a router would drop, from the inventory of files that are
+        otherwise valid. Warnings here, since the files can be saved on the
+        way to a fix; deploying the host stops on them (deploy_blocked)."""
+        try:
+            inventory = network_config_inventory({net["name"]: config for net, config in parsed})
+        except Exception:  # pylint: disable=broad-except
+            return  # Only valid files make an inventory; their errors are reported already.
+        for h in inventory["hosts"].values():
+            self.warnings.extend(h["deploy_blocked"])
 
     def check_upstream_reach(self, net, where, label, target, port, proto):
         """A reach: entry naming <network>.<host>: a host on this network's
@@ -1530,6 +1618,7 @@ class _Checker:
         self.pending_vpn_ports = []
         self.pending_reach = []
         self.pending_upstream_reach = []
+        self.pending_uses = []
         parsed = []
         # Networks first, so hosts can check against any network's settings.
         for item in network_files:
@@ -1586,6 +1675,8 @@ class _Checker:
                                   "DMZ hosts already reach each other.")
         for args in self.pending_upstream_reach:
             self.check_upstream_reach(*args)
+        for args in self.pending_uses:
+            self.check_use_target(*args)
         self.check_home_names()
         for net, config in parsed:
             self.check_security(net, config)
@@ -1599,6 +1690,8 @@ class _Checker:
             if upstream is not None:
                 self.check_address(upstream, where, "wan_ip", wan_ip)
         self.check_app_settings(app_settings)
+        if not self.errors:
+            self.check_unopened_uses(parsed)
         return self.errors
 
 
@@ -1808,6 +1901,12 @@ def network_config_inventory(network_configs):
                changes; it sees their connections from wan_ip.
       dns_name its name in its router's DNS server, <name>.<domain>, or ""
                on a home network, which has no DNS server here
+      uses     its uses: entries, {host (the host ID), port (None when
+               not given), proto, why, opened (see host_relations)}
+      deploy_blocked
+               why it can't be deployed yet, though the files are valid:
+               each use a router would drop (host_relations). Deploys of
+               it stop before changing anything; validation warns
     and each network has:
       router         the name of its router host, or ""
       router_id      that router's host ID, or ""
@@ -1998,8 +2097,22 @@ def network_config_inventory(network_configs):
                 # <name>.home.arpa and each alias, elsewhere <name>.<domain>.
                 "names": ([f"{n}.{HOME_SUFFIX}" for n in [h["name"]] + list(h.get("aliases") or [])]
                           if net["type"] == "home" else [f"{h['name']}.{net['domain']}"]),
+                "uses": [{"host": str(u["host"]) if "." in str(u["host"]) else host_id(name, u["host"]),
+                          "port": int(u["port"]) if u.get("port") is not None else None,
+                          "proto": u.get("proto", "tcp"), "why": u.get("why", ""), "opened": ""}
+                         for u in h.get("uses") or []],
+                "deploy_blocked": [],
             }
-    return {"networks": networks, "hosts": hosts}
+    inventory = {"networks": networks, "hosts": hosts}
+    for e in host_relations(inventory):
+        if e["source"] != "uses":
+            continue
+        for u in hosts[e["from"]]["uses"]:
+            if (u["host"], u["port"], u["proto"]) == (e["to"], e["port"], e["proto"]):
+                u["opened"] = e["opened"]
+        if e["blocked"]:
+            hosts[e["from"]]["deploy_blocked"].append(e["blocked"])
+    return inventory
 
 
 def _vpn(vpn, net, wan_ip):
@@ -2108,6 +2221,17 @@ def host_client_networks(vm, inventory):
     for r in vm.get("reached_from") or []:
         if r["wan_ip"] and f"{r['wan_ip']}/32" not in cidrs:
             cidrs.append(f"{r['wan_ip']}/32")
+    # Hosts on home networks that use it from another network: they
+    # connect with their own address, directly or through a port forward.
+    # (Uses from isolated networks arrive as their router's wan_ip, above.)
+    me = vm.get("id") or host_id(net["name"], vm["name"])
+    for other in inventory["hosts"].values():
+        if other["network"]["name"] == net["name"] or other["network"]["type"] != "home":
+            continue
+        if any(u["host"] == me for u in other.get("uses") or []):
+            ip = ipaddress.IPv4Address(other["ip"])
+            if not any(ip in ipaddress.IPv4Network(c) for c in cidrs):
+                cidrs.append(f"{other['ip']}/32")
     return cidrs
 
 
@@ -2258,6 +2382,58 @@ def _runner_gitea(h, inventory):
     return giteas[0]["id"] if len(giteas) == 1 else None
 
 
+def _use_path(src_net, src_zone, dst_net, dst_zone, dst_is_router):
+    """What stands between a host and one it uses: "open" when nothing
+    does, "reach" when the source's router drops it unless a reach: entry
+    (or, from a DMZ proxy, a proxy route) opens it, "expose" when the
+    target's router lets it in only through an expose: port forward, or
+    None when no rule can open it. src_net and dst_net are networks with
+    name, type and upstream, as the checker and the inventory have them."""
+    if src_net["name"] == dst_net["name"]:
+        return "reach" if src_zone == "dmz" and dst_zone == "lan" and not dst_is_router else "open"
+    if src_net["type"] == "isolated":
+        return "reach" if dst_net["name"] == src_net["upstream"] else None
+    if dst_net["type"] == "home" or dst_is_router:
+        return "open"
+    return "expose"
+
+
+def _use_opening(src, dst, use):
+    """(opened, blocked) for a use from host src to host dst: see
+    host_relations. A use without a port is opened by any rule between the
+    two with its proto."""
+    port, proto = use["port"], use["proto"]
+    path = _use_path(src["network"], src["zone"], dst["network"], dst["zone"], dst["type"] == "router")
+    if path == "open":
+        return "none needed", ""
+
+    def fits(rule_port, rule_proto):
+        return rule_proto == proto and (port is None or int(rule_port) == port)
+
+    what = f"{proto} {port}" if port is not None else f"any {proto} port"
+    port_text = port if port is not None else "<port>"
+    lead = f"host {src['name']} (network {src['network']['name']}): uses {use['host']} ({what})"
+    tail = f" Deploying {src['name']} stops until then."
+    if path == "reach":
+        same = src["network"]["name"] == dst["network"]["name"]
+        rules, target = ((src["network"]["dmz_rules"], dst["name"]) if same
+                         else (src["network"]["upstream_rules"], dst["id"]))
+        if any(r["src_host"] == src["name"] and r["dst_host"] == target and fits(r["port"], r["proto"])
+               for r in rules):
+            return "reach", ""
+        router = src["network"]["router"]
+        where = "from the DMZ" if same else "on another network"
+        proto_text = "" if proto == "tcp" else f", proto: {proto}"
+        return "", (f"{lead} {where}, which its router, {router}, drops. Add {{host: {target}, "
+                    f"port: {port_text}{proto_text}}} to its reach:, then redeploy {router}.{tail}")
+    if any(fits(e["port"], e["proto"]) for e in dst["expose"]):
+        return "expose", ""
+    router = dst["network"]["router"]
+    return "", (f"{lead}, which {dst['network']['name']}'s router, {router}, lets in only through a port "
+                f"forward. Add an expose: entry for {proto} {port_text} to {dst['name']} in "
+                f"networks/{dst['network']['name']}.yaml, then redeploy {router}.{tail}")
+
+
 def host_relations(inventory):
     """Every relationship between hosts that the network files declare,
     name or imply (docs/plans/HOST-DEPENDENCIES.md, section 2), as edges:
@@ -2272,12 +2448,18 @@ def host_relations(inventory):
       where   the setting it comes from, for messages
       order   whether to has to be up before from is deployed
               (ORDERING_SOURCES); network_config_deploy_order uses it
+    and uses edges (source uses, from a host's uses: entries) also have:
+      opened  what lets the connection through: "none needed", "reach"
+              (a reach: entry, or a DMZ proxy's route), "expose" (a port
+              forward on the target's router), or "" when nothing does
+      blocked when opened is "", the message saying so and what to add,
+              which also goes in the host's deploy_blocked; else ""
     in host order, without duplicates. reach: entries aren't edges: they
     open the firewall, and say nothing about what depends on what."""
     hosts = inventory["hosts"]
     edges, seen = [], set()
 
-    def add(src, dst, source, why, where, port=None, proto="tcp"):
+    def add(src, dst, source, why, where, port=None, proto="tcp", **extra):
         if not dst or src == dst or dst not in hosts:
             return
         key = (src, dst, source, port, proto)
@@ -2285,12 +2467,17 @@ def host_relations(inventory):
             return
         seen.add(key)
         edges.append({"from": src, "to": dst, "port": port, "proto": proto, "source": source,
-                      "why": why, "where": where, "order": source in ORDERING_SOURCES})
+                      "why": why, "where": where, "order": source in ORDERING_SOURCES, **extra})
 
     lookup = _host_lookup(inventory)
     for hid, h in hosts.items():
         net = h["network"]
         file = f"networks/{net['name']}.yaml"
+        for u in h.get("uses") or []:
+            if u["host"] in hosts:
+                opened, blocked = _use_opening(h, hosts[u["host"]], u)
+                add(hid, u["host"], "uses", u["why"], f"{file}: host {h['name']}, uses", port=u["port"],
+                    proto=u["proto"], opened=opened, blocked=blocked)
         if h["type"] != "router" and net["router_id"]:
             add(hid, net["router_id"], "router", "its gateway and DNS server", f"{file}: its router")
         if h["type"] in SECRET_TYPES:

@@ -55,6 +55,21 @@
       vars:
         network_config_name: "{{ network }}"
 
+    # Before pruning, so nothing changes. A host's use that its router
+    # would drop stops the whole network (docs/plans/HOST-DEPENDENCIES.md,
+    # section 4); fixing it is a change to the files.
+    - name: Require nothing to block deploying {{ network }}
+      ansible.builtin.assert:
+        that:
+          - deploy_blocked | length == 0
+        fail_msg: "{{ ['Nothing was changed. Fix these in the network files first:'] + deploy_blocked }}"
+        quiet: true
+      vars:
+        deploy_blocked: >-
+          {{ (network_configs | network_config_inventory).hosts.values()
+             | selectattr('network.name', 'equalto', network)
+             | map(attribute='deploy_blocked') | flatten }}
+
     # Before deploying, so a deleted VM frees its address for a new host.
     - name: Compare the network with Proxmox, and prune if asked
       ansible.builtin.include_role:

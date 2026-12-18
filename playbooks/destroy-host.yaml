@@ -70,6 +70,20 @@
       ansible.builtin.set_fact:
         destroy_vm: "{{ destroy_inventory.hosts[network ~ '.' ~ host] }}"
 
+    # A warning, not a refusal: the network files still say they use it
+    # (docs/plans/HOST-DEPENDENCIES.md). A router's users are checked below.
+    - name: Say which hosts use {{ host }}
+      ansible.builtin.debug:
+        msg: >-
+          These hosts use {{ host }} and will stop working without it:
+          {% for e in destroy_users %}{{ e.from }} ({{ e.source }}{{ ', ' ~ e.proto ~ ' ' ~ e.port if e.port else '' }}{{
+          ': ' ~ e.why if e.why else '' }}){{ ', ' if not loop.last else '.' }}{% endfor %}
+      when: destroy_users | length > 0
+      vars:
+        destroy_users: >-
+          {{ destroy_inventory | host_relations | selectattr('to', 'equalto', network ~ '.' ~ host)
+             | rejectattr('source', 'equalto', 'router') | list }}
+
     - name: Ask twice for a core host
       ansible.builtin.assert:
         that:

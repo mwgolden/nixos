@@ -143,7 +143,7 @@ function Settings({ name, draft, canEdit, model, hostId, network, appPending, ap
         <ul className="panel-list">
           {traffic.map((e, i) => (
             <li key={i}>
-              <span className={`line ${e.kind}`} aria-hidden /> {e.kind === "flow" ? "allowed" : "blocked"}:{" "}
+              <span className={`line ${e.kind}`} aria-hidden /> {e.kind === "flow" ? "allowed" : e.kind === "uses" ? "uses" : "blocked"}:{" "}
               {nodeName(e.from)} → {nodeName(e.to)}
               {e.lines.length > 0 && <div className="muted small">{edgeLabel(e)}</div>}
             </li>

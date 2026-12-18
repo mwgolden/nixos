@@ -190,13 +190,16 @@ def network_diagram_model(inventory, network, deployed):
               placeholder in an empty group). group
               is a group id or None; shape is box, circle or stadium;
               pending marks what isn't deployed. Hosts also have host (the
-              host ID), name, type and deployed, and reached_from (the
-              isolated networks whose upstream rules name it) when any;
+              host ID), name, type and deployed, reached_from (the
+              isolated networks whose upstream rules name it) when any,
+              and deploy_blocked (why deploying it stops) when any;
               router_ref has network;
               upstream_host has network, host, name, type and deployed.
       edges   [{"from", "to", "kind", "lines"}]: kind is link (a network
-              connection), flow (traffic the configuration allows) or
-              blocked. from and to are node or group ids.
+              connection), flow (traffic the configuration allows),
+              blocked, or uses (a host's uses: entry, to a host drawn
+              here; "not opened" when no rule lets it through). from and
+              to are node or group ids.
       pending the ids of the nodes not deployed, in file order (hosts,
               then other networks' routers)
     lines are a label's lines, unescaped."""
@@ -212,6 +215,8 @@ def network_diagram_model(inventory, network, deployed):
     def host(h, group, kind="host"):
         # Isolated networks whose routers hold its address, when any.
         extra = {"reached_from": [r["network"] for r in h["reached_from"]]} if h.get("reached_from") else {}
+        if h.get("deploy_blocked"):
+            extra["deploy_blocked"] = list(h["deploy_blocked"])
         node(_node(h["name"]), kind, _host_lines(h, net, deployed), group=group,
              pending=h["id"] not in deployed, host=h["id"], name=h["name"], type=h["type"],
              deployed=h["id"] in deployed, **extra)
@@ -335,6 +340,17 @@ def network_diagram_model(inventory, network, deployed):
         if blocked:
             edge("lan", "up", "blocked", "blocked: " + ", ".join(str(b) for b in blocked))
 
+    # What hosts here use, to the hosts drawn here (this network's, and
+    # the upstream hosts its rules reach).
+    drawn = {n["id"] for n in nodes}
+    for h in hosts:
+        for u in h.get("uses") or []:
+            dst = u["host"]
+            to = _node(dst.partition(".")[2]) if dst.partition(".")[0] == network else _upstream_node(dst)
+            if to in drawn:
+                edge(_node(h["name"]), to, "uses", _use_label(u), u["why"],
+                     "" if u.get("opened") else "not opened")
+
     by_host = {n.get("host"): n for n in nodes if n["kind"] in ("host", "router", "router_ref")}
     order = [h["id"] for h in hosts] + [n["host"] for n in nodes if n["kind"] == "router_ref"]
     pending = [by_host[i]["id"] for i in order if i in by_host and by_host[i]["pending"]]
@@ -343,7 +359,15 @@ def network_diagram_model(inventory, network, deployed):
 
 
 SHAPES = {"box": "[{}]", "circle": "(({}))", "stadium": "([{}])"}
-ARROWS = {"link": "<-->", "flow": "-.->", "blocked": "-.-x"}
+ARROWS = {"link": "<-->", "flow": "-.->", "blocked": "-.-x", "uses": "==>"}
+
+
+def _use_label(use):
+    """A uses: entry's port, as an edge or table shows it."""
+    return f"uses {use['proto']} {use['port']}" if use["port"] is not None else "uses"
+
+
+OPENED = {"none needed": "nothing needed", "reach": "reach:", "expose": "expose: on the target", "": "nothing: deploys stop"}
 
 
 def _flowchart(inventory, network, deployed):
@@ -454,6 +478,14 @@ def network_diagram(inventory, network, deployed):
         out += _table(["Host", "From", "Seen as", "Ports"],
                       [[h["name"], f"{r['network']} (router {r['router_id']})", r["wan_ip"],
                         ", ".join(p.replace("/", " ") for p in r["ports"])] for h, r in reached])
+    uses = [(h, u) for h in hosts for u in h.get("uses") or []]
+    if uses:
+        out += ["", "## Dependencies", "",
+                "The hosts each host here uses, from its uses: entries, and what lets the connection through.", ""]
+        out += _table(["From", "To", "Port", "Why", "Opened by"],
+                      [[h["name"], u["host"].partition(".")[2] if u["host"].partition(".")[0] == network else u["host"],
+                        f"{u['proto']} {u['port']}" if u["port"] is not None else "any",
+                        u["why"], OPENED[u.get("opened", "")]] for h, u in uses])
     if net["vpn"]:
         vpn = net["vpn"]
         out += ["", "## VPN", "",
