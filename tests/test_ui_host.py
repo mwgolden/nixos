@@ -30,6 +30,7 @@ FIXTURES = ROOT / "tests" / "fixtures" / "networks"
 ANSIBLE_PLAYBOOK = ROOT / ".venv" / "bin" / "ansible-playbook"
 sys.path.insert(0, str(ROOT / "plugins" / "filter"))
 
+import network_config as nc  # noqa: E402
 import ui_host  # noqa: E402
 
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq3x0b2uTzL7Wj9f0m1Jx8bJq2y1lY0y4Q0wJ7sX0aB nixlab admin\n"
@@ -128,9 +129,14 @@ class TestProxmox(unittest.TestCase):
 
 
 class TestPlaces(unittest.TestCase):
-    def test_new_clone_is_at_the_template_address(self):
+    def test_new_clone_is_at_its_own_address(self):
         self.assertEqual(ui_host.ui_host_places(SETTINGS, "", True, "192.168.1.10"),
-                         [{"ip": "192.168.1.10", "timeout": 240}])
+                         [{"ip": "192.168.1.2", "timeout": 240}])
+
+    def test_cloudinit_address_from_the_home_network(self):
+        final = ui_host.ui_host_vm(SETTINGS, network_files(), "vmbr0")["final"]
+        self.assertEqual(nc.proxmox_cloudinit_wanted(final),
+                         {"ipconfig0": "ip=192.168.1.2/24,gw=192.168.1.1", "nameserver": "192.168.1.1"})
 
     def test_existing_vm_own_address_first(self):
         places = ui_host.ui_host_places(SETTINGS, "", False, "192.168.1.10")

@@ -135,12 +135,14 @@ def ui_host_proxmox_errors(settings, vms):
 def ui_host_places(settings, description, new_clone, template_ip, timeout=240):
     """Where to look for the UI machine over SSH, in order: [{ip, timeout}].
 
-    A new clone boots at the template's address. An existing one is at its
-    own, or still at the template's if a first setup stopped before moving
-    it; an address recorded in its notes by an earlier setup comes first.
+    A new clone boots at its own address (cloud-init, set by
+    roles/proxmox_vm). An existing one is at its own, or, if it was made
+    from the template before cloud-init addresses and its first setup
+    stopped before moving it, still at the template's; an address recorded
+    in its notes by an earlier setup comes first.
     """
     if new_clone:
-        return [{"ip": str(template_ip), "timeout": timeout}]
+        return [{"ip": str(settings["ip"]), "timeout": timeout}]
     recorded = re.search(r"^nixlab-address: (\S+) on \S+$", description or "", re.M)
     order = [recorded.group(1)] if recorded else []
     order += [str(settings["ip"]), str(template_ip)]

@@ -12,18 +12,18 @@
 #
 # Then it creates the VM if it doesn't exist: a full clone of the template,
 # so a template rebuild can't break it, with no project tags, so
-# destroy-network and pruning never touch it. It starts it, finds it (a new
-# clone boots at the template's address), checks it is VM vm_id by its MAC
-# address and gives it its own SSH host keys, as deploys do, installs its
-# NixOS configuration (ui-host/configuration.nix.j2) and switches to it,
-# which moves it to its own address. Then it installs what the UI runs
+# destroy-network and pruning never touch it. A new clone gets its own
+# address through its cloud-init drive before it first starts, as deployed
+# VMs do. It starts it, finds it, checks it is VM vm_id by its MAC address
+# and gives it its own SSH host keys, as deploys do, then installs its
+# NixOS configuration (ui-host/configuration.nix.j2) and switches to it. Then it installs what the UI runs
 # from (tasks/ui-host-install.yml): the code, every time, and the network
 # repository and bootstrap set the first time only, from networks_from and
 # bootstrap_from in the settings (or -e ui_host_networks_from=<folder>
 # -e ui_host_bootstrap_from=<folder>).
 #
-# It holds the template lock throughout: no deploy clones onto the
-# template's address meanwhile, and the template isn't rebuilt under it.
+# It holds the template lock throughout, so the template isn't rebuilt
+# under it.
 
 - name: Set up the UI machine
   hosts: localhost
@@ -144,12 +144,16 @@
              'VM ' ~ ui_host.vm_id ~ ' (' ~ ui_host.name ~ ') would be created: a full clone of VM ' ~ template_vm_id
              ~ ' on ' ~ (ui_host.storage | default("the template's storage"))
              ~ ', untagged, with ' ~ (ui_host.cores | default(template_cores)) ~ ' cores and '
-             ~ (ui_host.memory_mb | default(template_memory_mb)) ~ ' MB, then configured and moved to '
+             ~ (ui_host.memory_mb | default(template_memory_mb)) ~ ' MB, starting on its own address through cloud-init, then configured at '
              ~ ui_host.ip ~ '.' }}
 
     - name: Stop here (ui_host_check_only)
       ansible.builtin.meta: end_play
       when: ui_host_check_only | bool
+
+    - name: Note where the UI machine goes
+      ansible.builtin.set_fact:
+        ui_host_place: "{{ ui_host | ui_host_vm(network_config_files, network_bridge) }}"
 
     - name: Create or update the UI machine's VM, and start it
       ansible.builtin.include_role:
@@ -163,21 +167,22 @@
         proxmox_vm_cpu_type: "{{ vm_cpu_type }}"
         proxmox_vm_cores: "{{ ui_host.cores | default(template_cores) }}"
         proxmox_vm_memory_mb: "{{ ui_host.memory_mb | default(template_memory_mb) }}"
+        # A new clone boots on its own address on the home LAN.
+        proxmox_vm_net0_bridge: "{{ ui_host_place.final.bridge }}"
+        proxmox_vm_cloudinit: "{{ ui_host_place.final | proxmox_cloudinit_wanted }}"
 
-    - name: Note where the UI machine goes
+    - name: Note where to look for the UI machine
       ansible.builtin.set_fact:
-        ui_host_place: "{{ ui_host | ui_host_vm(network_config_files, network_bridge) }}"
         ui_host_places: >-
           {{ ui_host | ui_host_places(proxmox_vm_config.description | default(''),
                                       proxmox_vm_new_clone, template_ip) }}
 
-    # A new clone has the template's host key, as did the last clone at the
-    # template's address, which got its own before it moved on.
+    # A new clone arrives at its address with the template's host key,
+    # which may differ from the one recorded there by a VM that used it.
     - name: Forget old SSH host keys
       ansible.builtin.known_hosts:
-        name: "{{ item }}"
+        name: "{{ ui_host.ip }}"
         state: absent
-      loop: "{{ [ui_host.ip, template_ip] }}"
       when: proxmox_vm_new_clone
 
     - name: Look for the UI machine
@@ -203,6 +208,9 @@
         fail_msg: >-
           VM {{ ui_host.vm_id }} ({{ ui_host.name }}) didn't answer SSH at
           {{ ui_host_places | map(attribute='ip') | join(', ') }}. Check in Proxmox that it is running.
+          {% if proxmox_vm_new_clone %}It is a new clone, which takes its address from its
+          cloud-init drive at boot: check its Cloud-Init settings in Proxmox (IP Config
+          should be {{ ui_host.ip }}), and its console for a nixlab-first-address line.{% endif %}
         quiet: true
 
     - name: Add the UI machine to the inventory
