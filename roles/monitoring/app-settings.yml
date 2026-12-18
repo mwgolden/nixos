@@ -1,6 +1,6 @@
 # How monitoring hosts take application settings: per-host values for
 # Grafana's grafana.ini, kept in app-settings/<network>/<host>.yaml beside
-# the network files (docs/plans/APP-SETTINGS.md). Read by
+# the network files (docs/plans/completed/APP-SETTINGS.md). Read by
 # plugins/filter/network_config.py.
 #
 # Checked against the grafana module of the nixpkgs flake.nix pins

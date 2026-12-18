@@ -22,7 +22,7 @@ if [ -z "${NIXOS_INSTALLER_AUTHORIZED_KEY:-}" ]; then
   fi
 fi
 # Each catalogue of an application's settings (roles/<type>/app-settings-keys.json,
-# docs/plans/APP-SETTINGS.md decision 11) records the version it was made
+# docs/plans/completed/APP-SETTINGS.md decision 11) records the version it was made
 # from. Say when the pinned one differs. Not an error: a stale catalogue
 # only warns about keys added since.
 for keys in roles/*/app-settings-keys.json; do

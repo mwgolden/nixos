@@ -1,6 +1,6 @@
 # How garage hosts take application settings: per-host values for
 # garage.toml, kept in app-settings/<network>/<host>.yaml beside the network
-# files (docs/plans/APP-SETTINGS.md). Read by plugins/filter/network_config.py.
+# files (docs/plans/completed/APP-SETTINGS.md). Read by plugins/filter/network_config.py.
 #
 # Checked against the garage module of the nixpkgs flake.nix pins
 # (nixos-26.05): services.garage.settings is pkgs.formats.toml, with

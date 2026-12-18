@@ -36,7 +36,7 @@
     mode: "0644"
 
 # The host's application settings, and what changes in them
-# (docs/plans/APP-SETTINGS.md).
+# (docs/plans/completed/APP-SETTINGS.md).
 - name: Install the application settings
   ansible.builtin.include_tasks: app-settings.yml
 

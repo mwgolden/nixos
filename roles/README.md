@@ -101,7 +101,7 @@ The switch can move the VM to a new address and bridge. Tasks after it run on th
 
 ### Application settings
 
-A type whose service has a free-form NixOS `settings` option can take [application settings](../networks/README.md#application-settings): any key of the application's own configuration, per host, in `app-settings/<network>/<host>.yaml`, with no change here. `app-settings.yml` turns it on ([docs/plans/APP-SETTINGS.md](../docs/plans/APP-SETTINGS.md); [gitea's](gitea/app-settings.yml) is a full example):
+A type whose service has a free-form NixOS `settings` option can take [application settings](../networks/README.md#application-settings): any key of the application's own configuration, per host, in `app-settings/<network>/<host>.yaml`, with no change here. `app-settings.yml` turns it on ([docs/plans/completed/APP-SETTINGS.md](../docs/plans/completed/APP-SETTINGS.md); [gitea's](gitea/app-settings.yml) is a full example):
 
 - `option`: the NixOS option the values are merged into, each value above the role's own definitions, such as `services.gitea.settings`.
 - `depth`: `2` for an ini file (a section, then a key), `1` for flat settings, `any` for TOML or JSON.

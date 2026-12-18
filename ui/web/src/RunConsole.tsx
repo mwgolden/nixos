@@ -180,7 +180,7 @@ function Recap({ events, host, onHost }: { events: RunEvent[]; host: string | nu
   );
 }
 
-/** What a deploy changed in each host's application settings (docs/plans/APP-SETTINGS.md), from the run's events. */
+/** What a deploy changed in each host's application settings (docs/plans/completed/APP-SETTINGS.md), from the run's events. */
 function AppSettingsChanges({ events, host }: { events: RunEvent[]; host: string | null }) {
   const byHost = new Map<string, string[]>();
   for (const e of events) {

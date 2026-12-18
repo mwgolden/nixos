@@ -1,6 +1,6 @@
 # How nats hosts take application settings: per-host values for
 # nats-server's configuration, kept in app-settings/<network>/<host>.yaml
-# beside the network files (docs/plans/APP-SETTINGS.md). Read by
+# beside the network files (docs/plans/completed/APP-SETTINGS.md). Read by
 # plugins/filter/network_config.py.
 #
 # roles/nats writes its own nats.conf rather than the NixOS module's

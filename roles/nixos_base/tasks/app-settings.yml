@@ -1,6 +1,6 @@
 # Installs the host's application settings: its
 # app-settings/<network>/<host>.yaml (vm.app_settings) as app-settings.json,
-# and app-settings.nix, which common.nix imports (docs/plans/APP-SETTINGS.md).
+# and app-settings.nix, which common.nix imports (docs/plans/completed/APP-SETTINGS.md).
 # Says what changes, and keeps the values the VM had in
 # app-settings.json.prev so a failed health check after the switch can put
 # them back (app-settings-health.yml). Writes nothing in check mode.

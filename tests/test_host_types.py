@@ -1,5 +1,5 @@
 """Every host type has what the project expects of one, wherever that is
-(docs/plans/APP-SETTINGS.md, phase 7; .claude/skills/host-types). A new
+(docs/plans/completed/APP-SETTINGS.md, phase 7; .claude/skills/host-types). A new
 type that misses a file or a list fails here, whether or not the skill was
 used to add it.
 
@@ -102,7 +102,7 @@ class Lists(unittest.TestCase):
 
 
 class AppSettings(unittest.TestCase):
-    """A type that takes application settings says how, fully (docs/plans/APP-SETTINGS.md)."""
+    """A type that takes application settings says how, fully (docs/plans/completed/APP-SETTINGS.md)."""
 
     def specs(self):
         return {k: nc.app_settings_spec(k) for k in TYPES if nc.app_settings_spec(k)}

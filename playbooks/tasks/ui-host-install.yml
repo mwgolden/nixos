@@ -364,7 +364,7 @@
             label: "{{ item.path | basename }}"
 
         # Each host's application settings, beside the network files
-        # (docs/plans/APP-SETTINGS.md).
+        # (docs/plans/completed/APP-SETTINGS.md).
         - name: Look for application settings
           ansible.builtin.stat:
             path: "{{ ui_host_networks_src }}/app-settings"

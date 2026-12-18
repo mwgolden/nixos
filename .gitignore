@@ -240,6 +240,6 @@ __marimo__/
 # addresses, port forwards and users, so they stay out of the repository.
 # networks/examples/ and networks/schema/ are still committed.
 networks/*.yaml
-# Each host's application settings, beside them (docs/plans/APP-SETTINGS.md).
+# Each host's application settings, beside them (docs/plans/completed/APP-SETTINGS.md).
 networks/app-settings/
 docs/network-diagrams/

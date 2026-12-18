@@ -1,6 +1,6 @@
 # Plan: application settings outside the network file
 
-A host's `settings:` in its network file only takes what its type's schema lists ([networks/schema/](../../networks/schema/), `additionalProperties: false`). Each new application setting therefore needs a code change: the schema, the role's defaults, its NixOS template, a test, the README, a merge, an update of the UI machine, and only then the edit and a deploy. Gitea's import settings went that way (`migrations_allow_local_networks` and `migrations_allowed_domains`, commit `9ba910c`, now on `main`) for two lines of `app.ini`.
+A host's `settings:` in its network file only takes what its type's schema lists ([networks/schema/](../../../networks/schema/), `additionalProperties: false`). Each new application setting therefore needs a code change: the schema, the role's defaults, its NixOS template, a test, the README, a merge, an update of the UI machine, and only then the edit and a deploy. Gitea's import settings went that way (`migrations_allow_local_networks` and `migrations_allowed_domains`, commit `9ba910c`, now on `main`) for two lines of `app.ini`.
 
 This plan adds **application settings**: per-host values for the application's own configuration (gitea's `app.ini`, grafana's `grafana.ini`, …), kept beside the network file in the network repository and edited from the web UI. NixOS picks them up at the next deploy of that host. Setting a new key needs no code change.
 
@@ -24,7 +24,7 @@ Done, phases 1–7 (2026-12-17), on `feature/app-settings`. Decided with the own
   - **Decision 12's check is built in for two types:** the PostgreSQL module's `checkConfig` checks `postgresql.conf` when the configuration is built, and `roles/nats` already ran `nats-server -t` on its `nats.conf` when built, so its values are added to that file and checked with it. Neither needed a `check:` field; no type does yet.
   - **nats** doesn't use `services.nats.settings`: its role writes its own `nats.conf` (the password comes from the environment) and forces `ExecStart`. Its `nats.nix` declares `nixlab.nats.settings` (`pkgs.formats.json` type, so per-value priorities work), whose values become `"key": <JSON>` lines at the end of the file.
   - **Grafana** reads `$__file{…}`, `$__env{…}` and `$__vault{…}` into a setting, as gitea does `#name#`: such values are refused (`refuse_values`).
-- [x] Phase 5: docs. [networks/README.md](../../networks/README.md#application-settings) (a section, and the intro, `settings` row, derived and validation lists), each supporting role's README (a section with its option, reserved keys, catalogue and health check, and `app-settings.yml` in its Files table; gitea's import instructions now use application settings, the old settings marked deprecated), [roles/README.md](../../roles/README.md) (how a type turns them on), [ui/README.md](../../ui/README.md#topology), and [ARCHITECTURE.md](../ARCHITECTURE.md) decision 21. Relative links checked.
+- [x] Phase 5: docs. [networks/README.md](../../../networks/README.md#application-settings) (a section, and the intro, `settings` row, derived and validation lists), each supporting role's README (a section with its option, reserved keys, catalogue and health check, and `app-settings.yml` in its Files table; gitea's import instructions now use application settings, the old settings marked deprecated), [roles/README.md](../../../roles/README.md) (how a type turns them on), [ui/README.md](../../../ui/README.md#topology), and [ARCHITECTURE.md](../../ARCHITECTURE.md) decision 21. Relative links checked.
 - [x] Phase 6: live, on `home.gitea`, run by the owner from the web UI. A setting saved in the host panel (`api.DEFAULT_MAX: 10`) was deployed, and the run showed it as one change. A value that stops gitea starting (`cache.ADAPTER: memcache` with nothing listening at `cache.HOST`) failed the health check, and the deploy rolled back with gitea back up. `migrations_*` moved to `app-settings/home/gitea.yaml` (`ALLOW_LOCALNETWORKS`, `ALLOWED_DOMAINS`), then decision 10's step 2: the schema properties, defaults, template lines and README text are gone, and a network file that still has one fails validation, naming the application setting (`MOVED_SETTINGS`), without the schema's unknown-setting warning as well.
   - **A rollback restores the VM, not the repository:** the saved file still held the values that broke gitea, so the next deploy would fail the same way until they were deleted. As designed (a deploy never writes the network repository), but easy to miss. The host shows "not applied", since failed runs don't count as installing anything. A possible follow-up: a **Revert to deployed** action that loads the last good run's values into the draft, and a line in the failed run's message saying the saved file still holds the bad values.
   - Not reported checked live: overriding a role default, the reserved and secret-looking keys refused in the UI, the misspelled-key suggestion, and the viewer's read-only view. Each is covered by the tests and the headless check of phase 3.
@@ -66,7 +66,7 @@ Decisions 1, 8, 9, 10, 11, 12 and 13 were made with the owner; the others are th
 `app-settings/<network>/<host>.yaml` in the network repository, one per host ID. Hosts of the same type on different networks, such as `home.gitea` and `agent-developer.gitea`, have their own files and their own values. Nothing is shared between them or inherited from a type-wide default; copying a setting to another host is a save on that host.
 - It's in git, so it's reviewed, committed and released with the network files, and kept wherever the network repository's remote is (gitea on home). The UI's **Download backup** doesn't hold the network repository today, and this doesn't change that.
 - Its history and diffs are that host's alone, and the host's panel lists its commits.
-- It's in a folder, so the `*.yaml` scan that finds network files ([ui/server/networks.py](../../ui/server/networks.py)) doesn't pick it up.
+- It's in a folder, so the `*.yaml` scan that finds network files ([ui/server/networks.py](../../../ui/server/networks.py)) doesn't pick it up.
 - The file follows the host. The UI has no rename: a rename is a draft that removes one host and adds another. So when a save removes a host that has a file, the review lists the file and offers to move it to a host the same save adds, of the same type, or to delete it, both in the save's commit. A file whose host is gone is a validation error, so none is left behind by hand.
 
 Rejected: one file per network (`<network>.app-settings.yaml`), where every host's change touches the same file, and a block inside the network file (section 2).
@@ -267,19 +267,19 @@ The postgres and nats lines are for phase 4. Each role's file is checked against
 
 | Area | Change |
 |---|---|
-| Inventory ([network_config.py](../../plugins/filter/network_config.py)) | `network_config_inventory` takes the files as a second argument, `{network: {host: values}}`, and puts each on its host as `app_settings`. |
-| Reading the files | Every place that only reads top-level `*.yaml` must read `app-settings/` too: [roles/network_config/tasks/main.yml](../../roles/network_config/tasks/main.yml) (`find` with `patterns: "*.yaml"`), `ui/server/networks.py` (`names()` and `inventory()`), `ui/server/releases.py` (`committed_texts`, which the release checks use), and the first install from a plain folder in [playbooks/tasks/ui-host-install.yml](../../playbooks/tasks/ui-host-install.yml) (`find` and `git add -- *.yaml`). The folder they come from is the same: `releases/selected`, `$NIXLAB_NETWORKS_DIR` or `networks/`. |
+| Inventory ([network_config.py](../../../plugins/filter/network_config.py)) | `network_config_inventory` takes the files as a second argument, `{network: {host: values}}`, and puts each on its host as `app_settings`. |
+| Reading the files | Every place that only reads top-level `*.yaml` must read `app-settings/` too: [roles/network_config/tasks/main.yml](../../../roles/network_config/tasks/main.yml) (`find` with `patterns: "*.yaml"`), `ui/server/networks.py` (`names()` and `inventory()`), `ui/server/releases.py` (`committed_texts`, which the release checks use), and the first install from a plain folder in [playbooks/tasks/ui-host-install.yml](../../../playbooks/tasks/ui-host-install.yml) (`find` and `git add -- *.yaml`). The folder they come from is the same: `releases/selected`, `$NIXLAB_NETWORKS_DIR` or `networks/`. |
 | `.gitignore` | `networks/app-settings/`, beside `networks/*.yaml`: in a code checkout they're your own settings, not the project's. |
 | Validation | For each file: the network and host exist; the host's type has `app-settings.yml`; shape matches `depth`; scalars only; no reserved or secret-looking key; a file for a host that's gone is an error. Same messages from `validate-network.yaml`, the UI's checks, and the release checks. |
-| Delivery ([roles/nixos_base](../../roles/nixos_base/tasks/main.yml)) | Write `app-settings.json` and `app-settings.nix` for every host, empty for types without support. Each supporting role's `configuration.nix` imports `./app-settings.nix`. |
+| Delivery ([roles/nixos_base](../../../roles/nixos_base/tasks/main.yml)) | Write `app-settings.json` and `app-settings.nix` for every host, empty for types without support. Each supporting role's `configuration.nix` imports `./app-settings.nix`. |
 | Gitea role | `roles/gitea/app-settings.yml`, with its `health` check; `migrations_*` deprecated, then removed (decision 10). |
 | Web UI server | Read, preview and save the file through the network repository's save path: base hash, refusal while a run uses the network, one commit, push. Today a save is one file's text and hash; it becomes a set of files (the network file and any application settings files it touches, each with its hash) in one commit, so a host removal and its file's move or deletion land together. The host's History tab (`/api/networks/{name}/history`, which logs `<name>.yaml` only) adds the commits of `app-settings/<network>/<host>.yaml`. |
 | Web UI | A section in the host panel, and changes to the draft and review, editor, topology, Networks, Releases, run console and Destroy pages (phase 3's table). |
 | Releases | A release is a tag of the whole repository, so it holds the files. The release checks read them (`committed_texts`, above), and the preview's diff, `git diff -- *.yaml`, already includes files in subfolders. |
 | Backup | Nothing new: the files live in the network repository and its remote, like the network files. |
 | Known keys (decision 11) | `scripts/app-settings-keys <type>`, `roles/<type>/app-settings-keys.json`, the warnings in validation, and the version check in `scripts/check-flake.sh`. |
-| Deploy ([roles/nixos_base](../../roles/nixos_base/tasks/switch.yml)) | The application's check between build and switch where the role names one (decision 12); keeping `app-settings.json.prev`, and the rollback with the health check after the switch (decision 13). |
-| Claude skills ([.claude/skills/](../../.claude/skills/)) | A new `host-types` skill, and the stale parts of `ansible-role` fixed (phase 7). |
+| Deploy ([roles/nixos_base](../../../roles/nixos_base/tasks/switch.yml)) | The application's check between build and switch where the role names one (decision 12); keeping `app-settings.json.prev`, and the rollback with the health check after the switch (decision 13). |
+| Claude skills ([.claude/skills/](../../../.claude/skills/)) | A new `host-types` skill, and the stale parts of `ansible-role` fixed (phase 7). |
 | Tests | Validation cases, including the catalogue's warnings; the rendered `app-settings.nix` and JSON; a Nix evaluation of gitea with values, with a user value replacing a role default, and with `{}`; the rollback tasks, with a health check made to fail. |
 
 ## 6. Phases
@@ -332,10 +332,10 @@ In order of how often they're likely to need it, each with its own `app-settings
 - `garage`: `services.garage.settings` (reserving `rpc_*`, paths and ports)
 
 ### Phase 5: docs
-- [networks/README.md](../../networks/README.md): a section on application settings, the file's place and format, and when to use `settings:` instead.
+- [networks/README.md](../../../networks/README.md): a section on application settings, the file's place and format, and when to use `settings:` instead.
 - Each supporting role's README: its option and reserved keys.
-- [ui/README.md](../../ui/README.md): the panel section.
-- [docs/ARCHITECTURE.md](../ARCHITECTURE.md): a decision, "Application settings beside the network file".
+- [ui/README.md](../../../ui/README.md): the panel section.
+- [docs/ARCHITECTURE.md](../../ARCHITECTURE.md): a decision, "Application settings beside the network file".
 
 ### Phase 6: live, on `home.gitea`
 - Set a harmless key (`repository.DEFAULT_BRANCH`) from the UI, save, deploy `home.gitea`, and check `app.ini` on the VM.
@@ -347,7 +347,7 @@ In order of how often they're likely to need it, each with its own `app-settings
 - As a viewer: the values and history show, and nothing can be saved.
 
 ### Phase 7: a Claude skill for adding hosts and host types
-Adding a host type touches about twenty files outside its role, and this plan adds four more per type (`app-settings.yml`, the catalogue, a check, a health check). The knowledge is spread over [roles/README.md](../../roles/README.md) (its file list), the `ansible-role`, `nixos-module`, `openbao-ops` and `ui-frontend` skills, and commit `d058e6f` (nats). This phase gathers it into one project skill, `.claude/skills/host-types/SKILL.md`, written once phases 1–6 are done so it describes what exists.
+Adding a host type touches about twenty files outside its role, and this plan adds four more per type (`app-settings.yml`, the catalogue, a check, a health check). The knowledge is spread over [roles/README.md](../../../roles/README.md) (its file list), the `ansible-role`, `nixos-module`, `openbao-ops` and `ui-frontend` skills, and commit `d058e6f` (nats). This phase gathers it into one project skill, `.claude/skills/host-types/SKILL.md`, written once phases 1–6 are done so it describes what exists.
 
 **What it covers, in two parts:**
 1. **Adding a host of an existing type to a network**, the common case:
@@ -357,7 +357,7 @@ Adding a host type touches about twenty files outside its role, and this plan ad
    - checking with `validate-network.yaml`, then deploying only with the user's go-ahead, and what to redeploy after (the router for `expose:` and `reach:`, the host for application settings).
 2. **Adding a new host type**, as a checklist with the reason for each item:
    - the role: `defaults/main.yml`, the four task files, `files/configuration.nix` and `templates/<type>.nix.j2`, `ports.yml`'s expected listeners, `env.example` and `secrets.yaml`, `README.md`;
-   - registration: `HOST_TYPES` and the data-disk list in [network_config.py](../../plugins/filter/network_config.py), the data-disk type list in [playbooks/destroy-host.yaml](../../playbooks/destroy-host.yaml), [networks/schema/](../../networks/schema/)`<type>.json` (with `additionalProperties: false`, descriptions the UI shows, and `x-advanced`), and `roles/README.md`'s type list;
+   - registration: `HOST_TYPES` and the data-disk list in [network_config.py](../../../plugins/filter/network_config.py), the data-disk type list in [playbooks/destroy-host.yaml](../../../playbooks/destroy-host.yaml), [networks/schema/](../../../networks/schema/)`<type>.json` (with `additionalProperties: false`, descriptions the UI shows, and `x-advanced`), and `roles/README.md`'s type list;
    - application settings: `app-settings.yml` (`option`, `depth`, `docs`, `reserved` paths), the catalogue from `scripts/app-settings-keys`, a `check` command if the application has one, and the health check the rollback uses; or a note in its README that the type has none, and why;
    - security: HTTPS and certificates from the network's PKI where it serves a web interface, its firewall ports, which secrets go to OpenBao, and nothing secret in the Nix store;
    - the web UI: nothing by hand for the palette and forms, which come from the schema; the Secrets page and diagrams where the type has something special;

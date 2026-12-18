@@ -1,5 +1,5 @@
 """Tests for reach: entries naming a host on the upstream network
-(docs/plans/UPSTREAM-REACH.md): validation, the inventory they give, and
+(docs/plans/completed/UPSTREAM-REACH.md): validation, the inventory they give, and
 what uses it.
 
     .venv/bin/python -m unittest discover -s tests

@@ -2,7 +2,7 @@
 # sets nixlab_lock (network or template). The lock itself is taken by
 # plugins/callback/nixlab_lock.py, which runs inside ansible-playbook for
 # the whole run; these tasks stop the run if it couldn't be taken. See
-# docs/plans/WEB-UI.md, "Run locks".
+# docs/plans/completed/WEB-UI.md, "Run locks".
 #
 # -e nixlab_lock=false skips it.
 

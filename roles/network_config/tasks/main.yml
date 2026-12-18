@@ -41,7 +41,7 @@
     label: "{{ item.path | basename }}"
 
 # Each host's application settings, app-settings/<network>/<host>.yaml
-# beside the network files (docs/plans/APP-SETTINGS.md). Checked with them.
+# beside the network files (docs/plans/completed/APP-SETTINGS.md). Checked with them.
 - name: Read the application settings
   ansible.builtin.set_fact:
     network_config_app_settings: "{{ network_config_dir_used | app_settings_load }}"

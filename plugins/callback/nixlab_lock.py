@@ -1,5 +1,5 @@
 """Run locks: one run at a time per network, and none during a template
-build. See docs/plans/WEB-UI.md, "Run locks".
+build. See docs/plans/completed/WEB-UI.md, "Run locks".
 
 A playbook asks for locks with a play variable on its first play:
 
@@ -36,7 +36,7 @@ DOCUMENTATION = """
     short_description: Run locks for this project's playbooks
     description:
       - Takes the locks a play asks for with the nixlab_lock variable.
-      - See docs/plans/WEB-UI.md.
+      - See docs/plans/completed/WEB-UI.md.
 """
 
 KINDS = ("network", "template")

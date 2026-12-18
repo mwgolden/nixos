@@ -1,5 +1,5 @@
 // A draft of one network file, and of its hosts' application settings files
-// (app-settings/<network>/<host>.yaml, docs/plans/APP-SETTINGS.md): edits
+// (app-settings/<network>/<host>.yaml, docs/plans/completed/APP-SETTINGS.md): edits
 // sent to the server's preview (POST /api/networks/{name}/preview), which
 // makes them in the YAML keeping its comments and layout and answers with
 // the new texts, their checks and their diffs from the files on disk.

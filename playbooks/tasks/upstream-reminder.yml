@@ -1,5 +1,5 @@
 # Which routers to redeploy after deploying hosts that isolated networks'
-# upstream rules name (docs/plans/UPSTREAM-REACH.md, decision 6). Those
+# upstream rules name (docs/plans/completed/UPSTREAM-REACH.md, decision 6). Those
 # routers hold the hosts' addresses; validation can't see what they have
 # deployed, so after an address change they must be redeployed by hand.
 #

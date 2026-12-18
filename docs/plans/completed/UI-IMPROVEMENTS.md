@@ -38,7 +38,7 @@ The spec was written without this repository in front of it. Where they disagree
 
 ### 2.1 Topology canvas in d3 (spec: Topology canvas)
 
-Replace the fixed React Flow layout in [Topology.tsx](../../ui/web/src/Topology.tsx) with an SVG view drawn with d3, with the same props, so the network page can switch between the two until the d3 one covers everything.
+Replace the fixed React Flow layout in [Topology.tsx](../../../ui/web/src/Topology.tsx) with an SVG view drawn with d3, with the same props, so the network page can switch between the two until the d3 one covers everything.
 
 - Networks as padded hulls around their hosts, hosts as cards with a state dot and type badge, links between them.
 - Zoom, pan, Fit, a minimap; drag to pin a host, positions saved per network; Re-layout clears the pins.
@@ -58,7 +58,7 @@ Selecting a host opens a resizable right-hand panel on the network page, instead
 
 ### 2.3 Forms from the schema (spec: Field types, Behaviour)
 
-Grow the Editor's form generator ([Editor.tsx](../../ui/web/src/Editor.tsx) `fromSchema`) so fewer settings need the YAML tab.
+Grow the Editor's form generator ([Editor.tsx](../../../ui/web/src/Editor.tsx) `fromSchema`) so fewer settings need the YAML tab.
 
 - Every field gets an (i) tooltip from its schema `description`, default and allowed values.
 - Defaults show as placeholders; a field writes only once changed; a reset arrow returns it to the default.

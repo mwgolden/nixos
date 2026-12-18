@@ -1,6 +1,6 @@
 # How postgres hosts take application settings: per-host postgresql.conf
 # parameters, kept in app-settings/<network>/<host>.yaml beside the network
-# files (docs/plans/APP-SETTINGS.md). Read by plugins/filter/network_config.py.
+# files (docs/plans/completed/APP-SETTINGS.md). Read by plugins/filter/network_config.py.
 #
 # Checked against the postgresql module of the nixpkgs flake.nix pins
 # (nixos-26.05): services.postgresql.settings is flat, one parameter per

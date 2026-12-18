@@ -113,7 +113,7 @@ class AppSettingsDraft(BaseModel):
 class PreviewRequest(BaseModel):
     text: str | None = None
     changes: list[dict] = []
-    # Hosts' application settings, by host name (docs/plans/APP-SETTINGS.md).
+    # Hosts' application settings, by host name (docs/plans/completed/APP-SETTINGS.md).
     app_settings: dict[str, AppSettingsDraft] = {}
 
 
@@ -644,7 +644,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             c["app_settings"] = []
             commits[c["commit"]] = c
         # Commits to the hosts' application settings, whose History shows
-        # them too (docs/plans/APP-SETTINGS.md).
+        # them too (docs/plans/completed/APP-SETTINGS.md).
         folder = f"{networks.nc.APP_SETTINGS_DIR}/{name}/"
         out = repo.git("log", "-30", "--format=%x01%H%x00%h%x00%s%x00%an%x00%aI", "--name-only", "--", folder,
                        check=False) or ""
@@ -715,7 +715,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
 
     def remove_network_file(name, author):
         """Deletes networks/<name>.yaml and its layout, committing that. Returns a message."""
-        # With the hosts' application settings (docs/plans/APP-SETTINGS.md).
+        # With the hosts' application settings (docs/plans/completed/APP-SETTINGS.md).
         apps = [networks.app_rel(name, host) for host in networks.app_texts(name)]
         files = [f"{name}.yaml", f"{name}.layout.json"] + apps
         for f in files:

@@ -1,4 +1,4 @@
-// A host's application settings (docs/plans/APP-SETTINGS.md): its values for
+// A host's application settings (docs/plans/completed/APP-SETTINGS.md): its values for
 // the application's own configuration, such as gitea's app.ini, kept in
 // app-settings/<network>/<host>.yaml beside the network file. Shown in the
 // host panel and the editor. Edits go to the page's draft with the network

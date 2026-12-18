@@ -1,6 +1,6 @@
 # Web UI
 
-A web front end over this repository. The plans it was built from, step by step, are [docs/plans/WEB-UI.md](../docs/plans/WEB-UI.md) and, for the topology, panel, drawers and Admin page, [docs/plans/UI-IMPROVEMENTS.md](../docs/plans/UI-IMPROVEMENTS.md).
+A web front end over this repository. The plans it was built from, step by step, are [docs/plans/completed/WEB-UI.md](../docs/plans/completed/WEB-UI.md) and, for the topology, panel, drawers and Admin page, [docs/plans/completed/UI-IMPROVEMENTS.md](../docs/plans/completed/UI-IMPROVEMENTS.md).
 
 It:
 

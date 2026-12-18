@@ -140,7 +140,7 @@ The router's DNS server answers for every host on both bridges. DMZ hosts can lo
 
 ## Reaching upstream hosts
 
-An isolated network's router drops every connection to private networks (`blocked_networks`), the home LAN included. A `reach:` entry naming a host ID, `<upstream>.<host>`, opens one port on one host of the network's upstream, for one host here (docs/plans/UPSTREAM-REACH.md):
+An isolated network's router drops every connection to private networks (`blocked_networks`), the home LAN included. A `reach:` entry naming a host ID, `<upstream>.<host>`, opens one port on one host of the network's upstream, for one host here (docs/plans/completed/UPSTREAM-REACH.md):
 
 ```yaml
 # networks/agent-developer.yaml (upstream: home)
@@ -170,7 +170,7 @@ Postgres's `settings.allowed_networks` takes network names as well as subnets. L
 
 ## Application settings
 
-`settings:` holds what the project works things out from: ports, HTTPS, routes, firewall rules, addresses. Everything else in an application's own configuration, such as gitea's `app.ini` or `postgresql.conf`, goes in the host's **application settings**: `app-settings/<network>/<host>.yaml`, beside the network files ([docs/plans/APP-SETTINGS.md](../docs/plans/APP-SETTINGS.md)). Any key the application takes can be set there without a change to this project.
+`settings:` holds what the project works things out from: ports, HTTPS, routes, firewall rules, addresses. Everything else in an application's own configuration, such as gitea's `app.ini` or `postgresql.conf`, goes in the host's **application settings**: `app-settings/<network>/<host>.yaml`, beside the network files ([docs/plans/completed/APP-SETTINGS.md](../docs/plans/completed/APP-SETTINGS.md)). Any key the application takes can be set there without a change to this project.
 
 ```yaml
 # app-settings/home/gitea.yaml: merged into services.gitea.settings, so each top-level key is an app.ini section

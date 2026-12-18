@@ -1,6 +1,6 @@
 # How gitea hosts take application settings: per-host values for app.ini,
 # kept in app-settings/<network>/<host>.yaml beside the network files
-# (docs/plans/APP-SETTINGS.md). Read by plugins/filter/network_config.py.
+# (docs/plans/completed/APP-SETTINGS.md). Read by plugins/filter/network_config.py.
 #
 # Checked against the gitea module of the nixpkgs flake.nix pins
 # (nixos-26.05, gitea 1.27.3):

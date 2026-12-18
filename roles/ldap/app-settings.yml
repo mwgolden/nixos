@@ -1,6 +1,6 @@
 # How ldap hosts take application settings: per-host values for lldap's
 # lldap_config.toml, kept in app-settings/<network>/<host>.yaml beside the
-# network files (docs/plans/APP-SETTINGS.md). Read by
+# network files (docs/plans/completed/APP-SETTINGS.md). Read by
 # plugins/filter/network_config.py.
 #
 # Checked against the lldap module of the nixpkgs flake.nix pins

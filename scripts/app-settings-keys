@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Makes roles/<type>/app-settings-keys.json, the catalogue of known keys
-# that validation warns against (docs/plans/APP-SETTINGS.md, decision 11),
+# that validation warns against (docs/plans/completed/APP-SETTINGS.md, decision 11),
 # from the application's own reference in the nixpkgs flake.nix pins.
 #
 #   scripts/app-settings-keys gitea

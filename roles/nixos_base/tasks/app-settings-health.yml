@@ -4,7 +4,7 @@
 # accept connections, for services without HTTP), and
 # when it fails, rolls back to the previous NixOS generation with the
 # settings the VM had (app-settings.json.prev), checks again, and fails the
-# run naming the changed keys (docs/plans/APP-SETTINGS.md, decision 13).
+# run naming the changed keys (docs/plans/completed/APP-SETTINGS.md, decision 13).
 # The whole generation goes back, so anything else the deploy changed on
 # the VM does too; the next deploy puts it back once the value is fixed.
 #

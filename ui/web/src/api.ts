@@ -45,7 +45,7 @@ export interface NetworkFile extends Validation {
   app_settings?: Record<string, AppSettingsFile>; // by host name
 }
 
-/** A host's application settings file (docs/plans/APP-SETTINGS.md), on disk and in the draft. */
+/** A host's application settings file (docs/plans/completed/APP-SETTINGS.md), on disk and in the draft. */
 export interface AppSettingsFile {
   file: string; // app-settings/<network>/<host>.yaml
   text: string; // the draft's, "" when it doesn't exist

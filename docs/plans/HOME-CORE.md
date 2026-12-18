@@ -12,7 +12,7 @@ Workstations, and phones, become clients: they open the UI over HTTPS and log in
 
 ## Progress
 
-Decisions made (2026-12-12): every recommendation in section 8 is taken. The UI work (this plan) comes before [UPSTREAM-REACH.md](UPSTREAM-REACH.md). Only one person uses the UI for now, and not from a phone. The work is split into stories in [HOME-CORE-ROADMAP.md](HOME-CORE-ROADMAP.md), which tracks progress. Home's secrets move into OpenBao after migration, from the UI machine (6.3, step 7), not before it (decided 2026-12-13).
+Decisions made (2026-12-12): every recommendation in section 8 is taken. The UI work (this plan) comes before [UPSTREAM-REACH.md](completed/UPSTREAM-REACH.md). Only one person uses the UI for now, and not from a phone. The work is split into stories in [HOME-CORE-ROADMAP.md](HOME-CORE-ROADMAP.md), which tracks progress. Home's secrets move into OpenBao after migration, from the UI machine (6.3, step 7), not before it (decided 2026-12-13).
 
 ## Ground rule: agent-developer is left alone
 
@@ -30,7 +30,7 @@ What changed for that deploy so far:
 - **S10.1:** every deploy of an `openbao` host makes and renews `nixlab-admin`, so agent-developer's next deploy of `agent-developer.openbao` writes the `nixlab-admin` policy there and makes `secrets/agent-developer/openbao-admin-token`. It adds a policy and a token and changes nothing else ([roles/openbao/README.md](../../roles/openbao/README.md), The admin token).
 - **S10.2:** that deploy, and every later one, uses its admin token instead of the root token, except to make an authority's own keys. The deploys of agent-developer's other hosts sign their TLS certificates (from `home.openbao`'s `pki-agent-developer/`) and SSH host certificates with the admin token of the OpenBao that signs them, once that one has made it. Backups of `agent-developer.openbao` use its admin token too.
 
-[UPSTREAM-REACH.md](UPSTREAM-REACH.md) does modify agent-developer (gitea moves out, `reach:` entries go in). It comes after this plan, and starts by lifting this rule deliberately.
+[UPSTREAM-REACH.md](completed/UPSTREAM-REACH.md) does modify agent-developer (gitea moves out, `reach:` entries go in). It comes after this plan, and starts by lifting this rule deliberately.
 
 ## 1. Target
 
@@ -234,7 +234,7 @@ An install made before this plan, like the current one, has the template, `home.
 7. **Home's secrets into OpenBao** (4.1) and the narrower token (4.3), as their own steps, once the UI machine is the one deploying.
 8. **Remove the workstation's copies:** `secrets/` (after the backup in 4.4), `proxmox/.env`, and its `networks/*.yaml`. The workstation keeps its SSH keys and a clone of the code repository; from then on a terminal deploy from it stops, since it has no secrets.
 
-Moving gitea from agent-developer to home ([UPSTREAM-REACH.md](UPSTREAM-REACH.md), section 6) is separate, and can come before or after.
+Moving gitea from agent-developer to home ([UPSTREAM-REACH.md](completed/UPSTREAM-REACH.md), section 6) is separate, and can come before or after.
 
 ### 6.4 Protecting the core
 

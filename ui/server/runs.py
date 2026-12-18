@@ -405,7 +405,7 @@ class Runs:
     def applied_app_settings(self, host_ids):
         """{host ID: {"values", "run", "finished"}}: the application settings
         the newest run that reached each host without failing on it
-        installed (docs/plans/APP-SETTINGS.md; roles/nixos_base sets
+        installed (docs/plans/completed/APP-SETTINGS.md; roles/nixos_base sets
         nixos_base_app_settings_change, which the run's events carry). A host
         no kept run deployed is left out: what it has isn't known here."""
         wanted, found = set(host_ids), {}

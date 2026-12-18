@@ -618,7 +618,7 @@ dialog.new-network label small { display: block; margin-top: 2px; }
 dialog.new-network pre.yaml { max-height: 240px; overflow: auto; font-size: 0.8em; }
 @media (max-width: 600px) { dialog.new-network .two-col { grid-template-columns: 1fr; } }
 
-/* Application settings (docs/plans/APP-SETTINGS.md): the host panel's and the editor's section. */
+/* Application settings (docs/plans/completed/APP-SETTINGS.md): the host panel's and the editor's section. */
 .app-settings { margin-top: 18px; }
 .app-settings h3 { display: flex; align-items: center; gap: 8px; }
 .app-settings-rows .kv-row code { overflow-wrap: anywhere; }

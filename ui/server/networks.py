@@ -200,7 +200,7 @@ class Networks:
             files.append({"file": name, "config": config})
         return files, parse_errors
 
-    # Application settings (docs/plans/APP-SETTINGS.md):
+    # Application settings (docs/plans/completed/APP-SETTINGS.md):
     # app-settings/<network>/<host>.yaml beside the network files.
 
     def app_path(self, network, host):
@@ -256,7 +256,7 @@ class Networks:
         tmp.replace(path)
 
     def app_settings(self, app_texts=None):
-        """Each host's application settings (docs/plans/APP-SETTINGS.md):
+        """Each host's application settings (docs/plans/completed/APP-SETTINGS.md):
         app_texts ({path under app-settings/: text}) when given, such as
         a commit's, else app-settings/ beside the network files."""
         if app_texts is not None:

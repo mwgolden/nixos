@@ -205,7 +205,7 @@ def schema_problems(schema, value, where, skip=()):
     return problems
 
 
-# Application settings (docs/plans/APP-SETTINGS.md): per-host values for an
+# Application settings (docs/plans/completed/APP-SETTINGS.md): per-host values for an
 # application's own configuration, in app-settings/<network>/<host>.yaml
 # beside the network files. A host type that supports them says how in
 # roles/<type>/app-settings.yml, and may have a catalogue of its
@@ -989,7 +989,7 @@ class _Checker:
         """reach: entries. A bare host name is a LAN host of the same
         network, from a DMZ host. A host ID, <upstream>.<host>, is a host on
         the network's upstream, from any host but the router
-        (docs/plans/UPSTREAM-REACH.md). Targets are checked in run(), once
+        (docs/plans/completed/UPSTREAM-REACH.md). Targets are checked in run(), once
         every network's hosts are known."""
         reach = host.get("reach")
         if not isinstance(reach, list):
@@ -1504,7 +1504,7 @@ class _Checker:
                 self.warnings += warnings
         self.check_moved_settings(app_settings)
 
-    # settings: that moved to application settings (docs/plans/APP-SETTINGS.md,
+    # settings: that moved to application settings (docs/plans/completed/APP-SETTINGS.md,
     # decision 10): (type, setting, the application setting). Their schema
     # properties are gone; a file that still has one gets an error naming
     # where it went, rather than the schema's "isn't a known setting" warning.

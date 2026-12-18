@@ -1,4 +1,4 @@
-"""Tests for application settings (docs/plans/APP-SETTINGS.md): reading
+"""Tests for application settings (docs/plans/completed/APP-SETTINGS.md): reading
 app-settings/<network>/<host>.yaml, checking it against its type's
 roles/<type>/app-settings.yml and catalogue, and the inventory it gives.
 

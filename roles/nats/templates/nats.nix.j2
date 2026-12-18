@@ -3,7 +3,7 @@
 
 let
   # The host's application settings (app-settings/<network>/<host>.yaml,
-  # docs/plans/APP-SETTINGS.md), from nixlab.nats.settings, as nats.conf
+  # docs/plans/completed/APP-SETTINGS.md), from nixlab.nats.settings, as nats.conf
   # lines. JSON values are valid there. Keys the role sets are refused
   # before they get here, and the check below runs on the whole file.
   appSettings = lib.concatStringsSep "\n"

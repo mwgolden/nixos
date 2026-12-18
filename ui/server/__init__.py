@@ -1,1 +1,1 @@
-"""The nixlab web app's server. See docs/plans/WEB-UI.md."""
+"""The nixlab web app's server. See docs/plans/completed/WEB-UI.md."""

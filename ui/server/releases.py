@@ -212,7 +212,7 @@ class Releases:
 
     def committed_app_texts(self, commit="HEAD"):
         """path under app-settings/ -> text of each application settings
-        file at commit (docs/plans/APP-SETTINGS.md)."""
+        file at commit (docs/plans/completed/APP-SETTINGS.md)."""
         prefix = self.networks.nc.APP_SETTINGS_DIR + "/"
         names = self.repo.git("ls-tree", "-r", "--name-only", commit, "--", prefix) or ""
         return {n[len(prefix):]: self.repo.git("show", f"{commit}:{n}", strip=False)
@@ -351,7 +351,7 @@ class Selection:
             after = _hosts(self.releases.committed_texts(release["commit"]))
             dropped = sorted(f"{net}.{host}" for net, hosts in before.items()
                              for host in hosts - after.get(net, set()))
-            # Hosts whose application settings it changes (docs/plans/APP-SETTINGS.md),
+            # Hosts whose application settings it changes (docs/plans/completed/APP-SETTINGS.md),
             # applied when each is next deployed.
             prefix = self.releases.networks.nc.APP_SETTINGS_DIR + "/"
             names = self.repo.git("diff", "--name-only", current["commit"], release["commit"], "--", prefix,

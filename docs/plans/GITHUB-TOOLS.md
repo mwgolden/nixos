@@ -180,7 +180,7 @@ Gitea's API has GitHub's release endpoints under `/api/v1` (`/repos/<owner>/<rep
 - **Token:** `WORKSTATION_GITEA_TOKEN` in the host's secrets file, sent as `Authorization: token …` to that server only, and given to git for it through the same credential helper. No rate limit applies.
 - **The install record and folders** use the server's host ID, so `~/.local/share/nixlab/gitea/<host id>/<owner>/<repo>/…`, and the same repo name on GitHub and a Gitea doesn't clash.
 
-**Another network's Gitea.** From an isolated network, home's Gitea is behind the router's block on private networks. Allowing `server: home.<name>` needs [UPSTREAM-REACH.md](UPSTREAM-REACH.md) first: then `server` can name an upstream gitea host that the workstation has a `reach:` entry for. That isn't in this plan. Until then, workstations on `agent-developer` and `workstation-lab` use their own network's gitea.
+**Another network's Gitea.** From an isolated network, home's Gitea is behind the router's block on private networks. Allowing `server: home.<name>` needs [UPSTREAM-REACH.md](completed/UPSTREAM-REACH.md) first: then `server` can name an upstream gitea host that the workstation has a `reach:` entry for. That isn't in this plan. Until then, workstations on `agent-developer` and `workstation-lab` use their own network's gitea.
 
 ### Web UI: the tools form in the host panel
 
