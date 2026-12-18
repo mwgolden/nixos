@@ -2209,19 +2209,154 @@ def _candidate(inventory, ip, bridge, delay, timeout):
     return {"ip": ip, "bridge": bridge, "via_router": via, "delay": delay, "timeout": timeout}
 
 
-def network_config_deploy_order(inventory, network):
+# Host types whose deploys read secrets (roles/host_secrets, from their
+# prepare.yml), so they use their network's secrets store. openbao makes
+# its own; gitea_runner reads its gitea's, which its runner edge covers.
+SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "workstation")
+# Edges in host_relations whose target must be up before the host that
+# uses it is deployed. The rest (a proxy's backends, monitoring targets)
+# only describe traffic: either side can be deployed first.
+ORDERING_SOURCES = ("uses", "router", "secrets", "pki", "runner")
+DEFAULT_GITEA_HTTP_PORT = 3000
+
+
+def _host_lookup(inventory):
+    """Every name and address a host is known by -> its host ID: its ip,
+    its full names (dns_name, and on a home network <name>.home.arpa and
+    each alias) and, per network, its bare name ((network, name) keys)."""
+    by = {}
+    for hid, h in inventory["hosts"].items():
+        by[h["ip"]] = hid
+        for n in ([h["dns_name"]] if h.get("dns_name") else []) + list(h.get("names") or []):
+            by[n] = hid
+        by[(h["network"]["name"], h["name"])] = hid
+    return by
+
+
+def _target_host(target, network, lookup):
+    """The host ID a host:port or URL target names, or None: its host
+    part matched against addresses, full names, then the bare names of
+    network."""
+    text = str(target)
+    if "://" in text:
+        text = text.split("://", 1)[1]
+    text = text.split("/", 1)[0].rsplit("@", 1)[-1]
+    name = text.rsplit(":", 1)[0] if text.count(":") == 1 else text
+    return lookup.get(name) or lookup.get((network, name))
+
+
+def _runner_gitea(h, inventory):
+    """The host ID of the gitea a gitea_runner registers with:
+    settings.gitea, or its network's only gitea (as
+    roles/gitea_runner/defaults/main.yml finds it). None when neither."""
+    net = h["network"]["name"]
+    giteas = [g for g in inventory["hosts"].values()
+              if g["network"]["name"] == net and g["type"] == "gitea"]
+    wanted = (h.get("settings") or {}).get("gitea") or ""
+    if wanted:
+        return next((g["id"] for g in giteas if g["name"] == wanted), None)
+    return giteas[0]["id"] if len(giteas) == 1 else None
+
+
+def host_relations(inventory):
+    """Every relationship between hosts that the network files declare,
+    name or imply (docs/plans/HOST-DEPENDENCIES.md, section 2), as edges:
+      from    the host ID that uses the other
+      to      the host ID it uses
+      port    the port it uses, or None when it isn't one port (a router)
+              or the connection is made by the deploy (OpenBao)
+      proto   tcp or udp
+      source  where the edge comes from: router, secrets, pki, runner,
+              proxy or monitoring
+      why     a few words for diagrams and messages
+      where   the setting it comes from, for messages
+      order   whether to has to be up before from is deployed
+              (ORDERING_SOURCES); network_config_deploy_order uses it
+    in host order, without duplicates. reach: entries aren't edges: they
+    open the firewall, and say nothing about what depends on what."""
+    hosts = inventory["hosts"]
+    edges, seen = [], set()
+
+    def add(src, dst, source, why, where, port=None, proto="tcp"):
+        if not dst or src == dst or dst not in hosts:
+            return
+        key = (src, dst, source, port, proto)
+        if key in seen:
+            return
+        seen.add(key)
+        edges.append({"from": src, "to": dst, "port": port, "proto": proto, "source": source,
+                      "why": why, "where": where, "order": source in ORDERING_SOURCES})
+
+    lookup = _host_lookup(inventory)
+    for hid, h in hosts.items():
+        net = h["network"]
+        file = f"networks/{net['name']}.yaml"
+        if h["type"] != "router" and net["router_id"]:
+            add(hid, net["router_id"], "router", "its gateway and DNS server", f"{file}: its router")
+        if h["type"] in SECRET_TYPES:
+            store = network_secrets_store(inventory, net["name"])
+            if store:
+                add(hid, store["host_id"], "secrets", "its deploy reads its secrets there",
+                    f"{file}: security.secrets")
+        pki = net["security"]["pki"]
+        if pki["provider"] == "openbao" and pki["instance"]:
+            add(hid, pki["instance"], "pki", "signs its TLS certificate", f"{file}: security.pki")
+        if h["type"] == "gitea_runner":
+            gitea = _runner_gitea(h, inventory)
+            if gitea:
+                port = int((hosts[gitea].get("settings") or {}).get("http_port", DEFAULT_GITEA_HTTP_PORT))
+                add(hid, gitea, "runner", "registers and fetches jobs", f"{file}: host {h['name']}, settings.gitea",
+                    port=port)
+                # Jobs clone from Gitea's ROOT_URL, the proxy's name when
+                # Gitea has a route there; the runner's deploy trusts the
+                # proxy's authority, which the proxy's deploy makes.
+                route = any(r["host"] == hosts[gitea]["name"] and r["port"] == port
+                            for r in hosts[gitea]["network"]["proxy_routes"])
+                if route and hosts[gitea]["network"]["proxy_id"]:
+                    add(hid, hosts[gitea]["network"]["proxy_id"], "runner", "jobs clone through it",
+                        f"{file}: host {h['name']}, its gitea's proxy route", port=443)
+        if h["type"] == "monitoring":
+            for job in (h.get("settings") or {}).get("scrape") or []:
+                if not isinstance(job, dict):
+                    continue
+                for target in job.get("targets") or []:
+                    dst = _target_host(target, net["name"], lookup)
+                    port = _int(str(target).rsplit(":", 1)[-1]) if ":" in str(target) else None
+                    add(hid, dst, "monitoring", f"scrapes {job.get('job', 'a job')}",
+                        f"{file}: host {h['name']}, settings.scrape", port=port)
+    for net in inventory["networks"].values():
+        for r in net["proxy_routes"]:
+            add(net["proxy_id"], host_id(net["name"], r["host"]), "proxy", f"route {r['name']}",
+                f"networks/{net['name']}.yaml: host {r['host']}, proxy", port=r["port"])
+    return edges
+
+
+def network_config_deploy_order(inventory, network, relations=None):
     """IDs of a network's hosts in the order to deploy them: its router
     first (everything else reaches the network through it), then its
     openbao host (the other hosts' deploys read their secrets from it, see
     network_secrets_store), then the rest in the order the network file
-    lists them, except gitea_runner hosts, which go last: they register
-    with the network's gitea host, so it must be up first."""
+    lists them, except that a host waits for the hosts on its network it
+    depends on (host_relations edges with order set), such as a gitea
+    runner for its gitea. A cycle, which validation warns about, falls
+    back to file order for the hosts in it and after it."""
     hosts = [h for h in inventory["hosts"].values() if h["network"]["name"] == network]
-    first, last = ("router", "openbao"), ("gitea_runner",)
-    return ([h["id"] for h in hosts if h["type"] == "router"]
-            + [h["id"] for h in hosts if h["type"] == "openbao"]
-            + [h["id"] for h in hosts if h["type"] not in first + last]
-            + [h["id"] for h in hosts if h["type"] in last])
+    first = [h["id"] for h in hosts if h["type"] == "router"] + [h["id"] for h in hosts if h["type"] == "openbao"]
+    rest = [h["id"] for h in hosts if h["id"] not in first]
+    needs = {hid: set() for hid in rest}
+    for e in host_relations(inventory) if relations is None else relations:
+        if e["order"] and e["from"] in needs and e["to"] in needs:
+            needs[e["from"]].add(e["to"])
+    order, placed = [], set()
+    while rest:
+        ready = next((hid for hid in rest if needs[hid] <= placed), None)
+        if ready is None:
+            order += rest
+            break
+        order.append(ready)
+        placed.add(ready)
+        rest.remove(ready)
+    return first + order
 
 
 def _resolve_security(network, sec, own_openbao):
@@ -2722,6 +2857,7 @@ class FilterModule:
             "record_address": record_address,
             "recorded_dns_name": recorded_dns_name,
             "network_config_deploy_order": network_config_deploy_order,
+            "host_relations": host_relations,
             "network_secrets_store": network_secrets_store,
             "network_security": network_security,
             "openbao_ssh_roles": openbao_ssh_roles,

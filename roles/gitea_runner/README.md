@@ -35,7 +35,7 @@ source proxmox/.env
 ansible-playbook playbooks/deploy-host.yaml -e network=lab -e host=runner
 ```
 
-`deploy-network` deploys runners last, after the network's gitea host.
+`deploy-network` deploys a runner after the network's gitea host, and after its proxy when Gitea has a `proxy:` route.
 
 Before anything changes, the deploy reads the gitea host's admin login, from `secrets/<network>/<gitea>.env` or the network's OpenBao. It uses that login to get the instance-wide runner registration token from Gitea's API. It writes the token to a root-only file on the VM. The runner registers with it on its first start and shows up under Site Administration → Actions → Runners. The deploy waits for the registration and checks the runner is running.
 

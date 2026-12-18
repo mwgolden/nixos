@@ -12,7 +12,9 @@ This plan adds three things:
 
 ## Progress
 
-Not started. The decisions in [section 7](#7-decisions) are taken.
+The decisions in [section 7](#7-decisions) are taken.
+
+- [x] Phase 1: the graph and deploy order. `host_relations` in [network_config.py](../../plugins/filter/network_config.py) gives the router, secrets, pki, runner, proxy and monitoring edges. A runner also gets an edge to the proxy its jobs clone through. Only router, secrets, pki and runner edges (and later `uses:`) order deploys: a proxy and its backends, or monitoring and its targets, can go in either order. Tests in `tests/test_host_relations.py`. Deploy order compared on every real network file. One network's order changed: agent-developer's `gitea-runner` now comes right after its `gitea`, not last, because nothing else on that network has to come first. The README's "runners last" now reads "after its gitea, and its proxy".
 
 ## 1. Target
 
@@ -171,7 +173,7 @@ Viewers see all of this and change nothing.
 
 ## 8. Phases
 
-- [ ] **Phase 1: the graph.** `host_relations` from named and implied sources only, without schema changes. Deploy order uses it, with the order of existing networks unchanged; the test checks this.
+- [x] **Phase 1: the graph.** `host_relations` from named and implied sources only, without schema changes. Deploy order uses it, with the order of existing networks unchanged; the test checks this.
 - [ ] **Phase 2: `uses:`.** Schema, validation (section 4 without findings), the deploy level and the stop in `deploy-host` and `deploy-network`, the graph, diagrams, the destroy listing, postgres client networks.
 - [ ] **Phase 3: detection.** `host_relations_suggested`, `uses_ignore`, the warnings and stale ignores. Run it against `tests/fixtures/networks/` and the real networks, then tune out noise before shipping.
 - [ ] **Phase 4: the UI.** The panel section, drag to add, suggestions with Declare and Ignore, edges, the destroy dialog, the header count.
