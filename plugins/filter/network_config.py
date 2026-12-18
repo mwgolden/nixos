@@ -951,7 +951,7 @@ class _Checker:
         elif ip == net.get("gateway"):
             self.error(where, f"{key} {ip} is {net['name']}'s gateway.")
         if ip == self.template_ip:
-            self.error(where, f"{key} {ip} is the template's address (template_ip in proxmox/vars.yaml).")
+            self.error(where, f"{key} {ip} is the template build's address (template_ip in proxmox/vars.yaml), which the installer and the new template boot on while it is rebuilt.")
         if ip in net["reserved"]:
             self.error(where, f"{key} {ip} is reserved in network {net['name']}.")
         if net["dhcp"] and net["dhcp"][0] <= ip <= net["dhcp"][1]:

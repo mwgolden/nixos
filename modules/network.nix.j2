@@ -2,6 +2,10 @@
 {
   networking.hostName = "{{ host_name }}";
 
+  # The static address below is the only one: no DHCP lease beside it.
+  networking.useDHCP = false;
+  networking.interfaces.ens18.useDHCP = false;
+
   networking.interfaces.ens18.ipv4.addresses = [{
     address = "{{ host_ip }}";
     prefixLength = {{ host_prefix_length | default(network_prefix_length) }};

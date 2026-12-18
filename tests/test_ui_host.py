@@ -82,7 +82,7 @@ class TestSettings(unittest.TestCase):
     def test_not_the_template(self):
         self.assertTrue(any("template's." in x for x in errors(changed(vm_id=110))))
         e = errors(changed(ip="192.168.1.10"), network_files(reserved=("192.168.1.10",)))
-        self.assertTrue(any("template's address" in x for x in e), e)
+        self.assertTrue(any("template build's address" in x for x in e), e)
 
     def test_network_must_be_a_home_one(self):
         lab = next(f["file"] for f in network_files() if f["config"]["network"]["type"] != "home")

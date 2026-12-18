@@ -141,7 +141,7 @@ class Mutations(unittest.TestCase):
 
     def test_template_ip(self):
         self.host("home", "gitea")["ip"] = "192.168.1.10"
-        self.assertError("is the template's address")
+        self.assertError("is the template build's address")
 
     def test_gateway_ip(self):
         self.host("home", "gitea")["ip"] = "192.168.1.1"

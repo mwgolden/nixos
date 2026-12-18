@@ -32,8 +32,10 @@ network_bridge: "vmbr0"
 # -e bridge=. Deploys use each network file's own bridge instead.
 isolated_bridge: "vmbr1"
 
-# The installer ISO and the installed template both use this address.
-# They run on the same VM, never at the same time.
+# The installer ISO and the installed template both use this address
+# during a template build (the template through its cloud-init drive).
+# They run on the same VM, never at the same time. Deploys don't use it:
+# each new clone boots on its own address (docs/plans/TEMPLATE-IP.md).
 template_ip: "192.168.1.10"
 network_prefix_length: 24
 network_gateway: "192.168.1.1"

@@ -456,7 +456,7 @@ Remove its entry from the network file too, or the next deploy creates it again.
 
 ## Network addressing
 
-Static addresses must stay outside the home router's DHCP pool. Validation checks that no two hosts share an address, and that no host uses the template's address or a network's gateway.
+Static addresses must stay outside the home router's DHCP pool. Validation checks that no two hosts share an address, and that no host uses the template build's address or a network's gateway.
 
 | IP             | System                                                    |
 | -------------- | --------------------------------------------------------- |

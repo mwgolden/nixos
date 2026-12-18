@@ -36,7 +36,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `nameserver` | yes | DNS server for hosts. |
 | `upstream` | isolated only | The home network that the router's WAN side is on. |
 | `dhcp` | isolated: yes. home: optional | `start`, `end` and `lease_time` (such as `12h`). On an isolated network the router serves this range. On a home network it records the home router's pool, so that no host is given an address from it. |
-| `reserved` | no | Addresses no host may use. The gateway and the template's address (`template_ip` in `proxmox/vars.yaml`) are always reserved. |
+| `reserved` | no | Addresses no host may use. The gateway and the template build's address (`template_ip` in `proxmox/vars.yaml`, used by the installer and a template being rebuilt) are always reserved. |
 | `dmz` | no, isolated only | A second bridge behind the router, for hosts that are published. See [DMZ](#dmz). |
 | `security` | no | Which authorities the network uses for administrators' SSH certificates, its hosts' secrets and its TLS certificates. Leave it out to keep today's behaviour. See [Security](#security). |
 | `domain` | no | DNS domain, unique across networks. Defaults to `<name>.home.arpa`. `home.arpa` is reserved for home networks by [RFC 8375](https://www.rfc-editor.org/rfc/rfc8375), so it never clashes with a public domain. On an isolated network, the router's DNS server answers for each host as `<host>` and `<host>.<domain>`. A home network's DNS is the home router's, so there it is only recorded. |
