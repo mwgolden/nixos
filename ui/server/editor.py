@@ -9,11 +9,14 @@ Wherever ruamel reformats without changing anything (a flow-style list
 over several lines put on one, blank lines at the top dropped, trailing
 spaces), the original text is kept.
 
-A change is {"op": "set" | "delete" | "append", "path": [...], "value": ...}:
-path is the keys and list indexes from the top of the file, such as
-["hosts", 2, "settings", "port"]. "set" creates missing mappings on the
-way, "delete" removes a key or list item (and is a no-op if it's
-missing), and "append" adds value to the list at path.
+A change is {"op": "set" | "delete" | "append" | "yaml", "path": [...],
+"value": ...}: path is the keys and list indexes from the top of the file,
+such as ["hosts", 2, "settings", "port"]. "set" creates missing mappings on
+the way, "delete" removes a key or list item (and is a no-op if it's
+missing), and "append" adds value to the list at path. "yaml" replaces the
+list item at path, a mapping such as ["hosts", 2], with value: YAML text,
+as item_yaml gives it. Its comments are kept, and every other line of the
+file stays as it was.
 """
 
 import difflib
@@ -109,6 +112,92 @@ def _walk(doc, path, create):
     return node
 
 
+def _item_lines(lines, start, col):
+    """The end (exclusive) of the list item whose content starts at line
+    start, column col: up to the next line with content indented less.
+    Blank lines and less indented comments at its end belong to what
+    follows."""
+    end = start + 1
+    while end < len(lines):
+        line = lines[end]
+        if line.strip() and not line.strip().startswith("#") and len(line) - len(line.lstrip(" ")) < col:
+            break
+        end += 1
+    while end > start + 1:
+        line = lines[end - 1]
+        if not line.strip() or (line.strip().startswith("#") and len(line) - len(line.lstrip(" ")) < col):
+            end -= 1
+        else:
+            break
+    return end
+
+
+def _item_place(doc, lines, path):
+    """(start, end, col) of the block-style mapping at path, an item of a list."""
+    if not path or not isinstance(path[-1], int):
+        raise EditError(f"{_where(path)} isn't a list item.")
+    seq = _walk(doc, path[:-1], create=False)
+    if not isinstance(seq, CommentedSeq) or not -len(seq) <= path[-1] < len(seq):
+        raise EditError(f"No item {path[-1]} at {_where(path[:-1])}.")
+    index = path[-1] % len(seq)
+    if not isinstance(seq[index], CommentedMap) or seq.fa.flow_style() or seq[index].fa.flow_style():
+        raise EditError(f"{_where(path)} isn't written as a block mapping; edit it in the file's YAML.")
+    start, col = seq.lc.item(index)
+    return start, _item_lines(lines, start, col), col
+
+
+def item_yaml(text, path):
+    """The list item at path (such as ["hosts", 2]) as YAML text, exactly as
+    the file has it, comments included, without its "- " and indent."""
+    doc = load(text)
+    lines = text.splitlines()
+    start, end, col = _item_place(doc, lines, path)
+    out = [lines[start][col:]] + [line[col:] if len(line) - len(line.lstrip(" ")) >= col else line.lstrip()
+                                  for line in lines[start + 1:end]]
+    return "\n".join(out) + "\n"
+
+
+def hosts_yaml(text):
+    """{host name: item_yaml} for each host in the file; {} when it doesn't
+    parse, and hosts that can't be cut out are left out."""
+    try:
+        doc = load(text)
+    except EditError:
+        return {}
+    hosts = doc.get("hosts") if isinstance(doc, dict) else None
+    out = {}
+    for i, host in enumerate(hosts if isinstance(hosts, list) else []):
+        if isinstance(host, dict) and isinstance(host.get("name"), str):
+            try:
+                out[host["name"]] = item_yaml(text, ["hosts", i])
+            except EditError:
+                pass
+    return out
+
+
+def replace_item_yaml(text, path, snippet):
+    """text with the list item at path replaced by snippet, a mapping in
+    YAML, indented as the item was. Nothing else changes."""
+    if not isinstance(snippet, str):
+        raise EditError("The YAML must be text.")
+    try:
+        value = _yaml().load(snippet)
+    except YAMLError as err:
+        raise EditError(f"Not valid YAML: {err}") from err
+    if not isinstance(value, dict) or not value:
+        raise EditError("The YAML must be a mapping of settings, such as name: and type:.")
+    lines = text.splitlines(keepends=True)
+    start, end, col = _item_place(load(text), [l.rstrip("\n") for l in lines], path)
+    prefix = lines[start][:col]
+    body = snippet.strip("\n").split("\n")
+    new = [prefix + body[0] + "\n"] + [(" " * col + line if line.strip() else "") + "\n" for line in body[1:]]
+    result = "".join(lines[:start] + new + lines[end:])
+    if not text.endswith("\n") and end == len(lines):
+        result = result[:-1]
+    load(result)  # it must still parse
+    return result
+
+
 def _where(path):
     return ".".join(str(p) for p in path) or "the top of the file"
 
@@ -120,8 +209,13 @@ def apply(text, changes):
         doc = CommentedMap()
     for change in changes:
         op, path = change.get("op"), list(change.get("path") or [])
-        if op not in ("set", "delete", "append") or (not path and op != "append"):
+        if op not in ("set", "delete", "append", "yaml") or (not path and op != "append"):
             raise EditError(f"Unknown change: {change}.")
+        if op == "yaml":
+            # By lines, so the item's comments are kept: on the text so far.
+            text = replace_item_yaml(dump(doc, text), path, change.get("value"))
+            doc = load(text)
+            continue
         if op == "append":
             target = _walk(doc, path, create=True)
             if isinstance(target, CommentedMap) and not target and path:

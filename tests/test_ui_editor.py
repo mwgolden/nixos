@@ -81,6 +81,80 @@ class RoundTrip(unittest.TestCase):
         self.assertIsNone(editor.data("network: [\n"))
 
 
+class HostYaml(unittest.TestCase):
+    """A host's entry as YAML, for the host panel's YAML tab: cut out as the
+    file has it, and put back in its place (the yaml change)."""
+
+    def test_cut_out_as_written(self):
+        snippet = editor.hosts_yaml(LAB)["postgres"]
+        self.assertTrue(snippet.startswith("name: postgres\ntype: postgres\nvm_id: 112\n"))
+        self.assertIn("# Ports forwarded to this host from the router's WAN address\n", snippet)
+        self.assertIn("  - port: 5432\n", snippet)
+        self.assertNotIn("name: router", snippet)
+        self.assertEqual(set(editor.hosts_yaml(LAB)), {"router", "postgres"})
+
+    def test_unchanged_put_back_is_the_same_file(self):
+        for path in sorted(FIXTURES.glob("*.yaml")) + sorted((ROOT / "networks" / "examples").glob("*.yaml")):
+            text = path.read_text()
+            for i, name in enumerate(editor.hosts_yaml(text)):
+                with self.subTest(file=path.name, host=name):
+                    self.assertEqual(editor.apply(text, [{"op": "yaml", "path": ["hosts", i], "value":
+                                                          editor.item_yaml(text, ["hosts", i])}]), text)
+
+    def test_edit_changes_only_its_lines(self):
+        snippet = editor.item_yaml(LAB, ["hosts", 1]).replace("version: 17", "version: 18  # newer")
+        new = editor.apply(LAB, [{"op": "yaml", "path": ["hosts", 1], "value": snippet}])
+        self.assertEqual(changed_lines(LAB, new), ["-      version: 17", "+      version: 18  # newer"])
+
+    def test_first_host_and_new_keys(self):
+        snippet = editor.item_yaml(LAB, ["hosts", 0]) + "cores: 2\n"
+        new = editor.apply(LAB, [{"op": "yaml", "path": ["hosts", 0], "value": snippet}])
+        self.assertEqual(editor.data(new)["hosts"][0]["cores"], 2)
+        self.assertEqual(editor.data(new)["hosts"][1], editor.data(LAB)["hosts"][1])
+
+    def test_with_other_changes(self):
+        new = editor.apply(LAB, [{"op": "set", "path": ["hosts", 0, "cores"], "value": 2},
+                                 {"op": "yaml", "path": ["hosts", 1], "value": "name: db\ntype: postgres\nvm_id: 112\nip: 10.1.0.12\n"}])
+        data = editor.data(new)
+        self.assertEqual((data["hosts"][0]["cores"], data["hosts"][1]), (2, {"name": "db", "type": "postgres", "vm_id": 112, "ip": "10.1.0.12"}))
+
+    def test_refused(self):
+        for value, fragment in (("name: [\n", "Not valid YAML"), ("- a\n- b\n", "must be a mapping"),
+                                ("", "must be a mapping"), (3, "must be text")):
+            with self.subTest(value=value), self.assertRaises(editor.EditError) as caught:
+                editor.apply(LAB, [{"op": "yaml", "path": ["hosts", 1], "value": value}])
+            self.assertIn(fragment, str(caught.exception))
+        for path in (["hosts", 9], ["network"], ["network", "name"]):
+            with self.subTest(path=path), self.assertRaises(editor.EditError):
+                editor.apply(LAB, [{"op": "yaml", "path": path, "value": "name: x\n"}])
+
+    def test_flow_style_isnt_cut(self):
+        text = "network:\n  name: x\nhosts: [{name: a, type: webserver}]\n"
+        self.assertEqual(editor.hosts_yaml(text), {})
+        self.assertEqual(editor.hosts_yaml("hosts: [\n"), {})
+
+
+class HostYamlApi(UiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.sign_in()
+
+    def test_open_and_preview(self):
+        opened = self.client.get("/api/networks/lab").json()
+        self.assertEqual(set(opened["hosts_yaml"]), {"router", "postgres"})
+        snippet = opened["hosts_yaml"]["postgres"].replace("version: 17", "version: 18")
+        preview = self.client.post("/api/networks/lab/preview", headers=ORIGIN, json={
+            "changes": [{"op": "yaml", "path": ["hosts", 1], "value": snippet}]}).json()
+        self.assertEqual(preview["hosts_yaml"]["postgres"], snippet)
+        self.assertEqual(changed_lines(opened["text"], preview["text"]), ["-      version: 17", "+      version: 18"])
+
+    def test_refused(self):
+        response = self.client.post("/api/networks/lab/preview", headers=ORIGIN, json={
+            "changes": [{"op": "yaml", "path": ["hosts", 1], "value": "name: [\n"}]})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Not valid YAML", response.json()["detail"])
+
+
 class EditorApi(UiTestCase):
     def setUp(self):
         super().setUp()

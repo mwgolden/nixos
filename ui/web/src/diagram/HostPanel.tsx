@@ -1,7 +1,8 @@
 // The panel beside the topology for the selected host: its state and
 // actions, then tabs for its settings as a form, its application settings
 // (edits go to the page's draft of the network file and those files), what
-// it uses and what uses it (Uses.tsx), and its history
+// it uses and what uses it (Uses.tsx), its entry in the file as YAML, and its
+// history
 // (runs, and commits of the network file or its application settings that
 // changed it: GET /api/networks/{name}/history).
 
@@ -16,8 +17,9 @@ import { UsesSection } from "./Uses";
 
 const WIDTH_KEY = "nixlab.panelWidth";
 
-type Tab = "host" | "apps" | "deps" | "history";
-const TABS: [Tab, string][] = [["host", "Host settings"], ["apps", "Application settings"], ["deps", "Dependencies"], ["history", "History"]];
+type Tab = "host" | "apps" | "deps" | "yaml" | "history";
+const TABS: [Tab, string][] = [["host", "Host settings"], ["apps", "Application settings"], ["deps", "Dependencies"],
+                               ["yaml", "YAML"], ["history", "History"]];
 
 /** Validation's messages about dependencies, shown in the Dependencies tab rather than with the host's settings. */
 const isDependencyMessage = (m: string) => m.includes("doesn't declare uses") || m.includes("uses_ignore entry");
@@ -106,7 +108,6 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
             {draft.dirty ? "Save and deploy…" : "Deploy host"}
           </button>
         )}
-        <a className="button-link" href={`#/networks/${network}/edit/${encodeURIComponent(name)}`}>Open in editor</a>
       </div>
       {blocked.length > 0 && (
         <div className="notice warn panel-blocked">
@@ -125,6 +126,7 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
       </div>
       <div className="panel-body">
         {tab === "history" ? <History network={network} name={name} runs={runs} savedAt={draft.saved} />
+          : tab === "yaml" ? <HostYaml network={network} name={name} draft={draft} canEdit={canEdit} />
           : <Settings tab={tab} name={name} draft={draft} canEdit={canEdit} model={model} hostId={hostId} network={network}
                       appPending={appPending} appApplied={appApplied} relations={relations} suggestions={suggestions} />}
       </div>
@@ -134,7 +136,7 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
 
 /** The tabs drawn from the draft: the host's settings, its application settings and its dependencies. */
 function Settings({ tab, name, draft, canEdit, model, hostId, network, appPending, appApplied, relations, suggestions }: {
-  tab: Exclude<Tab, "history">;
+  tab: Exclude<Tab, "history" | "yaml">;
   name: string; draft: Draft; canEdit: boolean; model: DiagramModel; hostId: string; network: string;
   appPending?: boolean; appApplied?: Props["appApplied"]; relations: Relation[]; suggestions: Suggestion[];
 }) {
@@ -210,8 +212,61 @@ function Settings({ tab, name, draft, canEdit, model, hostId, network, appPendin
       )}
       <p className="muted small">
         Add web routes, port forwards, and DMZ or upstream access with the palette. expose:, proxy: and
-        reach: are changed or removed in the <a href={`#/networks/${network}/edit/${encodeURIComponent(name)}`}>editor</a>'s YAML tab.
+        reach: are changed or removed in the YAML tab.
       </p>
+    </>
+  );
+}
+
+/** The host's entry in the network file as YAML, edited as text and put back
+ * in its place in the draft (the server's yaml change), comments and all. */
+function HostYaml({ network, name, draft, canEdit }: { network: string; name: string; draft: Draft; canEdit: boolean }) {
+  const { state } = draft;
+  const current = state?.hosts_yaml?.[name];
+  const index = Array.isArray(state?.data?.hosts) ? state!.data.hosts.findIndex((h: { name?: unknown }) => h?.name === name) : -1;
+  // What's typed and not yet in the draft; null: the draft's own text.
+  const [typed, setTyped] = useState<string | null>(null);
+  const applying = useRef(false);
+  // Once the draft has the edit (or an undo changes the entry), show the draft's text again.
+  useEffect(() => {
+    if (applying.current) { applying.current = false; setTyped(null); }
+  }, [current]);
+  // A refused edit leaves the typed text, to fix and apply again.
+  useEffect(() => { if (draft.error) applying.current = false; }, [draft.error]);
+  if (draft.error && !state) return <div className="notice error" role="alert">{draft.error}</div>;
+  if (!state) return <p className="muted">Loading…</p>;
+  if (index < 0) return <p className="muted">{name} isn't in the draft of the file. It was renamed or removed; undo or discard to get it back.</p>;
+  if (current === undefined) {
+    return (
+      <p className="muted small">{name}'s entry isn't written as a block of settings, so it can't be edited alone. Edit it
+        in the <a href={`#/networks/${network}/edit/${encodeURIComponent(name)}`}>editor</a>'s YAML tab.</p>
+    );
+  }
+  const text = typed ?? current;
+  const edited = typed !== null && typed !== current;
+  const apply = () => {
+    applying.current = true;
+    draft.change([{ op: "yaml", path: ["hosts", index], value: text }]);
+  };
+  return (
+    <>
+      <p className="muted small">
+        {name}'s entry in <code>{draft.fileLabel}</code>, comments included. <strong>Apply</strong> puts it in the draft; nothing else in
+        the file changes. Renaming it here closes this panel: select it again under its new name.
+      </p>
+      {edited && draft.error && <div className="notice error" role="alert">{draft.error}</div>}
+      {/* No wrapping: a wrapped line would look like a wrongly indented one. */}
+      <textarea className="yaml-editor" value={text} readOnly={!canEdit} spellCheck={false} aria-label={`${name} as YAML`} wrap="off"
+                rows={Math.min(36, Math.max(10, text.split("\n").length + 1))}
+                onChange={(e) => setTyped(e.target.value)}
+                onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && edited) { e.preventDefault(); apply(); } }} />
+      {canEdit ? (
+        <div className="actions">
+          <button className="primary" onClick={apply} disabled={!edited} title={edited ? "Ctrl+Enter" : "Nothing changed yet"}>Apply</button>
+          <button onClick={() => setTyped(null)} disabled={!edited}>Revert</button>
+          <a className="small" href={`#/networks/${network}/edit/${encodeURIComponent(name)}`}>The whole file in the editor</a>
+        </div>
+      ) : <p className="muted small">Editing it needs the operator role.</p>}
     </>
   );
 }

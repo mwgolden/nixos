@@ -339,7 +339,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             raise HTTPException(404, f"There is no {networks.label(name)}.")
         return {"name": name, "file": networks.label(name), "text": text, "hash": editor.text_hash(text),
                 "data": editor.data(text), "app_settings": app_settings_files(name, {}),
-                **networks.validate(name, text)}
+                "hosts_yaml": editor.hosts_yaml(text), **networks.validate(name, text)}
 
     def app_settings_files(name, drafts):
         """Each host's application settings file on disk with its draft
@@ -560,7 +560,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         drafts = app_settings_drafts(name, request.app_settings)
         files = app_settings_files(name, drafts)
         changed_apps = sorted(h for h, f in files.items() if f["changed"])
-        return {"name": name, "text": text, "data": editor.data(text), "hash": editor.text_hash(disk),
+        return {"name": name, "text": text, "data": editor.data(text), "hosts_yaml": editor.hosts_yaml(text),
+                "hash": editor.text_hash(disk),
                 "diff": editor.diff(disk, text, name),
                 # What saving would commit, and as what.
                 "summary": save_message(name, disk, text, changed_apps) if text != disk or changed_apps else None,

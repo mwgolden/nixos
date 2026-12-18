@@ -43,6 +43,7 @@ export interface NetworkFile extends Validation {
   hash: string;
   data: any;
   app_settings?: Record<string, AppSettingsFile>; // by host name
+  hosts_yaml?: Record<string, string>; // each host's entry as the file writes it, by host name
 }
 
 /** A host's application settings file (docs/plans/completed/APP-SETTINGS.md), on disk and in the draft. */
@@ -82,10 +83,12 @@ export interface Preview extends Validation {
   summary?: string | null; // the commit message saving would use; null when nothing changed
   changes?: { network: boolean; hosts: { add?: string[]; remove?: string[]; change?: string[] }; app_settings?: string[] };
   app_settings?: Record<string, AppSettingsFile>; // by host name
+  hosts_yaml?: Record<string, string>; // each host's entry as the text writes it, by host name
 }
 
 export interface Change {
-  op: "set" | "delete" | "append";
+  // yaml: value is YAML text that replaces the list item at path, such as ["hosts", 2] (ui/server/editor.py).
+  op: "set" | "delete" | "append" | "yaml";
   path: (string | number)[];
   value?: unknown;
 }
