@@ -88,26 +88,26 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
            onPointerDown={startResize} onKeyDown={resizeKeys} />
       <div className="panel-head">
         <div>
-          <h2 ref={heading} tabIndex={-1}>
-            {node?.deployed !== undefined && <span className={`dot state-${state}`} aria-hidden />}
-            {name}
-            {host?.core && <> <span className="badge warn" title="core: true">core</span></>}
-          </h2>
+          <div className="panel-title">
+            <h2 ref={heading} tabIndex={-1}>
+              {node?.deployed !== undefined && <span className={`dot state-${state}`} aria-hidden />}
+              {name}
+              {host?.core && <> <span className="badge warn" title="core: true">core</span></>}
+            </h2>
+            {canEdit && (
+              <button className="small-button" onClick={() => onDeploy(name)} disabled={(!canRun && !draft.dirty) || blocked.length > 0}
+                      title={blocked.length ? "Its deploy would stop: a use its router drops (see below)"
+                        : draft.dirty ? "Review and save the changes first" : !canRun ? "Not while the file has problems or a run uses the network" : undefined}>
+                {draft.dirty ? "Save and deploy…" : "Deploy host"}
+              </button>
+            )}
+          </div>
           <div className="muted small">
             {host ? <>{host.type} · VM {host.vm_id} · <code>{host.ip}</code> · {host.zone}</> : "Not in the saved file yet"}
             {STATE_LABEL[state] && <> · {STATE_LABEL[state]}</>}
           </div>
         </div>
         <button className="small-button" onClick={onClose} aria-label="Close the panel" title="Close (Esc)">×</button>
-      </div>
-      <div className="actions panel-actions">
-        {canEdit && (
-          <button onClick={() => onDeploy(name)} disabled={(!canRun && !draft.dirty) || blocked.length > 0}
-                  title={blocked.length ? "Its deploy would stop: a use its router drops (see below)"
-                    : draft.dirty ? "Review and save the changes first" : !canRun ? "Not while the file has problems or a run uses the network" : undefined}>
-            {draft.dirty ? "Save and deploy…" : "Deploy host"}
-          </button>
-        )}
       </div>
       {blocked.length > 0 && (
         <div className="notice warn panel-blocked">
