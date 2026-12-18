@@ -1,4 +1,4 @@
-"""Tests for uses: (docs/plans/HOST-DEPENDENCIES.md, phase 2): validation,
+"""Tests for uses: (docs/plans/completed/HOST-DEPENDENCIES.md, phase 2): validation,
 unopened uses and the deploy level, the inventory and graph, client
 networks and the diagrams.
 

@@ -400,7 +400,7 @@ class Networks:
 
         relations: the host_relations edges from or to its hosts;
         suggestions: the host_relations_suggested findings for its hosts,
-        ignored ones included (docs/plans/HOST-DEPENDENCIES.md).
+        ignored ones included (docs/plans/completed/HOST-DEPENDENCIES.md).
 
         Raises InvalidNetworks if the files have errors, since the model
         is built from the playbooks' inventory, which needs valid files."""

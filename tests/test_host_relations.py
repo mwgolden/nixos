@@ -1,5 +1,5 @@
 """Tests for host_relations and the deploy order it gives, in
-plugins/filter/network_config.py (docs/plans/HOST-DEPENDENCIES.md).
+plugins/filter/network_config.py (docs/plans/completed/HOST-DEPENDENCIES.md).
 
     .venv/bin/python -m unittest discover -s tests
 """

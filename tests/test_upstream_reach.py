@@ -61,7 +61,7 @@ class Validation(unittest.TestCase):
 
     def warnings(self):
         # Not the reminders that a reach: has no matching uses:
-        # (docs/plans/HOST-DEPENDENCIES.md); tests/test_uses.py has those.
+        # (docs/plans/completed/HOST-DEPENDENCIES.md); tests/test_uses.py has those.
         return [w for w in nc.network_config_warnings(self.files, TEMPLATE_VM_ID, TEMPLATE_IP)
                 if "doesn't declare uses" not in w]
 

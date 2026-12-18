@@ -12,7 +12,7 @@ When that folder is a git repository and the web UI has selected a [release](../
 
 Deploy a whole network with `ansible-playbook playbooks/deploy-network.yaml -e network=<name>`, or one host with `playbooks/deploy-host.yaml -e network=<name> -e host=<host>`. Either one then rewrites the network's diagram in `docs/network-diagrams/`, which git also ignores.
 
-A network deploys in this order: its router (which creates the bridge), then its `openbao` host if it has one, then the other hosts in the order the file lists them, except that a host waits for the hosts on its network it depends on: a `gitea_runner` for its gitea, and for the proxy its jobs clone through ([docs/plans/HOST-DEPENDENCIES.md](../docs/plans/HOST-DEPENDENCIES.md)). An `openbao` host also changes where the other hosts' secrets come from: their `secrets/<network>/<host>.env` files are imported into it, and from then on the deploys read them there. See [secrets/README.md](../secrets/README.md#networks-with-an-openbao-host).
+A network deploys in this order: its router (which creates the bridge), then its `openbao` host if it has one, then the other hosts in the order the file lists them, except that a host waits for the hosts on its network it depends on: a `gitea_runner` for its gitea, and for the proxy its jobs clone through ([docs/plans/completed/HOST-DEPENDENCIES.md](../docs/plans/completed/HOST-DEPENDENCIES.md)). An `openbao` host also changes where the other hosts' secrets come from: their `secrets/<network>/<host>.env` files are imported into it, and from then on the deploys read them there. See [secrets/README.md](../secrets/README.md#networks-with-an-openbao-host).
 
 Check every file before deploying:
 
@@ -172,7 +172,7 @@ Postgres's `settings.allowed_networks` takes network names as well as subnets. L
 
 ## Dependencies
 
-`uses:` says which hosts a host depends on ([docs/plans/HOST-DEPENDENCIES.md](../docs/plans/HOST-DEPENDENCIES.md)). `reach:` and `expose:` open the firewall, and `uses:` only records the dependency. A use that a router would drop needs both:
+`uses:` says which hosts a host depends on ([docs/plans/completed/HOST-DEPENDENCIES.md](../docs/plans/completed/HOST-DEPENDENCIES.md)). `reach:` and `expose:` open the firewall, and `uses:` only records the dependency. A use that a router would drop needs both:
 
 ```yaml
 # networks/agent-developer.yaml (upstream: home)

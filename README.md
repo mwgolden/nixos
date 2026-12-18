@@ -534,7 +534,7 @@ ansible-playbook playbooks/diagram-network.yaml -e network=lab
 ```
 
 
-In the diagrams, solid lines are the physical and virtual links. Dashed lines are what the router's firewall allows or blocks, all of it enforced on the router. The router's own SSH is reachable only from the home side and the VPN. The LAN and the DMZ can only use DHCP, DNS and ping on the router.
+In the diagrams, solid lines are the physical and virtual links. Dashed lines are what the router's firewall allows or blocks, all of it enforced on the router. Thick arrows are dependencies, the hosts' `uses:` entries ([networks/README.md](networks/README.md#dependencies)), which open nothing. The router's own SSH is reachable only from the home side and the VPN. The LAN and the DMZ can only use DHCP, DNS and ping on the router.
 
 ## Moving a VM between networks
 

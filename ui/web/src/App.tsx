@@ -324,7 +324,7 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
   const endName = (id: string) => nodeNames.get(id) ?? groupNames.get(id) ?? id;
   const flows = d?.model.edges.filter((e) => e.kind !== "link") ?? [];
   const deployedCount = d?.hosts.filter((h) => h.deployed).length ?? 0;
-  // docs/plans/HOST-DEPENDENCIES.md: hosts whose deploy would stop on a use
+  // docs/plans/completed/HOST-DEPENDENCIES.md: hosts whose deploy would stop on a use
   // their router drops (in the draft, when there is one), relationships
   // found but not declared, and what uses a host.
   const shown = draftView.diagram ?? d;

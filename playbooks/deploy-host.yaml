@@ -65,7 +65,7 @@
         network_config_deploy: ["{{ network }}.{{ host }}"]
 
     # Valid files can still describe something that shouldn't go live yet,
-    # such as a use its router would drop (docs/plans/HOST-DEPENDENCIES.md,
+    # such as a use its router would drop (docs/plans/completed/HOST-DEPENDENCIES.md,
     # section 4). Fixing it is a change to the files.
     - name: Require nothing to block deploying {{ host }}
       ansible.builtin.assert:

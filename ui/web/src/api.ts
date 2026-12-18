@@ -191,7 +191,7 @@ export interface Diagram {
   app_settings_pending?: string[];
   app_settings_applied?: Record<string, { run: string; finished: string | null; lines: string[] }>;
   // What its hosts use and are used by, and relationships found but not
-  // declared (docs/plans/HOST-DEPENDENCIES.md).
+  // declared (docs/plans/completed/HOST-DEPENDENCIES.md).
   relations?: Relation[];
   suggestions?: Suggestion[];
 }

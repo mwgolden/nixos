@@ -6,11 +6,11 @@ The web UI can't do any of this. Its editor saves one network file at a time, so
 
 This plan adds **Move to network…** to the UI. It is backed by a file change made in one commit and by a new playbook, `move-host.yaml`. That playbook only ever moves an existing VM.
 
-**Depends on [HOST-DEPENDENCIES.md](HOST-DEPENDENCIES.md).** A move has to know what refers to the host. Without declared relationships, it would only find the ones a network file names structurally. It would miss a webserver whose application settings hold the moving postgres host's address. This plan reads that plan's relationship graph (`host_relations`) and its detection (`host_relations_suggested`), and starts after its phases 1–3.
+**Depends on [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md).** A move has to know what refers to the host. Without declared relationships, it would only find the ones a network file names structurally. It would miss a webserver whose application settings hold the moving postgres host's address. This plan reads that plan's relationship graph (`host_relations`) and its detection (`host_relations_suggested`), and starts after its phases 1–3.
 
 ## Progress
 
-Not started. Waiting on [HOST-DEPENDENCIES.md](HOST-DEPENDENCIES.md) phases 1–3. The decisions in [section 6](#6-decisions) are open.
+Not started. Waiting on [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md) phases 1–3. The decisions in [section 6](#6-decisions) are open.
 
 ## 1. What "not destructive" means
 
@@ -32,7 +32,7 @@ A move can always be undone by moving the host back, because the VM and its disk
 | Locks ([nixlab_lock.py](../../plugins/callback/nixlab_lock.py)) | One network per run, from `-e network`. | A move touches two networks. |
 | Secrets ([MOVING-HOSTS.md](../MOVING-HOSTS.md#secrets-are-found-by-name)) | Found by network and name. Copied by hand. | No copy step, and no check that the target network doesn't already hold different values under that name. |
 | Editor ([app.py](../../ui/server/app.py) `save`, [editor.py](../../ui/server/editor.py)) | One file and its application settings per save, validated against the others on disk, then committed. | Can't save two network files at once, or move `app-settings/<a>/<host>.yaml` to `app-settings/<b>/`. |
-| References | Validation reports the ones that break: a `reach:` to the host, a runner's `settings.gitea`, a `<src>.<host>` upstream reach. | Nothing proposes the fixes. You find them from the errors one at a time. Relationships that are only an address in some settings aren't found at all. [HOST-DEPENDENCIES.md](HOST-DEPENDENCIES.md) fills this gap. |
+| References | Validation reports the ones that break: a `reach:` to the host, a runner's `settings.gitea`, a `<src>.<host>` upstream reach. | Nothing proposes the fixes. You find them from the errors one at a time. Relationships that are only an address in some settings aren't found at all. [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md) fills this gap. |
 | Follow-up deploys | `upstream-reminder.yml` lists routers that reach the host from another network. | Nothing says that the old and new routers need redeploying for DNS, DMZ rules and port forwards, or that proxies need it for their routes. |
 
 ## 3. Design
@@ -61,7 +61,7 @@ One function takes the two network files, the host, the target network, and the 
 | `aliases`, `core` | Kept only when moving between home networks. Otherwise dropped. A move is refused for `core: true` hosts anyway (section 5). |
 | `settings.gitea` (runners) | Cleared if the gitea it named isn't on the target. Validation then needs the target to have exactly one gitea, or the dialog asks which one. |
 
-**Other entries that name the host.** These are the edges into and out of the host in `host_relations` ([HOST-DEPENDENCIES.md](HOST-DEPENDENCIES.md) section 2), so a new kind of relationship is handled there, not here.
+**Other entries that name the host.** These are the edges into and out of the host in `host_relations` ([HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md) section 2), so a new kind of relationship is handled there, not here.
 
 | Where | Done |
 |---|---|
@@ -70,10 +70,10 @@ One function takes the two network files, the host, the target network, and the 
 | Other networks' `reach: <src>.<host>` | Rewritten to `<dst>.<host>` if `<dst>` is their upstream, dropped otherwise. |
 | `app-settings/<src>/<host>.yaml` | Moved to `app-settings/<dst>/<host>.yaml` in the same commit. |
 | `<src>.layout.json` | The host's position is dropped. It is placed automatically on the target. |
-| `uses:` from hosts on `<src>` to it | Rewritten to `<dst>.<host>`. If a router now drops the use, the dialog offers the `reach:` (or `expose:`) that opens it, ticked by default, in the same commit. Left unticked, the use is unopened and blocks deploying *that* host ([HOST-DEPENDENCIES.md](HOST-DEPENDENCIES.md) section 4), not the move. If no rule can open it (sibling isolated networks), the move is blocked and the dialog names the host. |
+| `uses:` from hosts on `<src>` to it | Rewritten to `<dst>.<host>`. If a router now drops the use, the dialog offers the `reach:` (or `expose:`) that opens it, ticked by default, in the same commit. Left unticked, the use is unopened and blocks deploying *that* host ([HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md) section 4), not the move. If no rule can open it (sibling isolated networks), the move is blocked and the dialog names the host. |
 | Its own `uses:` | Bare names (hosts on `<src>`) become `<src>.<name>`, and `<dst>.<name>` becomes a bare name. Its own `reach:` entries are rewritten to match, and missing ones are offered the same way. An unopened use of its own would stop the `move-host` run, so the dialog won't save one: tick the rule, or remove the use. |
 | `uses_ignore` entries naming it, and its own | Rewritten the same way as `uses:`. |
-| Detected relationships ([HOST-DEPENDENCIES.md](HOST-DEPENDENCIES.md) section 3) that aren't ignored | Not changed. They are listed as "may refer to it, check by hand", each with its evidence. Saving with any listed asks for confirmation. |
+| Detected relationships ([HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md) section 3) that aren't ignored | Not changed. They are listed as "may refer to it, check by hand", each with its evidence. Saving with any listed asks for confirmation. |
 
 Each dropped or rewritten entry appears in the dialog and the review with its reason, and nothing is changed silently. The result is validated **as a whole**, with every network file and the application settings together, before it can be saved. The commit message is `Move <host> from <src> to <dst>`, followed by one line per other change.
 
@@ -90,7 +90,7 @@ ansible-playbook playbooks/move-host.yaml -e from=lab -e network=home -e host=ru
 | 0. Lock | Both networks, and the template lock shared. | no |
 | 1. Load | The files, and the host's entry in `network`. The VM's Proxmox config, tags and notes by `vm_id`. | no |
 | 2. Check it is a move | The VM **exists**, has the entry's name and is tagged `net-<from>`. If it is tagged `net-<network>`, the move already happened (or was interrupted) and the run carries on as a redeploy. If it doesn't exist, the run stops: *"VM N doesn't exist; this isn't a move. Deploy it with deploy-host."* | no |
-| 3. Preflight | The host has no deploy-level problems, such as unopened uses ([HOST-DEPENDENCIES.md](HOST-DEPENDENCIES.md) section 4). The VM answers where placement looks. The target's router is up if it is isolated. No other VM tagged `net-<network>` has this name ([case 3](../MOVING-HOSTS.md#moving-onto-a-name-that-is-already-taken)). The source secrets can be read, and the target store has either none under this name or the same values. The target's signer answers if the target uses `security.pki`. Each failure names its fix. | no |
+| 3. Preflight | The host has no deploy-level problems, such as unopened uses ([HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md) section 4). The VM answers where placement looks. The target's router is up if it is isolated. No other VM tagged `net-<network>` has this name ([case 3](../MOVING-HOSTS.md#moving-onto-a-name-that-is-already-taken)). The source secrets can be read, and the target store has either none under this name or the same values. The target's signer answers if the target uses `security.pki`. Each failure names its fix. | no |
 | 4. Copy secrets | From the source (OpenBao or `secrets/<from>/<host>.env`) to the target, the same way a deploy imports a `.env` file. The source is kept. | target secrets only |
 | 5. Move | `host_deploy` as `deploy-host` runs it: prepare, `proxmox_vm` (tags), placement, identity, configure and switch, verify. | the VM |
 | 6. Diagrams | Both networks' diagrams, as `deploy-host` already draws them. | diagrams |
@@ -153,7 +153,7 @@ It then lists the changes from 3.1 in three groups: *kept*, *changed*, *dropped*
 
 ## 7. Phases
 
-- [ ] **Phase 0: [HOST-DEPENDENCIES.md](HOST-DEPENDENCIES.md) phases 1–3.** The relationship graph, `uses:` and detection.
+- [ ] **Phase 0: [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md) phases 1–3.** The relationship graph, `uses:` and detection.
 - [ ] **Phase 1: the file change.** `network_move.py`, reading `host_relations`: the edit, the list of changes and the refusals in sections 3.1 and 5, then validation as a whole. `scripts/move-host`. Check how `destroy-network` treats a `moved` VM.
 - [ ] **Phase 2: the playbook.** `move-host.yaml`, the two-network lock in `nixlab_lock.py` (`-e from`), the step 2 check, the preflight, the secrets copy (`host_secrets` reading another network's store), and the follow-up list. The warning in `deploy-host` (decision 6).
 - [ ] **Phase 3: the server.** `POST /api/networks/{src}/move` (preview and save), `move-host` in `runs.ACTIONS` with both networks' locks, and **move pending** in the network model.

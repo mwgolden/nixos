@@ -77,7 +77,7 @@ HOST_KEYS = {"name", "type", "vm_id", "ip", "wan_ip", "full_clone", "cpu", "core
              "uses_ignore"}
 ZONES = ("lan", "dmz")
 REACH_KEYS = {"host", "port", "proto"}
-# uses: entries (docs/plans/HOST-DEPENDENCIES.md). port is optional.
+# uses: entries (docs/plans/completed/HOST-DEPENDENCIES.md). port is optional.
 USES_KEYS = {"host", "port", "proto", "why"}
 USES_IGNORE_KEYS = {"host", "why"}
 # Settings that list who may connect to a host, not whom it connects to.
@@ -1040,7 +1040,7 @@ class _Checker:
 
     def check_uses(self, net, where, host, kind):
         """uses: entries, the hosts this one depends on
-        (docs/plans/HOST-DEPENDENCIES.md). A bare name is a host on this
+        (docs/plans/completed/HOST-DEPENDENCIES.md). A bare name is a host on this
         network, <network>.<host> one on another. Targets are checked in
         run(), once every network's hosts are known."""
         uses = host.get("uses")
@@ -2521,7 +2521,7 @@ def _use_opening(src, dst, use):
 
 def host_relations(inventory):
     """Every relationship between hosts that the network files declare,
-    name or imply (docs/plans/HOST-DEPENDENCIES.md, section 2), as edges:
+    name or imply (docs/plans/completed/HOST-DEPENDENCIES.md, section 2), as edges:
       from    the host ID that uses the other
       to      the host ID it uses
       port    the port it uses, or None when it isn't one port (a router)
@@ -2662,7 +2662,7 @@ def _find_in(text, hid, h, names, bare):
 
 def host_relations_suggested(inventory, relations=None):
     """Relationships nothing declares, found in the files
-    (docs/plans/HOST-DEPENDENCIES.md, section 3): another host's address,
+    (docs/plans/completed/HOST-DEPENDENCIES.md, section 3): another host's address,
     full name or proxy name in a host's application settings or settings
     (its bare name only as name:port or scheme://name), a client listed in
     a postgres's allowed_networks or an openbao's admin_sources (an

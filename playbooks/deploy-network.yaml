@@ -56,7 +56,7 @@
         network_config_name: "{{ network }}"
 
     # Before pruning, so nothing changes. A host's use that its router
-    # would drop stops the whole network (docs/plans/HOST-DEPENDENCIES.md,
+    # would drop stops the whole network (docs/plans/completed/HOST-DEPENDENCIES.md,
     # section 4); fixing it is a change to the files.
     - name: Require nothing to block deploying {{ network }}
       ansible.builtin.assert:

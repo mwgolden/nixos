@@ -71,7 +71,7 @@
         destroy_vm: "{{ destroy_inventory.hosts[network ~ '.' ~ host] }}"
 
     # A warning, not a refusal: the network files still say they use it
-    # (docs/plans/HOST-DEPENDENCIES.md). A router's users are checked below.
+    # (docs/plans/completed/HOST-DEPENDENCIES.md). A router's users are checked below.
     - name: Say which hosts use {{ host }}
       ansible.builtin.debug:
         msg: >-

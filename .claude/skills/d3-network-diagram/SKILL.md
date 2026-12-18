@@ -1,6 +1,6 @@
 ---
 name: d3-network-diagram
-description: How to build the interactive VM network diagrams in the nixlab web UI (ui/web) with d3 - each network's virtual machines drawn from network_diagram_model and Proxmox state as SVG in React 19 (upstream, router, LAN and DMZ groups, hosts, link/flow/blocked edges), with zoom, pan, hover and keyboard use; selecting a VM to see its configuration, settings, reachability, state and runs; and dragging new VMs and services (proxy routes, port forwards, DMZ access) onto the topology as draft network-file changes that are previewed, validated and saved through the editor's path. Use when building or changing the topology view (Topology.tsx), its VM panel, palette or drag and drop, or any d3 view of a network's VMs.
+description: How to build the interactive VM network diagrams in the nixlab web UI (ui/web) with d3 - each network's virtual machines drawn from network_diagram_model and Proxmox state as SVG in React 19 (upstream, router, LAN and DMZ groups, hosts, link/flow/blocked/uses edges), with zoom, pan, hover and keyboard use; selecting a VM to see its configuration, settings, reachability, state and runs; and dragging new VMs and services (proxy routes, port forwards, DMZ access) onto the topology as draft network-file changes that are previewed, validated and saved through the editor's path. Use when building or changing the topology view (Topology.tsx), its VM panel, palette or drag and drop, or any d3 view of a network's VMs.
 ---
 
 # Interactive VM network diagrams with d3
@@ -10,7 +10,7 @@ These are the diagrams of each network's virtual machines: what's on the network
 ## What exists today
 
 - **[src/diagram/NetworkGraph.tsx](../../../ui/web/src/diagram/NetworkGraph.tsx)** draws each network's VMs as SVG in the **fixed layout** of `layout.ts` (upstream, router, then LAN and DMZ boxes of hosts in a grid; a home network is one box), with `applyPins` moving hosts operators dragged (kept in `<network>.layout.json`, `GET`/`PUT /api/networks/{name}/layout`). It has zoom, pan, Fit, a minimap, hover highlighting, `/` search, the last-deploy overlay, a context menu, drop targets for the palette (`hitRef`) and run activity from the console. React Flow is gone.
-- **`HostPanel.tsx`** is the selected host's panel; **`Palette.tsx`**, **`drop.ts`** and **`Workbench.tsx`** add VMs and services by drag and drop or Add…, as draft changes. While there's a draft, the page draws its diagram from `POST /api/networks/{name}/diagram/preview`.
+- **`HostPanel.tsx`** is the selected host's panel, with tabs: Host settings, Application settings (`AppSettings.tsx`), Dependencies (`Uses.tsx`), YAML (the host's entry as text, applied with the `yaml` change) and History; **`Palette.tsx`**, **`drop.ts`** and **`Workbench.tsx`** add VMs and services by drag and drop or Add…, as draft changes. While there's a draft, the page draws its diagram from `POST /api/networks/{name}/diagram/preview`.
 - **`docs/network-diagrams/<network>.md`** draws the same model as Mermaid, written by `playbooks/diagram-network.yaml`.
 
 The d3 modules installed are `d3-zoom`, `d3-selection` and `d3-shape`, with their `@types`. Add others (`d3-force`, `d3-polygon`, `d3-hierarchy`) only when a feature uses them, never the whole `d3` bundle. Check that `npm run build` still passes and that the bundle hasn't grown more than expected.
@@ -27,9 +27,10 @@ Draw what the server already computes. **Don't recompute network meaning in the 
   - `id` and `lines` (the label's lines; the first is the title)
   - `kind`: `upstream`, `gateway`, `router`, `host`, `router_ref`, `vpn`, `ca` or `empty`
   - `group`, `shape` (`box`, `circle` or `stadium`), and `pending`
-  - for hosts, also `host` (`<network>.<host>`), `name`, `type` and `deployed`
+  - for hosts, also `host` (`<network>.<host>`), `name`, `type` and `deployed`, and `deploy_blocked` (why deploying it would stop: a use its router drops) when any
 - `model.groups` are the boxes hosts sit in: `net` for a home network, `lan` and `dmz` for an isolated one.
-- `model.edges` are `{from, to, kind: link | flow | blocked, lines}`. **`from` and `to` may be a group id, not just a node id.** Resolve both before you build links.
+- `model.edges` are `{from, to, kind: link | flow | blocked | uses, lines}`. `uses` edges are hosts' `uses:` entries (dependencies, not firewall rules), drawn dash-dot and hidden with the **Uses** toggle. **`from` and `to` may be a group id, not just a node id.** Resolve both before you build links.
+- `Diagram.relations` are the `host_relations` edges of the network's hosts (declared uses, and what the files imply: router, OpenBao, runner, proxy, monitoring), each with `source`, and for uses `opened` and `blocked`. `Diagram.suggestions` are relationships found in settings but not declared. The Dependencies tab is drawn from these, not recomputed in the browser.
 - A node's state comes from the same rules as `stateOf` in `Topology.tsx`: `empty`, `unknown` (Proxmox unread or `deployed` undefined), `missing`, `stopped` or `running`. Move that function into a shared module rather than copying it.
 
 If a view needs data the model lacks, add it in `network_diagram.py`, with a test in `tests/test_diagram.py`, and add the field to the types in `api.ts`. The Mermaid Markdown diagrams in `docs/network-diagrams/` use the same model, so keep it backwards compatible.
@@ -110,6 +111,7 @@ Selecting a VM opens a panel beside the diagram, or below it when the page is na
 | Settings | the entry's `settings:`, merged over the defaults in its type's schema (`api.schema()` → `settings[type].properties`). Mark the values set in the file apart from defaults. Show each property's `description` as its hint. |
 | Disk, CPU, memory | `data_disk`, `cpu`, `cores`, `memory_mb` from the entry |
 | Reachability | `expose:` (port forwards), `proxy:` (its web routes and whether each is `external`), `reach:` for DMZ hosts, and the `flow` and `blocked` edges touching it, with their labels |
+| Dependencies | what it uses and what uses it (`Diagram.relations`), whether each use is opened, and the suggestions (`Diagram.suggestions`) with Declare and Ignore |
 | Secrets | **where** they're kept only: `secrets/<network>/<host>.env` or the network's OpenBao at `<network>/<host>`. **Never the values.** The panel doesn't fetch them, and no endpoint should return them. |
 | Recent runs | runs whose `host` is this VM, or whose network is its network, linking to `#/runs/<id>` |
 
@@ -119,8 +121,8 @@ Other node kinds have panels too:
 - **The upstream or gateway** shows the upstream network.
 
 Actions in the panel:
-- **"Edit in the editor"** opens `#/networks/<network>/edit` on that host.
-- **"Deploy host"** (operators) starts the same run as the page's button.
+- **The YAML tab** edits the host's entry as text (`hosts_yaml` from the server, applied with the `yaml` change), and links to the whole file in the editor.
+- **"Deploy host"** (operators), beside the host's name, starts the same run as the page's button. It's disabled while `deploy_blocked` says the deploy would stop.
 - **"Destroy host"** (admins) uses the existing guarded flow: the Allow destroy switch, the typed name and a TOTP code.
 
 The panel only shows these actions. It adds no new way to do them.
@@ -139,6 +141,8 @@ The palette is a list beside the diagram. Each item shows the type's name and th
   - **"Web route"** adds a `proxy:` entry. It needs a `proxy` host on the network.
   - **"Port forward"** adds an `expose:` entry. It's for isolated networks only.
   - **"DMZ access"** adds a `reach:` entry. It's for a DMZ host only.
+  - **"Upstream access"** adds a `reach:` entry naming `<upstream>.<host>`. It's for hosts of an isolated network.
+  - **"Dependency"** adds a `uses:` entry, through the same dialog as the panel's Add use…, and offers the `reach:` its router needs.
 
 ### Drop targets
 
@@ -151,6 +155,7 @@ Each item has only certain valid targets:
 | Web route | a host on a network with a `proxy` host | `append` to `["hosts", i, "proxy"]` |
 | Port forward | a host on an isolated network | `append` to `["hosts", i, "expose"]` |
 | DMZ access | a DMZ host; then pick the LAN host | `append` to `["hosts", i, "reach"]` |
+| Dependency | the host that uses another; then pick that host | `append` to `["hosts", i, "uses"]`, and to `reach` when ticked |
 | An existing VM | the other zone's group | `set` `zone` and `ip` (see below) |
 
 While dragging, outline the valid targets in `--accent` and dim the rest. Over an invalid target, show the reason as text near the pointer. For example: "This network has no DMZ", "Add a proxy host first", or "A network can have only one openbao host". These hints only help the user. **The server's validation decides.** Don't write a second validator in the browser.

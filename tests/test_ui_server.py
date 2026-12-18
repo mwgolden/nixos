@@ -324,7 +324,7 @@ class DiagramApi(UiTestCase):
                       model["edges"])
 
     def test_relations_and_suggestions(self):
-        # docs/plans/HOST-DEPENDENCIES.md: the panel's Uses and Suggestions.
+        # docs/plans/completed/HOST-DEPENDENCIES.md: the panel's Uses and Suggestions.
         from ui.server import editor
         text = (self.repo / "networks" / "lab.yaml").read_text()
         draft = editor.apply(text, [{"op": "append", "path": ["hosts"], "value": {

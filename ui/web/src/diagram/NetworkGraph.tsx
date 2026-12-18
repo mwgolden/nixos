@@ -4,7 +4,7 @@
 // events on the <svg> and reports the transform. Operators can drag hosts
 // to new places, kept in the network's <name>.layout.json; / searches;
 // the overlay colours hosts by their last deploy; right-click (or Shift+F10)
-// opens a host's menu. uses: edges (docs/plans/HOST-DEPENDENCIES.md) can be
+// opens a host's menu. uses: edges (docs/plans/completed/HOST-DEPENDENCIES.md) can be
 // hidden, and a host whose deploy would stop on one carries a badge.
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";

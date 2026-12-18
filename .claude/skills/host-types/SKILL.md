@@ -26,6 +26,7 @@ Ask or work out:
 | `settings:` | only what the type's schema lists, `networks/schema/<type>.json`: ports, HTTPS, URLs, what the project works things out from. |
 | application settings | everything else in the application's own config, in `app-settings/<network>/<host>.yaml` beside the file, for the types with `roles/<type>/app-settings.yml` (see `networks/README.md#application-settings`). Never secrets there. |
 | `proxy:` / `expose:` / `reach:` | web routes through the network's proxy; router port forwards (isolated networks); DMZ → LAN or `<upstream>.<host>` access. |
+| `uses:` / `uses_ignore:` | the hosts it depends on (a bare name, or `<network>.<host>`), and relationships validation suggests that aren't real. `uses:` opens nothing: a use its router would drop needs its `reach:` (or the target's `expose:`), or deploying the host stops. See `networks/README.md#dependencies`. |
 | `core: true`, `aliases:` | home networks only: hosts that must never be destroyed with their network; extra `.home.arpa` names. |
 
 **Secrets** (`roles/<type>/secrets.yaml`) are made by the host's first deploy, in its network's OpenBao or `secrets/<network>/<host>.env`. Never write secret values into any file yourself, and never print them.
@@ -62,6 +63,7 @@ Ask first:
 
 **Registration, where types are named by hand:**
 - `HOST_TYPES`, and `DATA_DISK_TYPES` if it needs a disk, in `plugins/filter/network_config.py`.
+- `SECRET_TYPES` there too if its `prepare.yml` reads secrets with `host_secrets` (its hosts then use their network's OpenBao; `tests/test_host_relations.py` checks the list). If its settings name other hosts, consider an edge in `host_relations`, as the runner's gitea has, so deploy order and dependencies know about it.
 - `networks/schema/<type>.json`: `additionalProperties: false`, a `description` for every setting (the web UI shows them as help), `default`s matching `defaults/main.yml`, and `x-advanced: true` for rarely changed ones. The web UI's palette and forms come from it; nothing to add in `ui/web`.
 - The types-with-secrets list in `playbooks/destroy-host.yaml` (the warning when an OpenBao is destroyed), and the one in `ui/web/src/Secrets.tsx`'s empty-state text.
 

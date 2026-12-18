@@ -1,4 +1,4 @@
-// A host's relationships in its panel (docs/plans/HOST-DEPENDENCIES.md): what
+// A host's relationships in its panel (docs/plans/completed/HOST-DEPENDENCIES.md): what
 // it uses and what uses it, from host_relations on the server; relationships
 // the files suggest but don't declare, to declare with uses: or ignore with
 // uses_ignore:; and the dialog that adds a use. Every edit goes to the page's

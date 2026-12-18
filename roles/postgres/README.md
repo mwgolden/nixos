@@ -90,7 +90,9 @@ On the VM itself, the `postgres` system user connects without a password: `sudo 
 
 - the host's own network,
 - its router's VPN, if the network has one,
-- the upstream network (home), once the host has `expose:` entries, since forwarded connections keep their home address.
+- the upstream network (home), once the host has `expose:` entries, since forwarded connections keep their home address,
+- the WAN address of each isolated network's router whose hosts reach it with `reach:`, since the router masquerades them,
+- each host on another home network whose `uses:` names it ([networks/README.md](../../networks/README.md#dependencies)), at its own address.
 
 The firewall opens the port to everyone who can reach the VM; `pg_hba.conf` decides who may log in.
 
