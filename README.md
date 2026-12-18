@@ -220,8 +220,8 @@ The names `ansible@pve` and `automation` are what `proxmox/vars.yaml` expects (`
 
 | Path | Role | Lets the playbooks |
 |---|---|---|
-| `/vms` | `PVEVMAdmin` (built in) | Create, clone, configure, start, stop and delete VMs, and set their CPU, memory, tags and notes |
-| `/storage` | `NixlabStorage`: `Datastore.Audit`, `Datastore.AllocateSpace`, `Datastore.AllocateTemplate` | Upload the installer ISO to `local`, and create VM and data disks on `local-lvm` |
+| `/vms` | `PVEVMAdmin` (built in) | Create, clone, configure, start, stop and delete VMs, and set their CPU, memory, tags, notes and cloud-init address (`VM.Config.Cloudinit`, `VM.Config.Network`) |
+| `/storage` | `NixlabStorage`: `Datastore.Audit`, `Datastore.AllocateSpace`, `Datastore.AllocateTemplate` | Upload the installer ISO to `local`, and create VM disks, data disks and cloud-init drives on `local-lvm` |
 | `/nodes/<node>` | `NixlabNode`: `Sys.Audit`, `Sys.Modify` | Read the node's state and networks, and create or remove isolated bridges (`vmbr1` and up) |
 | `/sdn/zones/localnetwork` | `PVESDNUser` (built in) | Attach a VM's network card to a bridge. Proxmox VE 8 and later check this; on 7, skip it. |
 
@@ -414,10 +414,10 @@ It asks you to type the network name. The network file stays, so deploying it ag
 The deploy:
 
 1. Checks every network file and compares them with Proxmox.
-2. Clones the template if the VM doesn't exist, and adds its data disk and network cards.
-3. Finds the VM. A new clone boots on the template's IP. An existing VM is found at the address its last deploy recorded in its Proxmox notes.
-4. Checks that the VM's MAC address matches Proxmox's before changing anything.
-5. Installs its NixOS configuration and runs `nixos-rebuild switch`, which moves it to its own IP.
+2. Clones the template if the VM doesn't exist, and adds its data disk and network cards. A new clone's first card goes on its own bridge, and its address, gateway and nameserver go in its Proxmox cloud-init settings, before it first starts.
+3. Finds the VM. A new clone boots on its own address: the template reads it from the VM's cloud-init drive ([proxmox/template/first-address.py](proxmox/template/first-address.py)). An existing VM is found at the address its last deploy recorded in its Proxmox notes.
+4. Checks that the VM's MAC address matches Proxmox's before changing anything. If another machine already has the address, this stops the deploy.
+5. Installs its NixOS configuration, with the same static address, and runs `nixos-rebuild switch`. A VM whose entry moved to another address or network moves there now.
 6. Records the new address in its Proxmox notes, as `nixlab-address: <ip> on <bridge>`, then checks that its service answers. On an isolated network it also records the VM's DNS name, as `nixlab-dns: postgres.lab.home.arpa`. That name only works from VMs on that network. Other lines in the notes are kept.
 
 Running it again on an existing VM updates it in place. VMs on an isolated network are reached over SSH through that network's router, so deploy the router first.
@@ -461,14 +461,14 @@ Static addresses must stay outside the home router's DHCP pool. Validation check
 | IP             | System                                                    |
 | -------------- | --------------------------------------------------------- |
 | `192.168.1.1`  | gateway and DNS                                           |
-| `192.168.1.10` | Installer ISO and the template, on VM 110 (never at the same time). New clones also boot here first. |
+| `192.168.1.10` | Installer ISO and the template, on VM 110, during a template build (never at the same time). Deploys don't use it. |
 | `192.168.1.11` | webserver (VM 150)                                        |
 | `192.168.1.13` | router (VM 113), WAN side: port forwards, and the proxy's external routes |
 | `192.168.1.15` | garage (VM 115), commented out in `home`'s network file   |
 
 On the home core, `./install-home-core.sh` asks for three more addresses and VM IDs: the UI machine (`.40`, VM 140 by default), OpenBao (`.41`, VM 141) and gitea (`.42`, VM 142). The UI machine isn't in a network file, so its address goes in home's `reserved:`, which the install does.
 
-Because every new clone starts on `.10`, the deploy works on one VM at a time.
+Each new clone starts on its own address, set through its cloud-init drive, so clones never share one. Deploys still work on one VM at a time, in dependency order.
 
 ### Isolated network
 
@@ -567,7 +567,7 @@ A host moves between the LAN and the DMZ the same way: change its `zone` and `ip
 
 ### SSH host keys
 
-The installer ISO and the installed template both answer on `192.168.1.10` but have different SSH host keys. `bootstrap.sh` removes the `.10` entry from `~/.ssh/known_hosts` before each switch, then accepts the new key on first connect. Clones start with the template's host keys, and each VM's first deploy gives it keys of its own. With an SSH host CA, `scripts/ssh-cert --trust-hosts` saves accepting each one (see [roles/openbao](roles/openbao/README.md#ssh-host-certificates)).
+During a template build, the installer ISO and the installed template both answer on `192.168.1.10` but have different SSH host keys. `bootstrap.sh` removes the `.10` entry from `~/.ssh/known_hosts` before each switch, then accepts the new key on first connect. Clones start on their own address with the template's host keys, and each VM's first deploy gives it keys of its own. With an SSH host CA, `scripts/ssh-cert --trust-hosts` saves accepting each one (see [roles/openbao](roles/openbao/README.md#ssh-host-certificates)).
 
 If a manual SSH connection reports `REMOTE HOST IDENTIFICATION HAS CHANGED` after a rebuild, remove the old entry:
 
