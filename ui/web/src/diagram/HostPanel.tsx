@@ -1,7 +1,7 @@
 // The panel beside the topology for the selected host: its state and
-// actions, its settings as a form and its application settings (edits go to
-// the page's draft of the network file and those files), what it uses and
-// what uses it (Uses.tsx), and its history
+// actions, then tabs for its settings as a form, its application settings
+// (edits go to the page's draft of the network file and those files), what
+// it uses and what uses it (Uses.tsx), and its history
 // (runs, and commits of the network file or its application settings that
 // changed it: GET /api/networks/{name}/history).
 
@@ -15,6 +15,12 @@ import { STATE_LABEL, stateOf } from "./state";
 import { UsesSection } from "./Uses";
 
 const WIDTH_KEY = "nixlab.panelWidth";
+
+type Tab = "host" | "apps" | "deps" | "history";
+const TABS: [Tab, string][] = [["host", "Host settings"], ["apps", "Application settings"], ["deps", "Dependencies"], ["history", "History"]];
+
+/** Validation's messages about dependencies, shown in the Dependencies tab rather than with the host's settings. */
+const isDependencyMessage = (m: string) => m.includes("doesn't declare uses") || m.includes("uses_ignore entry");
 const MIN_W = 320;
 const MAX_W = 680;
 
@@ -39,12 +45,15 @@ interface Props {
 export function HostPanel({ network, hostId, host, known, model, draft, runs, canEdit, canRun, appPending, appApplied,
                            relations, suggestions, onDeploy, onClose }: Props) {
   const name = hostId.slice(network.length + 1);
-  const [tab, setTab] = useState<"settings" | "history">("settings");
+  const [tab, setTab] = useState<Tab>("host");
   const [width, setWidth] = useState(() => Number(localStorage.getItem(WIDTH_KEY)) || 420);
   const node = model.nodes.find((n) => n.host === hostId);
   const state = node ? stateOf(node, host, known) : "unknown";
   // Uses its router would drop: deploying it stops until the files open them.
   const blocked = node?.deploy_blocked ?? [];
+  // What the Dependencies tab asks you to look at.
+  const attention = relations.filter((e) => e.from === hostId && e.source === "uses" && e.opened === "").length
+    + suggestions.filter((s) => s.from === hostId && !s.ignored).length;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [hostId]);
 
@@ -105,21 +114,27 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
           <ul>{blocked.map((m, i) => <li key={i}>{m}</li>)}</ul>
         </div>
       )}
-      <div className="tabs" role="tablist">
-        <button role="tab" aria-selected={tab === "settings"} onClick={() => setTab("settings")}>Settings</button>
-        <button role="tab" aria-selected={tab === "history"} onClick={() => setTab("history")}>History</button>
+      <div className="tabs panel-tabs" role="tablist">
+        {TABS.map(([id, label]) => (
+          <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+            {label}
+            {id === "apps" && appPending && <> <span className="badge warn" title="Saved, not deployed yet">not applied</span></>}
+            {id === "deps" && attention > 0 && <> <span className="badge warn" title="Uses not opened, and relationships suggested but not declared">{attention}</span></>}
+          </button>
+        ))}
       </div>
       <div className="panel-body">
-        {tab === "settings"
-          ? <Settings name={name} draft={draft} canEdit={canEdit} model={model} hostId={hostId} network={network}
-                      appPending={appPending} appApplied={appApplied} relations={relations} suggestions={suggestions} />
-          : <History network={network} name={name} runs={runs} savedAt={draft.saved} />}
+        {tab === "history" ? <History network={network} name={name} runs={runs} savedAt={draft.saved} />
+          : <Settings tab={tab} name={name} draft={draft} canEdit={canEdit} model={model} hostId={hostId} network={network}
+                      appPending={appPending} appApplied={appApplied} relations={relations} suggestions={suggestions} />}
       </div>
     </aside>
   );
 }
 
-function Settings({ name, draft, canEdit, model, hostId, network, appPending, appApplied, relations, suggestions }: {
+/** The tabs drawn from the draft: the host's settings, its application settings and its dependencies. */
+function Settings({ tab, name, draft, canEdit, model, hostId, network, appPending, appApplied, relations, suggestions }: {
+  tab: Exclude<Tab, "history">;
   name: string; draft: Draft; canEdit: boolean; model: DiagramModel; hostId: string; network: string;
   appPending?: boolean; appApplied?: Props["appApplied"]; relations: Relation[]; suggestions: Suggestion[];
 }) {
@@ -134,8 +149,31 @@ function Settings({ name, draft, canEdit, model, hostId, network, appPending, ap
   const mine = (list: string[]) => list.filter((m) => m.includes(`host ${name} (network`));
   const problems = mine(state.errors);
   const node = model.nodes.find((n) => n.host === hostId);
-  // Uses that stop its deploy have their own notice at the top of the panel.
-  const warnings = mine(state.warnings).filter((m) => !(node?.deploy_blocked ?? []).includes(m));
+  // Uses that stop its deploy have their own notice at the top of the panel;
+  // dependency suggestions are in their own tab.
+  const warnings = mine(state.warnings).filter((m) => !(node?.deploy_blocked ?? []).includes(m) && !isDependencyMessage(m));
+  const type = String(hosts[index]?.type ?? "");
+  const spec = schemas.app_settings?.[type];
+  if (tab === "apps") {
+    return (
+      <>
+        {!canEdit && <p className="muted small">Changing application settings needs the operator role.</p>}
+        {spec ? <AppSettings network={network} host={name} type={type} draft={draft} spec={spec} canEdit={canEdit}
+                             pending={appPending} applied={appApplied} />
+          : <p className="muted small">{type} hosts take no application settings: everything they set comes from their
+              host settings. See networks/README.md, Application settings.</p>}
+      </>
+    );
+  }
+  if (tab === "deps") {
+    return (
+      <>
+        {!canEdit && <p className="muted small">Changing dependencies needs the operator role.</p>}
+        <UsesSection network={network} name={name} hostId={hostId} relations={relations} suggestions={suggestions}
+                     draft={draft} canEdit={canEdit} />
+      </>
+    );
+  }
   const nodeId = node?.id;
   const reachedFrom = node?.reached_from ?? [];
   const traffic = model.edges.filter((e) => e.kind !== "link" && e.kind !== "uses" && (e.from === nodeId || e.to === nodeId));
@@ -150,11 +188,6 @@ function Settings({ name, draft, canEdit, model, hostId, network, appPending, ap
         <HostFields index={index} host={hosts[index]} schemas={schemas} netType={String(state.data?.network?.type ?? "")}
                     onChange={draft.change} problems={[...problems, ...warnings]} hosts={hosts} />
       </fieldset>
-      <AppSettings network={network} host={name} type={String(hosts[index]?.type ?? "")} draft={draft}
-                   spec={schemas.app_settings?.[String(hosts[index]?.type ?? "")]} canEdit={canEdit}
-                   pending={appPending} applied={appApplied} />
-      <UsesSection network={network} name={name} hostId={hostId} relations={relations} suggestions={suggestions}
-                   draft={draft} canEdit={canEdit} />
       <h3>Traffic</h3>
       {traffic.length === 0 ? <p className="muted small">No forwarded or blocked traffic involves {name}.</p> : (
         <ul className="panel-list">
@@ -176,7 +209,7 @@ function Settings({ name, draft, canEdit, model, hostId, network, appPending, ap
         </div>
       )}
       <p className="muted small">
-        Add web routes, port forwards, DMZ or upstream access and dependencies with the palette. expose:, proxy: and
+        Add web routes, port forwards, and DMZ or upstream access with the palette. expose:, proxy: and
         reach: are changed or removed in the <a href={`#/networks/${network}/edit/${encodeURIComponent(name)}`}>editor</a>'s YAML tab.
       </p>
     </>
