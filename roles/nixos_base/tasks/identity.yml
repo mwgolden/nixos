@@ -21,8 +21,9 @@
       - nixos_base_mac.stdout | trim | lower == vm_mac
     fail_msg: >-
       The VM at {{ ansible_host }} has MAC address {{ nixos_base_mac.stdout | trim }},
-      but VM {{ vm_id }}'s net0 is {{ vm_mac }}. It is a different VM.
-      Nothing was changed on it.
+      but VM {{ vm_id }}'s net0 is {{ vm_mac }}. It is a different machine,
+      already using the address in the network file (an old VM, or another
+      device). Nothing was changed on it.
     quiet: true
 
 # ---- Its own SSH host keys ----

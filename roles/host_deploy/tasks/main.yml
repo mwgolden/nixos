@@ -3,8 +3,7 @@
 # address, and checks its service.
 #
 # Runs in a play over hosts added by network_config's inventory.yml, with
-# serial: 1, so that no two new clones are on the template's address at
-# once. Needs proxmox/vars.yaml loaded.
+# serial: 1. Needs proxmox/vars.yaml loaded.
 #
 # Each host type is a role named after the type, with:
 #   tasks/prepare.yml    on localhost: read secrets, check settings
@@ -35,6 +34,14 @@
                                             ~ vm.network.name ~ '.yaml'})
          if vm.data_disk else {} }}
     proxmox_vm_nics: "{{ vm.nics }}"
+    # A new clone starts on its own bridge and address (vm.attach): the
+    # router's WAN on the home bridge, every other host on its segment.
+    proxmox_vm_net0_bridge: "{{ vm.attach.bridge }}"
+    # The search domain is the isolated network's, for hosts that boot on it
+    # (a router boots on the home LAN).
+    proxmox_vm_cloudinit: >-
+      {{ vm.attach | proxmox_cloudinit_wanted(vm.network.domain | default('')
+                                              if vm.attach.via_router else '') }}
     proxmox_vm_tags: "{{ vm | nixlab_tags }}"
     # The host's cpu: in its network file, or the project default.
     proxmox_vm_cpu_type: "{{ vm.cpu or vm_cpu_type }}"

@@ -6,9 +6,11 @@
 #   final    where it ends up: vm.attach plus ssh_args
 #   vm_mac   the MAC address of net0, checked on the VM before any change
 #
-# Places to look come from the placement_candidates filter: the address the
-# last deploy recorded in the VM's Proxmox notes, its declared address, the
-# template's address, and the other side of an interrupted move. VMs on an
+# Places to look come from the placement_candidates filter. A new clone is
+# only looked for at its own address and bridge, where roles/proxmox_vm and
+# its cloud-init drive put it. An existing VM is looked for at the address
+# the last deploy recorded in its Proxmox notes, its declared address, the
+# old template's address, and the other side of an interrupted move. VMs on an
 # isolated network are reached over SSH through that network's router.
 #
 # Runs for a VM host added by network_config's inventory.yml, delegated to
@@ -84,6 +86,12 @@
       {{ vm.name }} (VM {{ vm.vm_id }}) didn't answer SSH at
       {{ place_candidates | map(attribute='ip') | join(', ') }}. Check in
       Proxmox that it is running and which bridge net0 is on.
+      {% if proxmox_vm_new_clone %}It is a new clone, which takes its address
+      from its cloud-init drive at boot: check its Cloud-Init settings in
+      Proxmox (IP Config should be {{ vm.attach.ip }}), and its console for a
+      nixlab-first-address line saying why it set none{% if vm.attach.via_router %},
+      and that {{ vm.attach.via_router }} routes to {{ vm.attach.bridge }}{% endif %}.
+      Another machine on {{ vm.attach.ip }} also stops it being found.{% endif %}
     quiet: true
 
 - name: Note how to reach {{ vm.name }}
@@ -107,15 +115,6 @@
 - name: Forget old SSH host key for {{ final.ip }}
   ansible.builtin.known_hosts:
     name: "{{ final.ip }}"
-    state: absent
-  when: proxmox_vm_new_clone
-
-# A new clone starts on the template's address with the template's host
-# key. The last clone there got its own key before it moved on
-# (identity.yml), and that key is what known_hosts has for the address.
-- name: Forget the last clone's host key for {{ template_ip }}
-  ansible.builtin.known_hosts:
-    name: "{{ template_ip }}"
     state: absent
   when: proxmox_vm_new_clone
 

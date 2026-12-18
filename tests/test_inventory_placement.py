@@ -203,9 +203,30 @@ class Placement(unittest.TestCase):
         return [(c["ip"], c["bridge"], c["via_router"]) for c in nc.placement_candidates(
             vm, self.inv, net0, description, new_clone, TEMPLATE_IP, TEMPLATE_BRIDGE)]
 
-    def test_new_clone(self):
+    def test_new_clone_on_an_isolated_network(self):
+        # It boots on its own bridge and address (cloud-init), reached
+        # through the router; never on the template's address.
         self.assertEqual(self.places("postgres", "", new_clone=True),
-                         [("192.168.1.10", "vmbr0", "")])
+                         [("10.1.0.12", "vmbr1", "lab.router")])
+
+    def test_new_clone_on_home(self):
+        self.assertEqual(self.places("gitea", "", new_clone=True),
+                         [("192.168.1.14", "vmbr0", "")])
+
+    def test_new_router_boots_on_its_wan_address(self):
+        self.assertEqual(self.places("router", "", new_clone=True),
+                         [("192.168.1.13", "vmbr0", "")])
+
+    def test_new_clone_waits_for_its_first_boot(self):
+        vm = self.inv["hosts"]["lab.postgres"]
+        (c,) = nc.placement_candidates(vm, self.inv, "", "", True, TEMPLATE_IP, TEMPLATE_BRIDGE)
+        self.assertEqual((c["delay"], c["timeout"]), (5, 300))
+
+    def test_interrupted_first_deploy_found_at_its_own_address(self):
+        # Cloned and started on its bridge, stopped before anything was
+        # recorded in its notes.
+        self.assertEqual(self.places("postgres", "virtio=AA,bridge=vmbr1"),
+                         [("10.1.0.12", "vmbr1", "lab.router")])
 
     def test_settled_isolated_vm_without_record(self):
         # A VM deployed before addresses were recorded.
@@ -230,6 +251,48 @@ class Placement(unittest.TestCase):
     def test_router_found_on_wan(self):
         self.assertEqual(self.places("router", "virtio=AA,bridge=vmbr0", "nixlab-address: 192.168.1.13 on vmbr0"),
                          [("192.168.1.13", "vmbr0", ""), ("192.168.1.10", "vmbr0", "")])
+
+
+class CloudInit(unittest.TestCase):
+    """The cloud-init address a new clone boots on (roles/proxmox_vm)."""
+
+    def setUp(self):
+        self.inv = inventory()
+
+    def wanted(self, hid):
+        h = self.inv["hosts"][hid]
+        # As roles/host_deploy passes it: the search domain only for a host
+        # that boots on its isolated network.
+        return nc.proxmox_cloudinit_wanted(h["attach"], h["network"]["domain"] if h["attach"]["via_router"] else "")
+
+    def test_home_host(self):
+        self.assertEqual(self.wanted("home.gitea"),
+                         {"ipconfig0": "ip=192.168.1.14/24,gw=192.168.1.1", "nameserver": "192.168.1.1"})
+
+    def test_router_on_its_wan(self):
+        self.assertEqual(self.wanted("lab.router"),
+                         {"ipconfig0": "ip=192.168.1.13/24,gw=192.168.1.1", "nameserver": "192.168.1.1"})
+
+    def test_isolated_host(self):
+        self.assertEqual(self.wanted("lab.postgres"),
+                         {"ipconfig0": "ip=10.1.0.12/24,gw=10.1.0.1", "nameserver": "10.1.0.1",
+                          "searchdomain": "lab.home.arpa"})
+
+    def test_has_cloudinit(self):
+        self.assertTrue(nc.proxmox_has_cloudinit({"ide0": "local-lvm:vm-901-cloudinit,media=cdrom,size=4M",
+                                                  "ide2": "none,media=cdrom"}))
+        self.assertFalse(nc.proxmox_has_cloudinit({"ide2": "none,media=cdrom",
+                                                   "scsi0": "local-lvm:vm-102-disk-0,size=20G",
+                                                   "description": "cloudinit"}))
+        self.assertFalse(nc.proxmox_has_cloudinit(None))
+
+    def test_changes(self):
+        wanted = self.wanted("lab.postgres")
+        self.assertEqual(nc.proxmox_cloudinit_changes({}, wanted), wanted)
+        self.assertEqual(nc.proxmox_cloudinit_changes(dict(wanted), wanted), {})
+        moved = dict(wanted, ipconfig0="ip=10.1.0.99/24,gw=10.1.0.1")
+        self.assertEqual(nc.proxmox_cloudinit_changes(moved, wanted),
+                         {"ipconfig0": "ip=10.1.0.12/24,gw=10.1.0.1"})
 
 
 if __name__ == "__main__":

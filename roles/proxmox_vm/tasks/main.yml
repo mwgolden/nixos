@@ -49,6 +49,30 @@
           not '{{ proxmox_vm_name }}'. Refusing to configure it.
       when: not proxmox_vm_new_clone
 
+    # A template from before cloud-init addresses boots every clone on its
+    # own static address, where the deploy no longer looks for it.
+    - name: Read the NixOS template's configuration
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ template_vm_id }}"
+        config: current
+      register: proxmox_vm_template_info
+      when:
+        - proxmox_vm_new_clone
+        - proxmox_vm_cloudinit | length > 0
+
+    - name: Require the NixOS template to give clones their own address
+      ansible.builtin.assert:
+        that:
+          - proxmox_vm_template_info.proxmox_vms | length > 0
+          - (proxmox_vm_template_info.proxmox_vms | first).config | proxmox_has_cloudinit
+        fail_msg: >-
+          The NixOS template (VM {{ template_vm_id }}) has no cloud-init drive, so a
+          new clone would not get its own address. Rebuild the template with
+          ./bootstrap.sh --force, then deploy again. Nothing was created.
+        quiet: true
+      when: proxmox_vm_template_info is not skipped
+
     - name: Clone the {{ proxmox_vm_name }} VM from the NixOS template
       community.proxmox.proxmox_kvm:
         node: "{{ proxmox_node }}"
@@ -61,6 +85,52 @@
         storage: "{{ proxmox_vm_clone_storage if proxmox_vm_full_clone and proxmox_vm_clone_storage else omit }}"
         timeout: 300
       when: proxmox_vm_new_clone
+
+    # Before the first start, so the clone boots where it belongs. On an
+    # existing VM, net0 is moved by the deploy that moves its address
+    # (roles/nixos_base switch.yml), never here.
+    - name: Put the new VM's network card on {{ proxmox_vm_net0_bridge }}
+      community.proxmox.proxmox_nic:
+        vmid: "{{ proxmox_vm_id }}"
+        interface: net0
+        model: virtio
+        bridge: "{{ proxmox_vm_net0_bridge }}"
+      when:
+        - proxmox_vm_new_clone
+        - proxmox_vm_net0_bridge | length > 0
+
+    # The cloud-init drive comes with the clone, with none of these set.
+    - name: Read the new VM's configuration
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ proxmox_vm_id }}"
+        config: current
+      register: proxmox_vm_info_cloned
+      when:
+        - proxmox_vm_new_clone
+        - proxmox_vm_cloudinit | length > 0
+
+    - name: Note the cloud-init address to set
+      ansible.builtin.set_fact:
+        proxmox_vm_cloudinit_config: >-
+          {{ (proxmox_vm_info_cloned.proxmox_vms | first).config
+             if proxmox_vm_new_clone else proxmox_vm_existing.config | default({}) }}
+      when: proxmox_vm_cloudinit | length > 0
+
+    # On a new clone, before its first start: proxmox/template/first-address.py
+    # sets this address at boot. Kept in step on later deploys of a VM with
+    # a cloud-init drive, so Proxmox shows the VM's address and a restored VM
+    # comes up there. VMs from before cloud-init have no drive and are left alone.
+    - name: Set the {{ proxmox_vm_name }} VM's cloud-init address
+      ansible.builtin.include_tasks: api-set.yml
+      vars:
+        proxmox_vm_api_vmid: "{{ proxmox_vm_id }}"
+        proxmox_vm_api_config: >-
+          {{ proxmox_vm_cloudinit_config | proxmox_cloudinit_changes(proxmox_vm_cloudinit) }}
+      when:
+        - proxmox_vm_cloudinit | length > 0
+        - proxmox_vm_cloudinit_config | proxmox_has_cloudinit
+        - proxmox_vm_cloudinit_config | proxmox_cloudinit_changes(proxmox_vm_cloudinit) | length > 0
 
     - name: Add or grow the data disk
       ansible.builtin.include_tasks: data-disk.yml

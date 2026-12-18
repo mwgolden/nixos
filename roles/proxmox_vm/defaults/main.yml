@@ -3,8 +3,9 @@
 proxmox_vm_id: ""
 proxmox_vm_name: ""
 
-# A linked clone is fast and small, but Proxmox will not delete the template
-# while it exists (bootstrap.sh --force fails). True makes a full copy.
+# A linked clone is fast and small. On LVM-thin it keeps working after its
+# template is rebuilt (docs/plans/TEMPLATE-IP.md, phase 0). True makes a
+# full copy.
 proxmox_vm_full_clone: false
 # Proxmox storage for a full clone's disk. Empty keeps the template's.
 proxmox_vm_clone_storage: ""
@@ -31,6 +32,18 @@ proxmox_vm_tags: []
 #   - { interface: net1, bridge: vmbr1 }
 # net0 comes from the template.
 proxmox_vm_nics: []
+
+# The bridge a new clone's net0 goes on before its first start (the
+# template's is vmbr0). Empty leaves it there. An existing VM's card is
+# never moved here.
+proxmox_vm_net0_bridge: ""
+
+# The address a VM boots on through its cloud-init drive:
+# {ipconfig0, nameserver, searchdomain}, from proxmox_cloudinit_wanted.
+# Set on a new clone before its first start, and kept in step on a VM with
+# a cloud-init drive. Empty: a new clone keeps the template's (none), and
+# nothing is checked or set.
+proxmox_vm_cloudinit: {}
 
 # CPU type (such as x86-64-v2-AES), cores and memory in MB. Each is set on
 # a new clone before its first start, and on an existing VM when it

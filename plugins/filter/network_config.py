@@ -1912,6 +1912,32 @@ def proxmox_hardware_wanted(cpu_type, cores, memory_mb):
     return wanted
 
 
+CLOUDINIT_DRIVE_RE = re.compile(r"^(?:ide|sata|scsi)\d+$")
+
+
+def proxmox_has_cloudinit(config):
+    """Whether a VM's Proxmox configuration has a cloud-init drive."""
+    return any(CLOUDINIT_DRIVE_RE.match(str(k)) and "cloudinit" in str(v)
+               for k, v in (config or {}).items())
+
+
+def proxmox_cloudinit_wanted(attach, searchdomain=""):
+    """The cloud-init options that give a VM's first boot the address its
+    deploy moves it to (vm.attach): ipconfig0, nameserver and, when given,
+    searchdomain. proxmox/template/first-address.py reads them in the VM."""
+    wanted = {"ipconfig0": f"ip={attach['ip']}/{attach['prefix_length']},gw={attach['gateway']}",
+              "nameserver": str(attach["nameserver"])}
+    if searchdomain:
+        wanted["searchdomain"] = str(searchdomain)
+    return wanted
+
+
+def proxmox_cloudinit_changes(config, wanted):
+    """The options in wanted that a VM's configuration doesn't have yet."""
+    config = config or {}
+    return {k: v for k, v in (wanted or {}).items() if str(config.get(k, "")) != str(v)}
+
+
 def network_config_capacity_errors(network_configs, node_cpus):
     """Hosts asking for more cores than the Proxmox node has: their VM
     wouldn't start."""
@@ -2379,8 +2405,10 @@ def placement_candidates(vm, inventory, net0, description, new_clone, template_i
     names the router to go through ("" for direct). A candidate on another
     bridge than net0's means moving net0 there before looking.
     """
+    # A new clone boots on its own address and bridge: roles/proxmox_vm
+    # puts net0 there and sets its cloud-init address before the first start.
     if new_clone:
-        return [_candidate(inventory, template_ip, template_bridge, 5, 300)]
+        return [_candidate(inventory, vm["attach"]["ip"], vm["attach"]["bridge"], 5, 300)]
 
     match = re.search(r"bridge=([^,]+)", net0 or "")
     current_bridge = match.group(1) if match else vm["attach"]["bridge"]
@@ -2393,7 +2421,9 @@ def placement_candidates(vm, inventory, net0, description, new_clone, template_i
     # Where it should be, if its card is already on that bridge.
     if attach["bridge"] == current_bridge:
         wanted.append((attach["ip"], current_bridge, 0, 60))
-    # A first deploy that stopped before the VM left the template address.
+    # A first deploy from the template before cloud-init addresses
+    # (docs/plans/TEMPLATE-IP.md) that stopped before the VM left the
+    # template's address. Kept for one release.
     if current_bridge == template_bridge:
         wanted.append((template_ip, current_bridge, 0, 20))
     # A move that stopped after the address changed but before the card
@@ -3263,6 +3293,9 @@ class FilterModule:
             "proxmox_hardware_state": proxmox_hardware_state,
             "proxmox_hardware_changes": proxmox_hardware_changes,
             "proxmox_hardware_wanted": proxmox_hardware_wanted,
+            "proxmox_has_cloudinit": proxmox_has_cloudinit,
+            "proxmox_cloudinit_wanted": proxmox_cloudinit_wanted,
+            "proxmox_cloudinit_changes": proxmox_cloudinit_changes,
             "network_config_capacity_errors": network_config_capacity_errors,
             "network_config_capacity_warnings": network_config_capacity_warnings,
             "host_client_networks": host_client_networks,
