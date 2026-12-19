@@ -32,6 +32,14 @@ All phases are done (2026-12-19). `deploy-network` deploys up to 3 hosts at once
 
   Then the default went from 1 to 3 in the playbook and the UI. `tests/test_parallel_deploy.py` checks that the playbook, the UI and `DEPLOY_PARALLEL_DEFAULT` agree, as do the limits. `--syntax-check` passes on every playbook, typecheck and build pass, and the unit suite passes (1121 tests).
 
+### After rollout: the first parallel home deploy (2026-12-19)
+
+From the UI on the UI machine, release `2026-12-18.7`: *2 steps: home.openbao; home.nats, home.ws, home.gitea (3 at a time)*. Every host was found at its own address and stayed there, the network checks passed, and nothing failed. But ws and gitea each tried the old template's address, 192.168.1.10, before their own, which cost them 20 s each. Had anything answered there, they would have connected to it, and the MAC check would have stopped their deploys.
+
+The cause: Ansible runs an `include_tasks` once for every host whose loop item is the same, in the position the first of those hosts gave it. Every existing VM's places to look end with 192.168.1.10, so that item was shared by nats, ws and gitea. It ran in nats's place, second, before ws's and gitea's own addresses came up. A local playbook reproduced it, and giving each host's items its own value put the order back. The fix: `placement.yml` adds `for_host` (the inventory name) to each place before the loop. `tests/test_parallel_deploy.py` now requires every looped include in the deploy roles to carry its host. The fallback itself goes with TEMPLATE-IP's follow-up.
+
+Also seen, not changed: task names are templated with the first host in a batch, so with several hosts a task can read "Look for nats" or "Forget old SSH host key for 192.168.1.18" for all of them. The results under each name are the right host's own.
+
 ## 1. Phase 0: what to prove first
 
 Run on throwaway VMs from a scratch copy of [networks/examples/test.yaml](../../../networks/examples/test.yaml), with VM IDs in the 900s, as TEMPLATE-IP's phase 0 was. **Nothing runs against agent-developer or VMs 301–310.**

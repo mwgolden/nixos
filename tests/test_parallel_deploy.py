@@ -75,6 +75,28 @@ class KnownHostsTasks(unittest.TestCase):
                 self.assertEqual(throttle, 1)
 
 
+class LoopedIncludes(unittest.TestCase):
+    """Ansible runs an include once for all the hosts whose loop item is the
+    same, in the order the first of them listed it. With hosts deployed
+    together, a shared item (the old template's address in placement.yml)
+    then ran before a host's own items: in the first parallel home deploy,
+    ws and gitea tried 192.168.1.10 before their own addresses. A looped
+    include in a deploy role must make its items its host's own."""
+
+    def test_items_carry_the_host(self):
+        found = []
+        for role in KnownHostsTasks.DEPLOY_ROLES:
+            for path in sorted((ROOT / "roles" / role / "tasks").glob("*.yml")):
+                for t in tasks_in(path):
+                    include = next((k for k in t if k.split(".")[-1] in ("include_tasks", "include_role")), None)
+                    if include and ("loop" in t or "with_items" in t):
+                        found.append((path.relative_to(ROOT), t.get("name"), str(t.get("loop", t.get("with_items")))))
+        self.assertTrue(found)
+        for path, name, loop in found:
+            with self.subTest(task=f"{path}: {name}"):
+                self.assertIn("inventory_hostname", loop)
+
+
 class Levels(unittest.TestCase):
     def test_independent_hosts_share_a_level(self):
         inv = fake([("a", "webserver"), ("b", "nats"), ("c", "postgres")])
@@ -208,6 +230,8 @@ class DeployNetworkPlaybook(unittest.TestCase):
         app = (ROOT / "ui" / "web" / "src" / "App.tsx").read_text()
         self.assertIn(f"const DEPLOY_PARALLEL_DEFAULT = {n};", app)
         self.assertIn(f"const DEPLOY_PARALLEL_MAX = {nc.DEPLOY_PARALLEL_MAX};", app)
+        import sys
+        sys.path.insert(0, str(ROOT))  # for ui.server, wherever the tests run from
         from ui.server.runs import ACTIONS
         self.assertEqual(ACTIONS["deploy-network"][2]["parallel"][1:], (1, nc.DEPLOY_PARALLEL_MAX))
 
