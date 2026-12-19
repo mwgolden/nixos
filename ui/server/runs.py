@@ -54,13 +54,16 @@ def _flag(value):
 #            typed), "confirm-force" (the template's name, typed, when the
 #            force option is set)
 #   options: name -> extra var (for a playbook) or flag (for a script), for
-#            booleans the UI may set
+#            booleans the UI may set; or name -> (extra var, lowest,
+#            highest) for a whole number
 ACTIONS = {
     "validate": ("playbooks/validate-network.yaml", (), {}, None),
     "diagram": ("playbooks/diagram-network.yaml", ("network?",), {}, None),
     "verify": ("playbooks/verify-network.yaml", ("network",), {}, "network"),
+    # parallel: hosts deployed at the same time, as the playbook's
+    # deploy_parallel_error allows (docs/plans/PARALLEL-DEPLOY.md).
     "deploy-network": ("playbooks/deploy-network.yaml", ("network",),
-                       {"restart": "proxmox_vm_restart"}, "network"),
+                       {"restart": "proxmox_vm_restart", "parallel": ("deploy_parallel", 1, 8)}, "network"),
     "deploy-host": ("playbooks/deploy-host.yaml", ("network", "host"),
                     {"restart": "proxmox_vm_restart"}, "network"),
     "destroy-host": ("playbooks/destroy-host.yaml", ("network", "host", "confirm"), {}, "network"),
@@ -256,6 +259,12 @@ class Runs:
         for name, value in (options or {}).items():
             if name not in allowed:
                 raise RunError(f"'{name}' isn't an option of {action}.")
+            if isinstance(allowed[name], tuple):
+                var, low, high = allowed[name]
+                if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                    raise RunError(f"'{name}' must be a whole number from {low} to {high}.")
+                extra[var] = str(value)
+                continue
             if not isinstance(value, bool):
                 raise RunError(f"'{name}' must be true or false.")
             if value and allowed[name].startswith("--"):

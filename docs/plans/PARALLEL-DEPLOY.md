@@ -23,7 +23,7 @@ The decisions in [section 6](#6-decisions) were taken as recommended on 2026-12-
 - [x] Phase 1: fix the races that running hosts in parallel would cause (section 2). `throttle: 1` on the three `known_hosts` tasks in `nixos_base` (`placement.yml`, `identity.yml`, `switch.yml`), and comments on the two shared certificate copies. Phase 0's step 4, run against a scratch file: eight hosts each removing their own entry at once (`-f 8`) left 3, 3, 7, 2 and 5 entries in five runs without `throttle`, and none in five runs with it. `tests/test_parallel_deploy.py` requires `throttle: 1` on every `known_hosts` task in the deploy roles (it fails on the three without the change). The unit suite passes (1097 tests).
 - [x] Phase 2: the levels and batches filter (section 3). `network_config_deploy_batches` returns `levels`, `batches`, `sizes` (for `serial`) and `order`. `deploy_parallel_error` checks the value (1 to `DEPLOY_PARALLEL_MAX`, 8), and `DEPLOY_PARALLEL_DEFAULT` is 3. `network_config_deploy_order` shares its edge reading (`_deploy_needs`) and is unchanged. Tests in `tests/test_parallel_deploy.py`: levels, the router and openbao alone, chains, a cycle, other networks' and non-ordering edges ignored, a runner after its gitea from the fixture files, batches at the cap and never across levels, `parallel` 1 equal to today's order on the fixtures, string values, no hosts, and the value check.
 - [x] Phase 3: `deploy-network` runs batches (section 4). `deploy_parallel` is checked before anything changes and defaults to 1 until phase 5 (decision 5). The plan message lists the levels when it's above 1. The deploy play's `serial` is the plan's batch sizes, with `1` when `hostvars` doesn't exist (`--syntax-check`). The play has no `any_errors_fatal`, and its last task stops the run, naming the failed hosts and those not started. `forks = 10`, and comments in `inventory.yml` and `host_deploy`. Checked with a harness built from the playbook's own tasks, with `host_deploy` swapped for a stub, on the lab fixture plus four webservers, a gitea and a runner. With 3: `[router]`, `[postgres, w1, w2]`, `[w3, w4, gitea]`, `[runner]`. With w2 failing: postgres and w1 finished, the message listed w3, w4, gitea and runner as not started, the later plays didn't run, and the exit code was 2. With 1: the old order and message, and the run stops at w2. 9 is refused. `--syntax-check` passes on every playbook, and so does the unit suite (1117 tests).
-- [ ] Phase 4: the UI's deploy option (section 5).
+- [x] Phase 4: the UI's deploy option (section 5). Run actions can now take a whole-number option, `(extra var, lowest, highest)` in `runs.ACTIONS`, and `deploy-network` takes `parallel` as `deploy_parallel`, 1 to 8. `RunRequest.options` is `dict[str, bool | int]`, which keeps `true` a bool and `3` an int. The network page has no separate deploy dialog: the **Hosts at a time** select (1 to 8, default 1 until phase 5) sits next to **Restart VMs whose CPU or memory changed**, with the note as its `title`. It is sent with every network deploy, including from the review drawer, and a rerun repeats it. Tests: the option passed through, bad values refused (0, 9, booleans, strings, 2.5), the real action's limits, and the request model's types. Typecheck and build pass. The actions row was checked in light, dark and at 400px with a static page using the real stylesheet. The unit suite passes (1120 tests).
 - [ ] Phase 5: docs and rollout.
 
 ## 1. Phase 0: what to prove first
@@ -99,7 +99,7 @@ The linear strategy runs each task on every host in the batch before going to th
 ## 5. Web UI
 
 - `deploy-network` in `runs.ACTIONS` ([runs.py](../../ui/server/runs.py)) takes a `parallel` option that becomes `deploy_parallel`, checked as 1 to 8, as `restart` becomes `proxmox_vm_restart`.
-- The Deploy network dialog gets a **Hosts at a time** field (default 3), with a note: *Hosts that don't depend on each other are deployed together.*
+- The network page's actions row gets a **Hosts at a time** select, beside the restart checkbox (there is no separate deploy dialog), with a note in its `title`: *Hosts that don't depend on each other are deployed together.*
 - The topology view and the deploy-blocked notices don't change.
 
 ## 6. Decisions
@@ -128,7 +128,7 @@ The linear strategy runs each task on every host in the batch before going to th
 | [roles/host_secrets/tasks/main.yml](../../roles/host_secrets/tasks/main.yml), [roles/nixos_base/tasks/tls-cert.yml](../../roles/nixos_base/tasks/tls-cert.yml) | A comment on the shared certificate copy |
 | [roles/proxmox_vm/tasks/main.yml](../../roles/proxmox_vm/tasks/main.yml) | `throttle: 1` on the clone, only if phase 0 needs it |
 | [ansible.cfg](../../ansible.cfg) | `forks = 10` |
-| [ui/server/runs.py](../../ui/server/runs.py), the Deploy network dialog in ui/web | The `parallel` option |
+| [ui/server/runs.py](../../ui/server/runs.py), [ui/server/app.py](../../ui/server/app.py), [ui/web/src/App.tsx](../../ui/web/src/App.tsx), [api.ts](../../ui/web/src/api.ts) | The `parallel` option |
 | [docs/ARCHITECTURE.md](../ARCHITECTURE.md) | Decisions 5 and 8 |
 | [README.md](../../README.md), [networks/README.md](../../networks/README.md), [roles/README.md](../../roles/README.md) | "Deploys still work on one VM at a time", deploy order, `deploy_parallel` |
 

@@ -860,6 +860,14 @@ class AskingAgain(UiTestCase):
         with unittest.mock.patch.object(access, "STEP_UP_WINDOW", -1):
             self.assertEqual(self.destroy().status_code, 403)
 
+    def test_run_options_keep_their_types(self):
+        # true stays a bool and 3 an int, so runs.check can tell an on/off
+        # option from a number (deploy-network's parallel).
+        from ui.server.app import RunRequest
+        got = RunRequest(action="deploy-network", options={"restart": True, "parallel": 3, "force": 1}).options
+        self.assertEqual([(k, type(v)) for k, v in got.items()],
+                         [("restart", bool), ("parallel", int), ("force", int)])
+
     def test_only_rebuilds_ask(self):
         # An unknown option stops a build at the argument check (400), after the code check.
         build = self.client.post("/api/runs", json={"action": "template-build", "confirm": "",

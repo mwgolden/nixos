@@ -148,7 +148,7 @@ class RunRequest(BaseModel):
     network: str | None = None
     host: str | None = None
     confirm: str | None = None
-    options: dict[str, bool] = {}
+    options: dict[str, bool | int] = {}
     code: str = ""  # a fresh TOTP code, for actions that ask again
 
 

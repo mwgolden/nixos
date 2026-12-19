@@ -286,6 +286,11 @@ function withPending(name: string, d: Diagram, marks: Map<string, Mark>): Map<st
   return m;
 }
 
+// deploy-network's deploy_parallel: the playbook's default and its limit
+// (deploy_parallel_error in plugins/filter/network_config.py).
+const DEPLOY_PARALLEL_DEFAULT = 1;
+const DEPLOY_PARALLEL_MAX = 8;
+
 /** Each host's last deploy from this UI, from the network's run history: its own deploys and the network's. */
 function lastDeployOf(network: string, runs: Run[], hosts: HostState[]): Map<string, LastDeploy> {
   const out = new Map<string, LastDeploy>();
@@ -339,6 +344,8 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                              [name, history.data, diagram.data]);
   const { start, error: startError, starting, clear } = useStartRun();
   const [restart, setRestart] = useState(false);
+  // Hosts deploy-network deploys at the same time (deploy_parallel, docs/plans/PARALLEL-DEPLOY.md).
+  const [parallel, setParallel] = useState(DEPLOY_PARALLEL_DEFAULT);
   const [confirm, setConfirm] = useState<null | { kind: "network" } | { kind: "host"; host: string }>(null);
   // Isolated networks whose upstream rules name a host, from the diagram model.
   const reachedFrom = (host: string) =>
@@ -360,7 +367,7 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
   const releases = !!repo.data?.git;
   const afterSave = () => { file.reload(); diagram.reload(); release.reload(); };
   const deploy = (t: DeployTarget) => start(t.kind === "network"
-    ? { action: "deploy-network", network: name, options: { restart } }
+    ? { action: "deploy-network", network: name, options: { restart, parallel } }
     : { action: "deploy-host", network: name, host: t.host, options: { restart } });
   // With unsaved edits a deploy goes through the review: save first, then deploy.
   const deployOrReview = (t: DeployTarget) => (draft.dirty ? setReview({ focus: t }) : deploy(t));
@@ -448,6 +455,12 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
           <label className="check small">
             <input type="checkbox" checked={restart} onChange={(e) => setRestart(e.target.checked)} />
             Restart VMs whose CPU or memory changed
+          </label>
+          <label className="check small" title="Hosts that don't depend on each other are deployed together. Deploy host always deploys one.">
+            Hosts at a time
+            <select value={parallel} onChange={(e) => setParallel(Number(e.target.value))}>
+              {Array.from({ length: DEPLOY_PARALLEL_MAX }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
           </label>
         </div>
       </section>

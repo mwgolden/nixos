@@ -225,7 +225,7 @@ export interface Run {
   playbook: string;
   network: string | null;
   host: string | null;
-  options: Record<string, boolean>;
+  options: Record<string, boolean | number>;
   command: string[];
   started: string;
   finished: string | null;
@@ -287,7 +287,7 @@ export interface RunRequest {
   network?: string;
   host?: string;
   confirm?: string;
-  options?: Record<string, boolean>;
+  options?: Record<string, boolean | number>; // on/off options, and deploy-network's parallel (1 to 8)
   code?: string; // a fresh code from the authenticator app, for destroys and rebuilds
 }
 

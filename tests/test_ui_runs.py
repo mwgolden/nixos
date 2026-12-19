@@ -84,7 +84,8 @@ PLAYBOOKS = {
 }
 
 ACTIONS = {
-    "quick": ("playbooks/quick.yaml", ("network",), {"restart": "proxmox_vm_restart"}, "network"),
+    "quick": ("playbooks/quick.yaml", ("network",),
+              {"restart": "proxmox_vm_restart", "parallel": ("deploy_parallel", 1, 8)}, "network"),
     "fails": ("playbooks/fails.yaml", (), {}, None),
     "sealed": ("playbooks/sealed.yaml", (), {}, None),
     "slow": ("playbooks/slow.yaml", (), {}, None),
@@ -251,6 +252,20 @@ class Arguments(RunsTestCase):
     def test_confirmed_destroy(self):
         _, extra, _ = self.runs.check("destroy-host", network="lab", host="postgres", confirm="postgres")
         self.assertEqual(extra, {"network": "lab", "host": "postgres", "confirm_destroy": "postgres"})
+
+    def test_number_option(self):
+        _, extra, _ = self.runs.check("quick", network="lab", options={"parallel": 3, "restart": True})
+        self.assertEqual(extra, {"network": "lab", "deploy_parallel": "3", "proxmox_vm_restart": "true"})
+        for value in (0, 9, -1, True, False, "3", 2.5, None):
+            with self.subTest(value=value), self.assertRaises(RunError) as caught:
+                self.runs.check("quick", network="lab", options={"parallel": value})
+            self.assertIn("whole number from 1 to 8", str(caught.exception))
+
+    def test_deploy_network_takes_parallel(self):
+        # The real action, with the playbook's limits (deploy_parallel_error).
+        from ui.server.runs import ACTIONS as REAL
+        self.assertEqual(REAL["deploy-network"][2]["parallel"], ("deploy_parallel", 1, 8))
+        self.assertNotIn("parallel", REAL["deploy-host"][2])
 
     def test_false_options_are_left_out(self):
         _, extra, _ = self.runs.check("quick", network="lab", options={"restart": False})
