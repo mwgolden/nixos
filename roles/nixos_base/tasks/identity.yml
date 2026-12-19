@@ -75,6 +75,9 @@
         state: absent
       delegate_to: localhost
       become: false
+      # One host at a time: the module rewrites the whole file, so
+      # hosts deployed together would undo each other's removals.
+      throttle: 1
 
     - name: Reconnect with the new host key
       ansible.builtin.meta: reset_connection

@@ -71,9 +71,14 @@
   ansible.builtin.set_fact:
     place_found: false
 
+# Each place carries its host's name. Ansible runs an include once for
+# every host whose loop item is the same, in the order the first of them
+# listed it, so with several hosts deployed together a place they share
+# (the old template's address) would otherwise be tried before a host's
+# own address.
 - name: Look for {{ vm.name }}
   ansible.builtin.include_tasks: placement-try.yml
-  loop: "{{ place_candidates }}"
+  loop: "{{ place_candidates | map('combine', {'for_host': inventory_hostname}) | list }}"
   loop_control:
     loop_var: candidate
     label: "{{ candidate.ip }} on {{ candidate.bridge }}"
@@ -117,6 +122,9 @@
     name: "{{ final.ip }}"
     state: absent
   when: proxmox_vm_new_clone
+  # One host at a time: the module rewrites the whole file, so
+  # hosts deployed together would undo each other's removals.
+  throttle: 1
 
 - name: Show where {{ vm.name }} is and where it goes
   ansible.builtin.debug:

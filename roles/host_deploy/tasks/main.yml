@@ -2,8 +2,10 @@
 # Proxmox, finds it, installs its NixOS configuration, moves it to its
 # address, and checks its service.
 #
-# Runs in a play over hosts added by network_config's inventory.yml, with
-# serial: 1. Needs proxmox/vars.yaml loaded.
+# Runs in a play over hosts added by network_config's inventory.yml, for
+# one host or a batch of hosts at the same time (deploy-network's
+# deploy_parallel), so a task that writes something shared on localhost
+# needs throttle: 1. Needs proxmox/vars.yaml loaded.
 #
 # Each host type is a role named after the type, with:
 #   tasks/prepare.yml    on localhost: read secrets, check settings

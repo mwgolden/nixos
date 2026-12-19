@@ -373,7 +373,7 @@ ansible-playbook playbooks/deploy-network.yaml -e network=lab
 ansible-playbook playbooks/deploy-host.yaml -e network=lab -e host=postgres
 ```
 
-`deploy-network.yaml` deploys the network's hosts one at a time. On an isolated network the router goes first, then the rest in file order, and the run stops at the first host that fails. The router's deploy creates the network's bridges (the LAN's and the DMZ's) if they don't exist yet.
+`deploy-network.yaml` deploys the network's hosts in steps. On an isolated network the router goes first, then the openbao host if there is one, then the rest, each after the hosts it depends on ([networks/README.md](networks/README.md#dependencies)). Hosts that don't depend on each other are deployed together, three at a time by default: `-e deploy_parallel=<1 to 8>` changes that, and `1` deploys them one at a time in file order. When a host fails, the others being deployed with it finish, and the run stops before starting any more. The router's deploy creates the network's bridges (the LAN's and the DMZ's) if they don't exist yet.
 
 Once every host is deployed, it [checks the whole network](roles/network_verify/README.md): addresses, gateways, DNS, internet access, that isolated hosts can't reach the home LAN, that DMZ hosts reach the LAN only where allowed, that nothing unexpected is listening or forwarded, and that proxy routes answer. It reports every problem at once. To run only the checks:
 
@@ -468,7 +468,7 @@ Static addresses must stay outside the home router's DHCP pool. Validation check
 
 On the home core, `./install-home-core.sh` asks for three more addresses and VM IDs: the UI machine (`.40`, VM 140 by default), OpenBao (`.41`, VM 141) and gitea (`.42`, VM 142). The UI machine isn't in a network file, so its address goes in home's `reserved:`, which the install does.
 
-Each new clone starts on its own address, set through its cloud-init drive, so clones never share one. Deploys still work on one VM at a time, in dependency order.
+Each new clone starts on its own address, set through its cloud-init drive, so clones never share one. That's what lets `deploy-network` deploy several at once ([docs/plans/completed/PARALLEL-DEPLOY.md](docs/plans/completed/PARALLEL-DEPLOY.md)).
 
 ### Isolated network
 

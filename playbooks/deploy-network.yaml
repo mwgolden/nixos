@@ -1,9 +1,14 @@
-# Deploys every host of one network from its network file, one at a time:
-# on an isolated network the router first (which also creates the
-# network's bridge if it is missing), then the openbao host if there is
-# one (the other hosts read their secrets from it), then the other hosts
-# in the order the file lists them. Safe to re-run: existing VMs are
-# updated in place.
+# Deploys every host of one network from its network file: on an isolated
+# network the router first (which also creates the network's bridge if it
+# is missing), then the openbao host if there is one (the other hosts read
+# their secrets from it), then the other hosts, each after the hosts on its
+# network it depends on (a uses: entry, a runner's gitea). Hosts that
+# don't depend on each other are deployed together, up to deploy_parallel
+# at a time (default 3, at most 8); with 1, they go in the order the file
+# lists them. See docs/plans/completed/PARALLEL-DEPLOY.md. Safe to re-run:
+# existing VMs are updated in place.
+#
+#   ansible-playbook playbooks/deploy-network.yaml -e network=lab -e deploy_parallel=1   # one at a time
 #
 # Secrets are read from secrets/<network>/<host>.env, or from the network's
 # openbao host (the files are imported there on the first deploy); see
@@ -13,8 +18,9 @@
 #   source proxmox/.env
 #   ansible-playbook playbooks/deploy-network.yaml -e network=lab
 #
-# Stops at the first host that fails; fix it and run again, and the hosts
-# already done are only checked. Once all are deployed, checks the whole
+# Stops after the first host that fails: the hosts being deployed with it
+# finish, and no others start. Fix it and run again, and the hosts already
+# done are only checked. Once all are deployed, checks the whole
 # network (see roles/network_verify) and fails if anything is wrong;
 # playbooks/verify-network.yaml runs only those checks. To deploy a single host, use
 # playbooks/deploy-host.yaml. Then rewrites the network's diagram in
@@ -49,6 +55,13 @@
         fail_msg: "Run with -e network=<file in networks/>."
         quiet: true
 
+    - name: Check deploy_parallel
+      ansible.builtin.assert:
+        that:
+          - deploy_parallel | default(3) | deploy_parallel_error == ''
+        fail_msg: "{{ deploy_parallel | default(3) | deploy_parallel_error }}"
+        quiet: true
+
     - name: Load and check the network files
       ansible.builtin.include_role:
         name: network_config
@@ -80,11 +93,18 @@
         network_config_prune: "{{ prune | default(false) }}"
         network_config_confirm_prune: "{{ confirm_prune | default('') }}"
 
+    # Levels of hosts that don't depend on each other, cut into batches of
+    # at most deploy_parallel; the deploy play below runs one batch at a
+    # time (its serial).
     - name: Work out the order to deploy in
       ansible.builtin.set_fact:
-        deploy_order: >-
+        deploy_plan: >-
           {{ network_configs | network_config_inventory
-             | network_config_deploy_order(network) }}
+             | network_config_deploy_batches(network, deploy_parallel | default(3) | int) }}
+
+    - name: Note the order
+      ansible.builtin.set_fact:
+        deploy_order: "{{ deploy_plan.order }}"
 
     - name: Require at least one host
       ansible.builtin.assert:
@@ -95,7 +115,14 @@
 
     - name: Show the plan
       ansible.builtin.debug:
-        msg: "Deploying network {{ network }}, in this order: {{ deploy_order | join(', ') }}."
+        msg: >-
+          {% if deploy_parallel | default(3) | int == 1 -%}
+          Deploying network {{ network }}, in this order: {{ deploy_order | join(', ') }}.
+          {%- else -%}
+          Deploying network {{ network }} in {{ deploy_plan.levels | length }} steps:
+          {{ deploy_plan.levels | map('join', ', ') | join('; ') }}
+          ({{ deploy_parallel | default(3) }} at a time).
+          {%- endif %}
 
     - name: Add the hosts to the inventory
       ansible.builtin.include_role:
@@ -104,13 +131,15 @@
       vars:
         network_config_deploy: "{{ deploy_order }}"
 
+# One batch at a time, each of hosts that don't depend on each other. No
+# any_errors_fatal on the play: it would stop the other hosts in a batch
+# mid-deploy, perhaps halfway through moving to their address. A failed
+# host drops out, the others finish, and the last task stops the run.
 - name: Deploy network {{ network }}
   hosts: nixlab_deploy
-  serial: 1
+  # hostvars only exists in a real run, not in --syntax-check.
+  serial: "{{ hostvars['localhost'].deploy_plan.sizes if hostvars is defined else 1 }}"
   order: inventory
-  # One failed host stops the rest: later hosts may depend on it, such as
-  # everything on an isolated network on its router.
-  any_errors_fatal: true
   gather_facts: false
   vars_files:
     - ../proxmox/vars.yaml
@@ -119,6 +148,26 @@
     - name: Deploy the host
       ansible.builtin.include_role:
         name: host_deploy
+
+    # Later hosts may depend on a failed one, such as everything on an
+    # isolated network on its router. An earlier failure would have
+    # stopped the play already, so any failed host is in this batch.
+    - name: Stop if a host deployed with this one failed
+      ansible.builtin.assert:
+        that:
+          - failed_hosts | length == 0
+        fail_msg: >-
+          {{ inventory_hostname }} deployed, but the run stops here:
+          {{ failed_hosts | join(', ') }} failed.
+          {% if not_started %}Not started: {{ not_started | join(', ') }}.{% endif %}
+          Fix it and run again; the hosts already done are only checked.
+        quiet: true
+      any_errors_fatal: true
+      vars:
+        failed_hosts: "{{ ansible_play_hosts_all | difference(ansible_play_hosts) }}"
+        batches: "{{ hostvars['localhost'].deploy_plan.batches }}"
+        this_batch: "{{ batches | select('contains', inventory_hostname) | first }}"
+        not_started: "{{ batches[batches.index(this_batch) + 1:] | flatten }}"
 
 # Only after every host deployed: a failed deploy stops the run above, and
 # leaves the diagrams as they were. Before the checks, so a failed check

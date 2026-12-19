@@ -55,7 +55,7 @@ roles/<type>/
 
 ### The four task files
 
-`host_deploy` runs these in this order, for one VM at a time:
+`host_deploy` runs these in this order. `deploy-network` runs them for several VMs at once (`deploy_parallel`), each task on all of them before the next, so a task that writes a shared file on localhost, such as `~/.ssh/known_hosts`, needs `throttle: 1`:
 
 | File | Runs on | Its job |
 |---|---|---|
