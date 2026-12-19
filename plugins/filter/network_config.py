@@ -3107,6 +3107,12 @@ def proxmox_tags_merge(existing, desired):
     return ";".join(others + [t for t in desired if t not in others])
 
 
+def proxmox_tags_same(a, b):
+    """Whether two Proxmox tags strings hold the same tags. Proxmox sorts
+    tags when it stores them, so their order says nothing."""
+    return sorted(set(_tags(a))) == sorted(set(_tags(b)))
+
+
 def _vm_summary(vm):
     config = vm.get("config") or {}
     tags = _tags(config.get("tags") or vm.get("tags"))
@@ -3382,6 +3388,7 @@ class FilterModule:
             "openbao_deploy_token": openbao_deploy_token,
             "nixlab_tags": nixlab_tags,
             "proxmox_tags_merge": proxmox_tags_merge,
+            "proxmox_tags_same": proxmox_tags_same,
             "proxmox_tags_list": _tags,
             "network_config_ownership": network_config_ownership,
             "network_config_destroy_order": network_config_destroy_order,

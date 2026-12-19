@@ -41,6 +41,15 @@ class Tags(unittest.TestCase):
         self.assertEqual(nc.proxmox_tags_merge(None, ["nixlab", "net-lab", "type-router"]),
                          "nixlab;net-lab;type-router")
 
+    def test_order_does_not_matter(self):
+        # Proxmox stores tags sorted: a VM tagged by an earlier deploy
+        # must not be tagged again on every deploy.
+        stored = "net-home;nixlab;type-nats"
+        merged = nc.proxmox_tags_merge(stored, ["nixlab", "net-home", "type-nats"])
+        self.assertTrue(nc.proxmox_tags_same(merged, stored))
+        self.assertFalse(nc.proxmox_tags_same(merged, "net-lab;nixlab;type-nats"))
+        self.assertFalse(nc.proxmox_tags_same(merged, ""))
+
 
 class Ownership(unittest.TestCase):
     def setUp(self):
