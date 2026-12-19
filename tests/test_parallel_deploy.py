@@ -4,12 +4,38 @@
     .venv/bin/python -m unittest discover -s tests
 """
 
+import copy
+import importlib.util
 import pathlib
 import unittest
 
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+FIXTURES = ROOT / "tests" / "fixtures" / "networks"
+spec = importlib.util.spec_from_file_location(
+    "network_config", ROOT / "plugins" / "filter" / "network_config.py")
+nc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(nc)
+
+BASE = {p.stem: yaml.safe_load(p.read_text()) for p in FIXTURES.glob("*.yaml")}
+
+
+def fake(hosts, network="net"):
+    """An inventory with only what the order needs: (name, type) pairs in
+    file order, on one network."""
+    return {"hosts": {f"{network}.{n}": {"id": f"{network}.{n}", "type": t, "network": {"name": network}}
+                      for n, t in hosts}}
+
+
+def needs(*pairs, network="net"):
+    """Ordering edges: (host, host it depends on) by name."""
+    return [{"from": f"{network}.{a}", "to": f"{network}.{b}", "order": True} for a, b in pairs]
+
+
+def ids(lists, network="net"):
+    """Host IDs back to bare names, for short expectations."""
+    return [[h.removeprefix(network + ".") for h in batch] for batch in lists]
 
 
 def tasks_in(path):
@@ -47,6 +73,110 @@ class KnownHostsTasks(unittest.TestCase):
         for path, name, throttle in found:
             with self.subTest(task=f"{path}: {name}"):
                 self.assertEqual(throttle, 1)
+
+
+class Levels(unittest.TestCase):
+    def test_independent_hosts_share_a_level(self):
+        inv = fake([("a", "webserver"), ("b", "nats"), ("c", "postgres")])
+        self.assertEqual(ids(nc.network_config_deploy_batches(inv, "net", 3, [])["levels"]), [["a", "b", "c"]])
+
+    def test_router_then_openbao_each_alone(self):
+        # Wherever the file lists them.
+        inv = fake([("web", "webserver"), ("bao", "openbao"), ("db", "postgres"), ("router", "router")])
+        got = nc.network_config_deploy_batches(inv, "net", 3, [])
+        self.assertEqual(ids(got["levels"]), [["router"], ["bao"], ["web", "db"]])
+
+    def test_a_host_waits_for_what_it_depends_on(self):
+        inv = fake([("runner", "gitea_runner"), ("gitea", "gitea"), ("web", "webserver"), ("app", "nats")])
+        rel = needs(("runner", "gitea"), ("app", "runner"))
+        self.assertEqual(ids(nc.network_config_deploy_batches(inv, "net", 3, rel)["levels"]),
+                         [["gitea", "web"], ["runner"], ["app"]])
+
+    def test_first_level_after_all_its_dependencies(self):
+        inv = fake([("a", "webserver"), ("b", "webserver"), ("c", "webserver"), ("d", "webserver")])
+        rel = needs(("b", "a"), ("c", "b"), ("d", "a"))
+        self.assertEqual(ids(nc.network_config_deploy_batches(inv, "net", 3, rel)["levels"]),
+                         [["a"], ["b", "d"], ["c"]])
+
+    def test_file_order_within_a_level(self):
+        inv = fake([("z", "webserver"), ("y", "webserver"), ("x", "webserver")])
+        self.assertEqual(ids(nc.network_config_deploy_batches(inv, "net", 3, [])["levels"]), [["z", "y", "x"]])
+
+    def test_a_cycle_goes_one_at_a_time(self):
+        # a and b wait on each other, c waits on a: each alone, in file
+        # order, as network_config_deploy_order does it.
+        inv = fake([("free", "webserver"), ("a", "webserver"), ("b", "webserver"), ("c", "webserver")])
+        rel = needs(("a", "b"), ("b", "a"), ("c", "a"))
+        got = nc.network_config_deploy_batches(inv, "net", 3, rel)
+        self.assertEqual(ids(got["levels"]), [["free"], ["a"], ["b"], ["c"]])
+        self.assertEqual(got["order"], nc.network_config_deploy_order(inv, "net", rel))
+
+    def test_other_networks_are_ignored(self):
+        inv = fake([("a", "webserver"), ("b", "webserver")])
+        inv["hosts"].update(fake([("x", "postgres")], network="other")["hosts"])
+        rel = [{"from": "net.a", "to": "other.x", "order": True}]
+        self.assertEqual(ids(nc.network_config_deploy_batches(inv, "net", 3, rel)["levels"]), [["a", "b"]])
+
+    def test_edges_that_dont_order_are_ignored(self):
+        inv = fake([("proxy", "proxy"), ("web", "webserver")])
+        rel = [{"from": "net.proxy", "to": "net.web", "order": False}]
+        self.assertEqual(ids(nc.network_config_deploy_batches(inv, "net", 3, rel)["levels"]), [["proxy", "web"]])
+
+    def test_from_the_network_files(self):
+        # The runner's edge to its gitea comes from host_relations.
+        cfg = copy.deepcopy(BASE)
+        cfg["lab"]["hosts"] += [{"name": "runner", "type": "gitea_runner", "vm_id": 132, "ip": "10.1.0.32"},
+                                {"name": "gitea", "type": "gitea", "vm_id": 131, "ip": "10.1.0.31"}]
+        inv = nc.network_config_inventory(cfg)
+        self.assertEqual(ids(nc.network_config_deploy_batches(inv, "lab", 3)["levels"], "lab"),
+                         [["router"], ["postgres", "gitea"], ["runner"]])
+
+
+class Batches(unittest.TestCase):
+    INV = fake([("router", "router")] + [(f"h{i}", "webserver") for i in range(1, 8)] + [("last", "nats")])
+    REL = needs(("last", "h1"))
+
+    def test_cut_at_the_cap_and_never_across_levels(self):
+        got = nc.network_config_deploy_batches(self.INV, "net", 3, self.REL)
+        self.assertEqual(ids(got["batches"]), [["router"], ["h1", "h2", "h3"], ["h4", "h5", "h6"], ["h7"], ["last"]])
+        self.assertEqual(got["sizes"], [1, 3, 3, 1, 1])
+        self.assertEqual(got["order"], [h for b in got["batches"] for h in b])
+
+    def test_the_cap_above_a_level(self):
+        got = nc.network_config_deploy_batches(self.INV, "net", 8, self.REL)
+        self.assertEqual(got["sizes"], [1, 7, 1])
+
+    def test_one_at_a_time_is_todays_order(self):
+        got = nc.network_config_deploy_batches(self.INV, "net", 1, self.REL)
+        self.assertEqual(got["order"], nc.network_config_deploy_order(self.INV, "net", self.REL))
+        self.assertEqual(got["sizes"], [1] * 9)
+
+    def test_one_at_a_time_from_the_network_files(self):
+        inv = nc.network_config_inventory(copy.deepcopy(BASE))
+        for network in ("home", "lab"):
+            with self.subTest(network=network):
+                self.assertEqual(nc.network_config_deploy_batches(inv, network, 1)["order"],
+                                 nc.network_config_deploy_order(inv, network))
+
+    def test_parallel_as_a_string(self):
+        # Extra vars arrive as strings.
+        self.assertEqual(nc.network_config_deploy_batches(self.INV, "net", "3", self.REL)["sizes"], [1, 3, 3, 1, 1])
+
+    def test_no_hosts(self):
+        self.assertEqual(nc.network_config_deploy_batches(self.INV, "empty", 3, []),
+                         {"levels": [], "batches": [], "sizes": [], "order": []})
+
+
+class ParallelValue(unittest.TestCase):
+    def test_accepted(self):
+        for value in (1, 3, 8, "1", " 8 "):
+            with self.subTest(value=value):
+                self.assertEqual(nc.deploy_parallel_error(value), "")
+
+    def test_refused(self):
+        for value in (0, 9, -1, "", "two", "2.5", 2.5, None, True, [3]):
+            with self.subTest(value=value):
+                self.assertIn("from 1 to 8", nc.deploy_parallel_error(value))
 
 
 if __name__ == "__main__":

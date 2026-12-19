@@ -21,7 +21,7 @@ The decisions in [section 6](#6-decisions) were taken as recommended on 2026-12-
 
 - [x] Phase 0: checks on throwaway VMs (section 1). All three questions answered yes; see [the results](#phase-0-results-2026-12-19). Step 4 moved into phase 1, where it tests the fix.
 - [x] Phase 1: fix the races that running hosts in parallel would cause (section 2). `throttle: 1` on the three `known_hosts` tasks in `nixos_base` (`placement.yml`, `identity.yml`, `switch.yml`), and comments on the two shared certificate copies. Phase 0's step 4, run against a scratch file: eight hosts each removing their own entry at once (`-f 8`) left 3, 3, 7, 2 and 5 entries in five runs without `throttle`, and none in five runs with it. `tests/test_parallel_deploy.py` requires `throttle: 1` on every `known_hosts` task in the deploy roles (it fails on the three without the change). The unit suite passes (1097 tests).
-- [ ] Phase 2: the levels and batches filter (section 3).
+- [x] Phase 2: the levels and batches filter (section 3). `network_config_deploy_batches` returns `levels`, `batches`, `sizes` (for `serial`) and `order`. `deploy_parallel_error` checks the value (1 to `DEPLOY_PARALLEL_MAX`, 8), and `DEPLOY_PARALLEL_DEFAULT` is 3. `network_config_deploy_order` shares its edge reading (`_deploy_needs`) and is unchanged. Tests in `tests/test_parallel_deploy.py`: levels, the router and openbao alone, chains, a cycle, other networks' and non-ordering edges ignored, a runner after its gitea from the fixture files, batches at the cap and never across levels, `parallel` 1 equal to today's order on the fixtures, string values, no hosts, and the value check.
 - [ ] Phase 3: `deploy-network` runs batches (section 4).
 - [ ] Phase 4: the UI's deploy option (section 5).
 - [ ] Phase 5: docs and rollout.
@@ -61,7 +61,7 @@ Runtime dependencies that aren't edges (a service that wants another service up 
 
 ## 3. Levels and batches
 
-A new filter, `network_config_deploy_batches(inventory, network, parallel)` in [network_config.py](../../plugins/filter/network_config.py), next to `network_config_deploy_order`. It returns `{levels: [[host IDs]], batches: [[host IDs]], order: [host IDs]}`:
+A new filter, `network_config_deploy_batches(inventory, network, parallel)` in [network_config.py](../../plugins/filter/network_config.py), next to `network_config_deploy_order`. It returns `{levels: [[host IDs]], batches: [[host IDs]], sizes: [int], order: [host IDs]}`:
 
 - **levels:** the router alone, then the openbao host alone, then the other hosts in levels. A host goes in the first level after every host it depends on through an ordering edge on the same network. Edges to other networks are ignored, as they are now: those hosts aren't in this run. Within a level, hosts keep file order.
 - **Cycles:** hosts in a cycle, and those that wait on one, each get a level of their own, in file order. That's what happens to them today.

@@ -2776,6 +2776,73 @@ def _finding_message(inventory, f):
             f"Declare it, or add {{host: {target}}} to its uses_ignore.")
 
 
+def _deploy_needs(inventory, network, relations=None):
+    """A network's hosts split for ordering: (first, rest, needs). first
+    is its routers then its openbao hosts, in file order; rest the other
+    host IDs in file order; needs maps each of rest to the set of hosts in
+    rest it waits for (host_relations edges with order set, on this
+    network only)."""
+    hosts = [h for h in inventory["hosts"].values() if h["network"]["name"] == network]
+    first = [h["id"] for h in hosts if h["type"] == "router"] + [h["id"] for h in hosts if h["type"] == "openbao"]
+    rest = [h["id"] for h in hosts if h["id"] not in first]
+    needs = {hid: set() for hid in rest}
+    for e in host_relations(inventory) if relations is None else relations:
+        if e["order"] and e["from"] in needs and e["to"] in needs:
+            needs[e["from"]].add(e["to"])
+    return first, rest, needs
+
+
+# The most hosts deploy-network deploys at the same time (-e deploy_parallel).
+DEPLOY_PARALLEL_DEFAULT = 3
+DEPLOY_PARALLEL_MAX = 8
+
+
+def deploy_parallel_error(value):
+    """'' when value is a whole number of hosts to deploy at once, from 1
+    to DEPLOY_PARALLEL_MAX; else the message saying so."""
+    text = str(value).strip()
+    if isinstance(value, bool) or not text.isdigit() or not 1 <= int(text) <= DEPLOY_PARALLEL_MAX:
+        return (f"deploy_parallel must be a whole number of hosts from 1 to {DEPLOY_PARALLEL_MAX}, "
+                f"not '{value}'.")
+    return ""
+
+
+def network_config_deploy_batches(inventory, network, parallel=1, relations=None):
+    """How deploy-network deploys a network's hosts, up to parallel at a
+    time (docs/plans/PARALLEL-DEPLOY.md, section 3):
+
+      levels   lists of host IDs: each router alone, then each openbao
+               host alone, then the other hosts, each in the first level
+               after every host on this network it depends on (the edges
+               network_config_deploy_order follows). File order within a
+               level. Hosts in a cycle, and those waiting on one, get a
+               level each, in file order, as they deploy today.
+      batches  each level cut into lists of at most parallel hosts
+      sizes    the length of each batch, for the play's serial
+      order    the batches flattened, the order hosts are added in
+
+    With parallel 1, order is network_config_deploy_order's and every
+    batch is one host. parallel must pass deploy_parallel_error."""
+    parallel = int(parallel)
+    first, rest, needs = _deploy_needs(inventory, network, relations)
+    levels = [[hid] for hid in first]
+    placed = set()
+    while rest:
+        level = [hid for hid in rest if needs[hid] <= placed]
+        if not level:
+            levels += [[hid] for hid in rest]
+            break
+        levels.append(level)
+        placed.update(level)
+        rest = [hid for hid in rest if hid not in placed]
+    if parallel == 1:
+        batches = [[hid] for hid in network_config_deploy_order(inventory, network, relations)]
+    else:
+        batches = [level[i:i + parallel] for level in levels for i in range(0, len(level), parallel)]
+    return {"levels": levels, "batches": batches, "sizes": [len(b) for b in batches],
+            "order": [hid for b in batches for hid in b]}
+
+
 def network_config_deploy_order(inventory, network, relations=None):
     """IDs of a network's hosts in the order to deploy them: its router
     first (everything else reaches the network through it), then its
@@ -2785,13 +2852,7 @@ def network_config_deploy_order(inventory, network, relations=None):
     depends on (host_relations edges with order set), such as a gitea
     runner for its gitea. A cycle, which validation warns about, falls
     back to file order for the hosts in it and after it."""
-    hosts = [h for h in inventory["hosts"].values() if h["network"]["name"] == network]
-    first = [h["id"] for h in hosts if h["type"] == "router"] + [h["id"] for h in hosts if h["type"] == "openbao"]
-    rest = [h["id"] for h in hosts if h["id"] not in first]
-    needs = {hid: set() for hid in rest}
-    for e in host_relations(inventory) if relations is None else relations:
-        if e["order"] and e["from"] in needs and e["to"] in needs:
-            needs[e["from"]].add(e["to"])
+    first, rest, needs = _deploy_needs(inventory, network, relations)
     order, placed = [], set()
     while rest:
         ready = next((hid for hid in rest if needs[hid] <= placed), None)
@@ -3305,6 +3366,8 @@ class FilterModule:
             "record_address": record_address,
             "recorded_dns_name": recorded_dns_name,
             "network_config_deploy_order": network_config_deploy_order,
+            "network_config_deploy_batches": network_config_deploy_batches,
+            "deploy_parallel_error": deploy_parallel_error,
             "host_relations": host_relations,
             "host_relations_suggested": host_relations_suggested,
             "network_secrets_store": network_secrets_store,
