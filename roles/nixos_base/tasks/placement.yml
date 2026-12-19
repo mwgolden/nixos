@@ -117,6 +117,9 @@
     name: "{{ final.ip }}"
     state: absent
   when: proxmox_vm_new_clone
+  # One host at a time: the module rewrites the whole file, so
+  # hosts deployed together would undo each other's removals.
+  throttle: 1
 
 - name: Show where {{ vm.name }} is and where it goes
   ansible.builtin.debug:

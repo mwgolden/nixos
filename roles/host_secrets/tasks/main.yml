@@ -102,6 +102,8 @@
          else ('/tmp/nixlab-' ~ host_secrets_store.host_id ~ '-tls.crt') if host_secrets_store.via_router
          else (role_path ~ '/../../' ~ host_secrets_store.ca_file) }}
   block:
+    # Every host copies the same file to the same path, and copy writes a
+    # temporary file and renames it, so hosts deployed together are safe.
     - name: Copy OpenBao's certificate to the router
       ansible.builtin.copy:
         src: "{{ role_path }}/../../{{ host_secrets_store.ca_file }}"

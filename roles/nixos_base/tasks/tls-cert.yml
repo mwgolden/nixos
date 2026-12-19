@@ -89,6 +89,8 @@
         src: "{{ nixos_base_tls_dir }}/request.csr"
       register: nixos_base_tls_csr
 
+    # Every host copies the same file to the same path, and copy writes a
+    # temporary file and renames it, so hosts deployed together are safe.
     - name: Copy the authority's certificate to the router
       ansible.builtin.copy:
         src: "{{ role_path }}/../../{{ nixos_base_tls_ca.ca_file }}"

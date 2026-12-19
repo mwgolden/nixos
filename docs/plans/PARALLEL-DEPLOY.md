@@ -20,7 +20,7 @@ The new flow for `deploy-network`:
 The decisions in [section 6](#6-decisions) were taken as recommended on 2026-12-19.
 
 - [x] Phase 0: checks on throwaway VMs (section 1). All three questions answered yes; see [the results](#phase-0-results-2026-12-19). Step 4 moved into phase 1, where it tests the fix.
-- [ ] Phase 1: fix the races that running hosts in parallel would cause (section 2).
+- [x] Phase 1: fix the races that running hosts in parallel would cause (section 2). `throttle: 1` on the three `known_hosts` tasks in `nixos_base` (`placement.yml`, `identity.yml`, `switch.yml`), and comments on the two shared certificate copies. Phase 0's step 4, run against a scratch file: eight hosts each removing their own entry at once (`-f 8`) left 3, 3, 7, 2 and 5 entries in five runs without `throttle`, and none in five runs with it. `tests/test_parallel_deploy.py` requires `throttle: 1` on every `known_hosts` task in the deploy roles (it fails on the three without the change). The unit suite passes (1097 tests).
 - [ ] Phase 2: the levels and batches filter (section 3).
 - [ ] Phase 3: `deploy-network` runs batches (section 4).
 - [ ] Phase 4: the UI's deploy option (section 5).
@@ -47,7 +47,7 @@ Every task in `host_deploy` runs for each host in a batch at the same time, and 
 
 | Task | Writes | Parallel safe? | Change |
 |---|---|---|---|
-| `placement.yml` "Forget old SSH host key", `identity.yml` "Forget the template's host key", `switch.yml`'s `known_hosts` task | `~/.ssh/known_hosts` on the workstation | **No.** The module reads the whole file, changes it and writes it back, so one fork can undo another's change. That shows up later as a host-key failure, not as a wrong VM (the MAC check runs before any change). | `throttle: 1` on each of them |
+| `placement.yml` "Forget old SSH host key", `identity.yml` "Forget the template's host key", `switch.yml`'s `known_hosts` task | `~/.ssh/known_hosts` on the workstation | **No.** The module reads the whole file, changes it and writes it back, so one fork can undo another's change. That shows up later as a host-key failure, not as a wrong VM (the MAC check runs before any change). | `throttle: 1` on each of them. OpenSSH's own `accept-new` appends can still be lost to one of these rewrites, which is harmless: the next connection records the key again. |
 | `host_secrets` `append.yml` | `secrets/<network>/<host>.env` | Yes, one file per host | none |
 | `host_secrets` "Copy OpenBao's certificate to the router", `tls-cert.yml` "Copy the authority's certificate to the router" | `/tmp/nixlab-<instance>-tls.crt` on the router, shared by every host | Yes. `copy` writes a temporary file and renames it, and every host copies the same content. A reader sees the old file or the new one, never half of one. | none; a comment saying why |
 | OpenBao tokens and certificates | one token and certificate per host | Yes | none |
@@ -134,7 +134,7 @@ The linear strategy runs each task on every host in the batch before going to th
 
 ## 9. Tests
 
-- **The filter** (`tests/test_deploy_batches.py`): a network with no router; an isolated network with router and openbao; a runner after its gitea, in a later level; `uses:` chains; a cycle; edges to other networks ignored; file order within a level; batches cut at the cap and never across levels; `parallel` 1 giving exactly `network_config_deploy_order`'s list.
+- **The filter** (`tests/test_parallel_deploy.py`): a network with no router; an isolated network with router and openbao; a runner after its gitea, in a later level; `uses:` chains; a cycle; edges to other networks ignored; file order within a level; batches cut at the cap and never across levels; `parallel` 1 giving exactly `network_config_deploy_order`'s list.
 - **The playbook:** the batch sizes reach `serial`, and a bad `deploy_parallel` is refused before anything changes. The `throttle` tasks are checked by the existing task tests, if they read the roles, or by a small new one.
 - **The UI server:** `parallel` is passed through, and out-of-range values are refused.
 - **Live, phase 5:** deploy the scratch test network from nothing with `deploy_parallel=3`. The router goes alone, then the LAN and DMZ hosts together. Then deploy it again, which only checks. Then deploy it with one host made to fail in its `prepare.yml`: its batch siblings finish, the run stops, and the next run completes. Then `verify-network`. Remove the throwaway VMs and their `known_hosts` entries afterwards. Deploying home's real network in parallel is the user's call, after that.
