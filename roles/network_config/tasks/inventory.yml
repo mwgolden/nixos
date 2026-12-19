@@ -1,5 +1,6 @@
 # Adds hosts from the network files to the inventory, ready for a play over
-# the group nixlab_deploy (run with serial: 1, see roles/host_deploy).
+# the group nixlab_deploy (one batch of hosts at a time, see
+# playbooks/deploy-network.yaml).
 # Every router is also added, since VMs on its isolated network are reached
 # through it. Hosts are added under their host ID, <network>.<host> (such as
 # lab.router), because host names repeat across networks.

@@ -179,5 +179,31 @@ class ParallelValue(unittest.TestCase):
                 self.assertIn("from 1 to 8", nc.deploy_parallel_error(value))
 
 
+class DeployNetworkPlaybook(unittest.TestCase):
+    """The parts of playbooks/deploy-network.yaml that run hosts in
+    batches; tests/test_parallel_deploy.py's filter tests cover the plan."""
+
+    def setUp(self):
+        plays = yaml.safe_load((ROOT / "playbooks" / "deploy-network.yaml").read_text())
+        self.first = plays[0]
+        self.deploy = next(p for p in plays if p.get("hosts") == "nixlab_deploy")
+
+    def test_value_checked_before_anything_changes(self):
+        names = [t.get("name") for t in self.first["tasks"]]
+        self.assertLess(names.index("Check deploy_parallel"),
+                        names.index("Compare the network with Proxmox, and prune if asked"))
+
+    def test_batches_from_the_plan(self):
+        self.assertIn("deploy_plan.sizes", self.deploy["serial"])
+        self.assertEqual(self.deploy["order"], "inventory")
+
+    def test_a_failure_lets_the_batch_finish(self):
+        self.assertNotIn("any_errors_fatal", self.deploy)
+        self.assertNotIn("max_fail_percentage", self.deploy)
+        last = self.deploy["tasks"][-1]
+        self.assertTrue(last["any_errors_fatal"])
+        self.assertIn("ansible_play_hosts_all | difference(ansible_play_hosts)", last["vars"]["failed_hosts"])
+
+
 if __name__ == "__main__":
     unittest.main()
