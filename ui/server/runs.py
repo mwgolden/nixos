@@ -61,7 +61,7 @@ ACTIONS = {
     "diagram": ("playbooks/diagram-network.yaml", ("network?",), {}, None),
     "verify": ("playbooks/verify-network.yaml", ("network",), {}, "network"),
     # parallel: hosts deployed at the same time, as the playbook's
-    # deploy_parallel_error allows (docs/plans/PARALLEL-DEPLOY.md).
+    # deploy_parallel_error allows (docs/plans/completed/PARALLEL-DEPLOY.md).
     "deploy-network": ("playbooks/deploy-network.yaml", ("network",),
                        {"restart": "proxmox_vm_restart", "parallel": ("deploy_parallel", 1, 8)}, "network"),
     "deploy-host": ("playbooks/deploy-host.yaml", ("network", "host"),

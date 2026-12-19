@@ -1,5 +1,5 @@
 """Tests for deploying a network's hosts in parallel
-(docs/plans/PARALLEL-DEPLOY.md).
+(docs/plans/completed/PARALLEL-DEPLOY.md).
 
     .venv/bin/python -m unittest discover -s tests
 """
@@ -196,6 +196,20 @@ class DeployNetworkPlaybook(unittest.TestCase):
     def test_batches_from_the_plan(self):
         self.assertIn("deploy_plan.sizes", self.deploy["serial"])
         self.assertEqual(self.deploy["order"], "inventory")
+
+    def test_one_default_everywhere(self):
+        # The playbook's, the UI's and DEPLOY_PARALLEL_DEFAULT agree, and so
+        # do the limits (decision 5 of the plan: 3).
+        import re
+        n = nc.DEPLOY_PARALLEL_DEFAULT
+        self.assertEqual(n, 3)
+        text = (ROOT / "playbooks" / "deploy-network.yaml").read_text()
+        self.assertEqual(set(re.findall(r"deploy_parallel \| default\((\d+)\)", text)), {str(n)})
+        app = (ROOT / "ui" / "web" / "src" / "App.tsx").read_text()
+        self.assertIn(f"const DEPLOY_PARALLEL_DEFAULT = {n};", app)
+        self.assertIn(f"const DEPLOY_PARALLEL_MAX = {nc.DEPLOY_PARALLEL_MAX};", app)
+        from ui.server.runs import ACTIONS
+        self.assertEqual(ACTIONS["deploy-network"][2]["parallel"][1:], (1, nc.DEPLOY_PARALLEL_MAX))
 
     def test_a_failure_lets_the_batch_finish(self):
         self.assertNotIn("any_errors_fatal", self.deploy)

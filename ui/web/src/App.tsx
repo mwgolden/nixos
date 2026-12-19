@@ -288,7 +288,7 @@ function withPending(name: string, d: Diagram, marks: Map<string, Mark>): Map<st
 
 // deploy-network's deploy_parallel: the playbook's default and its limit
 // (deploy_parallel_error in plugins/filter/network_config.py).
-const DEPLOY_PARALLEL_DEFAULT = 1;
+const DEPLOY_PARALLEL_DEFAULT = 3;
 const DEPLOY_PARALLEL_MAX = 8;
 
 /** Each host's last deploy from this UI, from the network's run history: its own deploys and the network's. */
@@ -344,7 +344,7 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                              [name, history.data, diagram.data]);
   const { start, error: startError, starting, clear } = useStartRun();
   const [restart, setRestart] = useState(false);
-  // Hosts deploy-network deploys at the same time (deploy_parallel, docs/plans/PARALLEL-DEPLOY.md).
+  // Hosts deploy-network deploys at the same time (deploy_parallel, docs/plans/completed/PARALLEL-DEPLOY.md).
   const [parallel, setParallel] = useState(DEPLOY_PARALLEL_DEFAULT);
   const [confirm, setConfirm] = useState<null | { kind: "network" } | { kind: "host"; host: string }>(null);
   // Isolated networks whose upstream rules name a host, from the diagram model.

@@ -12,7 +12,7 @@ When that folder is a git repository and the web UI has selected a [release](../
 
 Deploy a whole network with `ansible-playbook playbooks/deploy-network.yaml -e network=<name>`, or one host with `playbooks/deploy-host.yaml -e network=<name> -e host=<host>`. Either one then rewrites the network's diagram in `docs/network-diagrams/`, which git also ignores.
 
-A network deploys in this order: its router (which creates the bridge), then its `openbao` host if it has one, then the other hosts in the order the file lists them, except that a host waits for the hosts on its network it depends on: a `gitea_runner` for its gitea, and for the proxy its jobs clone through ([docs/plans/completed/HOST-DEPENDENCIES.md](../docs/plans/completed/HOST-DEPENDENCIES.md)). An `openbao` host also changes where the other hosts' secrets come from: their `secrets/<network>/<host>.env` files are imported into it, and from then on the deploys read them there. See [secrets/README.md](../secrets/README.md#networks-with-an-openbao-host).
+A network deploys in this order: its router (which creates the bridge), then its `openbao` host if it has one, then the other hosts, each after the hosts on its network it depends on: a `gitea_runner` after its gitea and the proxy its jobs clone through, and any host after the hosts its `uses:` names ([docs/plans/completed/HOST-DEPENDENCIES.md](../docs/plans/completed/HOST-DEPENDENCIES.md)). Hosts that don't depend on each other are deployed together, up to `-e deploy_parallel` at a time (3 by default), so the order the file lists them in doesn't order them. To make one host wait for another, give it a `uses:` entry. With `-e deploy_parallel=1` they go one at a time, in file order ([docs/plans/completed/PARALLEL-DEPLOY.md](../docs/plans/completed/PARALLEL-DEPLOY.md)). An `openbao` host also changes where the other hosts' secrets come from: their `secrets/<network>/<host>.env` files are imported into it, and from then on the deploys read them there. See [secrets/README.md](../secrets/README.md#networks-with-an-openbao-host).
 
 Check every file before deploying:
 
@@ -304,7 +304,7 @@ Validation rejects, among other things: an `instance` that isn't an `openbao` ho
 | The router's DMZ rules | Proxy routes from a DMZ proxy to LAN hosts, and `reach:` entries naming a LAN host |
 | The router's upstream rules, and DNS records for the upstream hosts they name | `reach:` entries naming `<upstream>.<host>` |
 | Each host's `/etc/nixos/app-settings.json` and `app-settings.nix` | Its [application settings](#application-settings), `app-settings/<network>/<host>.yaml` |
-| The deploy order within a network | The router, then the `openbao` host, then file order, except that a host waits for those it depends on ([Dependencies](#dependencies)) |
+| The deploy order within a network | The router, then the `openbao` host, then each host after those it depends on ([Dependencies](#dependencies)); hosts that don't depend on each other go together, up to `deploy_parallel` at a time |
 | The diagrams in `docs/network-diagrams/` | Everything above, plus which hosts exist in Proxmox. Written by deploys and destroys, or by `playbooks/diagram-network.yaml` |
 
 ## What validation checks

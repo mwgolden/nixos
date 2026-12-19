@@ -4,11 +4,11 @@
 # their secrets from it), then the other hosts, each after the hosts on its
 # network it depends on (a uses: entry, a runner's gitea). Hosts that
 # don't depend on each other are deployed together, up to deploy_parallel
-# at a time (default 1, at most 8); with 1, they go in the order the file
-# lists them. See docs/plans/PARALLEL-DEPLOY.md. Safe to re-run: existing
-# VMs are updated in place.
+# at a time (default 3, at most 8); with 1, they go in the order the file
+# lists them. See docs/plans/completed/PARALLEL-DEPLOY.md. Safe to re-run:
+# existing VMs are updated in place.
 #
-#   ansible-playbook playbooks/deploy-network.yaml -e network=lab -e deploy_parallel=3
+#   ansible-playbook playbooks/deploy-network.yaml -e network=lab -e deploy_parallel=1   # one at a time
 #
 # Secrets are read from secrets/<network>/<host>.env, or from the network's
 # openbao host (the files are imported there on the first deploy); see
@@ -58,8 +58,8 @@
     - name: Check deploy_parallel
       ansible.builtin.assert:
         that:
-          - deploy_parallel | default(1) | deploy_parallel_error == ''
-        fail_msg: "{{ deploy_parallel | default(1) | deploy_parallel_error }}"
+          - deploy_parallel | default(3) | deploy_parallel_error == ''
+        fail_msg: "{{ deploy_parallel | default(3) | deploy_parallel_error }}"
         quiet: true
 
     - name: Load and check the network files
@@ -100,7 +100,7 @@
       ansible.builtin.set_fact:
         deploy_plan: >-
           {{ network_configs | network_config_inventory
-             | network_config_deploy_batches(network, deploy_parallel | default(1) | int) }}
+             | network_config_deploy_batches(network, deploy_parallel | default(3) | int) }}
 
     - name: Note the order
       ansible.builtin.set_fact:
@@ -116,12 +116,12 @@
     - name: Show the plan
       ansible.builtin.debug:
         msg: >-
-          {% if deploy_parallel | default(1) | int == 1 -%}
+          {% if deploy_parallel | default(3) | int == 1 -%}
           Deploying network {{ network }}, in this order: {{ deploy_order | join(', ') }}.
           {%- else -%}
           Deploying network {{ network }} in {{ deploy_plan.levels | length }} steps:
           {{ deploy_plan.levels | map('join', ', ') | join('; ') }}
-          ({{ deploy_parallel }} at a time).
+          ({{ deploy_parallel | default(3) }} at a time).
           {%- endif %}
 
     - name: Add the hosts to the inventory

@@ -2809,7 +2809,7 @@ def deploy_parallel_error(value):
 
 def network_config_deploy_batches(inventory, network, parallel=1, relations=None):
     """How deploy-network deploys a network's hosts, up to parallel at a
-    time (docs/plans/PARALLEL-DEPLOY.md, section 3):
+    time (docs/plans/completed/PARALLEL-DEPLOY.md, section 3):
 
       levels   lists of host IDs: each router alone, then each openbao
                host alone, then the other hosts, each in the first level
