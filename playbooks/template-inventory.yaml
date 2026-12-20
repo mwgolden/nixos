@@ -1,0 +1,166 @@
+# Records what NixOS each host of a network runs, without changing anything:
+# its release and revision, its root channel's revision and URL, its
+# stateVersion and its current system generation. Phase 0 of
+# docs/plans/NIXOS-TEMPLATES.md (story F1.1) needs these before templates
+# can describe the hosts that exist.
+#
+#   source proxmox/.env
+#   ansible-playbook playbooks/template-inventory.yaml -e network=home
+#
+# Read-only: every command on a host only reads. It refuses the
+# agent-developer network and any network with a VM in 301-310. The table
+# is printed at the end and written, with every value, to
+# build/template-inventory/<network>.json (-e template_inventory_out=<file>).
+
+- name: Load the network files
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab_lock: network
+  vars_files:
+    - ../proxmox/vars.yaml
+
+  tasks:
+    # One run at a time per network: see tasks/lock.yml.
+    - ansible.builtin.import_tasks: tasks/lock.yml
+
+    - name: Check the arguments
+      ansible.builtin.assert:
+        that:
+          - network | default('') | length > 0
+        fail_msg: "Run with -e network=<file in networks/>."
+        quiet: true
+
+    # Before the network files are even read, so a typo can't get round it.
+    - name: Refuse networks this work never touches
+      ansible.builtin.assert:
+        that:
+          - network | template_inventory_refusal([]) == ''
+        fail_msg: "{{ network | template_inventory_refusal([]) }}"
+        quiet: true
+
+    - name: Load and check the network files
+      ansible.builtin.include_role:
+        name: network_config
+      vars:
+        network_config_name: "{{ network }}"
+        # Only reads the hosts: Proxmox isn't needed.
+        network_config_check_proxmox: false
+
+    - name: Note the hosts to read
+      ansible.builtin.set_fact:
+        template_inventory_hosts: >-
+          {{ network_configs | network_config_inventory
+             | network_config_deploy_order(network) }}
+
+    - name: Refuse VMs this work never touches
+      ansible.builtin.assert:
+        that:
+          - network | template_inventory_refusal(template_inventory_vm_ids) == ''
+        fail_msg: "{{ network | template_inventory_refusal(template_inventory_vm_ids) }}"
+        quiet: true
+      vars:
+        template_inventory_vm_ids: >-
+          {{ (network_configs | network_config_inventory).hosts
+             | dict2items | selectattr('key', 'in', template_inventory_hosts)
+             | map(attribute='value.vm_id') | list }}
+
+    - name: Add the network's hosts to the inventory
+      ansible.builtin.include_role:
+        name: network_config
+        tasks_from: inventory
+      vars:
+        network_config_deploy: "{{ template_inventory_hosts }}"
+
+- name: Read what NixOS runs on network {{ network }}
+  hosts: nixlab_deploy
+  gather_facts: false
+  become: true
+  vars_files:
+    - ../proxmox/vars.yaml
+  vars:
+    template_inventory_channel: /nix/var/nix/profiles/per-user/root/channels/nixos
+
+  tasks:
+    - name: Connect to {{ vm.name }} at its address
+      ansible.builtin.set_fact:
+        ansible_host: "{{ vm.attach.ip }}"
+        ansible_ssh_common_args: >-
+          {{ (nixlab.networks[vm.attach.network].router_wan_ip if vm.attach.via_router else '')
+             | nixlab_ssh_args(lookup('env', 'NIXOS_DEPLOYMENT_PRIVATE_KEY')) }}
+
+    # Each command only reads, and may fail: a missing file is a fact too.
+    - name: Read the release, channel, stateVersion and generation
+      ansible.builtin.command:
+        cmd: "{{ item.value }}"
+      loop: "{{ commands | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      register: template_inventory_raw
+      changed_when: false
+      failed_when: false
+      vars:
+        commands:
+          version: nixos-version --json
+          channel_version: "cat {{ template_inventory_channel }}/.version"
+          channel_revision: "cat {{ template_inventory_channel }}/.git-revision"
+          channel_suffix: "cat {{ template_inventory_channel }}/.version-suffix"
+          channels: cat /root/.nix-channels
+          # Evaluated from the configuration, so it is what the next build
+          # would use, wherever it is set.
+          state_version: >-
+            nix-instantiate --eval --strict
+            -E '(import <nixpkgs/nixos> {}).config.system.stateVersion'
+          generation: readlink /nix/var/nix/profiles/system
+          nixpkgs_json: test -e /etc/nixos/nixpkgs.json
+          state_version_nix: test -e /etc/nixos/state-version.nix
+
+    - name: Note what {{ vm.name }} runs
+      ansible.builtin.set_fact:
+        template_inventory_row: >-
+          {{ dict(template_inventory_raw.results
+                  | map(attribute='item.key')
+                  | zip(template_inventory_raw.results))
+             | combine({'host': vm.id, 'vm_id': vm.vm_id})
+             | template_inventory_row }}
+
+- name: Report network {{ network }}
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Collect the rows
+      ansible.builtin.set_fact:
+        template_inventory_rows: >-
+          {{ groups['nixlab_deploy'] | default([])
+             | map('extract', hostvars, 'template_inventory_row')
+             | select('defined') | list }}
+        template_inventory_missing: >-
+          {{ groups['nixlab_deploy'] | default([])
+             | reject('in', hostvars | dict2items
+                      | selectattr('value.template_inventory_row', 'defined')
+                      | map(attribute='key') | list)
+             | list }}
+        template_inventory_file: >-
+          {{ template_inventory_out
+             | default(playbook_dir ~ '/../build/template-inventory/' ~ network ~ '.json') }}
+
+    - name: Make the output folder
+      ansible.builtin.file:
+        path: "{{ template_inventory_file | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Write every value
+      ansible.builtin.copy:
+        dest: "{{ template_inventory_file }}"
+        content: "{{ {'network': network, 'hosts': template_inventory_rows,
+                      'unreachable': template_inventory_missing} | to_nice_json }}\n"
+        mode: "0644"
+
+    - name: Show the table
+      ansible.builtin.debug:
+        msg: "{{ (template_inventory_rows | template_inventory_table).split('\n')
+                 + ([''] + ['Not read (unreachable): ' ~ template_inventory_missing | join(', ')]
+                    if template_inventory_missing else [])
+                 + ['', 'Written to ' ~ (template_inventory_file | realpath)] }}"
