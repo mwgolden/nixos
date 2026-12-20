@@ -712,6 +712,10 @@ class TestStateMove(unittest.TestCase):
         text = (ROOT / "playbooks" / "tasks" / "ui-host-move-state.yml").read_text()
         self.assertIn("loop: [selected, runs, networks, head]", text)
         self.assertIn("ui_host_move_test_fail", text)
+        # As root, git refuses nixlab's repository unless told it's safe; the
+        # check would then compare two empty values.
+        self.assertNotIn("git -C", text)
+        self.assertEqual(text.count("git -c safe.directory='*' -C"), 4)
 
     def test_old_state_removed_only_from_the_data_disk(self):
         tasks = self.tasks("ui-host-old-state.yml")

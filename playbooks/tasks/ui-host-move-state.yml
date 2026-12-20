@@ -18,7 +18,8 @@
     ui_host_move_old: "{{ ui_host_home }}.pre-data-disk"
     ui_host_move_units: [nixlab-ui.service, nixlab-ui-cert.timer, nixlab-ui-cert.service]
     # Installed, the UI starts and can be checked; on a new clone, before
-    # the install step, there is nothing to start yet.
+    # the install step, there is nothing to start yet. git runs as root on
+    # nixlab's repository, hence safe.directory.
     ui_host_move_code: "{{ ui_host_home }}/nixos"
 
 # 1. Never while a run holds a lock: it writes to the state being copied.
@@ -67,8 +68,8 @@
     echo "generation=$(readlink /nix/var/nix/profiles/system)"
     echo "selected=$(readlink "$c/releases/selected" 2>/dev/null || true)"
     echo "runs=$(find "$c/ui-runs" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)"
-    echo "networks=$(git -C {{ ui_host_home }}/networks status --porcelain 2>/dev/null | sha256sum | cut -c1-16)"
-    echo "head=$(git -C {{ ui_host_home }}/networks rev-parse HEAD 2>/dev/null || true)"
+    echo "networks=$(git -c safe.directory='*' -C {{ ui_host_home }}/networks status --porcelain 2>/dev/null | sha256sum | cut -c1-16)"
+    echo "head=$(git -c safe.directory='*' -C {{ ui_host_home }}/networks rev-parse HEAD 2>/dev/null || true)"
     echo "size=$(du -sh {{ ui_host_home }} | cut -f1)"
   register: ui_host_move_before_probe
   changed_when: false
@@ -201,8 +202,8 @@
         c={{ ui_host_move_code }}
         echo "selected=$(readlink "$c/releases/selected" 2>/dev/null || true)"
         echo "runs=$(find "$c/ui-runs" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)"
-        echo "networks=$(git -C {{ ui_host_home }}/networks status --porcelain 2>/dev/null | sha256sum | cut -c1-16)"
-        echo "head=$(git -C {{ ui_host_home }}/networks rev-parse HEAD 2>/dev/null || true)"
+        echo "networks=$(git -c safe.directory='*' -C {{ ui_host_home }}/networks status --porcelain 2>/dev/null | sha256sum | cut -c1-16)"
+        echo "head=$(git -c safe.directory='*' -C {{ ui_host_home }}/networks rev-parse HEAD 2>/dev/null || true)"
       register: ui_host_move_after_probe
       changed_when: false
 
@@ -210,6 +211,8 @@
       ansible.builtin.assert:
         that:
           - ui_host_move_after[item] == ui_host_move_before[item]
+          # Read at all: an installed UI has a network repository with a HEAD.
+          - item != 'head' or ui_host_move_before.installed != 'yes' or ui_host_move_before.head | length > 0
           - not (ui_host_move_test_fail | default(false) | bool)
         fail_msg: >-
           {{ 'Failing on purpose (ui_host_move_test_fail).' if ui_host_move_test_fail | default(false) | bool
