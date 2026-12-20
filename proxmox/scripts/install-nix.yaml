@@ -4,12 +4,13 @@
 - name: Connect to the NixOS installer
   hosts: localhost
   gather_facts: false
-  vars_files:
-    - ../vars.yaml
 
   tasks:
     # The installer and the installed system share one IP but have different
     # host keys, so drop whatever key was recorded for it last time.
+    # The settings, from the site files (or vars.yaml until F5.6).
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
+
     - name: Forget old SSH host key for the template IP
       ansible.builtin.known_hosts:
         name: "{{ template_ip }}"
@@ -34,8 +35,6 @@
 - name: Install NixOS
   hosts: installer
   gather_facts: false
-  vars_files:
-    - ../vars.yaml
 
   module_defaults:
     group/community.proxmox.proxmox:
@@ -46,6 +45,9 @@
       validate_certs: "{{ proxmox_validate_certs }}"
 
   tasks:
+    # The settings, from the site files (or vars.yaml until F5.6).
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
+
     - name: Wait for installer login
       ansible.builtin.wait_for_connection:
         timeout: 120
@@ -200,10 +202,11 @@
 - name: Connect to the installed system
   hosts: localhost
   gather_facts: false
-  vars_files:
-    - ../vars.yaml
 
   tasks:
+    # The settings, from the site files (or vars.yaml until F5.6).
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
+
     - name: Forget installer SSH host key
       ansible.builtin.known_hosts:
         name: "{{ template_ip }}"
@@ -228,8 +231,6 @@
 - name: Verify the installed system and convert it to a template
   hosts: new_template
   gather_facts: false
-  vars_files:
-    - ../vars.yaml
 
   module_defaults:
     group/community.proxmox.proxmox:
@@ -243,6 +244,9 @@
     # Only the installed system has the admin user with the deployment key,
     # so logging in proves the VM booted from disk and not the installer ISO,
     # and that first-address.py gave it its cloud-init address.
+    # The settings, from the site files (or vars.yaml until F5.6).
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
+
     - name: Log in to installed system as admin
       ansible.builtin.wait_for_connection:
         timeout: 300

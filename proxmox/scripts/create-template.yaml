@@ -1,8 +1,6 @@
 - name: Create the NixOS template VM
   hosts: localhost
   gather_facts: false
-  vars_files:
-    - ../vars.yaml
 
   vars:
     force_recreate: false
@@ -16,6 +14,9 @@
       validate_certs: "{{ proxmox_validate_certs }}"
 
   tasks:
+    # The settings, from the site files (or vars.yaml until F5.6).
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
+
     - name: Look up VMs on the node
       community.proxmox.proxmox_vm_info:
         node: "{{ proxmox_node }}"
