@@ -14,17 +14,18 @@ We will want templates for different NixOS releases, and perhaps with different 
 
 ## Progress
 
-Not started. The decisions in [section 8](#8-decisions) were taken as recommended on 2026-12-20. Decision 1 still depends on phase 0's test on a throwaway VM. A review on 2026-12-20 corrected the move's build, switch and rollback (4.3), the phase 0 comparison, the `stateVersion` default and the list of settings readers, and added the GitHub reachability check, network-wide updates and the pin draft store. Work is tracked by the features and stories in [section 11](#11-development-plan). Started 2026-12-20.
+Not started. The decisions in [section 8](#8-decisions) were taken as recommended on 2026-12-20. Decision 1 was confirmed by phase 0's test on a throwaway VM. A review on 2026-12-20 corrected the move's build, switch and rollback (4.3), the phase 0 comparison, the `stateVersion` default and the list of settings readers, and added the GitHub reachability check, network-wide updates and the pin draft store. Work is tracked by the features and stories in [section 11](#11-development-plan). Started 2026-12-20. **Phase 0 is done (2026-12-20)**: decision 1 (`fetchTarball` pinning) holds, and nothing in phase 0 calls for a change of plan beyond the edits it made to 3.4 and 4.3.
 
 | Story | State | Notes |
 |---|---|---|
 | F1.1 | Done | `playbooks/template-inventory.yaml` (`4e0a38d`). Run on `home`; `lab` and `workstation-lab` have no VMs deployed today. The UI machine (101) and `home.gitea` (102, in the UI machine's network repository but not this checkout's `networks/`) were read with the same commands over SSH. Results below |
 | F1.2 | Done | The token has `VM.Snapshot` and `VM.Snapshot.Rollback`, granted at `/` and so on `/vms` |
 | F1.3 | Done | On throwaway VM 900 (linked clone of 110, 192.168.1.240). Results below; 3.4 updated |
-| F1.4 | In progress | Throwaway copy of `networks/examples/test.yaml` (VMs 901–903) |
+| F1.4 | Done | Throwaway copy of `networks/examples/test.yaml` (VMs 901–903). Both the isolated LAN and the DMZ reach GitHub and the cache, so F9.4 is optional |
 | F1.5 | Done | On VM 900. Rollback restores tags but **not notes**; growing a disk with a snapshot works. 4.3 updated |
 | F1.6 | Done | VM 900 converted to a template; notes and tags edited through the API. VM 900 destroyed |
-| F1.7 | Next | Destroy the test network and record |
+| F1.7 | Done | VMs 900–903, their volumes and their host keys are gone; bridges vmbr2 and vmbr6 (already there) kept. Nothing ran against `agent-developer` or VMs 301–310 |
+| F2.1 | Next | Phase 1: the UI machine's data disk |
 
 ### Phase 0 results (2026-12-20)
 
@@ -72,6 +73,8 @@ Not started. The decisions in [section 8](#8-decisions) were taken as recommende
 - Rolling back brought back both disks' contents (a marker file written after the snapshot was gone) and the **tags**, but **not the notes**: the description kept the text written after the snapshot. So a snapshot rollback must always rewrite the notes' `nixpkgs:` line (4.3, step 7).
 - Growing the data disk while a snapshot exists works on LVM-thin (1 → 2 GB, seen by the guest). Rolling back afterwards puts the disk back to its size at the snapshot (1 GB), and the next deploy grows it again.
 - `rollback` with `start=1` starts the VM again afterwards.
+
+**Reaching the source from isolated networks (F1.4)**, on a throwaway copy of `networks/examples/test.yaml`: router VM 901 at 192.168.1.90, `test-web` (VM 902, 10.9.0.11, LAN) and `test-proxy` (VM 903, 10.9.1.10, DMZ). The deploy and its checks passed. From both hosts, `github.com` and `cache.nixos.org` answer, and `fetchTarball` of `cf9d2fb` with substitution turned off (`--option substitute false`) downloaded from GitHub and gave the same store path, in 49 s (LAN) and 52 s (DMZ). So F9.4's fallback is optional. The network was destroyed afterwards.
 
 **Template notes (F1.6).** Template VM 900 (VM 900 converted) took new tags and notes through `PUT /config`, and they read back. So section 5's adoption of VM 110 can write its tags and notes without rebuilding it. Phase 2 (site settings) is useful without templates, and can ship as its own pull request.
 
@@ -772,7 +775,7 @@ Read-only facts, plus trials on throwaway VMs, that the later features depend on
 | F1.1 | `playbooks/template-inventory.yaml -e network=<n>`: SSH to each host of `home`, `lab` and `workstation-lab`, recording `nixos-version --json`, the channel revision, the channel URL and `system.stateVersion`. It refuses `agent-developer` and VMs 301–310 by name and by ID. **Live**, read-only | A table per host is in a "Phase 0 results" section of this plan. Every host on `cf9d2fb` and `stateVersion` 26.05, or the exceptions listed |
 | F1.2 | Check the token's `GET /access/permissions` for `VM.Snapshot` and `VM.Snapshot.Rollback` on `/vms` | Recorded in the results |
 | F1.3 | Pin trial on a throwaway clone: `fetchTarball` with the SRI `narHash`; channel and pin builds with the pinning options off compared; a pinned build; a manual `nixos-rebuild` after the pinned switch agrees with the deploy; the version suffix and revision read | Same store path from both sources, or decision 1 revisited before F9 starts |
-| F1.4 | GitHub reachability from a throwaway host in an isolated network's LAN, and one in its DMZ | Recorded. If either fails, F9.4 (the fallback) is required, not optional |
+| F1.4 | GitHub reachability from a throwaway host in an isolated network's LAN, and one in its DMZ | Recorded. If either fails, F9.4 (the fallback) is required, not optional. **Both reach it: F9.4 is optional** |
 | F1.5 | Snapshot trial on a throwaway VM with a data disk: snapshot and roll back through the API; tags and notes come back; grow the data disk while a snapshot exists | Recorded, and F14.10's message is needed or not |
 | F1.6 | Edit a template VM's notes through the API (a throwaway template) | Recorded, for F10.4's adoption of VM 110 |
 | F1.7 | Destroy the throwaway VMs, and update the Progress section | No VM in 900–904 left running |
