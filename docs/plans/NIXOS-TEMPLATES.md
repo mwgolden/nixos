@@ -20,7 +20,11 @@ Not started. The decisions in [section 8](#8-decisions) were taken as recommende
 |---|---|---|
 | F1.1 | Done | `playbooks/template-inventory.yaml` (`4e0a38d`). Run on `home`; `lab` and `workstation-lab` have no VMs deployed today. The UI machine (101) and `home.gitea` (102, in the UI machine's network repository but not this checkout's `networks/`) were read with the same commands over SSH. Results below |
 | F1.2 | Done | The token has `VM.Snapshot` and `VM.Snapshot.Rollback`, granted at `/` and so on `/vms` |
-| F1.3–F1.7 | Next | Throwaway clones of VM 110 at 900+ |
+| F1.3 | Done | On throwaway VM 900 (linked clone of 110, 192.168.1.240). Results below; 3.4 updated |
+| F1.4 | In progress | Throwaway copy of `networks/examples/test.yaml` (VMs 901–903) |
+| F1.5 | Done | On VM 900. Rollback restores tags but **not notes**; growing a disk with a snapshot works. 4.3 updated |
+| F1.6 | Done | VM 900 converted to a template; notes and tags edited through the API. VM 900 destroyed |
+| F1.7 | Next | Destroy the test network and record |
 
 ### Phase 0 results (2026-12-20)
 
@@ -40,7 +44,36 @@ Not started. The decisions in [section 8](#8-decisions) were taken as recommende
 - No host has `nixpkgs.json` or `state-version.nix` yet.
 - `lab` and `workstation-lab` have no VMs in Proxmox today, so phase 3's and phase 5's live tests use throwaway copies, as planned. When they're redeployed, they're cloned from VM 110 and start the same way.
 
-**Token permissions (F1.2).** `GET /access/permissions` gives `VM.Snapshot` and `VM.Snapshot.Rollback` (with `VM.Allocate`, `VM.Config.Disk` and `VM.Config.Options`) on `/`, `/vms` and `/storage`. Phase 2 (site settings) is useful without templates, and can ship as its own pull request.
+**Token permissions (F1.2).** `GET /access/permissions` gives `VM.Snapshot` and `VM.Snapshot.Rollback` (with `VM.Allocate`, `VM.Config.Disk` and `VM.Config.Options`) on `/`, `/vms` and `/storage`.
+
+**The pin (F1.3)**, on throwaway VM 900, a linked clone of 110:
+
+- `builtins.fetchTarball` accepts the SRI `narHash` from `flake.lock` as `sha256`. The source is `/nix/store/6a2dazby5306q5aaf6f0vvrfngnqklvw-source`. It was **copied from `cache.nixos.org`**, not downloaded from GitHub: the binary cache has this fixed-output path. With a wrong hash, Nix downloaded the archive from GitHub and refused it ("hash mismatch"), so the check works.
+- Store paths of the system, built four ways:
+
+  | Built from | Extra options | System |
+  |---|---|---|
+  | The channel | none | `jgj5akph…-26.05.20260918.cf9d2fb`, the running system |
+  | The pin | none | `n7kkzynv…-26.05pre-git`: a GitHub archive has no revision, as expected |
+  | The pin | `system.nixos.revision` and `versionSuffix` | `56pdk3if…-26.05.20260918.cf9d2fb`: differs |
+  | The channel and the pin | revision, suffix and `documentation.nixos.enable = false` | `fxhg4wmv…` for **both** |
+
+  So the channel and the pin are the same source. The only difference is the NixOS manual (`nixos-manual-html`, `nixos-help`), which embeds the nixpkgs path in its option links. `system-path`, `etc` and the unit files differ only through it. No package differs. **Pinning a host always makes one new generation**, through the manual as well as through the pinning options, which is why it is a `nixos_update` run (section 5).
+- The prototype of `common.nix`'s pinning (a module reading `nixpkgs.json`: `nix.nixPath`, `nix.channel.enable = false`, the revision, and the suffix `.<date without dashes>.<rev[0:7]>`) built and switched. Afterwards:
+  - `nixos-version` reports `26.05.20260918.cf9d2fb` with the full revision, as before;
+  - `NIX_PATH` is `nixpkgs=/nix/store/6a2d…-source:nixos-config=/etc/nixos/configuration.nix`, and `nix-channel` is gone;
+  - a plain `nixos-rebuild build`, with no `-I`, gives exactly the running system;
+  - the source is in the system's closure (through `NIX_PATH` in `set-environment`), so the system keeps it from garbage collection;
+  - `(import <nixpkgs> {}).lib.version` reports `26.05pre-git`, because `lib` reads `.version-suffix` from the source. Versions are read with `nixos-version`, never `lib.version`.
+- `date` in `nixpkgs.json` is the **UTC** date of the commit (`lastModified` in `flake.lock`): `cf9d2fb` is 2026-09-18 16:36 UTC, and the channel's suffix is `.20260918`.
+
+**Snapshots (F1.5)**, on VM 900 with a 1 GB data disk (`serial=nixlab-data`), running, with a disk-only snapshot (`vmstate=0`):
+
+- Rolling back brought back both disks' contents (a marker file written after the snapshot was gone) and the **tags**, but **not the notes**: the description kept the text written after the snapshot. So a snapshot rollback must always rewrite the notes' `nixpkgs:` line (4.3, step 7).
+- Growing the data disk while a snapshot exists works on LVM-thin (1 → 2 GB, seen by the guest). Rolling back afterwards puts the disk back to its size at the snapshot (1 GB), and the next deploy grows it again.
+- `rollback` with `start=1` starts the VM again afterwards.
+
+**Template notes (F1.6).** Template VM 900 (VM 900 converted) took new tags and notes through `PUT /config`, and they read back. So section 5's adoption of VM 110 can write its tags and notes without rebuilding it. Phase 2 (site settings) is useful without templates, and can ship as its own pull request.
 
 ## 1. What a template is
 
@@ -147,7 +180,7 @@ templates:
       branch: nixos-26.05
       rev: cf9d2fb3e50fa1cd5114c47505ea9177f7ff5f49
       narHash: sha256-…
-      date: 2026-09-19         # the commit's date, for the age shown in the UI
+      date: 2026-09-18         # the commit's UTC date: the version suffix and the age shown in the UI
     vm_id: 110
     vm_name: nixos-template    # kept, so VM 110 isn't renamed
   nixos-2611:
@@ -199,18 +232,18 @@ Removing `template:` from a host or network falls back to the default. Changing 
 **The pin** (decision 1). Every `nixos-rebuild` the deploy runs uses the template's pinned nixpkgs, fetched once and checked against its hash. The VM's own configuration points `nix.nixPath` at the same copy, so a manual `nixos-rebuild` on the VM agrees with the deploy:
 
 - **The record on the VM.** `nixos_base` writes `/etc/nixos/nixpkgs.json`: `{template, release, rev, narHash, date}` from the template's pin.
-- **Fetched once, checked.** Before building, the deploy fetches the source on the VM with `builtins.fetchTarball { url = "https://github.com/NixOS/nixpkgs/archive/<rev>.tar.gz"; sha256 = <narHash>; }` (`nix-instantiate --eval --read-write-mode`). That prints a `/nix/store` path only if the hash matches. The deploy adds a garbage-collection root for it (`/nix/var/nix/gcroots/nixlab-nixpkgs`). `switch.yml` then passes **that store path**, never a URL, as `-I nixpkgs=` to both the build and the switch. A URL given to `-I` would be fetched again, without any hash check, so the build and the switch could see different source.
+- **Fetched once, checked.** Before building, the deploy fetches the source on the VM with `builtins.fetchTarball { url = "https://github.com/NixOS/nixpkgs/archive/<rev>.tar.gz"; sha256 = <narHash>; }` (`nix-instantiate --eval --read-write-mode`). That prints a `/nix/store` path only if the hash matches. The deploy adds a garbage-collection root for it (`/nix/var/nix/gcroots/nixlab-nixpkgs`). That root matters only between the fetch and the switch: once a pinned system is running, its closure holds the source (phase 0). `switch.yml` then passes **that store path**, never a URL, as `-I nixpkgs=` to both the build and the switch. A URL given to `-I` would be fetched again, without any hash check, so the build and the switch could see different source.
 - **`common.nix` pins only when `nixpkgs.json` exists** (`builtins.pathExists ./nixpkgs.json`). It then:
   - evaluates the same `fetchTarball`, which finds the same store path already there;
   - sets `nix.nixPath = [ "nixpkgs=<that path>" "nixos-config=/etc/nixos/configuration.nix" ]` and `nix.channel.enable = false`;
-  - sets **`system.nixos.revision`** and **`system.nixos.versionSuffix`** from the file.
+  - sets **`system.nixos.revision`** and **`system.nixos.versionSuffix`** from the file. The suffix is `.<date without dashes>.<first 7 characters of rev>`, which phase 0 confirmed matches what the hosts report.
 
-  The last step matters because a GitHub archive carries no revision information. Without it, `nixos-version` would report no revision, and its version label would differ from the channel's, so even pinning at the *same* revision would make a new generation. The suffix uses the format the hosts report today, read in phase 0. The flake-built ISO is expected to have written `.<YYYYMMDD>.<short rev>`.
+  The last step matters because a GitHub archive carries no revision information. Without it, `nixos-version` would report no revision, and its version label would differ from the channel's, so even pinning at the *same* revision would make a new generation. Phase 0 read the format the hosts report: `.20260918.cf9d2fb`.
 - **Without `nixpkgs.json`, `common.nix` sets none of this,** and the VM builds against its channel as today. That covers hosts adopted but not yet pinned (section 5), the UI machine until it is pinned (3.13), and the template itself.
-- **Where the source comes from.** Today the VMs need only the binary cache. Pinned VMs also need `github.com` and `codeload.github.com`, for each move and update. Phase 0 checks that a host on an isolated network, in its LAN and in its DMZ, can fetch the archive. If a VM can't, the deploy falls back to fetching the same `fetchTarball` on the machine running the run (the UI machine's Nix, or the project's Nix image) and copying the store path to the VM (`nix copy --to ssh-ng://`). The hash check is the same either way, so the store path is too.
+- **Where the source comes from.** The source is a fixed-output path, so Nix first asks the binary cache for it. In phase 0, `cf9d2fb`'s source came from `cache.nixos.org`. GitHub (`github.com`, `codeload.github.com`) is needed only for a revision the cache doesn't have. Phase 0 checks that a host on an isolated network, in its LAN and in its DMZ, can fetch the archive. If a VM can't, the deploy falls back to fetching the same `fetchTarball` on the machine running the run (the UI machine's Nix, or the project's Nix image) and copying the store path to the VM (`nix copy --to ssh-ng://`). The hash check is the same either way, so the store path is too.
 - **Hash format.** `flake.lock` stores the `narHash` as `sha256-…` (SRI). Phase 0 confirms that `fetchTarball`'s `sha256` accepts that form on these VMs. If it doesn't, `template-pin` also stores the base-32 form.
 
-Pinning always makes one new generation, because the pinned configuration also sets `nix.nixPath`, `nix.channel.enable` and the revision, which change `/etc/nix` and the environment. That is expected: pinning an adopted host is a `nixos_update` run, with its snapshot (section 5). What phase 0 checks is that the *source* is the same. It builds a throwaway clone's system at `cf9d2fb` twice, once from the channel and once from the fetched pin, both with the pinning options turned off (`nixpkgs.json` absent, `-I nixpkgs=` only), and compares the two store paths. They must be the same. If they differ, the channel and the pin aren't the same source, and decision 1 is revisited before anything is built on it.
+Pinning always makes one new generation. The pinned configuration sets `nix.nixPath` and `nix.channel.enable`, which change `/etc/nix` and the environment, and the NixOS manual embeds the nixpkgs path (phase 0). That is expected: pinning an adopted host is a `nixos_update` run, with its snapshot (section 5). What phase 0 checks is that the *source* is the same. It builds a throwaway clone's system at `cf9d2fb` from the channel and from the fetched pin, with the revision and suffix set and the NixOS manual turned off, and compares the two store paths. **Done (2026-12-20): they are the same** (see Phase 0 results).
 
 **The record.** After every successful switch, the deploy records what the VM now runs in three places:
 
@@ -549,8 +582,8 @@ One host per run. It is `deploy-host` with three extra steps around it, so the h
 3. **Snapshot.** `POST /nodes/<node>/qemu/<vmid>/snapshot` with `snapname: nixlab-pre-<template>-<date>` and `vmstate: 0`, a disk-only snapshot that is crash-consistent. Before taking it, the role's services are stopped if the role says it is safe to do so (`<type>_move_quiesce`; for postgres and gitea, yes; decision 5). The snapshot's description names the run and the source and target templates. If taking the snapshot fails, any services stopped for it are started again, and the run stops with nothing else changed.
 4. **Switch** to the result built in step 2, not a fresh build: set it as the system profile (`nix-env -p /nix/var/nix/profiles/system --set <result>`) and run its `bin/switch-to-configuration switch`. `nixos_base`'s own app settings rollback ([app-settings-health.yml](../../roles/nixos_base/tasks/app-settings-health.yml), which uses `--rollback`) is turned off during a move. The health check runs in step 5 instead, and a failure goes to step 7, so a move never rolls back twice. The release changes the kernel, so then **reboot** the VM and wait for it on its address. Reboot is the default (decision 7), so the move ends on the kernel it will boot with next time. After the reboot, run the role's **after-reboot steps**, `tasks/after-reboot.yml` if the role has one. For `openbao`, these unseal it with the tasks `restart.yml` already uses, because a reboot seals OpenBao and the role's own restart handling ran before the reboot. Roles without such a file have nothing to do.
 5. **Verify.** The role's checks (app settings health, its ports from `ports.yml`), `nixos-version` reporting the target release, `stateVersion` unchanged, and `systemctl --failed` empty.
-6. **On success:** update the `tpl-` tag, and record the move in the Proxmox notes. The snapshot **is kept**. The run prints how to remove it, and the UI lists it on the Templates page with a **Remove snapshot** action. Removing it is never automatic (decision 8). Phase 0 checks whether Proxmox lets a disk grow on LVM-thin while it has snapshots. If it doesn't, `proxmox_vm`'s step that grows the data disk stops with a clear message, naming the snapshot to remove first, instead of failing on Proxmox's error.
-7. **On failure once step 4 has started:** switch back to the generation recorded in step 2 (`nix-env -p /nix/var/nix/profiles/system --switch-generation <N>`, then that generation's `bin/switch-to-configuration switch`), and put back `/etc/nixos.pre-move`, which holds the previous `nixpkgs.json`. Never `nixos-rebuild switch --rollback`: it counts back from whatever is current, so if step 4 failed before its switch, it would go one generation too far. Then reboot, run the after-reboot steps, re-run the checks, and fail the run with what broke. The snapshot is kept. If the checks fail again after the rollback, the run says so plainly, and names the snapshot as the way back. That happens, for example, when a service refuses data the new version had already migrated. **Rolling back to the snapshot is offered, never done automatically**, because it throws away anything written since step 3. In the UI it is a guarded action that asks for the host name to be typed; in a terminal it is `move-template.yaml -e rollback_snapshot=<name>`. Proxmox restores the VM's configuration with its disks, including the tags and notes. The run checks that they name the source template again, and corrects them if not.
+6. **On success:** update the `tpl-` tag, and record the move in the Proxmox notes. The snapshot **is kept**. The run prints how to remove it, and the UI lists it on the Templates page with a **Remove snapshot** action. Removing it is never automatic (decision 8). Phase 0 showed that a disk on LVM-thin can grow while it has snapshots, so a kept snapshot doesn't block a later deploy's data disk change.
+7. **On failure once step 4 has started:** switch back to the generation recorded in step 2 (`nix-env -p /nix/var/nix/profiles/system --switch-generation <N>`, then that generation's `bin/switch-to-configuration switch`), and put back `/etc/nixos.pre-move`, which holds the previous `nixpkgs.json`. Never `nixos-rebuild switch --rollback`: it counts back from whatever is current, so if step 4 failed before its switch, it would go one generation too far. Then reboot, run the after-reboot steps, re-run the checks, and fail the run with what broke. The snapshot is kept. If the checks fail again after the rollback, the run says so plainly, and names the snapshot as the way back. That happens, for example, when a service refuses data the new version had already migrated. **Rolling back to the snapshot is offered, never done automatically**, because it throws away anything written since step 3. In the UI it is a guarded action that asks for the host name to be typed; in a terminal it is `move-template.yaml -e rollback_snapshot=<name>`. Proxmox restores the VM's configuration with its disks, including the tags, but **not the notes** (phase 0). So the run always rewrites the notes' `nixpkgs:` line from the restored `nixpkgs.json`, and checks that the `tpl-` tag names the source template. A disk grown after the snapshot is back to its old size, and the next deploy grows it again.
 
 A revision update within one release (`-e nixos_update=true`, section 3.6) is the same run: it is a move from a template to itself, with snapshot, build, switch and verify.
 
@@ -912,8 +945,8 @@ Section 4. Done when moves and updates work on throwaway hosts, including their 
 | F14.6 | `roles/openbao/tasks/after-reboot.yml`, which unseals | A throwaway OpenBao host is unsealed after a reboot. **Live** (throwaway) |
 | F14.7 | Steps 5–6: verify, then update the tag and notes; the snapshot is kept, and the run prints how to remove it | Tests |
 | F14.8 | Step 7: switch back to the recorded generation, put `/etc/nixos` back, reboot, check again | Tests, including a failure before the switch |
-| F14.9 | `-e rollback_snapshot=<name>`, checking and correcting the tags and notes afterwards | A throwaway host is restored. **Live** (throwaway) |
-| F14.10 | The data-disk grow step names the snapshot to remove, if F1.5 showed it's needed | Test |
+| F14.9 | `-e rollback_snapshot=<name>`, then rewriting the notes' `nixpkgs:` line (a rollback doesn't restore notes) and checking the tag | A throwaway host is restored. **Live** (throwaway) |
+| F14.10 | Not needed: F1.5 showed that a disk grows with a snapshot present | — |
 | F14.11 | `-e nixos_update=true` (a move to the same template), and `-e hosts=all` for a network | Section 10's `hosts=all` tests |
 | F14.12 | `ui-host.yaml -e nixos_update=true` and `-e template_move=true`: both disks snapshotted, the UI's own checks | Works on a throwaway UI machine. **Live** (throwaway) |
 | F14.13 | Phase 5's live tests: a 26.05 webserver, a postgres with a data disk, and an OpenBao, each moved to 26.11; forced failures; a snapshot rolled back. **Live** (throwaway) | Each one moves, rolls back automatically on failure, and keeps its snapshot |
