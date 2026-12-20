@@ -81,10 +81,37 @@ class TestSettings(unittest.TestCase):
             self.assertTrue(hc.settings_errors(settings(**{key: value})), key)
 
     def test_ask(self):
-        answers = iter(["10.0.5.0/24", "", "", "", "", "", "", "10.0.5.77", "", "", "", "", "", "me"])
+        # cidr, gateway, nameserver, bridge, storage, the Proxmox host, its node,
+        # the template build address, then the UI's name, ID and address...
+        answers = iter(["10.0.5.0/24", "", "", "", "", "", "pve2", "", "", "", "10.0.5.77", "", "", "", "", "", "me"])
         s = hc.ask(settings(), read=lambda prompt: next(answers))
         self.assertEqual((s["cidr"], s["gateway"], s["ui_ip"], s["openbao_ip"], s["account"]),
                          ("10.0.5.0/24", "10.0.5.1", "10.0.5.77", "10.0.5.41", "me"))
+        # The build address follows the subnet; the Proxmox answers stay.
+        self.assertEqual((s["template_ip"], s["proxmox_host"], s["proxmox_node"]),
+                         ("10.0.5.10", VARS["proxmox_api_host"], "pve2"))
+
+    def test_proxmox_defaults_come_from_the_code(self):
+        s = settings()
+        self.assertEqual((s["proxmox_host"], s["proxmox_node"], s["template_ip"]),
+                         (VARS["proxmox_api_host"], VARS["proxmox_node"], VARS["template_ip"]))
+
+    def test_proxmox_and_build_address_checked(self):
+        for key, value in (("proxmox_host", ""), ("proxmox_node", "a b"), ("template_ip", "10.9.9.9"),
+                           ("template_ip", "192.168.1.1"), ("template_ip", "192.168.1.40")):
+            self.assertTrue(hc.settings_errors(settings(**{key: value})), (key, value))
+
+    def test_site_files_give_the_installs_settings(self):
+        s = settings(proxmox_host="pve.example", proxmox_node="pve9", template_ip="192.168.1.99", storage="fast")
+        texts = hc.site_texts(s)
+        self.assertEqual(yaml.safe_load(texts["proxmox.yaml"]),
+                         {"api_host": "pve.example", "node": "pve9", "disk_storage": "fast", "cloudinit_storage": "fast",
+                          "template_build": {"address": "192.168.1.99", "gateway": "192.168.1.1"}})
+        templates = yaml.safe_load(texts["templates.yaml"])
+        self.assertEqual(templates["templates"]["nixos-2605"]["vm_id"], VARS["template_vm_id"])
+        old = hc.site_settings(s)
+        self.assertEqual((old["proxmox_api_host"], old["proxmox_node"], old["template_ip"], old["template_vm_id"]),
+                         ("pve.example", "pve9", "192.168.1.99", VARS["template_vm_id"]))
 
 
 class TestFiles(unittest.TestCase):
@@ -236,6 +263,9 @@ class TestStages(unittest.TestCase):
                                         "-e", f"ui_host_networks_from={state / 'networks'}",
                                         "-e", f"ui_host_bootstrap_from={state / 'bootstrap'}"])
         self.assertTrue((state / "networks" / "home.yaml").is_file())
+        # The site files go into the network repository with home.yaml.
+        self.assertIn(f"api_host: {s['proxmox_host']}", (state / "networks" / "site" / "proxmox.yaml").read_text())
+        self.assertIn("default: nixos-2605", (state / "networks" / "site" / "templates.yaml").read_text())
         self.assertEqual((state / "bootstrap" / "proxmox" / ".env").read_text(), "export PROXMOX_TOKEN_SECRET=x\n")
         self.assertEqual(list((state / "bootstrap" / "secrets").iterdir()), [])
         self.assertEqual(self.ran.remote(), ["nixlab-ui release list",

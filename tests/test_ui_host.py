@@ -406,6 +406,17 @@ class TestInstall(unittest.TestCase):
         return subprocess.run([str(ANSIBLE_PLAYBOOK), str(self.play), "-e", json.dumps(extra)],
                               cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
 
+    def test_a_folders_site_files_come_too(self):
+        """site/ beside the network files is part of the first commit
+        (docs/plans/NIXOS-TEMPLATES.md, F4.4)."""
+        (self.nets / "site").mkdir()
+        (self.nets / "site" / "proxmox.yaml").write_text("api_host: pve.example\n")
+        result = self.install(self.nets, self.boot)
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        networks = self.home / "networks"
+        self.assertEqual((networks / "site" / "proxmox.yaml").read_text(), "api_host: pve.example\n")
+        self.assertEqual(self.git("ls-files", cwd=networks).split(), ["home.yaml", "site/proxmox.yaml"])
+
     def test_installs_then_never_replaces(self):
         first = self.git("rev-parse", "HEAD")
         result = self.install(self.nets, self.boot)
