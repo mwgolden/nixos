@@ -232,6 +232,8 @@
         ansible_python_interpreter: auto_silent
         vm: "{{ ui_host_place.vm }}"
         vm_id: "{{ ui_host.vm_id }}"
+        # A new clone's state is only what its first switch made.
+        ui_host_new_clone: "{{ proxmox_vm_new_clone }}"
         vm_mac: >-
           {{ (proxmox_vm_config.net0 | default('') | regex_search('=([0-9A-Fa-f:]{17})', '\1') or ['']) | first | lower }}
         connect:

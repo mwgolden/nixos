@@ -724,6 +724,14 @@ class TestStateMove(unittest.TestCase):
         require = next(t for t in tasks if t["name"] == "Require the state to be on the data disk")
         self.assertIn("ui_host_state_found.source == ui_host_state_found.device", require["ansible.builtin.assert"]["that"])
 
+    def test_a_new_clone_keeps_no_old_copy(self):
+        tasks = self.tasks("ui-host-move-state.yml")
+        remove = next(t for t in tasks if t.get("name") == "Remove the old directory of a new clone")
+        self.assertEqual(remove["when"], ["ui_host_new_clone | default(false) | bool",
+                                          "ui_host_move_before.installed == 'no'"])
+        self.assertIn('ui_host_new_clone: "{{ proxmox_vm_new_clone }}"',
+                      (ROOT / "playbooks" / "ui-host.yaml").read_text())
+
     def test_rsync_is_installed(self):
         self.assertIn("pkgs.rsync", (ROOT / "ui-host" / "configuration.nix.j2").read_text())
 

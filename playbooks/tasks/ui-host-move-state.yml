@@ -8,6 +8,9 @@
 # The UI is down from step 3 until the checks in step 6 pass. The old
 # directory is kept as /var/lib/nixlab.pre-data-disk, and removed only by
 # ui-host.yaml -e ui_host_remove_old_state=true (tasks/ui-host-old-state.yml).
+# On a new clone (ui_host_new_clone), whose state is only what its first
+# switch just made, before anything was installed, it is removed at once
+# (story F2.8).
 #
 # -e ui_host_move_test_fail=true fails the checks on purpose, to try the
 # rollback on a throwaway UI machine.
@@ -285,12 +288,22 @@
           is on the root disk again, on the previous generation, and the UI was started. The data disk
           still has the copy, for inspection; the next run stops until it is emptied.
 
+- name: Remove the old directory of a new clone
+  ansible.builtin.file:
+    path: "{{ ui_host_move_old }}"
+    state: absent
+  when:
+    - ui_host_new_clone | default(false) | bool
+    - ui_host_move_before.installed == 'no'
+
 - name: Say that the state moved
   ansible.builtin.debug:
     msg: >-
-      {{ ui_host_home }} is on the data disk now. The old copy ({{ ui_host_move_before.size }}) is
-      kept at {{ ui_host_move_old }}. Once the UI has been used for a while, remove it with
-      ansible-playbook playbooks/ui-host.yaml -e ui_host_remove_old_state=true.
+      {{ (ui_host_home ~ ' is on the data disk, before anything was installed in it.')
+         if (ui_host_new_clone | default(false) | bool) and ui_host_move_before.installed == 'no' else
+         (ui_host_home ~ ' is on the data disk now. The old copy (' ~ ui_host_move_before.size ~ ') is kept at '
+          ~ ui_host_move_old ~ '. Once the UI has been used for a while, remove it with '
+          ~ 'ansible-playbook playbooks/ui-host.yaml -e ui_host_remove_old_state=true.') }}
 
 - name: Note that the state is on the data disk
   ansible.builtin.set_fact:
