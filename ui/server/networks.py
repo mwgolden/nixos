@@ -79,6 +79,20 @@ class LiveSettings(collections.abc.Mapping):
     def errors(self):
         return self._current()["errors"]
 
+    @property
+    def loaded(self):
+        """Everything the last read gave: {values, templates, legacy, errors...}."""
+        return self._current()
+
+    def default_template(self):
+        """The default template, resolved (nixos_templates.nixlab_template),
+        or None when there are no templates."""
+        templates = load_filter(self.root, "nixos_templates")
+        try:
+            return templates.nixlab_template(self._current())
+        except templates.TemplateError:
+            return None
+
     def __getitem__(self, key):
         return self._current()["legacy"][key]
 
@@ -98,6 +112,11 @@ def selected_dir(root, environ=os.environ):
 
 class Networks:
     """The network files in <root>/networks, and the checks on them."""
+
+    @staticmethod
+    def _build_address(loaded):
+        """The template build's address from loaded settings, or None."""
+        return ((loaded.get("values") or {}).get("template_build") or {}).get("address")
 
     def __init__(self, root, directory=None, environ=os.environ):
         self.root = pathlib.Path(root)
@@ -236,7 +255,7 @@ class Networks:
         used = {str(v) for doc in configs.values() for h in doc.get("hosts") or [] if isinstance(h, dict)
                 for v in (h.get("ip"), h.get("wan_ip")) if v}
         used |= {str(v) for v in (up.get("gateway"), up.get("nameserver"), *(up.get("reserved") or []),
-                                  self.vars.get("template_ip")) if v}
+                                  self._build_address(self.vars.loaded)) if v}
         dhcp = up.get("dhcp") or {}
         def in_dhcp(a):
             try:
@@ -330,17 +349,17 @@ class Networks:
         such as a commit's, to check against instead of the folder's."""
         files, parse_errors = self._parse(texts)
         app = self.app_settings(app_texts)
+        settings_module = load_filter(self.root, "nixlab_settings")
         if site_texts is None:
-            old, settings_errors = self.vars, self.vars.errors
+            loaded = self.vars.loaded
         else:
-            loaded = load_filter(self.root, "nixlab_settings").load_texts(str(self.root.resolve()), site_texts)
-            old, settings_errors = loaded["legacy"], loaded["errors"]
-        template_vm_id = old.get("template_vm_id")
-        template_ip = old.get("template_ip")
+            loaded = settings_module.load_texts(str(self.root.resolve()), site_texts)
+        template_vm_id = settings_module.template_ids(loaded)
+        template_ip = self._build_address(loaded)
         # A problem in the settings is every file's problem, as for a deploy.
-        errors = list(settings_errors)
+        errors = list(loaded["errors"])
         errors += self.nc.network_config_errors(files, template_vm_id, template_ip, app)
-        errors += self.nc.network_config_cpu_type_errors(old.get("vm_cpu_type"))
+        errors += self.nc.network_config_cpu_type_errors((loaded.get("values") or {}).get("cpu_type"))
         # Warnings are only computed for valid files, as the playbooks do.
         warnings = [] if errors or parse_errors else \
             self.nc.network_config_warnings(files, template_vm_id, template_ip, app)

@@ -109,9 +109,12 @@ class TestSettings(unittest.TestCase):
                           "template_build": {"address": "192.168.1.99", "gateway": "192.168.1.1"}})
         templates = yaml.safe_load(texts["templates.yaml"])
         self.assertEqual(templates["templates"]["nixos-2605"]["vm_id"], VARS["template_vm_id"])
-        old = hc.site_settings(s)
-        self.assertEqual((old["proxmox_api_host"], old["proxmox_node"], old["template_ip"], old["template_vm_id"]),
-                         ("pve.example", "pve9", "192.168.1.99", VARS["template_vm_id"]))
+        loaded = hc.site_settings(s)
+        self.assertEqual(loaded["errors"], [])
+        old = loaded["legacy"]
+        self.assertEqual((old["proxmox_api_host"], old["proxmox_node"]), ("pve.example", "pve9"))
+        self.assertEqual(loaded["values"]["template_build"]["address"], "192.168.1.99")
+        self.assertEqual(loaded["templates"]["templates"]["nixos-2605"]["vm_id"], VARS["template_vm_id"])
 
 
 class TestFiles(unittest.TestCase):

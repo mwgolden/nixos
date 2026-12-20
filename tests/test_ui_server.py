@@ -116,6 +116,18 @@ class LiveSettingsTest(unittest.TestCase):
         self.assertEqual(live.errors, [])
         self.assertEqual(live["template_vm_id"], 110)
 
+    def test_default_template_for_the_template_page(self):
+        from ui.server.networks import LiveSettings, selected_dir
+        from ui.server.template import Template
+        live = LiveSettings(self.root, lambda: selected_dir(self.root))
+        template = Template(self.root, live, proxmox=None, locks=None)
+        self.assertEqual((template.vm_id, template.name), (110, "nixos-template"))  # vars.yaml today
+        self.site(self.root / "networks", "pve.example")
+        tpl = yaml.safe_load((self.root / "networks" / "site" / "templates.yaml").read_text())
+        tpl["templates"]["t"]["vm_id"] = 9000
+        (self.root / "networks" / "site" / "templates.yaml").write_text(yaml.safe_dump(tpl))
+        self.assertEqual((template.vm_id, template.name), (9000, "t"))
+
     def test_follows_a_saved_site_file(self):
         from ui.server.networks import Networks
         networks = Networks(self.root)

@@ -40,6 +40,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "plugins" / "filter"))
 sys.path.insert(0, str(ROOT / "scripts"))
 import nixlab_settings  # noqa: E402
+import nixos_templates  # noqa: E402
 import site_settings_init  # noqa: E402
 STATE_DIR = pathlib.Path("ui-state") / "install-home-core"
 EXAMPLE = pathlib.Path("networks") / "examples" / "home-core.yaml"
@@ -85,10 +86,21 @@ class Refused(Exception):
 # ---- Settings ----
 
 def code_settings():
-    """The settings the code alone gives (proxmox/defaults.yaml, and
-    proxmox/vars.yaml until F5.6), under their old names: the defaults for
-    the questions about Proxmox."""
-    return nixlab_settings.load(str(ROOT), "")["legacy"]
+    """What the code alone gives (proxmox/defaults.yaml, and proxmox/vars.yaml
+    until F5.6), for the questions' defaults: {proxmox_api_host,
+    proxmox_node, template_ip, template_vm_id, template_vm_name}, each
+    missing when the code has none."""
+    loaded = nixlab_settings.load(str(ROOT), "")
+    out = {k: loaded["legacy"][k] for k in ("proxmox_api_host", "proxmox_node") if k in loaded["legacy"]}
+    build = ((loaded.get("values") or {}).get("template_build") or {}).get("address")
+    if build:
+        out["template_ip"] = build
+    try:
+        template = nixos_templates.nixlab_template(loaded)
+        out.update(template_vm_id=template["vm_id"], template_vm_name=template["vm_name"])
+    except nixos_templates.TemplateError:
+        pass
+    return out
 
 
 def defaults(cidr="192.168.1.0/24", gateway=None, home=pathlib.Path.home()):
@@ -226,8 +238,8 @@ def site_texts(s):
 
 
 def site_settings(s):
-    """The settings the install's site files give, under their old names."""
-    return nixlab_settings.load_texts(str(ROOT), site_texts(s))["legacy"]
+    """The settings the install's site files give: nixlab_settings' result."""
+    return nixlab_settings.load_texts(str(ROOT), site_texts(s))
 
 
 def render_ui_settings(s):
@@ -349,7 +361,7 @@ class Install:
     def vms(self, s):
         if self.proxmox is None:
             from ui.server.proxmox import Proxmox
-            self.proxmox = Proxmox(self.root, site_settings(s))
+            self.proxmox = Proxmox(self.root, site_settings(s)["legacy"])
         listing = self.proxmox.vms(refresh=True)
         if not listing["available"]:
             raise Refused([listing["error"]])
@@ -386,7 +398,7 @@ class Install:
 
     def stage_template(self, s, vms):
         """Stage 2: ./bootstrap.sh, unless the template exists."""
-        template = int(site_settings(s)["template_vm_id"])
+        template = int(nixos_templates.nixlab_template(site_settings(s))["vm_id"])
         if any(int(v["vmid"]) == template and v.get("template") for v in vms):
             self.out(f"ok: the template, VM {template}, exists.")
             return
