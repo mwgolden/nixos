@@ -538,7 +538,7 @@ One host per run, and in an order the operator chooses. The UI suggests this ord
 
 OpenBao hosts seal when restarted. `roles/openbao` unseals them, but a network's other hosts can't renew tokens during the move, so it goes in a quiet moment. The UI names this.
 
-**A network at a time**, for revision updates within one release only, not for release moves: `move-template.yaml -e network=<n> -e nixos_update=true -e hosts=all` runs the single-host run (4.3) for each host still behind its pin, one after another, in the suggested order, and stops at the first failure. Each host still gets its own snapshot, checks and rollback. The UI offers it as **Update all hosts on <template>**, with the order shown before it starts. A pin updated every few weeks would otherwise mean one run per host each time.
+**A network at a time**, for revision updates within one release only, not for release moves: `move-template.yaml -e network=<n> -e nixos_update=true -e hosts=all` runs the single-host run (4.3) for each host still behind its pin, one after another, in the suggested order, and stops at the first failure. Each host still gets its own snapshot, checks and rollback. The UI offers it as **Update all hosts on &lt;template&gt;**, with the order shown before it starts. A pin updated every few weeks would otherwise mean one run per host each time.
 
 ### 4.5 Replacing a host instead (not in this plan)
 
@@ -647,7 +647,7 @@ All were taken as recommended on 2026-12-20. Decision 17 was settled earlier the
   - The Templates page, the editor fields, the review list, the host panel, the `template-move` run, the snapshot list with its remove and roll-back actions.
   - **New template…**, template edits and the Site settings page (3.8).
   - Pin age, the GitHub comparison, end of life and **Update pin…** (3.10).
-  - **Update all hosts on <template>** and **Remove snapshots older than…**.
+  - **Update all hosts on &lt;template&gt;** and **Remove snapshots older than…**.
   - Check the pages in the headless browser harness.
 - **Phase 7: rollout.**
   - Pin adopted hosts one at a time with `nixos_update`, `home.nats` first. Pin the UI machine after a few hosts have gone well, with `ui-host.yaml -e nixos_update=true` from a workstation. **Ask first.**
@@ -902,7 +902,7 @@ Section 3.8. Each story is checked in the headless browser harness.
 | F15.2 | The editor: `template` as a select on networks and an advanced field on hosts; the review lists the hosts whose template changes; **Pin current hosts** when the default changes | Tests |
 | F15.3 | The host panel: release and template, "Move pending", **Move to template…** with the typed name; the `template-move` run kind under the network lock | Tests |
 | F15.4 | The snapshot list with age and warning, **Remove snapshot**, **Remove snapshots older than…**, and the guarded roll-back | Tests |
-| F15.5 | **Update all hosts on <template>**, with the order shown first | Tests |
+| F15.5 | **Update all hosts on &lt;template&gt;**, with the order shown first | Tests |
 | F15.6 | **New template…**: release list, suggested name and ID, inherited build settings, pin, evaluation check, commit | Tests |
 | F15.7 | Template edits: "rebuild to apply"; `release` can't be changed | Tests |
 | F15.8 | The Site settings page, with "default" or "site" on each value, and the warning when the API host or node changes | Tests |
