@@ -1,0 +1,63 @@
+# Loads the project's settings: proxmox/defaults.yaml in the code, then
+# site/proxmox.yaml and site/templates.yaml beside the network files
+# (plugins/filter/nixlab_settings.py, docs/plans/NIXOS-TEMPLATES.md 3.1).
+# Import it as the first task of every play that needs them, in place of
+# vars_files: ../proxmox/vars.yaml:
+#
+#   - ansible.builtin.import_tasks: tasks/settings.yml            # playbooks/
+#   - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml  # proxmox/scripts/
+#
+# The site files are read from the same folder as the network files, found
+# the same way as network_config finds it: -e network_config_dir, else the
+# release the web UI selected, else $NIXLAB_NETWORKS_DIR, else networks/.
+# They are read once per run, by the first play that imports this, and
+# later plays reuse that, so a release selected during the run can't change
+# them. Until story F5.6, a folder without site/proxmox.yaml uses the code's
+# proxmox/vars.yaml instead.
+#
+# It sets the variables proxmox/vars.yaml did, under the same names, so
+# nothing else has to change yet. -e still overrides any of them.
+
+- name: Load the settings
+  ansible.builtin.set_fact:
+    nixlab_settings_loaded: >-
+      {{ hostvars['localhost'].nixlab_settings_loaded
+         if 'localhost' in hostvars and hostvars['localhost'].nixlab_settings_loaded is defined
+         else nixlab_settings_code | nixlab_settings(nixlab_settings_site) }}
+  vars:
+    nixlab_settings_code: >-
+      {{ (ansible_config_file | dirname) if ansible_config_file | default('') else playbook_dir ~ '/..' }}
+    nixlab_settings_site: >-
+      {{ network_config_dir if network_config_dir is defined else
+         (nixlab_settings_code ~ '/releases/selected')
+         if (nixlab_settings_code ~ '/releases/selected') is exists else
+         lookup('ansible.builtin.env', 'NIXLAB_NETWORKS_DIR') | default(nixlab_settings_code ~ '/networks', true) }}
+
+- name: Stop on problems in the settings
+  ansible.builtin.fail:
+    msg: "{{ ['The settings have problems:'] + nixlab_settings_loaded.errors }}"
+  when: nixlab_settings_loaded.errors | length > 0
+
+- name: Use the settings
+  ansible.builtin.set_fact:
+    proxmox_api_host: "{{ nixlab_settings_loaded.legacy.proxmox_api_host }}"
+    proxmox_api_user: "{{ nixlab_settings_loaded.legacy.proxmox_api_user }}"
+    proxmox_api_token_id: "{{ nixlab_settings_loaded.legacy.proxmox_api_token_id }}"
+    proxmox_validate_certs: "{{ nixlab_settings_loaded.legacy.proxmox_validate_certs }}"
+    proxmox_node: "{{ nixlab_settings_loaded.legacy.proxmox_node }}"
+    iso_storage: "{{ nixlab_settings_loaded.legacy.iso_storage }}"
+    template_vm_id: "{{ nixlab_settings_loaded.legacy.template_vm_id }}"
+    template_vm_name: "{{ nixlab_settings_loaded.legacy.template_vm_name }}"
+    template_memory_mb: "{{ nixlab_settings_loaded.legacy.template_memory_mb }}"
+    template_cores: "{{ nixlab_settings_loaded.legacy.template_cores }}"
+    vm_cpu_type: "{{ nixlab_settings_loaded.legacy.vm_cpu_type }}"
+    template_disk_size_gb: "{{ nixlab_settings_loaded.legacy.template_disk_size_gb }}"
+    template_disk_storage: "{{ nixlab_settings_loaded.legacy.template_disk_storage }}"
+    template_cloudinit_storage: "{{ nixlab_settings_loaded.legacy.template_cloudinit_storage }}"
+    network_bridge: "{{ nixlab_settings_loaded.legacy.network_bridge }}"
+    isolated_bridge: "{{ nixlab_settings_loaded.legacy.isolated_bridge }}"
+    template_ip: "{{ nixlab_settings_loaded.legacy.template_ip }}"
+    network_prefix_length: "{{ nixlab_settings_loaded.legacy.network_prefix_length }}"
+    network_gateway: "{{ nixlab_settings_loaded.legacy.network_gateway }}"
+    network_nameserver: "{{ nixlab_settings_loaded.legacy.network_nameserver }}"
+    install_disk: "{{ nixlab_settings_loaded.legacy.install_disk }}"

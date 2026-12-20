@@ -212,6 +212,11 @@ def load(code_root, site_dir):
             if error:
                 errors.append(error)
             template = _default_template(templates)
+            if not error and not template:
+                errors.append(f"{templates_path}: default must name one of its templates.")
+        else:
+            errors.append(f"{templates_path} is missing: with site/proxmox.yaml, the templates are there "
+                          "too. scripts/site-settings-init writes both.")
     else:
         # Until F5.6: today's vars.yaml in the code is the site layer.
         site_path = os.path.join(code_root, VARS_FILE)

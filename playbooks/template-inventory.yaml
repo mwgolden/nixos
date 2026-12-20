@@ -17,12 +17,13 @@
   gather_facts: false
   vars:
     nixlab_lock: network
-  vars_files:
-    - ../proxmox/vars.yaml
 
   tasks:
     # One run at a time per network: see tasks/lock.yml.
     - ansible.builtin.import_tasks: tasks/lock.yml
+
+    # The settings, from the site files (or vars.yaml until F5.6).
+    - ansible.builtin.import_tasks: tasks/settings.yml
 
     - name: Check the arguments
       ansible.builtin.assert:
@@ -76,12 +77,13 @@
   hosts: nixlab_deploy
   gather_facts: false
   become: true
-  vars_files:
-    - ../proxmox/vars.yaml
   vars:
     template_inventory_channel: /nix/var/nix/profiles/per-user/root/channels/nixos
 
   tasks:
+    # The settings, from the site files (or vars.yaml until F5.6).
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
     - name: Connect to {{ vm.name }} at its address
       ansible.builtin.set_fact:
         ansible_host: "{{ vm.attach.ip }}"

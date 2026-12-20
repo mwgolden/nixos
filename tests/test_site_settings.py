@@ -131,7 +131,15 @@ class Loader(unittest.TestCase):
     def load(self):
         return ns.load(str(self.code), str(self.site_dir))
 
+    def test_templates_file_required_with_the_site_file(self):
+        self.write(SITE)
+        errors = self.load()["errors"]
+        self.assertTrue(any("site/templates.yaml is missing" in e for e in errors), errors)
+        self.write({"default": "nope", "templates": {}}, "templates.yaml")
+        self.assertTrue(any("default must name one of its templates" in e for e in self.load()["errors"]))
+
     def test_layers_merge_key_by_key_with_sources(self):
+        self.write(TEMPLATES_DATA, "templates.yaml")
         self.write(dict(SITE, cores=4))
         got = self.load()
         self.assertEqual(got["errors"], [])
@@ -146,16 +154,19 @@ class Loader(unittest.TestCase):
         self.assertEqual(got["sources"]["template_build.address"], "site")
 
     def test_missing_required_key_names_the_file(self):
+        self.write(TEMPLATES_DATA, "templates.yaml")
         self.write({"api_host": "pve.example", "template_build": {"address": "10.0.0.10"}})
         errors = self.load()["errors"]
         self.assertTrue(any(e.startswith("site/proxmox.yaml: node is required") for e in errors), errors)
         self.assertTrue(any("site/proxmox.yaml: template_build.gateway is required" in e for e in errors), errors)
 
     def test_unknown_key_refused(self):
+        self.write(TEMPLATES_DATA, "templates.yaml")
         self.write(dict(SITE, proxmox_node="x"))
         self.assertTrue(any("site/proxmox.yaml: proxmox_node isn't a known setting" in e for e in self.load()["errors"]))
 
     def test_wrong_values(self):
+        self.write(TEMPLATES_DATA, "templates.yaml")
         self.write(dict(SITE, cores="2", cpu_type="kvm64", template_build={"address": "10.0.0.300", "gateway": "10.0.0.1"}))
         errors = " ".join(self.load()["errors"])
         for words in ("cores should be a whole number", "cpu_type should be one of", "'10.0.0.300' isn't an IPv4"):

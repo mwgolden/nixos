@@ -41,12 +41,13 @@
   gather_facts: false
   vars:
     nixlab_lock: network
-  vars_files:
-    - ../proxmox/vars.yaml
 
   tasks:
     # One run at a time per network: see tasks/lock.yml.
     - ansible.builtin.import_tasks: tasks/lock.yml
+
+    # The settings, from the site files (or vars.yaml until F5.6).
+    - ansible.builtin.import_tasks: tasks/settings.yml
 
     - name: Check the arguments
       ansible.builtin.assert:
@@ -141,10 +142,11 @@
   serial: "{{ hostvars['localhost'].deploy_plan.sizes if hostvars is defined else 1 }}"
   order: inventory
   gather_facts: false
-  vars_files:
-    - ../proxmox/vars.yaml
 
   tasks:
+    # The settings, from the site files (or vars.yaml until F5.6).
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
     - name: Deploy the host
       ansible.builtin.include_role:
         name: host_deploy
@@ -175,10 +177,11 @@
 - name: Draw network {{ network }}
   hosts: localhost
   gather_facts: false
-  vars_files:
-    - ../proxmox/vars.yaml
 
   tasks:
+    # The settings, from the site files (or vars.yaml until F5.6).
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
     - name: Write the network's diagram
       ansible.builtin.include_role:
         name: network_config
@@ -191,10 +194,11 @@
 - name: Check network {{ network }}
   hosts: nixlab_deploy
   gather_facts: false
-  vars_files:
-    - ../proxmox/vars.yaml
 
   tasks:
+    # The settings, from the site files (or vars.yaml until F5.6).
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
     - name: Check the host from the inside
       ansible.builtin.include_role:
         name: network_verify
@@ -202,10 +206,11 @@
 - name: Report network {{ network }}
   hosts: localhost
   gather_facts: false
-  vars_files:
-    - ../proxmox/vars.yaml
 
   tasks:
+    # The settings, from the site files (or vars.yaml until F5.6).
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
     - name: Show where each host is
       ansible.builtin.debug:
         msg: >-
