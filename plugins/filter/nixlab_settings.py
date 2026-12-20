@@ -17,6 +17,8 @@ time. Both go away in F5.6.
     nixlab_settings(code_root, site_dir)  for Ansible: {values, sources, errors,
                                          legacy, files}
     load(code_root, site_dir)            the same, for Python callers
+    load_texts(code_root, texts)         the same from the site files' texts,
+                                         such as a commit's
 """
 
 import ipaddress
@@ -183,13 +185,33 @@ def _default_template(templates):
     return {"vm_id": entry.get("vm_id"), "vm_name": entry.get("vm_name") or name}
 
 
-def load(code_root, site_dir):
-    """The merged settings: {values, sources, errors, legacy, files}.
+def _parse(text, label):
+    """(data, error) from a file's text, naming it by label."""
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        return None, f"{label} isn't valid YAML: {e}"
+    return ({} if data is None else data), None
 
-    code_root: the code checkout (holding proxmox/). site_dir: the folder
-    of network files, holding site/. files says which files were read:
-    {defaults, site, templates}, site being proxmox/vars.yaml during the
-    fallback, and templates None while there's no site/templates.yaml.
+
+TEMPLATES_SCHEMA_FILE = os.path.join("proxmox", "schema", "site-templates.json")
+
+
+def _schema(code_files, name):
+    """A schema from code_files, else from the loader's own checkout."""
+    path = os.path.join(code_files, name)
+    with open(path if os.path.isfile(path) else os.path.join(OWN_ROOT, name)) as f:
+        return json.load(f)
+
+
+def load_texts(code_root, texts, site_label=""):
+    """The merged settings from the site files' texts: {values, sources,
+    errors, legacy, files}.
+
+    texts: {"proxmox.yaml": text or None, "templates.yaml": text or None},
+    the files in site/, such as a commit's (a release's) or a folder's.
+    Without site/proxmox.yaml, the code's proxmox/vars.yaml is the site
+    layer until F5.6. site_label: where site/ is, for files.
     """
     errors = []
     code_files = code_root if os.path.isfile(os.path.join(code_root, DEFAULTS_FILE)) else OWN_ROOT
@@ -197,35 +219,40 @@ def load(code_root, site_dir):
     defaults, error = _read_yaml(defaults_path)
     if error:
         return {"values": {}, "sources": {}, "errors": [error], "legacy": {}, "files": {}}
-    with open(os.path.join(code_files, SCHEMA_FILE)) as f:
-        schema = json.load(f)
+    schema, templates_schema = (_schema(code_files, name) for name in (SCHEMA_FILE, TEMPLATES_SCHEMA_FILE))
 
-    site_path = os.path.join(site_dir, SITE_FILE) if site_dir else ""
-    templates_path = os.path.join(site_dir, TEMPLATES_FILE) if site_dir else ""
-    template, templates = {}, None
-    if site_path and os.path.isfile(site_path):
-        site, error = _read_yaml(site_path)
+    site_text, templates_text = texts.get("proxmox.yaml"), texts.get("templates.yaml")
+    site_path = os.path.join(site_label, SITE_FILE) if site_label else SITE_FILE
+    templates_path = os.path.join(site_label, TEMPLATES_FILE) if site_label else TEMPLATES_FILE
+    shown = SITE_FILE
+    template = {}
+    if site_text is not None:
+        site, error = _parse(site_text, SITE_FILE)
         if error:
             errors.append(error)
             site = {}
         elif not isinstance(site, dict):
-            errors.append(f"{site_path} must be a mapping of settings.")
+            errors.append(f"{SITE_FILE} must be a mapping of settings.")
             site = {}
-        if os.path.isfile(templates_path):
-            templates, error = _read_yaml(templates_path)
+        if templates_text is not None:
+            templates, error = _parse(templates_text, TEMPLATES_FILE)
             if error:
                 errors.append(error)
-            template = _default_template(templates)
-            if not error and not template:
-                errors.append(f"{TEMPLATES_FILE}: default must name one of its templates.")
+            else:
+                errors += schema_problems(templates_schema, templates, f"{TEMPLATES_FILE}:")
+                template = _default_template(templates)
+                if not template and isinstance(templates, dict) and "default" in templates:
+                    errors.append(f"{TEMPLATES_FILE}: default must name one of its templates.")
         else:
+            templates_path = None
             errors.append(f"{TEMPLATES_FILE} is missing: with {SITE_FILE}, the templates are there "
                           "too. scripts/site-settings-init writes both.")
     else:
         # Until F5.6: today's vars.yaml in the code is the site layer.
         site_path = os.path.join(code_root, VARS_FILE)
+        templates_path = None
         if not os.path.isfile(site_path):
-            missing = os.path.join(site_dir or "<the network folder>", SITE_FILE)
+            missing = os.path.join(site_label or "<the network folder>", SITE_FILE)
             return {"values": {}, "sources": {}, "legacy": {}, "files": {"defaults": defaults_path},
                     "errors": [f"{missing} is missing. scripts/site-settings-init writes it from "
                                "proxmox/vars.yaml, or install-home-core.sh from its questions."]}
@@ -233,17 +260,32 @@ def load(code_root, site_dir):
         if error:
             return {"values": {}, "sources": {}, "errors": [error], "legacy": {}, "files": {}}
         site, template = _from_vars(old)
-        templates_path = None
+        shown = VARS_FILE
 
     values, sources = merge(defaults, site)
-    shown = os.path.relpath(site_path, site_dir) if site_dir and site_path.startswith(site_dir) else site_path
     errors += schema_problems(schema, values, f"{shown}:")
-    for key, source in sources.items():
-        if source == "site" and site_path.endswith(VARS_FILE):
-            sources[key] = "vars.yaml"
+    if shown == VARS_FILE:
+        sources = {k: ("vars.yaml" if v == "site" else v) for k, v in sources.items()}
     return {"values": values, "sources": sources, "errors": errors, "legacy": legacy(values, template),
-            "files": {"defaults": defaults_path, "site": site_path,
-                      "templates": templates_path if templates_path and os.path.isfile(templates_path) else None}}
+            "files": {"defaults": defaults_path, "site": site_path, "templates": templates_path}}
+
+
+def load(code_root, site_dir):
+    """The merged settings from the site files in site_dir (the folder of
+    network files): load_texts with what is there. files says which files
+    were read: {defaults, site, templates}, site being proxmox/vars.yaml
+    during the fallback, and templates None when it wasn't read."""
+    texts = {}
+    for name in ("proxmox.yaml", "templates.yaml"):
+        path = os.path.join(site_dir, "site", name) if site_dir else ""
+        if path and os.path.isfile(path):
+            try:
+                with open(path) as f:
+                    texts[name] = f.read()
+            except OSError as e:
+                return {"values": {}, "sources": {}, "legacy": {}, "files": {},
+                        "errors": [f"{path} can't be read: {e.strerror}."]}
+    return load_texts(code_root, texts, site_dir)
 
 
 def nixlab_settings(code_root, site_dir):

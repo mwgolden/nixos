@@ -5,6 +5,7 @@ playbooks use, so the app and Ansible can't disagree about what's valid.
 Validation is read-only: nothing here writes a file or talks to Proxmox.
 """
 
+import collections.abc
 import importlib.util
 import ipaddress
 import os
@@ -45,6 +46,49 @@ def settings(root, directory):
                                                      str(pathlib.Path(directory).resolve()))
 
 
+class LiveSettings(collections.abc.Mapping):
+    """The settings' old names (legacy), read again whenever the folder they
+    come from or its site files change: a release selected, a site file
+    saved. folder: a function giving the folder of network files to read.
+    errors: the problems found by the last read."""
+
+    def __init__(self, root, folder):
+        self.root = pathlib.Path(root)
+        self.folder = folder
+        self._key = None
+        self._loaded = {"legacy": {}, "errors": []}
+
+    def _current(self):
+        folder = pathlib.Path(self.folder()).resolve()
+        stamps = []
+        for name in ("proxmox.yaml", "templates.yaml"):
+            try:
+                stamps.append((folder / "site" / name).stat().st_mtime_ns)
+            except OSError:
+                stamps.append(None)
+        try:
+            stamps.append((self.root / "proxmox" / "vars.yaml").stat().st_mtime_ns)
+        except OSError:
+            stamps.append(None)
+        key = (str(folder), tuple(stamps))
+        if key != self._key:
+            self._loaded, self._key = settings(self.root, folder), key
+        return self._loaded
+
+    @property
+    def errors(self):
+        return self._current()["errors"]
+
+    def __getitem__(self, key):
+        return self._current()["legacy"][key]
+
+    def __iter__(self):
+        return iter(self._current()["legacy"])
+
+    def __len__(self):
+        return len(self._current()["legacy"])
+
+
 def selected_dir(root, environ=os.environ):
     """The folder deploys read: the release the UI selected
     (<root>/releases/selected) when there is one, else the network folder."""
@@ -61,8 +105,7 @@ class Networks:
         self.nc = load_filter(self.root, "network_config")
         self.nd = load_filter(self.root, "network_diagram")
         # The editor's view: the branch's site settings, beside its files.
-        loaded = settings(self.root, self.dir)
-        self.vars, self.settings_errors = loaded["legacy"], loaded["errors"]
+        self.vars = LiveSettings(self.root, lambda: self.dir)
 
     # Files
 
@@ -282,15 +325,22 @@ class Networks:
             return self.nc.app_settings_parse(app_texts)
         return self.nc.app_settings_load(self.dir)
 
-    def _check(self, texts, app_texts=None):
+    def _check(self, texts, app_texts=None, site_texts=None):
+        """site_texts: the site files' texts ({"proxmox.yaml": ..., "templates.yaml": ...}),
+        such as a commit's, to check against instead of the folder's."""
         files, parse_errors = self._parse(texts)
         app = self.app_settings(app_texts)
-        template_vm_id = self.vars.get("template_vm_id")
-        template_ip = self.vars.get("template_ip")
+        if site_texts is None:
+            old, settings_errors = self.vars, self.vars.errors
+        else:
+            loaded = load_filter(self.root, "nixlab_settings").load_texts(str(self.root.resolve()), site_texts)
+            old, settings_errors = loaded["legacy"], loaded["errors"]
+        template_vm_id = old.get("template_vm_id")
+        template_ip = old.get("template_ip")
         # A problem in the settings is every file's problem, as for a deploy.
-        errors = list(self.settings_errors)
+        errors = list(settings_errors)
         errors += self.nc.network_config_errors(files, template_vm_id, template_ip, app)
-        errors += self.nc.network_config_cpu_type_errors(self.vars.get("vm_cpu_type"))
+        errors += self.nc.network_config_cpu_type_errors(old.get("vm_cpu_type"))
         # Warnings are only computed for valid files, as the playbooks do.
         warnings = [] if errors or parse_errors else \
             self.nc.network_config_warnings(files, template_vm_id, template_ip, app)

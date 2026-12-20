@@ -83,9 +83,45 @@ class SettingsTest(unittest.TestCase):
         (site / "proxmox.yaml").write_text("api_host: pve.example\nnode: pve1\n")
         networks = Networks(self.root)
         self.assertEqual(networks.vars["proxmox_api_host"], "pve.example")
-        problems = " ".join(networks.settings_errors)
+        problems = " ".join(networks.vars.errors)
         self.assertIn("site/proxmox.yaml: template_build.address is required", problems)
         self.assertIn("site/templates.yaml is missing", problems)
+
+
+class LiveSettingsTest(unittest.TestCase):
+    """The UI's settings follow the selected release and saved site files (F4.2)."""
+
+    def setUp(self):
+        self.root = make_repo()
+        self.addCleanup(shutil.rmtree, self.root)
+
+    def site(self, folder, host):
+        (folder / "site").mkdir(parents=True, exist_ok=True)
+        (folder / "site" / "proxmox.yaml").write_text(
+            f"api_host: {host}\nnode: pve1\ntemplate_build: {{address: 10.0.0.10, gateway: 10.0.0.1}}\n")
+        (folder / "site" / "templates.yaml").write_text(yaml.safe_dump({"default": "t", "templates": {"t": {
+            "release": "26.05", "vm_id": 110, "nixpkgs": {
+                "branch": "nixos-26.05", "rev": "cf9d2fb3e50fa1cd5114c47505ea9177f7ff5f49",
+                "narHash": "sha256-cFTsMQz8Hzn8MT49oaeLSHg62tE86NykugCWkeM2ypk=", "date": "2026-09-18"}}}}))
+
+    def test_follows_the_selected_release(self):
+        from ui.server.networks import LiveSettings, selected_dir
+        live = LiveSettings(self.root, lambda: selected_dir(self.root))
+        self.assertEqual(live["proxmox_api_host"], "proxmox.home.lan")  # vars.yaml, no site files yet
+        release = self.root / "releases" / "r1"
+        shutil.copytree(self.root / "networks", release)
+        self.site(release, "pve-release.example")
+        (self.root / "releases" / "selected").symlink_to("r1")
+        self.assertEqual(live["proxmox_api_host"], "pve-release.example")
+        self.assertEqual(live.errors, [])
+        self.assertEqual(live["template_vm_id"], 110)
+
+    def test_follows_a_saved_site_file(self):
+        from ui.server.networks import Networks
+        networks = Networks(self.root)
+        self.assertEqual(networks.vars["proxmox_api_host"], "proxmox.home.lan")
+        self.site(self.root / "networks", "pve-branch.example")
+        self.assertEqual(networks.vars["proxmox_api_host"], "pve-branch.example")
 
 
 class FakeProxmox:

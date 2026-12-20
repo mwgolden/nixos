@@ -140,6 +140,26 @@ class TestMakeRelease(ReleaseTestCase):
         self.assertIn("lab.yaml", str(caught.exception))
         self.assertEqual(self.releases.existing(), [])
 
+    def test_checks_the_commits_own_site_files(self):
+        """A release is checked with its own site/ files, not the folder's
+        (docs/plans/NIXOS-TEMPLATES.md, F4.2)."""
+        site = self.nets / "site"
+        site.mkdir()
+        (site / "proxmox.yaml").write_text("api_host: pve.example\nnode: pve1\n")
+        git(self.nets, "add", "site")
+        git(self.nets, "commit", "-q", "-m", "Site settings, without the templates")
+        with self.assertRaises(ReleaseError) as caught:
+            self.releases.make()
+        self.assertIn("site/templates.yaml is missing", str(caught.exception))
+        self.assertIn("template_build.address is required", str(caught.exception))
+        # The folder's copy, fixed but not committed, doesn't count.
+        self.assertEqual(self.releases.committed_site_texts()["templates.yaml"], None)
+        self.assertIn("api_host: pve.example", self.releases.committed_site_texts()["proxmox.yaml"])
+
+    def test_without_site_files_a_release_uses_vars_yaml(self):
+        self.assertEqual(self.releases.committed_site_texts(), {"proxmox.yaml": None, "templates.yaml": None})
+        self.assertEqual(self.releases.check(), ([], self.releases.check()[1]))
+
     def test_refuses_committed_problems(self):
         text = (self.nets / "lab.yaml").read_text().replace("vm_id: 113", "vm_id: 111", 1)  # home.webserver's
         (self.nets / "lab.yaml").write_text(text)
@@ -307,8 +327,8 @@ class TestSelection(ReleaseTestCase):
         release = self.releases.make(code_name="one")
         # Today's code is stricter: a release that passed then fails now.
         original = self.releases.networks._check
-        def stricter(texts, app_texts=None):
-            files, parse_errors, errors, warnings = original(texts, app_texts)
+        def stricter(texts, app_texts=None, site_texts=None):
+            files, parse_errors, errors, warnings = original(texts, app_texts, site_texts)
             return files, parse_errors, errors + ["network lab: a new rule fails"], warnings
         self.releases.networks._check = stricter
         with self.assertRaises(ReleaseError) as caught:
