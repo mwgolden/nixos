@@ -5,7 +5,7 @@
 # Runs in a play over hosts added by network_config's inventory.yml, for
 # one host or a batch of hosts at the same time (deploy-network's
 # deploy_parallel), so a task that writes something shared on localhost
-# needs throttle: 1. Needs proxmox/vars.yaml loaded.
+# needs throttle: 1. Needs the settings loaded (playbooks/tasks/settings.yml).
 #
 # Each host type is a role named after the type, with:
 #   tasks/prepare.yml    on localhost: read secrets, check settings

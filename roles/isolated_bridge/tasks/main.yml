@@ -5,7 +5,7 @@
 # An existing bridge is left as it is, after checking that it really is
 # isolated. A missing one is created and the node's network configuration
 # applied. With isolated_bridge_state: absent, tasks from remove.yml run
-# instead. Runs on localhost. Needs proxmox/vars.yaml loaded and
+# instead. Runs on localhost. Needs the settings loaded (playbooks/tasks/settings.yml) and
 # PROXMOX_TOKEN_SECRET set. The API token needs Sys.Modify on /nodes/<node>
 # to change the network.
 

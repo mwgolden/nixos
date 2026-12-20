@@ -2,7 +2,7 @@
 # and network cards, and is running. Safe to re-run: an existing VM is
 # checked and updated in place.
 #
-# Runs on localhost. Needs proxmox/vars.yaml loaded. Sets:
+# Runs on localhost. Needs the settings loaded (playbooks/tasks/settings.yml). Sets:
 #   proxmox_vm_existing   the VM as it was before this ran (with its
 #                         config), or none if it was just cloned
 #   proxmox_vm_new_clone  true if the VM was just cloned

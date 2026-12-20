@@ -2,7 +2,7 @@
 # network_config_check_proxmox is false) checks them against Proxmox.
 # Fails listing every problem found, before anything changes.
 #
-# Runs on localhost. Needs proxmox/vars.yaml loaded. Sets:
+# Runs on localhost. Needs the settings loaded (playbooks/tasks/settings.yml). Sets:
 #   network_configs  dict of network name -> parsed file
 #   network_config   the file of network_config_name, if that is set
 

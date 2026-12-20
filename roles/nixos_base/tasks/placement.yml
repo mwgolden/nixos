@@ -15,7 +15,7 @@
 #
 # Runs for a VM host added by network_config's inventory.yml, delegated to
 # localhost, after the proxmox_vm role (it needs proxmox_vm_config and
-# proxmox_vm_new_clone). Needs proxmox/vars.yaml loaded.
+# proxmox_vm_new_clone). Needs the settings loaded (playbooks/tasks/settings.yml).
 
 - name: Work out where to look for {{ vm.name }}
   ansible.builtin.set_fact:

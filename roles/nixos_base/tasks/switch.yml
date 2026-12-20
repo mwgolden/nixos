@@ -6,7 +6,8 @@
 # Run with include_role (name: nixos_base, tasks_from: switch) from a play
 # on a VM placed by placement.yml, with become: true. Uses the host vars it
 # sets: vm_id, connect and final, and proxmox_vm_config from the proxmox_vm
-# role. Needs proxmox/vars.yaml loaded and PROXMOX_TOKEN_SECRET set.
+# role. Needs the settings loaded (playbooks/tasks/settings.yml) and
+# PROXMOX_TOKEN_SECRET set.
 # Afterwards it records the VM's address in its Proxmox notes, which is
 # where placement.yml looks for it next time.
 

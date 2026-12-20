@@ -32,8 +32,8 @@ router_vm_name: "{{ vm.name }}"
 # WAN side, on the upstream network (ens18, net0).
 router_ip: "{{ vm.attach.ip }}"
 # LAN side, on the network's own bridge (ens19, net1). Not called
-# isolated_bridge: proxmox/vars.yaml sets that, and play vars win over
-# role defaults.
+# isolated_bridge: the settings set that (playbooks/tasks/settings.yml),
+# and facts win over role defaults.
 router_lan_bridge: "{{ vm.network.bridge }}"
 router_lan_ip: "{{ vm.ip }}"
 router_lan_prefix_length: "{{ vm.network.prefix_length }}"
