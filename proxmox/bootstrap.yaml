@@ -1,10 +1,12 @@
-# Uploads the installer ISO, creates VM 110, installs NixOS on it and
+# Uploads the installer ISO, creates the template's VM (-e template=<name>,
+# else the default; VM 110 for nixos-2605), installs NixOS on it and
 # converts it into a template. Run through ../bootstrap.sh, which builds the
 # ISO and passes:
 #   installer_iso   local path of the ISO to upload
-#   force_recreate  true to destroy an existing VM 110 first
+#   force_recreate  true to destroy the template's existing VM first
+#   template        the template to build (bootstrap.sh --template)
 
-# No network runs during a template build: deploys clone VM 110. The lock
+# No network runs during a template build: deploys clone templates. The lock
 # lasts for the whole run; see ../playbooks/tasks/lock.yml.
 - name: Lock the template
   hosts: localhost

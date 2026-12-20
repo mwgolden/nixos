@@ -1,0 +1,17 @@
+# Resolves the template to build or check (docs/plans/NIXOS-TEMPLATES.md,
+# 3.1): -e template=<name>, else site/templates.yaml's default, with its
+# build settings filled in from the site's values and the code's defaults
+# (plugins/filter/nixos_templates.py). Import after tasks/settings.yml.
+# Sets nixlab_tpl: {name, release, nixpkgs, vm_id, vm_name, eol, cores,
+# memory_mb, disk_size_gb, disk_storage, cloudinit_storage, cpu_type}.
+
+- name: Find the template
+  ansible.builtin.set_fact:
+    nixlab_tpl: "{{ nixlab_settings_loaded | nixlab_template(template | default(none, true)) }}"
+
+- name: Say which template
+  ansible.builtin.debug:
+    msg: >-
+      Template {{ nixlab_tpl.name }}: NixOS {{ nixlab_tpl.release }}, VM {{ nixlab_tpl.vm_id }}
+      ({{ nixlab_tpl.vm_name }}), nixpkgs {{ nixlab_tpl.nixpkgs.rev | default('?') | truncate(7, true, '') }}.
+  run_once: true
