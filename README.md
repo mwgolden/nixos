@@ -167,6 +167,7 @@ On the home core it runs on the UI machine. On a workstation, run it from this c
 | `install-home-core.sh`, `install/` | A fresh install of the home core. See [The home core](#the-home-core) |
 | `scripts/publish-public`      | Commits OpenBao's public outputs (CA certificates, SSH CA keys, identity) to `public/<network>/` in the network repository |
 | `plugins/callback/`           | Run locks (`nixlab_lock.py`, see [One run at a time](#one-run-at-a-time)) and the web UI's run events (`nixlab_events.py`) |
+| `website/`, `.github/workflows/pages.yml` | The project website, built from these markdown files and published to GitHub Pages. See [website/README.md](website/README.md) |
 
 ## Prerequisites
 
@@ -593,3 +594,7 @@ nix build --impure .#nixosConfigurations.installer.config.system.build.isoImage
 ```
 
 `bootstrap.sh` keeps the container's Nix store in a Docker volume named `nixos-lab-nix-<image id>`, so later builds reuse downloads. A new volume is created whenever the image changes. Clear out old ones with `docker volume prune`.
+
+## License
+
+[MIT](LICENSE).

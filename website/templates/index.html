@@ -1,0 +1,300 @@
+<main id="main">
+
+<section class="hero">
+  <div class="hero-grid-bg" aria-hidden="true"></div>
+  <div class="wrap hero-inner">
+    <div class="hero-copy">
+      <p class="eyebrow eyebrow-light">NixOS &times; Proxmox VE &times; Ansible</p>
+      <h1>Whole lab networks on Proxmox, <span class="accent">declared in one file.</span></h1>
+      <p class="hero-lede">
+        Describe a network in YAML: its subnet, its VMs and the services they run.
+        Every VM is a clone of the same NixOS template, and what it becomes is decided
+        entirely by the configuration the deploy installs on it.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="{{ docs }}guide/#quickstart">Get started</a>
+        <a class="btn btn-ghost" href="{{ docs }}">Read the docs</a>
+      </div>
+      <ul class="hero-points">
+        <li>Isolated networks and a DMZ</li>
+        <li>12 host types</li>
+        <li>Web UI with live topology</li>
+      </ul>
+    </div>
+
+    <div class="code-window" data-tabs>
+      <div class="code-window-bar">
+        <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div class="tabs" role="tablist">
+          <button role="tab" aria-selected="true" aria-controls="tab-yaml" id="t-yaml">networks/test.yaml</button>
+          <button role="tab" aria-selected="false" aria-controls="tab-shell" id="t-shell" tabindex="-1">deploy</button>
+        </div>
+      </div>
+<pre id="tab-yaml" role="tabpanel" aria-labelledby="t-yaml" class="code-window-body"><code><span class="y-k">network</span>:
+  <span class="y-k">name</span>: <span class="y-s">test</span>
+  <span class="y-k">type</span>: <span class="y-s">isolated</span>
+  <span class="y-k">bridge</span>: <span class="y-s">vmbr2</span>
+  <span class="y-k">cidr</span>: <span class="y-n">10.9.0.0/24</span>
+  <span class="y-k">gateway</span>: <span class="y-n">10.9.0.1</span>
+  <span class="y-k">dmz</span>: { <span class="y-k">bridge</span>: <span class="y-s">vmbr6</span>, <span class="y-k">cidr</span>: <span class="y-n">10.9.1.0/24</span> }
+
+<span class="y-k">hosts</span>:
+  - <span class="y-k">name</span>: <span class="y-s">test-router</span>
+    <span class="y-k">type</span>: <span class="y-t">router</span>
+    <span class="y-k">vm_id</span>: <span class="y-n">901</span>
+    <span class="y-k">ip</span>: <span class="y-n">10.9.0.1</span>
+    <span class="y-k">wan_ip</span>: <span class="y-n">192.168.1.90</span>
+
+  - <span class="y-k">name</span>: <span class="y-s">test-web</span>
+    <span class="y-k">type</span>: <span class="y-t">webserver</span>
+    <span class="y-k">vm_id</span>: <span class="y-n">902</span>
+    <span class="y-k">ip</span>: <span class="y-n">10.9.0.11</span>
+    <span class="y-k">proxy</span>: [{ <span class="y-k">name</span>: <span class="y-s">web</span>, <span class="y-k">port</span>: <span class="y-n">80</span>, <span class="y-k">external</span>: <span class="y-n">true</span> }]
+
+  - <span class="y-k">name</span>: <span class="y-s">test-proxy</span>
+    <span class="y-k">type</span>: <span class="y-t">proxy</span>
+    <span class="y-k">zone</span>: <span class="y-s">dmz</span>
+    <span class="y-k">vm_id</span>: <span class="y-n">903</span>
+    <span class="y-k">ip</span>: <span class="y-n">10.9.1.10</span></code></pre>
+<pre id="tab-shell" role="tabpanel" aria-labelledby="t-shell" class="code-window-body" hidden><code><span class="y-c"># build the NixOS template once (VM 110)</span>
+<span class="y-p">$</span> ./bootstrap.sh
+
+<span class="y-c"># check the files, and check them against Proxmox</span>
+<span class="y-p">$</span> ansible-playbook playbooks/validate-network.yaml
+
+<span class="y-c"># bridges, then the router, then every other VM,</span>
+<span class="y-c"># then the network checks</span>
+<span class="y-p">$</span> ansible-playbook playbooks/deploy-network.yaml \
+    -e network=test
+
+<span class="y-c"># run it again any time: it converges, never recreates</span>
+<span class="y-p">$</span> ansible-playbook playbooks/deploy-network.yaml \
+    -e network=test
+
+<span class="y-c"># and take it all away, bridges included</span>
+<span class="y-p">$</span> ansible-playbook playbooks/destroy-network.yaml \
+    -e network=test -e remove_bridge=true</code></pre>
+    </div>
+  </div>
+</section>
+
+<section class="strip" aria-label="Built on">
+  <div class="wrap strip-inner">
+    <span class="strip-label">Built on</span>
+    <span>NixOS</span><span>Proxmox VE</span><span>Ansible</span><span>OpenBao</span><span>Caddy</span><span>WireGuard</span><span>React</span>
+  </div>
+</section>
+
+<section class="section" id="features">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">Why NixOS</p>
+      <h2>One base image. Any role. Nothing set up by hand.</h2>
+      <p>Packages, services, users, firewall rules and network addresses all live in <code>.nix</code> files in the repository, so rebuilding a VM never depends on remembering what was done to it.</p>
+    </div>
+    <div class="cards cards-4">
+      <article class="card">
+        <div class="card-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4"/><path d="M8 12h8M8 16h5"/></svg>
+        </div>
+        <h3>The whole system is configuration</h3>
+        <p>Every VM's packages, services and firewall come from files in this repository, so there's nothing to forget when you rebuild one.</p>
+      </article>
+      <article class="card">
+        <div class="card-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4"/><path d="M20 12a8 8 0 0 1-14 5.3"/><path d="M6 21v-4h4"/></svg>
+        </div>
+        <h3>Changes are atomic</h3>
+        <p><code>nixos-rebuild switch</code> moves a VM to its new configuration in one step or not at all, and keeps the previous one for rollback.</p>
+      </article>
+      <article class="card">
+        <div class="card-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="6" rx="1.5"/><rect x="4" y="15" width="7" height="6" rx="1.5"/><rect x="13" y="15" width="7" height="6" rx="1.5"/><path d="M12 9v3M7.5 15v-3h9v3"/></svg>
+        </div>
+        <h3>One template fits every role</h3>
+        <p>The template carries only the common basics. A deploy turns a clone into a router, a database or a Git server, and turns an existing VM into a new version of itself.</p>
+      </article>
+      <article class="card">
+        <div class="card-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V7z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+        </div>
+        <h3>Redeploying is safe</h3>
+        <p>Running a deploy again converges each VM on what its file says. The same command creates, updates and repairs.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="section section-soft">
+  <div class="wrap feature-row">
+    <div class="feature-copy">
+      <p class="eyebrow">Networks</p>
+      <h2>Isolated by default, with a DMZ when you publish</h2>
+      <p>An isolated network is a Proxmox bridge with no physical port, behind a NixOS router VM that does NAT, the firewall, DHCP and DNS. The lab reaches the internet but not your home LAN.</p>
+      <p>Published hosts, like the reverse proxy, go in an optional DMZ on a second bridge. If one is taken over, it still can't reach the rest of the lab, apart from the specific ports the files allow.</p>
+      <ul class="checks">
+        <li>DMZ rules worked out from the proxy's routes</li>
+        <li>Router DNS answers for every host: <code>postgres.lab.home.arpa</code></li>
+        <li>Moving a VM between networks is a file edit and a deploy</li>
+      </ul>
+      <a class="text-link" href="{{ docs }}network-files/#dmz">Network files: the DMZ &rarr;</a>
+    </div>
+    <figure class="feature-figure topo" aria-label="Diagram: home LAN, a router VM, an isolated LAN with three hosts, and a DMZ with a reverse proxy">
+      <svg viewBox="0 0 520 380" role="img">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+        </defs>
+        <!-- home -->
+        <rect class="t-zone t-home" x="150" y="14" width="220" height="52" rx="10"/>
+        <text class="t-zlabel" x="166" y="36">Home LAN</text>
+        <text class="t-sub" x="166" y="54">192.168.1.0/24</text>
+        <line class="t-link" x1="260" y1="66" x2="260" y2="104"/>
+        <!-- router -->
+        <rect class="t-router" x="170" y="104" width="180" height="50" rx="10"/>
+        <text class="t-hlabel t-light" x="260" y="126" text-anchor="middle">router</text>
+        <text class="t-sub t-light" x="260" y="143" text-anchor="middle">NAT · firewall · DNS</text>
+        <line class="t-link" x1="230" y1="154" x2="130" y2="200"/>
+        <line class="t-link" x1="290" y1="154" x2="390" y2="200"/>
+        <!-- LAN -->
+        <rect class="t-zone t-lan" x="16" y="200" width="270" height="164" rx="12"/>
+        <text class="t-zlabel" x="32" y="224">LAN · vmbr1</text>
+        <text class="t-sub" x="270" y="224" text-anchor="end">10.1.0.0/24</text>
+        <rect class="t-host" x="32" y="240" width="112" height="44" rx="8"/><text class="t-hlabel" x="88" y="267" text-anchor="middle">postgres</text>
+        <rect class="t-host" x="158" y="240" width="112" height="44" rx="8"/><text class="t-hlabel" x="214" y="267" text-anchor="middle">gitea</text>
+        <rect class="t-host" x="32" y="300" width="112" height="44" rx="8"/><text class="t-hlabel" x="88" y="327" text-anchor="middle">webserver</text>
+        <rect class="t-host" x="158" y="300" width="112" height="44" rx="8"/><text class="t-hlabel" x="214" y="327" text-anchor="middle">monitoring</text>
+        <!-- DMZ -->
+        <rect class="t-zone t-dmz" x="310" y="200" width="194" height="164" rx="12"/>
+        <text class="t-zlabel" x="326" y="224">DMZ · vmbr4</text>
+        <rect class="t-host t-host-dmz" x="350" y="240" width="114" height="44" rx="8"/><text class="t-hlabel" x="407" y="267" text-anchor="middle">proxy</text>
+        <text class="t-sub" x="326" y="312">https://git.lab.home.arpa</text>
+        <text class="t-sub" x="326" y="330">https://www.lab.home.arpa</text>
+        <!-- allowed DMZ rule -->
+        <path class="t-flow" d="M350 262 C 318 262, 300 262, 270 262" marker-end="url(#arr)"/>
+        <text class="t-flowlabel" x="310" y="254" text-anchor="middle">:3000</text>
+        <!-- blocked -->
+        <path class="t-block" d="M60 200 C 40 150, 60 90, 150 52"/>
+        <text class="t-blocklabel" x="34" y="120">✕ no route home</text>
+      </svg>
+      <figcaption>Every deploy writes a diagram of its network, and the web UI shows its topology live.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap feature-row feature-row-rev">
+    <div class="feature-copy">
+      <p class="eyebrow">Access</p>
+      <h2>Three ways in from home, narrowest first</h2>
+      <p>Open exactly as much as you need. Each one is a few lines on the host it reaches, and the router's firewall is built from them.</p>
+    </div>
+    <div class="ladder">
+      <div class="rung">
+        <span class="rung-n">1</span>
+        <div><h3>Port forward</h3><p>One port on one host, such as postgres on 5432, at the router's WAN address.</p><code>expose:</code></div>
+      </div>
+      <div class="rung">
+        <span class="rung-n">2</span>
+        <div><h3>External proxy route</h3><p>One web service by name, through the router to the Caddy proxy in the DMZ, with TLS from your own root.</p><code>proxy: [{ external: true }]</code></div>
+      </div>
+      <div class="rung">
+        <span class="rung-n">3</span>
+        <div><h3>WireGuard VPN</h3><p>Every host on the LAN and the DMZ, every proxy route, and the lab's own DNS.</p><code>vpn:</code></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section-dark" id="services">
+  <div class="wrap">
+    <div class="section-head section-head-light">
+      <p class="eyebrow eyebrow-light">Host types</p>
+      <h2>Services, each a role of its own</h2>
+      <p>Pick a <code>type</code> for each host. Its role brings the NixOS configuration, the secrets it needs, its data disk and the checks that prove it works.</p>
+    </div>
+    <div class="tiles">
+      <a class="tile" href="{{ docs }}router/"><strong>Router</strong><span>NAT, firewall, DHCP, DNS, VPN</span></a>
+      <a class="tile" href="{{ docs }}proxy/"><strong>Reverse proxy</strong><span>Caddy with HTTPS names</span></a>
+      <a class="tile" href="{{ docs }}openbao/"><strong>OpenBao</strong><span>Secrets, PKI and SSH CAs</span></a>
+      <a class="tile" href="{{ docs }}postgres/"><strong>PostgreSQL</strong><span>With managed database users</span></a>
+      <a class="tile" href="{{ docs }}gitea/"><strong>Gitea</strong><span>Git server on its own disk</span></a>
+      <a class="tile" href="{{ docs }}gitea-runner/"><strong>Gitea runner</strong><span>Actions with Docker</span></a>
+      <a class="tile" href="{{ docs }}garage/"><strong>Garage</strong><span>S3-compatible storage</span></a>
+      <a class="tile" href="{{ docs }}ldap/"><strong>LDAP</strong><span>lldap accounts and groups</span></a>
+      <a class="tile" href="{{ docs }}nats/"><strong>NATS</strong><span>Messaging with JetStream</span></a>
+      <a class="tile" href="{{ docs }}monitoring/"><strong>Monitoring</strong><span>Prometheus and Grafana</span></a>
+      <a class="tile" href="{{ docs }}webserver/"><strong>Webserver</strong><span>nginx static sites</span></a>
+      <a class="tile" href="{{ docs }}workstation/"><strong>Workstation</strong><span>A machine to SSH into</span></a>
+    </div>
+    <p class="tiles-foot"><a class="text-link text-link-light" href="{{ docs }}host-types/">Write your own host type &rarr;</a></p>
+  </div>
+</section>
+
+<section class="section" id="how">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">How it works</p>
+      <h2>From a file to a running, checked network</h2>
+    </div>
+    <ol class="steps">
+      <li>
+        <h3>Validate</h3>
+        <p>Every network file is checked, then checked against Proxmox: addresses, VM IDs, bridges, and VMs removed from or moved between files.</p>
+      </li>
+      <li>
+        <h3>Clone</h3>
+        <p>Missing VMs are cloned from the template with their disks and cards. Each starts on its own address from cloud-init, so hosts that don't depend on each other deploy side by side.</p>
+      </li>
+      <li>
+        <h3>Switch</h3>
+        <p>The host's NixOS configuration is installed and switched in one step. Its secrets are made on the first deploy and kept in files or in OpenBao.</p>
+      </li>
+      <li>
+        <h3>Verify</h3>
+        <p>The run ends by testing the whole network: addresses, DNS, internet access, isolation from home, DMZ rules, and that proxy routes answer.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="section section-soft">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">Two ways to run it</p>
+      <h2>A home core with a web UI, or a terminal</h2>
+    </div>
+    <div class="cards cards-2">
+      <article class="card card-lg">
+        <span class="badge">The usual way</span>
+        <h3>The home core</h3>
+        <p>One VM on your home LAN, the UI machine, holds the secrets and the network files and runs every deploy. You use it from a browser: edit networks on a live topology, make a release, deploy it and watch the run stream in.</p>
+        <pre class="snippet"><code><span class="y-p">$</span> ./install-home-core.sh --check
+<span class="y-p">$</span> ./install-home-core.sh</code></pre>
+        <a class="text-link" href="{{ docs }}guide/#the-home-core">Install the home core &rarr;</a>
+      </article>
+      <article class="card card-lg">
+        <span class="badge badge-blue">Quickest to try</span>
+        <h3>From a workstation</h3>
+        <p>Keep the network files, secrets and Proxmox token in your checkout and run the playbooks yourself. Ideal for a throwaway network: deploy it, look around, destroy it.</p>
+        <pre class="snippet"><code><span class="y-p">$</span> cp networks/examples/test.yaml networks/test.yaml
+<span class="y-p">$</span> ansible-playbook playbooks/deploy-network.yaml -e network=test</code></pre>
+        <a class="text-link" href="{{ docs }}guide/#quickstart">Follow the quickstart &rarr;</a>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="cta">
+  <div class="wrap cta-inner">
+    <div>
+      <h2>Build your first network in an afternoon.</h2>
+      <p>You need a Proxmox host, and Docker and uv on your workstation. Nix isn't needed there: the installer ISO builds in a container.</p>
+    </div>
+    <div class="cta-actions">
+      <a class="btn btn-primary" href="{{ docs }}guide/#quickstart">Get started</a>
+      <a class="btn btn-ghost" href="{{ repo }}">View on GitHub</a>
+    </div>
+  </div>
+</section>
+
+</main>

@@ -1,0 +1,22 @@
+<div class="docs-layout wrap-wide">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <a class="sidebar-home" href="{{ docs }}">Documentation</a>
+    {{ sidebar }}
+  </aside>
+  <main id="main" class="doc-main">
+    <button class="docs-menu" aria-controls="sidebar" aria-expanded="false">Browse the docs</button>
+    <div class="doc-head">
+      <p class="eyebrow">{{ section }}</p>
+      <h1>{{ page_title }}</h1>
+      {{ lede }}
+    </div>
+    <div class="doc-body">
+      <article class="prose">
+        {{ article }}
+        {{ pagers }}
+        <p class="doc-foot">{{ source_link }}</p>
+      </article>
+      {{ toc }}
+    </div>
+  </main>
+</div>

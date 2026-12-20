@@ -243,3 +243,6 @@ networks/*.yaml
 # Each host's application settings, beside them (docs/plans/completed/APP-SETTINGS.md).
 networks/app-settings/
 docs/network-diagrams/
+
+# Website build output (website/build.py)
+website/_site/
