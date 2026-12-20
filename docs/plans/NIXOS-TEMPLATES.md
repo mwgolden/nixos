@@ -31,6 +31,7 @@ Not started. The decisions in [section 8](#8-decisions) were taken as recommende
 | F2.5, F2.6, F2.7 | Done | `playbooks/tasks/ui-host-move-state.yml` and `tasks/ui-host-old-state.yml` (`684b454`, fix `23ae837`). Live test below |
 | F2.8 | Done | A new clone goes through the same move on its first run, before anything is installed, and its old directory is removed at once (`976c09c`). `install-home-core.sh` uses `ui-host.yaml`, so it gets the same |
 | F3.1 | Done | `proxmox/defaults.yaml` (every default in 3.1's mapping, equal to today's `vars.yaml`) and `proxmox/schema/site-proxmox.json`, `site-templates.json`, tested in `tests/test_site_settings.py` |
+| F3.2 | Done | `plugins/filter/nixlab_settings.py`: `load()` and the filter `nixlab_settings(code_root, site_dir)` give `{values, sources, errors, legacy, files}`. Merges key by key (one level down for `template_build`), checks against the schema with messages naming the file, falls back to `proxmox/vars.yaml` while there's no `site/proxmox.yaml`, and gives the old names (`legacy`) until F5.6. Today's `vars.yaml` through the fallback gives exactly today's values (tested) |
 | F2.9 | **Waiting for the user** | Move today's UI machine (VM 101): a `ui-host.yaml` run from the workstation, with the UI down for the copy. Needs a backup from the Secrets page first, and a quiet time |
 
 ### Phase 0 results (2026-12-20)

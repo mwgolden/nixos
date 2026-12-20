@@ -94,3 +94,136 @@ class Defaults(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import os  # noqa: E402
+import shutil  # noqa: E402
+import sys  # noqa: E402
+import tempfile  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "plugins" / "filter"))
+import nixlab_settings as ns  # noqa: E402
+
+SITE = {"api_host": "pve.example", "node": "pve1",
+        "template_build": {"address": "10.0.0.10", "gateway": "10.0.0.1"}}
+REV = "cf9d2fb3e50fa1cd5114c47505ea9177f7ff5f49"
+TEMPLATES_DATA = {"default": "nixos-2605", "templates": {"nixos-2605": {
+    "release": "26.05", "vm_id": 110, "vm_name": "nixos-template",
+    "nixpkgs": {"branch": "nixos-26.05", "rev": REV, "narHash": "sha256-cFTsMQz8Hzn8MT49oaeLSHg62tE86NykugCWkeM2ypk=",
+                "date": "2026-09-18"}}}}
+
+
+class Loader(unittest.TestCase):
+    """plugins/filter/nixlab_settings.py (F3.2)."""
+
+    def setUp(self):
+        self.code = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.code)
+        (self.code / "proxmox" / "schema").mkdir(parents=True)
+        shutil.copy(ROOT / "proxmox" / "defaults.yaml", self.code / "proxmox" / "defaults.yaml")
+        shutil.copy(SCHEMA_DIR / "site-proxmox.json", self.code / "proxmox" / "schema" / "site-proxmox.json")
+        self.site_dir = self.code / "networks"
+        (self.site_dir / "site").mkdir(parents=True)
+
+    def write(self, data, name="proxmox.yaml"):
+        (self.site_dir / "site" / name).write_text(yaml.safe_dump(data))
+
+    def load(self):
+        return ns.load(str(self.code), str(self.site_dir))
+
+    def test_layers_merge_key_by_key_with_sources(self):
+        self.write(dict(SITE, cores=4))
+        got = self.load()
+        self.assertEqual(got["errors"], [])
+        self.assertEqual(got["values"]["cores"], 4)
+        self.assertEqual(got["sources"]["cores"], "site")
+        self.assertEqual(got["values"]["memory_mb"], 4096)
+        self.assertEqual(got["sources"]["memory_mb"], "default")
+        # One level down: the site's address and gateway, the default prefix.
+        self.assertEqual(got["values"]["template_build"],
+                         {"prefix_length": 24, "address": "10.0.0.10", "gateway": "10.0.0.1"})
+        self.assertEqual(got["sources"]["template_build.prefix_length"], "default")
+        self.assertEqual(got["sources"]["template_build.address"], "site")
+
+    def test_missing_required_key_names_the_file(self):
+        self.write({"api_host": "pve.example", "template_build": {"address": "10.0.0.10"}})
+        errors = self.load()["errors"]
+        self.assertTrue(any(e.startswith("site/proxmox.yaml: node is required") for e in errors), errors)
+        self.assertTrue(any("site/proxmox.yaml: template_build.gateway is required" in e for e in errors), errors)
+
+    def test_unknown_key_refused(self):
+        self.write(dict(SITE, proxmox_node="x"))
+        self.assertTrue(any("site/proxmox.yaml: proxmox_node isn't a known setting" in e for e in self.load()["errors"]))
+
+    def test_wrong_values(self):
+        self.write(dict(SITE, cores="2", cpu_type="kvm64", template_build={"address": "10.0.0.300", "gateway": "10.0.0.1"}))
+        errors = " ".join(self.load()["errors"])
+        for words in ("cores should be a whole number", "cpu_type should be one of", "'10.0.0.300' isn't an IPv4"):
+            self.assertIn(words, errors)
+
+    def test_not_a_mapping_and_bad_yaml(self):
+        (self.site_dir / "site" / "proxmox.yaml").write_text("- a list\n")
+        self.assertTrue(any("must be a mapping" in e for e in self.load()["errors"]))
+        (self.site_dir / "site" / "proxmox.yaml").write_text("a: [unclosed\n")
+        self.assertTrue(any("isn't valid YAML" in e for e in self.load()["errors"]))
+
+    def test_legacy_names_from_the_site_files(self):
+        self.write(SITE)
+        self.write(TEMPLATES_DATA, "templates.yaml")
+        got = self.load()
+        old = got["legacy"]
+        self.assertEqual((old["proxmox_api_host"], old["proxmox_node"]), ("pve.example", "pve1"))
+        self.assertEqual((old["template_vm_id"], old["template_vm_name"]), (110, "nixos-template"))
+        self.assertEqual((old["template_ip"], old["network_prefix_length"], old["network_gateway"]),
+                         ("10.0.0.10", 24, "10.0.0.1"))
+        # The nameserver defaults to the gateway.
+        self.assertEqual(old["network_nameserver"], "10.0.0.1")
+        self.assertEqual(old["vm_cpu_type"], "x86-64-v2-AES")
+        self.assertTrue(got["files"]["templates"].endswith("site/templates.yaml"))
+
+    def test_vm_name_defaults_to_the_template_name(self):
+        self.write(SITE)
+        t = yaml.safe_load(yaml.safe_dump(TEMPLATES_DATA))
+        del t["templates"]["nixos-2605"]["vm_name"]
+        self.write(t, "templates.yaml")
+        self.assertEqual(self.load()["legacy"]["template_vm_name"], "nixos-2605")
+
+    def test_falls_back_to_vars_yaml_until_the_site_files_exist(self):
+        shutil.copy(ROOT / "proxmox" / "vars.yaml", self.code / "proxmox" / "vars.yaml")
+        got = self.load()
+        self.assertEqual(got["errors"], [])
+        self.assertTrue(got["files"]["site"].endswith("proxmox/vars.yaml"))
+        self.assertIsNone(got["files"]["templates"])
+        self.assertEqual(got["sources"]["api_host"], "vars.yaml")
+        old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
+        for name, value in old.items():
+            self.assertEqual(got["legacy"][name], value, name)
+
+    def test_nothing_at_all_names_the_script(self):
+        errors = self.load()["errors"]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("site/proxmox.yaml is missing", errors[0])
+        self.assertIn("scripts/site-settings-init", errors[0])
+
+    def test_real_files_today(self):
+        """The repository's own vars.yaml, through the fallback, gives exactly
+        what the playbooks read today."""
+        got = ns.load(str(ROOT), str(ROOT / "networks"))
+        if got["files"].get("site", "").endswith("vars.yaml"):
+            old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
+            self.assertEqual(got["errors"], [])
+            self.assertEqual({k: got["legacy"][k] for k in old}, old)
+
+
+class SchemaSubset(unittest.TestCase):
+    def test_templates_schema(self):
+        schema = TEMPLATES_SCHEMA = json.loads((SCHEMA_DIR / "site-templates.json").read_text())
+        self.assertEqual(ns.schema_problems(TEMPLATES_SCHEMA, TEMPLATES_DATA, "t:"), [])
+        bad = yaml.safe_load(yaml.safe_dump(TEMPLATES_DATA))
+        bad["templates"]["Nixos.26"] = bad["templates"].pop("nixos-2605")
+        bad["templates"]["Nixos.26"]["release"] = "26.04"
+        del bad["templates"]["Nixos.26"]["nixpkgs"]["narHash"]
+        problems = " ".join(ns.schema_problems(schema, bad, "t:"))
+        for words in ("the name 'Nixos.26' isn't in the right form", "release '26.04' isn't in the right form",
+                      "nixpkgs.narHash is required"):
+            self.assertIn(words, problems)
