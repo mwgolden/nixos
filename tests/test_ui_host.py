@@ -143,6 +143,42 @@ class TestDataDisk(unittest.TestCase):
             self.assertTrue(any(words in x for x in e), (disk, e))
 
 
+class TestStateAction(unittest.TestCase):
+    """Where /var/lib/nixlab is, and what to do (3.12's table, F2.4)."""
+
+    def action(self, **found):
+        return ui_host.ui_host_state_action(found)
+
+    def test_on_the_data_disk(self):
+        a = self.action(device="/dev/sdb", target="/var/lib/nixlab", source="/dev/sdb", entries=["nixos"])
+        self.assertEqual(a["action"], "none")
+
+    def test_on_the_root_with_a_new_disk(self):
+        a = self.action(device="/dev/sdb", target="/", source="/dev/sda2", entries=None)
+        self.assertEqual(a["action"], "move")
+        self.assertIn("new", a["reason"])
+
+    def test_on_the_root_with_an_empty_disk(self):
+        a = self.action(device="/dev/sdb", target="/", source="/dev/sda2", entries=["lost+found"])
+        self.assertEqual(a["action"], "move")
+        self.assertIn("empty", a["reason"])
+
+    def test_on_the_root_with_a_disk_that_has_files(self):
+        a = self.action(device="/dev/sdb", target="/", source="/dev/sda2", entries=["runs", "lost+found", "nixos"])
+        self.assertEqual((a["action"], a["files"]), ("stop", ["nixos", "runs"]))
+        self.assertIn("never merged", a["reason"])
+
+    def test_disk_missing(self):
+        a = self.action(device="", target="/", source="/dev/sda2", entries=None)
+        self.assertEqual(a["action"], "stop")
+        self.assertIn("isn't attached", a["reason"])
+
+    def test_something_else_mounted_there(self):
+        a = self.action(device="/dev/sdb", target="/var/lib/nixlab", source="/dev/sdc", entries=[])
+        self.assertEqual(a["action"], "stop")
+        self.assertIn("/dev/sdc", a["reason"])
+
+
 class TestProxmox(unittest.TestCase):
     def test_free_or_already_this_machine(self):
         self.assertEqual(ui_host.ui_host_proxmox_errors(SETTINGS, [{"vmid": 110, "name": "nixos-template"}]), [])

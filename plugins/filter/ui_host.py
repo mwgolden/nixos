@@ -148,6 +148,47 @@ def ui_host_data_disk(settings, storage_default):
     }
 
 
+def ui_host_state_action(found):
+    """Where the UI machine's state (/var/lib/nixlab) is, and what to do
+    about it (docs/plans/NIXOS-TEMPLATES.md, 3.12): {action, reason, files}.
+
+    found: what the playbook found on the machine:
+      device   the data disk's device (the by-id link resolved), '' if
+               the disk isn't there
+      target   the mount point holding /var/lib/nixlab (findmnt --target)
+      source   the device mounted there
+      entries  the top-level names on the data disk's file system, except
+               lost+found; None if it has no file system yet
+
+    action is one of:
+      none     the state is on the data disk: nothing to move
+      move     it is on the root disk, and the data disk is new or empty
+      stop     anything else, which needs a person: the data disk is
+               missing, holds files already (two copies of the state are
+               never merged), or something else is mounted there
+    """
+    home = "/var/lib/nixlab"
+    device, target, source = found.get("device") or "", found.get("target") or "", found.get("source") or ""
+    entries = found.get("entries")
+    if not device:
+        return {"action": "stop", "files": [],
+                "reason": "The data disk (serial nixlab-data) isn't attached to the UI machine."}
+    if target == home:
+        if source == device:
+            return {"action": "none", "files": [], "reason": f"{home} is on the data disk."}
+        return {"action": "stop", "files": [],
+                "reason": f"{home} is mounted from {source or 'something'}, not the data disk ({device})."}
+    files = sorted(e for e in (entries or []) if e != "lost+found")
+    if files:
+        return {"action": "stop", "files": files,
+                "reason": f"{home} is on the root disk, and the data disk already has files. "
+                          "Two copies of the state are never merged: look at both, and empty the "
+                          "data disk if it holds nothing needed."}
+    return {"action": "move", "files": [],
+            "reason": f"{home} is on the root disk, and the data disk is "
+                      f"{'new' if entries is None else 'empty'}: the state moves there."}
+
+
 def ui_host_proxmox_errors(settings, vms):
     """The VM ID must be free, or already the UI machine's; its name must
     not be another VM's. vms: proxmox_vm_info's proxmox_vms."""
@@ -285,6 +326,6 @@ def ui_host_tls(pki, endpoint):
 class FilterModule:
     def filters(self):
         return {"ui_host_errors": ui_host_errors, "ui_host_proxmox_errors": ui_host_proxmox_errors,
-                "ui_host_data_disk": ui_host_data_disk,
+                "ui_host_data_disk": ui_host_data_disk, "ui_host_state_action": ui_host_state_action,
                 "ui_host_places": ui_host_places, "ui_host_vm": ui_host_vm, "ui_host_env": ui_host_env,
                 "ui_host_is_url": ui_host_is_url, "ui_host_tls": ui_host_tls}

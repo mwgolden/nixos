@@ -26,7 +26,8 @@ Not started. The decisions in [section 8](#8-decisions) were taken as recommende
 | F1.6 | Done | VM 900 converted to a template; notes and tags edited through the API. VM 900 destroyed |
 | F1.7 | Done | VMs 900–903, their volumes and their host keys are gone; bridges vmbr2 and vmbr6 (already there) kept. Nothing ran against `agent-developer` or VMs 301–310 |
 | F2.1 | Done | `data_disk: {size_gb, storage}` in `ui-host/settings.yaml` (commented; defaults 60 GB on the machine's `storage`), checked by `ui_host_errors`, resolved by the new filter `ui_host_data_disk` (serial `nixlab-data`) |
-| F2.4 | Next | Done before F2.2 and F2.3: their mount must depend on where the state is, so that adding the disk to today's UI machine before the move exists can't hide its state |
+| F2.4 | Done | `ui_host_state_action(found)` in `ui_host.py`: `none`, `move` or `stop` (disk missing, disk has files, something else mounted), every row tested. Done before F2.2 and F2.3, so their mount can depend on it |
+| F2.2, F2.3 | Next | Add and format the disk; mount it only once the state is on it |
 
 ### Phase 0 results (2026-12-20)
 
