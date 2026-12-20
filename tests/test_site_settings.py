@@ -238,3 +238,29 @@ class SchemaSubset(unittest.TestCase):
         for words in ("the name 'Nixos.26' isn't in the right form", "release '26.04' isn't in the right form",
                       "nixpkgs.narHash is required"):
             self.assertIn(words, problems)
+
+
+class SiteFolderIsNotANetwork(unittest.TestCase):
+    """Only top-level *.yaml files are network files (F4.1)."""
+
+    def test_playbooks_find_only_top_level_files(self):
+        tasks = yaml.safe_load((ROOT / "roles" / "network_config" / "tasks" / "main.yml").read_text())
+        find = next(t for t in tasks if t.get("name") == "Find the network files")["ansible.builtin.find"]
+        self.assertNotIn("recurse", find)  # ansible.builtin.find doesn't recurse by default
+        self.assertEqual(find["patterns"], "*.yaml")
+
+    def test_ui_lists_only_top_level_files(self):
+        sys.path.insert(0, str(ROOT))
+        from ui.server.networks import Networks
+        root = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        shutil.copytree(ROOT / "tests" / "fixtures" / "networks", root / "networks")
+        (root / "networks" / "site").mkdir()
+        (root / "networks" / "site" / "proxmox.yaml").write_text("api_host: x\n")
+        (root / "networks" / "site" / "templates.yaml").write_text("default: x\n")
+        (root / "proxmox").mkdir()
+        (root / "plugins").symlink_to(ROOT / "plugins")
+        names = Networks(root).names()
+        self.assertEqual(names, sorted(p.stem for p in (ROOT / "tests" / "fixtures" / "networks").glob("*.yaml")))
+        self.assertNotIn("proxmox", names)
+        self.assertNotIn("templates", names)

@@ -135,6 +135,12 @@ ADMIN_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 # The web UI's machine is nixlab.home.arpa (docs/plans/HOME-CORE.md, 2.2):
 # no network may be named nixlab, whose domain that would be, or use it.
 RESERVED_NETWORK_NAMES = {"nixlab"}
+# Folders beside the network files (docs/plans/NIXOS-TEMPLATES.md, 3.1;
+# docs/plans/completed/APP-SETTINGS.md). Only top-level *.yaml files are
+# network files, so neither is ever read as one; a network of the same
+# name would only be confusing.
+FOLDER_NAMES = {"site": "site/ beside the network files holds the site's settings and templates",
+                "app-settings": "app-settings/ beside the network files holds the hosts' application settings"}
 RESERVED_DOMAINS = {"nixlab.home.arpa"}
 TTL_RE = re.compile(r"^[1-9][0-9]*[smh]$")
 
@@ -644,6 +650,8 @@ class _Checker:
         where = f"network {name}"
         if name in RESERVED_NETWORK_NAMES:
             self.error(where, f"'{name}' can't be a network's name: {name}.home.arpa is the web UI's machine.")
+        if name in FOLDER_NAMES:
+            self.error(where, f"'{name}' can't be a network's name: {FOLDER_NAMES[name]}.")
 
         kind = net.get("type")
         if kind not in NETWORK_TYPES:

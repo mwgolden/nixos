@@ -101,6 +101,11 @@ class TestReservedName(unittest.TestCase):
 
     def test_others_are_fine(self):
         self.assertEqual(self.errors("nixlab-lab"), [])
+        self.assertEqual(self.errors("sites"), [])
+
+    def test_folder_names_are_reserved(self):
+        self.assertTrue(any("site/ beside the network files" in e for e in self.errors("site")))
+        self.assertTrue(any("app-settings/ beside" in e for e in self.errors("app-settings")))
 
 
 @unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
