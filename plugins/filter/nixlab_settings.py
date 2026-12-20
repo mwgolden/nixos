@@ -31,6 +31,9 @@ TEMPLATES_FILE = os.path.join("site", "templates.yaml")
 DEFAULTS_FILE = os.path.join("proxmox", "defaults.yaml")
 SCHEMA_FILE = os.path.join("proxmox", "schema", "site-proxmox.json")
 VARS_FILE = os.path.join("proxmox", "vars.yaml")
+# The checkout this file is in: the defaults and the schema are code, and
+# come with it when a caller's root has none (a test's scratch root).
+OWN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 # Today's proxmox/vars.yaml names, for the fallback and for legacy().
 VARS_NAMES = {
@@ -189,11 +192,12 @@ def load(code_root, site_dir):
     fallback, and templates None while there's no site/templates.yaml.
     """
     errors = []
-    defaults_path = os.path.join(code_root, DEFAULTS_FILE)
+    code_files = code_root if os.path.isfile(os.path.join(code_root, DEFAULTS_FILE)) else OWN_ROOT
+    defaults_path = os.path.join(code_files, DEFAULTS_FILE)
     defaults, error = _read_yaml(defaults_path)
     if error:
         return {"values": {}, "sources": {}, "errors": [error], "legacy": {}, "files": {}}
-    with open(os.path.join(code_root, SCHEMA_FILE)) as f:
+    with open(os.path.join(code_files, SCHEMA_FILE)) as f:
         schema = json.load(f)
 
     site_path = os.path.join(site_dir, SITE_FILE) if site_dir else ""
@@ -213,9 +217,9 @@ def load(code_root, site_dir):
                 errors.append(error)
             template = _default_template(templates)
             if not error and not template:
-                errors.append(f"{templates_path}: default must name one of its templates.")
+                errors.append(f"{TEMPLATES_FILE}: default must name one of its templates.")
         else:
-            errors.append(f"{templates_path} is missing: with site/proxmox.yaml, the templates are there "
+            errors.append(f"{TEMPLATES_FILE} is missing: with {SITE_FILE}, the templates are there "
                           "too. scripts/site-settings-init writes both.")
     else:
         # Until F5.6: today's vars.yaml in the code is the site layer.

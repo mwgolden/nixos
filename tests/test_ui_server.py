@@ -13,6 +13,8 @@ import tempfile
 import unittest
 import unittest.mock
 
+import yaml
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures" / "networks"
 sys.path.insert(0, str(ROOT))
@@ -58,6 +60,32 @@ def make_repo():
     shutil.copy(ROOT / "proxmox" / "vars.yaml", tmp / "proxmox" / "vars.yaml")
     (tmp / "plugins").symlink_to(ROOT / "plugins")
     return tmp
+
+
+class SettingsTest(unittest.TestCase):
+    """The UI reads the playbooks' settings through nixlab_settings (F3.4)."""
+
+    def setUp(self):
+        self.root = make_repo()
+        self.addCleanup(shutil.rmtree, self.root)
+
+    def test_same_values_as_vars_yaml_until_the_site_files_exist(self):
+        from ui.server.networks import settings
+        old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
+        got = settings(self.root, self.root / "networks")
+        self.assertEqual(got["errors"], [])
+        self.assertEqual({k: got["legacy"][k] for k in old}, old)
+
+    def test_site_files_win_and_problems_reach_the_editor(self):
+        from ui.server.networks import Networks
+        site = self.root / "networks" / "site"
+        site.mkdir()
+        (site / "proxmox.yaml").write_text("api_host: pve.example\nnode: pve1\n")
+        networks = Networks(self.root)
+        self.assertEqual(networks.vars["proxmox_api_host"], "pve.example")
+        problems = " ".join(networks.settings_errors)
+        self.assertIn("site/proxmox.yaml: template_build.address is required", problems)
+        self.assertIn("site/templates.yaml is missing", problems)
 
 
 class FakeProxmox:

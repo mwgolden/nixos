@@ -7,7 +7,6 @@ import os
 import pathlib
 import re
 
-import yaml
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -16,7 +15,8 @@ from pydantic import BaseModel
 from . import editor
 from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role, step_up_needed
 from .locks import Locks
-from .networks import InvalidNetworks, Networks
+from .networks import InvalidNetworks, Networks, selected_dir
+from .networks import settings as load_settings
 from .openbao import OpenBaoHealth, UnsealError
 from .backup import Backup
 from .remote import RemoteError, Remotes
@@ -162,7 +162,9 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     sessions = sessions or Sessions()
     logins = logins or Logins(pathlib.Path(root) / "ui-state" / "logins.log")
     networks = Networks(root)
-    settings = yaml.safe_load((pathlib.Path(root) / "proxmox" / "vars.yaml").read_text()) or {}
+    # What acts on Proxmox uses the selected release's site settings, as
+    # the runs do (docs/plans/NIXOS-TEMPLATES.md, 3.1).
+    settings = load_settings(root, selected_dir(root))["legacy"]
     if proxmox is None:
         proxmox = Proxmox(root, settings)
     locks = Locks(root)

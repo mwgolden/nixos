@@ -35,6 +35,23 @@ def load_filter(root, name):
     return module
 
 
+def settings(root, directory):
+    """The project's settings, as the playbooks get them
+    (plugins/filter/nixlab_settings.py): proxmox/defaults.yaml, then
+    directory's site/proxmox.yaml and site/templates.yaml, or the code's
+    proxmox/vars.yaml until F5.6. {values, sources, errors, legacy, files};
+    legacy has the old variable names (proxmox_api_host, template_vm_id...)."""
+    return load_filter(root, "nixlab_settings").load(str(pathlib.Path(root).resolve()),
+                                                     str(pathlib.Path(directory).resolve()))
+
+
+def selected_dir(root, environ=os.environ):
+    """The folder deploys read: the release the UI selected
+    (<root>/releases/selected) when there is one, else the network folder."""
+    selected = pathlib.Path(root).resolve() / "releases" / "selected"
+    return selected if selected.exists() else networks_dir(root, environ)
+
+
 class Networks:
     """The network files in <root>/networks, and the checks on them."""
 
@@ -43,7 +60,9 @@ class Networks:
         self.dir = pathlib.Path(directory) if directory else networks_dir(root, environ)
         self.nc = load_filter(self.root, "network_config")
         self.nd = load_filter(self.root, "network_diagram")
-        self.vars = yaml.safe_load((self.root / "proxmox" / "vars.yaml").read_text()) or {}
+        # The editor's view: the branch's site settings, beside its files.
+        loaded = settings(self.root, self.dir)
+        self.vars, self.settings_errors = loaded["legacy"], loaded["errors"]
 
     # Files
 
@@ -268,7 +287,9 @@ class Networks:
         app = self.app_settings(app_texts)
         template_vm_id = self.vars.get("template_vm_id")
         template_ip = self.vars.get("template_ip")
-        errors = self.nc.network_config_errors(files, template_vm_id, template_ip, app)
+        # A problem in the settings is every file's problem, as for a deploy.
+        errors = list(self.settings_errors)
+        errors += self.nc.network_config_errors(files, template_vm_id, template_ip, app)
         errors += self.nc.network_config_cpu_type_errors(self.vars.get("vm_cpu_type"))
         # Warnings are only computed for valid files, as the playbooks do.
         warnings = [] if errors or parse_errors else \

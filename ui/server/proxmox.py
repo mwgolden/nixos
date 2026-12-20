@@ -4,9 +4,10 @@ the template. Read-only: the calls are the node's VM list (GET
 (GET /nodes/<node>/qemu/<vmid>/config). Nothing here changes anything in
 Proxmox.
 
-The settings are the playbooks': proxmox/vars.yaml for the host, user,
-token ID and node, and PROXMOX_TOKEN_SECRET from the environment or, if
-it isn't set there, from proxmox/.env.
+The settings are the playbooks' (plugins/filter/nixlab_settings.py, under
+their old names): the API host, user, token ID and node, and
+PROXMOX_TOKEN_SECRET from the environment or, if it isn't set there, from
+proxmox/.env.
 """
 
 import os
@@ -92,7 +93,8 @@ class Proxmox:
         missing = [k for k in ("proxmox_api_host", "proxmox_api_user", "proxmox_api_token_id", "proxmox_node")
                    if not self.settings.get(k)]
         if missing:
-            return {"available": False, "vms": [], "error": f"proxmox/vars.yaml doesn't set {', '.join(missing)}."}
+            return {"available": False, "vms": [],
+                    "error": f"The settings (site/proxmox.yaml, or proxmox/vars.yaml) don't set {', '.join(missing)}."}
         try:
             with warnings.catch_warnings():
                 # proxmox_validate_certs: false is the project's setting;
