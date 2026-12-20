@@ -139,6 +139,28 @@ def _from_vars(old):
     return site, template
 
 
+def pin_from_lock(lock):
+    """A template's nixpkgs block from flake.lock's nixpkgs input: branch,
+    rev, narHash and the commit's UTC date."""
+    import datetime
+    node = lock["nodes"]["nixpkgs"]
+    locked, original = node["locked"], node["original"]
+    date = datetime.datetime.fromtimestamp(locked["lastModified"], datetime.timezone.utc).date().isoformat()
+    return {"branch": original["ref"], "rev": locked["rev"], "narHash": locked["narHash"], "date": date}
+
+
+def templates_from_vars(old, lock):
+    """site/templates.yaml's data for what VM template_vm_id runs today: one
+    template named after flake.lock's release (nixos-2605), pinned to it."""
+    pin = pin_from_lock(lock)
+    release = pin["branch"].removeprefix("nixos-")
+    name = "nixos-" + release.replace(".", "")
+    template = {"release": release, "nixpkgs": pin, "vm_id": int(old["template_vm_id"])}
+    if old.get("template_vm_name") and old["template_vm_name"] != name:
+        template["vm_name"] = old["template_vm_name"]
+    return {"default": name, "templates": {name: template}}
+
+
 def merge(defaults, site):
     """defaults overridden by site, key by key and one level down.
     Returns (values, sources), sources saying "default" or "site" per key
@@ -218,14 +240,14 @@ def load_texts(code_root, texts, site_label=""):
     defaults_path = os.path.join(code_files, DEFAULTS_FILE)
     defaults, error = _read_yaml(defaults_path)
     if error:
-        return {"values": {}, "sources": {}, "errors": [error], "legacy": {}, "files": {}}
+        return {"values": {}, "sources": {}, "errors": [error], "legacy": {}, "templates": None, "files": {}}
     schema, templates_schema = (_schema(code_files, name) for name in (SCHEMA_FILE, TEMPLATES_SCHEMA_FILE))
 
     site_text, templates_text = texts.get("proxmox.yaml"), texts.get("templates.yaml")
     site_path = os.path.join(site_label, SITE_FILE) if site_label else SITE_FILE
     templates_path = os.path.join(site_label, TEMPLATES_FILE) if site_label else TEMPLATES_FILE
     shown = SITE_FILE
-    template = {}
+    template, templates = {}, None
     if site_text is not None:
         site, error = _parse(site_text, SITE_FILE)
         if error:
@@ -253,20 +275,27 @@ def load_texts(code_root, texts, site_label=""):
         templates_path = None
         if not os.path.isfile(site_path):
             missing = os.path.join(site_label or "<the network folder>", SITE_FILE)
-            return {"values": {}, "sources": {}, "legacy": {}, "files": {"defaults": defaults_path},
+            return {"values": {}, "sources": {}, "legacy": {}, "templates": None, "files": {"defaults": defaults_path},
                     "errors": [f"{missing} is missing. scripts/site-settings-init writes it from "
                                "proxmox/vars.yaml, or install-home-core.sh from its questions."]}
         old, error = _read_yaml(site_path)
         if error:
-            return {"values": {}, "sources": {}, "errors": [error], "legacy": {}, "files": {}}
+            return {"values": {}, "sources": {}, "errors": [error], "legacy": {}, "templates": None, "files": {}}
         site, template = _from_vars(old)
         shown = VARS_FILE
+        # The templates block site-settings-init would write, so templates
+        # can be resolved before site/templates.yaml exists.
+        lock_path = os.path.join(code_files, "flake.lock")
+        if template.get("vm_id") is not None and os.path.isfile(lock_path):
+            with open(lock_path) as f:
+                templates = templates_from_vars(old, json.load(f))
 
     values, sources = merge(defaults, site)
     errors += schema_problems(schema, values, f"{shown}:")
     if shown == VARS_FILE:
         sources = {k: ("vars.yaml" if v == "site" else v) for k, v in sources.items()}
     return {"values": values, "sources": sources, "errors": errors, "legacy": legacy(values, template),
+            "templates": templates if isinstance(templates, dict) else None,
             "files": {"defaults": defaults_path, "site": site_path, "templates": templates_path}}
 
 
@@ -283,7 +312,7 @@ def load(code_root, site_dir):
                 with open(path) as f:
                     texts[name] = f.read()
             except OSError as e:
-                return {"values": {}, "sources": {}, "legacy": {}, "files": {},
+                return {"values": {}, "sources": {}, "legacy": {}, "templates": None, "files": {},
                         "errors": [f"{path} can't be read: {e.strerror}."]}
     return load_texts(code_root, texts, site_dir)
 

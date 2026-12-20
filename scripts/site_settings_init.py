@@ -10,7 +10,6 @@ It never commits, and never overwrites a file that differs: it says what
 it would have written instead. Run by scripts/site-settings-init.
 """
 
-import datetime
 import json
 import os
 import sys
@@ -52,25 +51,10 @@ def site_proxmox(old, defaults):
     return out
 
 
-def pin_from_lock(lock):
-    """The nixpkgs block of a template, from flake.lock's nixpkgs input:
-    branch, rev, narHash and the commit's UTC date."""
-    node = lock["nodes"]["nixpkgs"]
-    locked, original = node["locked"], node["original"]
-    date = datetime.datetime.fromtimestamp(locked["lastModified"], datetime.timezone.utc).date().isoformat()
-    return {"branch": original["ref"], "rev": locked["rev"], "narHash": locked["narHash"], "date": date}
-
-
-def site_templates(old, lock):
-    """site/templates.yaml's data: one template for what VM template_vm_id
-    runs today, named after its release (nixos-2605)."""
-    pin = pin_from_lock(lock)
-    release = pin["branch"].removeprefix("nixos-")
-    name = "nixos-" + release.replace(".", "")
-    template = {"release": release, "nixpkgs": pin, "vm_id": int(old["template_vm_id"])}
-    if old.get("template_vm_name") and old["template_vm_name"] != name:
-        template["vm_name"] = old["template_vm_name"]
-    return {"default": name, "templates": {name: template}}
+# Shared with the loader, which gives the same block while vars.yaml is
+# still the site layer.
+pin_from_lock = nixlab_settings.pin_from_lock
+site_templates = nixlab_settings.templates_from_vars
 
 
 def _shown(path):
