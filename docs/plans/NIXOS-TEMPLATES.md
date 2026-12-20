@@ -27,8 +27,10 @@ Not started. The decisions in [section 8](#8-decisions) were taken as recommende
 | F1.7 | Done | VMs 900–903, their volumes and their host keys are gone; bridges vmbr2 and vmbr6 (already there) kept. Nothing ran against `agent-developer` or VMs 301–310 |
 | F2.1 | Done | `data_disk: {size_gb, storage}` in `ui-host/settings.yaml` (commented; defaults 60 GB on the machine's `storage`), checked by `ui_host_errors`, resolved by the new filter `ui_host_data_disk` (serial `nixlab-data`) |
 | F2.4 | Done | `ui_host_state_action(found)` in `ui_host.py`: `none`, `move` or `stop` (disk missing, disk has files, something else mounted), every row tested. Done before F2.2 and F2.3, so their mount can depend on it |
-| F2.5, F2.6, F2.7 | Built (live test next) | `playbooks/tasks/ui-host-move-state.yml`: refuses while a lock is held or an old copy exists, copies with `rsync -aHAX --numeric-ids` and compares with `--checksum`, puts the old directory aside, switches to the mounting configuration, checks that the mount, the UI, the selected release, the run count and the network repository are unchanged. A failed copy starts the UI again; a failure after the switch unmounts, puts the old directory back and returns to the recorded generation (never `--rollback`). `-e ui_host_move_test_fail=true` forces it. `tasks/ui-host-old-state.yml` removes `/var/lib/nixlab.pre-data-disk` only while the state is mounted from the data disk. `rsync` added to the UI machine. A new clone goes through the same move on its first run, with nearly nothing to copy (F2.8) |
-| F2.2, F2.3 | Done (live check next) | `ui-host.yaml` passes `ui_host_data_disk` to `proxmox_vm`. The new `playbooks/tasks/ui-host-state.yml` finds the disk and what holds `/var/lib/nixlab`, lists the disk read-only, decides with `ui_host_state_action`, stops on `stop`, and formats only a disk with no file system. `configuration.nix.j2` mounts the disk (`nofail`) and gives `nixlab-ui` and `nixlab-ui-cert` `RequiresMountsFor`, only when the state is already on it. Rendered and evaluated with Nix both ways |
+| F2.2, F2.3 | Done | `ui-host.yaml` passes `ui_host_data_disk` to `proxmox_vm`. `playbooks/tasks/ui-host-state.yml` finds the disk and what holds `/var/lib/nixlab`, lists the disk read-only, decides with `ui_host_state_action`, stops on `stop`, and formats only a disk with no file system. `configuration.nix.j2` mounts the disk (`nofail`) and gives `nixlab-ui` and `nixlab-ui-cert` `RequiresMountsFor`, only when the state is on it. Rendered and evaluated with Nix both ways |
+| F2.5, F2.6, F2.7 | Done | `playbooks/tasks/ui-host-move-state.yml` and `tasks/ui-host-old-state.yml` (`684b454`, fix `23ae837`). Live test below |
+| F2.8 | Done | A new clone goes through the same move on its first run, before anything is installed, and its old directory is removed at once (`976c09c`). `install-home-core.sh` uses `ui-host.yaml`, so it gets the same |
+| F2.9 | **Waiting for the user** | Move today's UI machine (VM 101): a `ui-host.yaml` run from the workstation, with the UI down for the copy. Needs a backup from the Secrets page first, and a quiet time |
 
 ### Phase 0 results (2026-12-20)
 
@@ -80,6 +82,20 @@ Not started. The decisions in [section 8](#8-decisions) were taken as recommende
 **Reaching the source from isolated networks (F1.4)**, on a throwaway copy of `networks/examples/test.yaml`: router VM 901 at 192.168.1.90, `test-web` (VM 902, 10.9.0.11, LAN) and `test-proxy` (VM 903, 10.9.1.10, DMZ). The deploy and its checks passed. From both hosts, `github.com` and `cache.nixos.org` answer, and `fetchTarball` of `cf9d2fb` with substitution turned off (`--option substitute false`) downloaded from GitHub and gave the same store path, in 49 s (LAN) and 52 s (DMZ). So F9.4's fallback is optional. The network was destroyed afterwards.
 
 **Template notes (F1.6).** Template VM 900 (VM 900 converted) took new tags and notes through `PUT /config`, and they read back. So section 5's adoption of VM 110 can write its tags and notes without rebuilding it. Phase 2 (site settings) is useful without templates, and can ship as its own pull request.
+
+### F2 live test (2026-12-20)
+
+On a throwaway UI machine, VM 904 (`nixlab-ci`, 192.168.1.91), with scratch copies of the settings and of `home.yaml` (192.168.1.91 reserved, no network PKI, so nothing was asked of the real OpenBao):
+
+1. **Set up with the code from before the data disk** (`d8c464b`, a worktree), so it started as VM 101 is today: state on the root disk, no data disk. Then used: a commit in its network repository, a release made and selected, and a run record. 757 MB of state.
+2. **Move with a forced failure** (`-e ui_host_move_test_fail=true`): the disk was added and formatted, the state copied and mounted, the UI answered, then the check failed on purpose. The rollback unmounted, put the old directory back and returned to generation 3 (the move had made 4). The state was back on the root disk with the UI answering and the release selected. This run found a bug: as root, `git` refused the `nixlab`-owned network repository, so the repository checks compared two empty values (fixed in `23ae837`).
+3. **Run again: stopped**, as it should, because the data disk had the failed copy. It listed what was there.
+4. **The disk emptied by hand, then the real move**: every check passed (selected release, run count, repository status, HEAD). A **reboot** afterwards mounted the disk at boot and started the UI after it.
+5. **Run again**: "on the data disk", nothing to move.
+6. **`-e ui_host_remove_old_state=true`**: removed `/var/lib/nixlab.pre-data-disk` (757 MB).
+7. **VM 904 destroyed and set up again from nothing** with the current code: its state went onto the data disk before anything was installed, with no old copy left. On this boot the data disk was `sda` and the root `sdb`; the playbook finds the disk by serial, so it didn't matter.
+
+VM 904, its volumes, the worktree and its host keys were removed afterwards. Nothing ran against `agent-developer` or VMs 301–310.
 
 ## 1. What a template is
 
