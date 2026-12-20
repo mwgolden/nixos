@@ -26,7 +26,8 @@
     place_candidates: >-
       {{ vm | placement_candidates(nixlab, proxmox_vm_config.net0 | default(''),
                                    proxmox_vm_config.description | default(''),
-                                   proxmox_vm_new_clone, template_ip, network_bridge) }}
+                                   proxmox_vm_new_clone, nixlab_site.template_build.address,
+                                   nixlab_site.home_bridge) }}
     # Router host ID -> its WAN address, the way into its isolated network.
     place_router_wan: >-
       {{ dict(nixlab.networks.values() | selectattr('router') | map(attribute='router_id')

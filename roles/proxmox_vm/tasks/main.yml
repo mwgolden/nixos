@@ -54,7 +54,7 @@
     - name: Read the NixOS template's configuration
       community.proxmox.proxmox_vm_info:
         node: "{{ proxmox_node }}"
-        vmid: "{{ template_vm_id }}"
+        vmid: "{{ proxmox_vm_template.vm_id }}"
         config: current
       register: proxmox_vm_template_info
       when:
@@ -67,7 +67,7 @@
           - proxmox_vm_template_info.proxmox_vms | length > 0
           - (proxmox_vm_template_info.proxmox_vms | first).config | proxmox_has_cloudinit
         fail_msg: >-
-          The NixOS template (VM {{ template_vm_id }}) has no cloud-init drive, so a
+          The NixOS template {{ proxmox_vm_template.name }} (VM {{ proxmox_vm_template.vm_id }}) has no cloud-init drive, so a
           new clone would not get its own address. Rebuild the template with
           ./bootstrap.sh --force, then deploy again. Nothing was created.
         quiet: true
@@ -76,8 +76,8 @@
     - name: Clone the {{ proxmox_vm_name }} VM from the NixOS template
       community.proxmox.proxmox_kvm:
         node: "{{ proxmox_node }}"
-        vmid: "{{ template_vm_id }}"
-        clone: "{{ template_vm_name }}"
+        vmid: "{{ proxmox_vm_template.vm_id }}"
+        clone: "{{ proxmox_vm_template.vm_name }}"
         newid: "{{ proxmox_vm_id }}"
         name: "{{ proxmox_vm_name }}"
         full: "{{ proxmox_vm_full_clone }}"

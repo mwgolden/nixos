@@ -46,7 +46,7 @@
                                               if vm.attach.via_router else '') }}
     proxmox_vm_tags: "{{ vm | nixlab_tags }}"
     # The host's cpu: in its network file, or the project default.
-    proxmox_vm_cpu_type: "{{ vm.cpu or vm_cpu_type }}"
+    proxmox_vm_cpu_type: "{{ vm.cpu or nixlab_site.cpu_type }}"
     # 0 (not set) leaves the VM's own.
     proxmox_vm_cores: "{{ vm.cores }}"
     proxmox_vm_memory_mb: "{{ vm.memory_mb }}"

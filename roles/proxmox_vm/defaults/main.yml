@@ -3,6 +3,11 @@
 proxmox_vm_id: ""
 proxmox_vm_name: ""
 
+# The template a new clone is made from: {name, vm_id, vm_name}, as
+# nixlab_template resolves one (plugins/filter/nixos_templates.py). The
+# site's default template unless the caller passes another.
+proxmox_vm_template: "{{ nixlab_default_template }}"
+
 # A linked clone is fast and small. On LVM-thin it keeps working after its
 # template is rebuilt (docs/plans/TEMPLATE-IP.md, phase 0). True makes a
 # full copy.
