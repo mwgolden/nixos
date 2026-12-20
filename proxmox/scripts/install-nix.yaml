@@ -15,12 +15,12 @@
 
     - name: Forget old SSH host key for the template IP
       ansible.builtin.known_hosts:
-        name: "{{ template_ip }}"
+        name: "{{ nixlab_site.template_build.address }}"
         state: absent
 
     - name: Wait for installer SSH
       ansible.builtin.wait_for:
-        host: "{{ template_ip }}"
+        host: "{{ nixlab_site.template_build.address }}"
         port: 22
         delay: 5
         timeout: 600
@@ -29,7 +29,7 @@
       ansible.builtin.add_host:
         name: nixos-installer
         groups: installer
-        ansible_host: "{{ template_ip }}"
+        ansible_host: "{{ nixlab_site.template_build.address }}"
         ansible_user: root
         ansible_ssh_private_key_file: "{{ lookup('env', 'NIXOS_INSTALLER_KEY') }}"
         ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new"
@@ -188,8 +188,8 @@
             PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
         body_format: form-urlencoded
         body:
-          ipconfig0: "ip={{ template_ip }}/{{ network_prefix_length }},gw={{ network_gateway }}"
-          nameserver: "{{ network_nameserver }}"
+          ipconfig0: "ip={{ nixlab_site.template_build.address }}/{{ nixlab_site.template_build.prefix_length }},gw={{ nixlab_site.template_build.gateway }}"
+          nameserver: "{{ nixlab_site.template_build.nameserver }}"
         validate_certs: "{{ proxmox_validate_certs }}"
       delegate_to: localhost
       no_log: true
@@ -213,12 +213,12 @@
 
     - name: Forget installer SSH host key
       ansible.builtin.known_hosts:
-        name: "{{ template_ip }}"
+        name: "{{ nixlab_site.template_build.address }}"
         state: absent
 
     - name: Wait for installed system SSH
       ansible.builtin.wait_for:
-        host: "{{ template_ip }}"
+        host: "{{ nixlab_site.template_build.address }}"
         port: 22
         delay: 5
         timeout: 300
@@ -227,7 +227,7 @@
       ansible.builtin.add_host:
         name: nixos-template
         groups: new_template
-        ansible_host: "{{ template_ip }}"
+        ansible_host: "{{ nixlab_site.template_build.address }}"
         ansible_user: admin
         ansible_ssh_private_key_file: "{{ lookup('env', 'NIXOS_DEPLOYMENT_PRIVATE_KEY') }}"
         ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new"
@@ -276,9 +276,9 @@
     - name: Require the first-boot address service to have set the address
       ansible.builtin.assert:
         that:
-          - first_address_log.stdout is search('ens18 is ' ~ template_ip ~ '/')
+          - first_address_log.stdout is search('ens18 is ' ~ nixlab_site.template_build.address ~ '/')
         fail_msg: >-
-          nixlab-first-address didn't set {{ template_ip }} on ens18:
+          nixlab-first-address didn't set {{ nixlab_site.template_build.address }} on ens18:
           {{ first_address_log.stdout_lines | last | default('no output') }}
         quiet: true
 

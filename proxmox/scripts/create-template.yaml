@@ -81,7 +81,7 @@
           ide2: "{{ iso_storage }}:iso/{{ installer_iso | basename }},media=cdrom"
         citype: nocloud
         net:
-          net0: "virtio,bridge={{ network_bridge }}"
+          net0: "virtio,bridge={{ nixlab_site.home_bridge }}"
         boot: "order=ide2;scsi0"
         bios: "seabios"
         state: present
