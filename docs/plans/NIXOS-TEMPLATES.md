@@ -14,7 +14,33 @@ We will want templates for different NixOS releases, and perhaps with different 
 
 ## Progress
 
-Not started. The decisions in [section 8](#8-decisions) were taken as recommended on 2026-12-20. Decision 1 still depends on phase 0's test on a throwaway VM. A review on 2026-12-20 corrected the move's build, switch and rollback (4.3), the phase 0 comparison, the `stateVersion` default and the list of settings readers, and added the GitHub reachability check, network-wide updates and the pin draft store. Next: F1 (phase 0, read-only inventory and checks), then F2 (phase 1, the UI machine's data disk). Work is tracked by the features and stories in [section 11](#11-development-plan). Phase 2 (site settings) is useful without templates, and can ship as its own pull request.
+Not started. The decisions in [section 8](#8-decisions) were taken as recommended on 2026-12-20. Decision 1 still depends on phase 0's test on a throwaway VM. A review on 2026-12-20 corrected the move's build, switch and rollback (4.3), the phase 0 comparison, the `stateVersion` default and the list of settings readers, and added the GitHub reachability check, network-wide updates and the pin draft store. Work is tracked by the features and stories in [section 11](#11-development-plan). Started 2026-12-20.
+
+| Story | State | Notes |
+|---|---|---|
+| F1.1 | Done | `playbooks/template-inventory.yaml` (`4e0a38d`). Run on `home`; `lab` and `workstation-lab` have no VMs deployed today. The UI machine (101) and `home.gitea` (102, in the UI machine's network repository but not this checkout's `networks/`) were read with the same commands over SSH. Results below |
+| F1.2 | Done | The token has `VM.Snapshot` and `VM.Snapshot.Rollback`, granted at `/` and so on `/vms` |
+| F1.3–F1.7 | Next | Throwaway clones of VM 110 at 900+ |
+
+### Phase 0 results (2026-12-20)
+
+**Inventory (F1.1).** Every NixOS VM that exists runs the same thing:
+
+| Host | VM | NixOS | Revision | Channel (`.git-revision`) | Channel URL | stateVersion | Generation |
+|---|---|---|---|---|---|---|---|
+| UI machine (`nixlab`) | 101 | 26.05.20260918.cf9d2fb | `cf9d2fb` | `cf9d2fb` | https://channels.nixos.org/nixos-26.05 | 26.05 | system-9-link |
+| home.gitea | 102 | 26.05.20260918.cf9d2fb | `cf9d2fb` | `cf9d2fb` | https://channels.nixos.org/nixos-26.05 | 26.05 | system-12-link |
+| home.ws | 109 | 26.05.20260918.cf9d2fb | `cf9d2fb` | `cf9d2fb` | https://channels.nixos.org/nixos-26.05 | 26.05 | system-13-link |
+| home.nats | 118 | 26.05.20260918.cf9d2fb | `cf9d2fb` | `cf9d2fb` | https://channels.nixos.org/nixos-26.05 | 26.05 | system-10-link |
+| home.openbao | 120 | 26.05.20260918.cf9d2fb | `cf9d2fb` | `cf9d2fb` | https://channels.nixos.org/nixos-26.05 | 26.05 | system-8-link |
+
+- Every host is on `cf9d2fb`, with `stateVersion` 26.05. None was updated by hand, and none needs its `state-version.nix` written by hand (3.4).
+- The channel's version suffix is `.20260918.cf9d2fb`, the format 3.4 expected from the flake-built ISO. The pinned build must reproduce it from `nixpkgs.json`'s `date` and `rev`.
+- Every root channel is **subscribed to `https://channels.nixos.org/nixos-26.05`**. So a `nix-channel --update` or `nixos-rebuild --upgrade` by hand would move that host on its own today, as section 1 feared. Pinning (F9, F16) ends that.
+- No host has `nixpkgs.json` or `state-version.nix` yet.
+- `lab` and `workstation-lab` have no VMs in Proxmox today, so phase 3's and phase 5's live tests use throwaway copies, as planned. When they're redeployed, they're cloned from VM 110 and start the same way.
+
+**Token permissions (F1.2).** `GET /access/permissions` gives `VM.Snapshot` and `VM.Snapshot.Rollback` (with `VM.Allocate`, `VM.Config.Disk` and `VM.Config.Options`) on `/`, `/vms` and `/storage`. Phase 2 (site settings) is useful without templates, and can ship as its own pull request.
 
 ## 1. What a template is
 
@@ -710,7 +736,7 @@ Read-only facts, plus trials on throwaway VMs, that the later features depend on
 
 | Story | Change | Done when |
 |---|---|---|
-| F1.1 | `scripts/template-inventory`: SSH to each host of `home`, `lab` and `workstation-lab`, recording `nixos-version --json`, the channel revision, the channel URL and `system.stateVersion`. It refuses `agent-developer` and VMs 301–310 by name and by ID. **Live**, read-only | A table per host is in a "Phase 0 results" section of this plan. Every host on `cf9d2fb` and `stateVersion` 26.05, or the exceptions listed |
+| F1.1 | `playbooks/template-inventory.yaml -e network=<n>`: SSH to each host of `home`, `lab` and `workstation-lab`, recording `nixos-version --json`, the channel revision, the channel URL and `system.stateVersion`. It refuses `agent-developer` and VMs 301–310 by name and by ID. **Live**, read-only | A table per host is in a "Phase 0 results" section of this plan. Every host on `cf9d2fb` and `stateVersion` 26.05, or the exceptions listed |
 | F1.2 | Check the token's `GET /access/permissions` for `VM.Snapshot` and `VM.Snapshot.Rollback` on `/vms` | Recorded in the results |
 | F1.3 | Pin trial on a throwaway clone: `fetchTarball` with the SRI `narHash`; channel and pin builds with the pinning options off compared; a pinned build; a manual `nixos-rebuild` after the pinned switch agrees with the deploy; the version suffix and revision read | Same store path from both sources, or decision 1 revisited before F9 starts |
 | F1.4 | GitHub reachability from a throwaway host in an isolated network's LAN, and one in its DMZ | Recorded. If either fails, F9.4 (the fallback) is required, not optional |
