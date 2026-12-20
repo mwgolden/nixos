@@ -8,8 +8,12 @@ VM ID and address stay clear of the networks' hosts.
 import ipaddress
 import re
 
-KEYS = {"vm_id", "name", "ip", "network", "cores", "memory_mb", "storage", "admin_key_files",
+KEYS = {"vm_id", "name", "ip", "network", "cores", "memory_mb", "storage", "data_disk", "admin_key_files",
         "networks_from", "bootstrap_from"}
+DATA_DISK_KEYS = {"size_gb", "storage"}
+# The data disk that holds /var/lib/nixlab (docs/plans/NIXOS-TEMPLATES.md, 3.12).
+DATA_DISK_SIZE_GB = 60
+DATA_DISK_SERIAL = "nixlab-data"
 REQUIRED = ("vm_id", "name", "ip", "network", "admin_key_files")
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 PUBLIC_KEY = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com"
@@ -61,6 +65,7 @@ def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=No
             errors.append(f"{where}: {key} must be a whole number above 0.")
     if "storage" in settings and not (isinstance(settings["storage"], str) and settings["storage"]):
         errors.append(f"{where}: storage must be the name of a Proxmox storage.")
+    errors += _data_disk_errors(settings.get("data_disk"), where)
 
     files = settings["admin_key_files"]
     if not isinstance(files, list) or not all(isinstance(f, str) and f for f in files):
@@ -113,6 +118,34 @@ def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=No
             if ip is not None and str(host.get("ip")) == str(ip):
                 errors.append(f"{where}: ip {ip} is host {file}.{host.get('name')}'s.")
     return errors
+
+
+def _data_disk_errors(disk, where):
+    if disk is None:
+        return []
+    if not isinstance(disk, dict):
+        return [f"{where}: data_disk must be a mapping with size_gb and storage, both optional."]
+    errors = [f"{where}: data_disk: unknown setting '{key}'. Known: {', '.join(sorted(DATA_DISK_KEYS))}."
+              for key in sorted(set(disk) - DATA_DISK_KEYS)]
+    if "size_gb" in disk and (_int(disk["size_gb"]) is None or disk["size_gb"] < 1):
+        errors.append(f"{where}: data_disk.size_gb must be a whole number above 0.")
+    if "storage" in disk and not (isinstance(disk["storage"], str) and disk["storage"]):
+        errors.append(f"{where}: data_disk.storage must be the name of a Proxmox storage.")
+    return errors
+
+
+def ui_host_data_disk(settings, storage_default):
+    """The UI machine's data disk, for proxmox_vm_data_disk: {size_gb,
+    storage, serial, setting}. size_gb defaults to 60, storage to the
+    machine's own storage, then to storage_default (the template's disk
+    storage). Each can be set in data_disk: in the settings."""
+    disk = settings.get("data_disk") or {}
+    return {
+        "size_gb": int(disk.get("size_gb") or DATA_DISK_SIZE_GB),
+        "storage": disk.get("storage") or settings.get("storage") or storage_default,
+        "serial": DATA_DISK_SERIAL,
+        "setting": "data_disk.size_gb in ui-host/settings.yaml",
+    }
 
 
 def ui_host_proxmox_errors(settings, vms):
@@ -252,5 +285,6 @@ def ui_host_tls(pki, endpoint):
 class FilterModule:
     def filters(self):
         return {"ui_host_errors": ui_host_errors, "ui_host_proxmox_errors": ui_host_proxmox_errors,
+                "ui_host_data_disk": ui_host_data_disk,
                 "ui_host_places": ui_host_places, "ui_host_vm": ui_host_vm, "ui_host_env": ui_host_env,
                 "ui_host_is_url": ui_host_is_url, "ui_host_tls": ui_host_tls}

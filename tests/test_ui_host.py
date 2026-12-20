@@ -112,6 +112,37 @@ class TestSettings(unittest.TestCase):
         self.assertTrue(any("isn't an SSH public key" in x for x in e), e)
 
 
+class TestDataDisk(unittest.TestCase):
+    """The data disk for /var/lib/nixlab (docs/plans/NIXOS-TEMPLATES.md, 3.12, F2.1)."""
+
+    def test_defaults(self):
+        self.assertEqual(ui_host.ui_host_data_disk(SETTINGS, "tpl-store"),
+                         {"size_gb": 60, "storage": "local-lvm", "serial": "nixlab-data",
+                          "setting": "data_disk.size_gb in ui-host/settings.yaml"})
+
+    def test_storage_falls_back_to_the_template_storage(self):
+        self.assertEqual(ui_host.ui_host_data_disk(changed(storage=None), "tpl-store")["storage"], "tpl-store")
+
+    def test_overrides(self):
+        disk = ui_host.ui_host_data_disk(changed(data_disk={"size_gb": 100, "storage": "fast"}), "x")
+        self.assertEqual((disk["size_gb"], disk["storage"]), (100, "fast"))
+
+    def test_one_override_keeps_the_other_default(self):
+        disk = ui_host.ui_host_data_disk(changed(data_disk={"size_gb": 80}), "x")
+        self.assertEqual((disk["size_gb"], disk["storage"]), (80, "local-lvm"))
+
+    def test_good_settings_have_no_errors(self):
+        self.assertEqual(errors(changed(data_disk={"size_gb": 80, "storage": "local-lvm"})), [])
+        self.assertEqual(errors(changed(data_disk={})), [])
+
+    def test_bad_values(self):
+        for disk, words in (({"size_gb": 0}, "size_gb must be"), ({"size_gb": "60"}, "size_gb must be"),
+                            ({"storage": ""}, "storage must be"), ({"serial": "x"}, "unknown setting 'serial'"),
+                            ("60", "must be a mapping")):
+            e = errors(changed(data_disk=disk))
+            self.assertTrue(any(words in x for x in e), (disk, e))
+
+
 class TestProxmox(unittest.TestCase):
     def test_free_or_already_this_machine(self):
         self.assertEqual(ui_host.ui_host_proxmox_errors(SETTINGS, [{"vmid": 110, "name": "nixos-template"}]), [])
