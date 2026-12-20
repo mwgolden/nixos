@@ -21,6 +21,12 @@ if [ -z "${NIXOS_INSTALLER_AUTHORIZED_KEY:-}" ]; then
     exit 1
   fi
 fi
+# The installer's address, from the site's settings, as bootstrap.sh sets it.
+if [ -z "${NIXOS_INSTALLER_ADDRESS:-}" ]; then
+  settings_python=python3
+  [ -x .venv/bin/python ] && settings_python=.venv/bin/python
+  eval "$("$settings_python" plugins/filter/nixlab_settings.py installer-env)"
+fi
 # Each catalogue of an application's settings (roles/<type>/app-settings-keys.json,
 # docs/plans/completed/APP-SETTINGS.md decision 11) records the version it was made
 # from. Say when the pinned one differs. Not an error: a stale catalogue

@@ -3,14 +3,19 @@
 # after its store hash, so each build gets its own name. Prints that name
 # on the last line.
 #
-# Run from the repository root, with Nix and NIXOS_INSTALLER_AUTHORIZED_KEY
-# (the installer's public key, as text) set. bootstrap.sh runs it: directly
+# Run from the repository root, with Nix, NIXOS_INSTALLER_AUTHORIZED_KEY
+# (the installer's public key, as text) and the installer's address
+# (NIXOS_INSTALLER_ADDRESS, _PREFIX_LENGTH, _GATEWAY, _NAMESERVER) set. bootstrap.sh runs it: directly
 # with this machine's Nix (NIXLAB_NATIVE_NIX=1), otherwise in a container
 # of the project's image (its nix stage).
 set -euo pipefail
 
 [ -n "${NIXOS_INSTALLER_AUTHORIZED_KEY:-}" ] \
   || { echo "error: NIXOS_INSTALLER_AUTHORIZED_KEY is not set" >&2; exit 1; }
+# The template build's address: bootstrap.sh sets these from the settings.
+for v in NIXOS_INSTALLER_ADDRESS NIXOS_INSTALLER_PREFIX_LENGTH NIXOS_INSTALLER_GATEWAY NIXOS_INSTALLER_NAMESERVER; do
+  [ -n "${!v:-}" ] || { echo "error: $v is not set (eval \"\$(python3 plugins/filter/nixlab_settings.py installer-env)\")" >&2; exit 1; }
+done
 
 mkdir -p build
 out="$(nix build --impure --no-link --print-out-paths \

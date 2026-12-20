@@ -113,6 +113,13 @@ fi
 [ "$mode" = check ] && { echo "All prerequisites are present."; exit 0; }
 
 installer_key="$(cat "$NIXOS_INSTALLER_PUBLIC_KEY")"
+# The installer's address on the home LAN, from the site's settings
+# (template_build in site/proxmox.yaml, or proxmox/vars.yaml until F5.6).
+settings_python=python3
+[ -x .venv/bin/python ] && settings_python=.venv/bin/python
+installer_env="$("$settings_python" plugins/filter/nixlab_settings.py installer-env)" \
+  || die "the settings have problems (above)"
+eval "$installer_env"
 if $native_nix; then
   step "Building the installer ISO"
   iso_name="$(NIXOS_INSTALLER_AUTHORIZED_KEY="$installer_key" scripts/build-iso | tail -n 1)"
@@ -136,6 +143,8 @@ else
       -v "$repo_root:/workspace" \
       -v "$nix_volume:/nix" \
       -e NIXOS_INSTALLER_AUTHORIZED_KEY="$installer_key" \
+      -e NIXOS_INSTALLER_ADDRESS -e NIXOS_INSTALLER_PREFIX_LENGTH \
+      -e NIXOS_INSTALLER_GATEWAY -e NIXOS_INSTALLER_NAMESERVER \
       nixos-lab:nix \
       scripts/build-iso | tail -n 1
   )"

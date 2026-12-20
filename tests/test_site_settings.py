@@ -329,3 +329,53 @@ class SiteSettingsInit(unittest.TestCase):
     def test_never_commits(self):
         text = (ROOT / "scripts" / "site_settings_init.py").read_text()
         self.assertNotIn("subprocess", text)
+
+
+class InstallerEnv(unittest.TestCase):
+    """The installer's address from the settings (F4.5)."""
+
+    def test_exports_todays_address(self):
+        loaded = ns.load(str(ROOT), str(ROOT / "networks"))
+        if not loaded["files"]["site"].endswith("vars.yaml"):
+            self.skipTest("the site files are in place")
+        old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
+        self.assertEqual(ns.installer_env(loaded),
+                         f"export NIXOS_INSTALLER_ADDRESS={old['template_ip']}\n"
+                         f"export NIXOS_INSTALLER_PREFIX_LENGTH={old['network_prefix_length']}\n"
+                         f"export NIXOS_INSTALLER_GATEWAY={old['network_gateway']}\n"
+                         f"export NIXOS_INSTALLER_NAMESERVER={old['network_nameserver']}\n")
+
+    def test_command_line(self):
+        import subprocess
+        folder = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        ssi.write(str(ROOT), str(folder), out=lambda line: None)
+        text = (folder / "site" / "proxmox.yaml").read_text().replace("192.168.1.10", "192.168.1.77")
+        (folder / "site" / "proxmox.yaml").write_text(text)
+        got = subprocess.run([sys.executable, str(ROOT / "plugins" / "filter" / "nixlab_settings.py"),
+                              "installer-env", str(folder)], capture_output=True, text=True)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertIn("export NIXOS_INSTALLER_ADDRESS=192.168.1.77\n", got.stdout)
+        (folder / "site" / "proxmox.yaml").write_text("api_host: x\n")
+        got = subprocess.run([sys.executable, str(ROOT / "plugins" / "filter" / "nixlab_settings.py"),
+                              "installer-env", str(folder)], capture_output=True, text=True)
+        self.assertEqual((got.returncode, got.stdout), (1, ""))
+        self.assertIn("node is required", got.stderr)
+
+    def test_site_dir_found_as_the_playbooks_do(self):
+        code = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, code)
+        self.assertEqual(ns.site_dir(str(code), {}), str(code / "networks"))
+        self.assertEqual(ns.site_dir(str(code), {"NIXLAB_NETWORKS_DIR": "other"}), str(code / "other"))
+        (code / "releases").mkdir()
+        (code / "releases" / "selected").symlink_to(code)
+        self.assertEqual(ns.site_dir(str(code), {"NIXLAB_NETWORKS_DIR": "other"}), str(code / "releases" / "selected"))
+
+    def test_installer_has_no_address_of_its_own(self):
+        text = (ROOT / "installer" / "configuration.nix").read_text()
+        self.assertNotIn("192.168.", text)
+        for name in ("NIXOS_INSTALLER_ADDRESS", "NIXOS_INSTALLER_PREFIX_LENGTH", "NIXOS_INSTALLER_GATEWAY",
+                     "NIXOS_INSTALLER_NAMESERVER"):
+            self.assertIn(f'builtins.getEnv "{name}"', text)
+            self.assertIn(f"-e {name}", (ROOT / "bootstrap.sh").read_text())
+        self.assertIn("installer-env", (ROOT / "bootstrap.sh").read_text())

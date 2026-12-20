@@ -293,6 +293,52 @@ def nixlab_settings(code_root, site_dir):
     return load(os.path.realpath(code_root), os.path.realpath(site_dir) if site_dir else "")
 
 
+def site_dir(code_root, environ=os.environ):
+    """The folder of network files (and site/) the playbooks read, found as
+    roles/network_config does: the release the web UI selected, else
+    $NIXLAB_NETWORKS_DIR (relative to code_root), else networks/."""
+    selected = os.path.join(code_root, "releases", "selected")
+    if os.path.exists(selected):
+        return selected
+    chosen = environ.get("NIXLAB_NETWORKS_DIR")
+    return os.path.join(code_root, chosen) if chosen else os.path.join(code_root, "networks")
+
+
+def installer_env(loaded):
+    """The template build's address for the installer ISO, as shell lines
+    that export NIXOS_INSTALLER_ADDRESS, _PREFIX_LENGTH, _GATEWAY and
+    _NAMESERVER (installer/configuration.nix reads them)."""
+    old = loaded["legacy"]
+    values = {"NIXOS_INSTALLER_ADDRESS": old.get("template_ip"),
+              "NIXOS_INSTALLER_PREFIX_LENGTH": old.get("network_prefix_length"),
+              "NIXOS_INSTALLER_GATEWAY": old.get("network_gateway"),
+              "NIXOS_INSTALLER_NAMESERVER": old.get("network_nameserver")}
+    return "".join(f"export {k}={v}\n" for k, v in values.items())
+
+
+def main(argv, environ=os.environ):
+    """python3 plugins/filter/nixlab_settings.py installer-env [<network folder>]
+    prints the installer's address settings as shell exports (bootstrap.sh
+    evaluates them). Problems go to stderr, with status 1."""
+    import sys
+    if len(argv) not in (2, 3) or argv[1] != "installer-env":
+        print("usage: nixlab_settings.py installer-env [<network folder>]", file=sys.stderr)
+        return 2
+    code_root = OWN_ROOT
+    folder = argv[2] if len(argv) == 3 else site_dir(code_root, environ)
+    loaded = load(code_root, os.path.realpath(folder))
+    if loaded["errors"]:
+        print("The settings have problems:\n  " + "\n  ".join(loaded["errors"]), file=sys.stderr)
+        return 1
+    sys.stdout.write(installer_env(loaded))
+    return 0
+
+
 class FilterModule:
     def filters(self):
         return {"nixlab_settings": nixlab_settings}
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main(sys.argv))
