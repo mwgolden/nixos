@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Writes site/proxmox.yaml and site/templates.yaml into the network folder
+# from today's proxmox/vars.yaml and flake.lock (docs/plans/NIXOS-TEMPLATES.md,
+# 3.1, story F4.3). Never commits, and never overwrites a file that differs.
+#
+#   scripts/site-settings-init                  # $NIXLAB_NETWORKS_DIR, else networks/
+#   scripts/site-settings-init <network folder>
+set -euo pipefail
+cd "$(dirname "$0")/.."
+python=".venv/bin/python"
+[ -x "$python" ] || python="python3"
+exec "$python" scripts/site_settings_init.py "$@"

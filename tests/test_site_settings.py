@@ -264,3 +264,68 @@ class SiteFolderIsNotANetwork(unittest.TestCase):
         self.assertEqual(names, sorted(p.stem for p in (ROOT / "tests" / "fixtures" / "networks").glob("*.yaml")))
         self.assertNotIn("proxmox", names)
         self.assertNotIn("templates", names)
+
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import site_settings_init as ssi  # noqa: E402
+
+
+class SiteSettingsInit(unittest.TestCase):
+    """scripts/site-settings-init (F4.3)."""
+
+    def setUp(self):
+        self.folder = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        self.out = []
+
+    def run_init(self):
+        return ssi.write(str(ROOT), str(self.folder), out=self.out.append)
+
+    def test_writes_only_what_differs_from_the_defaults(self):
+        old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
+        site = ssi.site_proxmox(old, DEFAULTS)
+        self.assertEqual(site, {"api_host": old["proxmox_api_host"], "node": old["proxmox_node"],
+                                "template_build": {"address": old["template_ip"], "gateway": old["network_gateway"]}})
+
+    def test_a_changed_default_is_kept(self):
+        old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
+        old.update(template_cores=4, network_nameserver="192.168.1.53")
+        site = ssi.site_proxmox(old, DEFAULTS)
+        self.assertEqual(site["cores"], 4)
+        self.assertEqual(site["template_build"]["nameserver"], "192.168.1.53")
+
+    def test_template_from_flake_lock(self):
+        old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
+        lock = json.loads((ROOT / "flake.lock").read_text())
+        data = ssi.site_templates(old, lock)
+        self.assertEqual(data["default"], "nixos-2605")
+        t = data["templates"]["nixos-2605"]
+        self.assertEqual((t["release"], t["vm_id"], t["vm_name"]), ("26.05", old["template_vm_id"], old["template_vm_name"]))
+        self.assertEqual(t["nixpkgs"]["rev"], lock["nodes"]["nixpkgs"]["locked"]["rev"])
+        self.assertEqual(t["nixpkgs"]["date"], "2026-09-18")  # the commit's UTC date (phase 0)
+
+    def test_the_files_give_todays_values(self):
+        self.assertEqual(self.run_init(), 0, self.out)
+        got = ns.load(str(ROOT), str(self.folder))
+        self.assertEqual(got["errors"], [])
+        self.assertTrue(got["files"]["site"].endswith("site/proxmox.yaml"))
+        old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
+        self.assertEqual({k: got["legacy"][k] for k in old}, old)
+
+    def test_running_twice_changes_nothing(self):
+        self.run_init()
+        before = {p.name: p.read_text() for p in (self.folder / "site").iterdir()}
+        self.assertEqual(self.run_init(), 0)
+        self.assertEqual({p.name: p.read_text() for p in (self.folder / "site").iterdir()}, before)
+        self.assertTrue(any("unchanged" in line for line in self.out))
+
+    def test_never_overwrites_a_file_that_differs(self):
+        (self.folder / "site").mkdir()
+        (self.folder / "site" / "proxmox.yaml").write_text("api_host: mine\n")
+        self.assertEqual(self.run_init(), 1)
+        self.assertEqual((self.folder / "site" / "proxmox.yaml").read_text(), "api_host: mine\n")
+        self.assertTrue(any("left alone" in line for line in self.out))
+
+    def test_never_commits(self):
+        text = (ROOT / "scripts" / "site_settings_init.py").read_text()
+        self.assertNotIn("subprocess", text)
