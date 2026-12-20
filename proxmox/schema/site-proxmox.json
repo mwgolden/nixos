@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/site/proxmox",
+  "title": "site/proxmox.yaml",
+  "description": "Facts about this site's Proxmox, beside its network files. Each value overrides proxmox/defaults.yaml; values without a default are required (docs/plans/NIXOS-TEMPLATES.md, 3.1).",
+  "type": "object",
+  "properties": {
+    "api_host": {
+      "type": "string",
+      "description": "The Proxmox API's host name or address, without https:// or the port.",
+      "pattern": "^[A-Za-z0-9.:-]+$"
+    },
+    "node": {
+      "type": "string",
+      "description": "The Proxmox node VMs are made on. A site has one node.",
+      "pattern": "^[A-Za-z0-9.-]+$"
+    },
+    "api_user": {
+      "type": "string",
+      "description": "The API token's user, such as ansible@pve.",
+      "x-advanced": true
+    },
+    "api_token_id": {
+      "type": "string",
+      "description": "The API token's ID. Its secret is PROXMOX_TOKEN_SECRET in proxmox/.env.",
+      "x-advanced": true
+    },
+    "validate_certs": {
+      "type": "boolean",
+      "description": "Check the API's TLS certificate. Off while Proxmox has its own self-signed one.",
+      "x-advanced": true
+    },
+    "iso_storage": {
+      "type": "string",
+      "description": "Storage that holds uploaded ISOs."
+    },
+    "cores": {
+      "type": "integer",
+      "description": "Cores a new VM starts with, unless its host sets cores.",
+      "minimum": 1,
+      "maximum": 64
+    },
+    "memory_mb": {
+      "type": "integer",
+      "description": "Memory in MB a new VM starts with, unless its host sets memory_mb.",
+      "minimum": 512,
+      "maximum": 262144
+    },
+    "cpu_type": {
+      "type": "string",
+      "description": "CPU type for every VM and template, unless a host's cpu says otherwise.",
+      "enum": ["x86-64-v2-AES", "x86-64-v2", "host"]
+    },
+    "disk_size_gb": {
+      "type": "integer",
+      "description": "A template's disk size in GB, which its clones start from.",
+      "minimum": 4
+    },
+    "disk_storage": {
+      "type": "string",
+      "description": "Storage for a template's disk."
+    },
+    "cloudinit_storage": {
+      "type": "string",
+      "description": "Storage for the cloud-init drive of a template and each clone."
+    },
+    "home_bridge": {
+      "type": "string",
+      "description": "The bridge to the home LAN.",
+      "pattern": "^vmbr[0-9]+$"
+    },
+    "isolated_bridge": {
+      "type": "string",
+      "description": "Default bridge for scripts/isolated-bridge.yaml when run without -e bridge=.",
+      "pattern": "^vmbr[0-9]+$",
+      "x-advanced": true
+    },
+    "install_disk": {
+      "type": "string",
+      "description": "The disk the installer partitions in a template build.",
+      "enum": ["/dev/sda"],
+      "x-advanced": true
+    },
+    "template_build": {
+      "type": "object",
+      "description": "The address a template build uses on the home LAN: the installer, and the new template through its cloud-init drive. Free while no build runs.",
+      "properties": {
+        "address": {
+          "type": "string",
+          "description": "An unused address on the home LAN.",
+          "format": "ipv4"
+        },
+        "prefix_length": {
+          "type": "integer",
+          "description": "The home LAN's prefix length.",
+          "minimum": 8,
+          "maximum": 30
+        },
+        "gateway": {
+          "type": "string",
+          "description": "The home LAN's gateway.",
+          "format": "ipv4"
+        },
+        "nameserver": {
+          "type": "string",
+          "description": "DNS server during the build. Empty means the gateway.",
+          "format": "ipv4"
+        }
+      },
+      "required": ["address", "gateway"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["api_host", "node", "template_build"],
+  "additionalProperties": false
+}

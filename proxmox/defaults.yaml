@@ -1,0 +1,44 @@
+# Defaults for every site: values that make sense on any Proxmox. A site's
+# own settings, in site/proxmox.yaml beside its network files, override
+# them key by key, and a template in site/templates.yaml overrides the
+# build settings again (docs/plans/NIXOS-TEMPLATES.md, 3.1). Facts about
+# one site (the API host, the node, the template build address, the
+# templates) have no default here: the site file must give them.
+#
+# Checked against proxmox/schema/site-proxmox.json, like the site file.
+# plugins/filter/nixlab_settings.py merges the layers.
+
+# The API token's user and ID; its secret stays in proxmox/.env.
+api_user: ansible@pve
+api_token_id: automation
+# Proxmox's own certificate is self-signed unless a site replaces it.
+validate_certs: false
+
+# Storage that holds uploaded ISOs.
+iso_storage: local
+
+# A new VM starts with these, unless its host sets cores, memory_mb or cpu.
+cores: 2
+memory_mb: 4096
+# One of x86-64-v2-AES, x86-64-v2 or host. Proxmox's own default, kvm64,
+# lacks SSE4.2, which software such as Claude Code needs (networks/README.md,
+# "CPU type, cores and memory").
+cpu_type: x86-64-v2-AES
+
+# A template's disk, which its clones start from, and the cloud-init drive
+# (4 MB) of a template and of each clone.
+disk_size_gb: 20
+disk_storage: local-lvm
+cloudinit_storage: local-lvm
+
+# The bridge to the home LAN, and the default bridge for
+# scripts/isolated-bridge.yaml when run without -e bridge=.
+home_bridge: vmbr0
+isolated_bridge: vmbr1
+
+# The disk the installer partitions in a template build.
+install_disk: /dev/sda
+
+# The template build's address: the site gives address and gateway.
+template_build:
+  prefix_length: 24

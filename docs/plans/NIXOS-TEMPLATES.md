@@ -30,6 +30,7 @@ Not started. The decisions in [section 8](#8-decisions) were taken as recommende
 | F2.2, F2.3 | Done | `ui-host.yaml` passes `ui_host_data_disk` to `proxmox_vm`. `playbooks/tasks/ui-host-state.yml` finds the disk and what holds `/var/lib/nixlab`, lists the disk read-only, decides with `ui_host_state_action`, stops on `stop`, and formats only a disk with no file system. `configuration.nix.j2` mounts the disk (`nofail`) and gives `nixlab-ui` and `nixlab-ui-cert` `RequiresMountsFor`, only when the state is on it. Rendered and evaluated with Nix both ways |
 | F2.5, F2.6, F2.7 | Done | `playbooks/tasks/ui-host-move-state.yml` and `tasks/ui-host-old-state.yml` (`684b454`, fix `23ae837`). Live test below |
 | F2.8 | Done | A new clone goes through the same move on its first run, before anything is installed, and its old directory is removed at once (`976c09c`). `install-home-core.sh` uses `ui-host.yaml`, so it gets the same |
+| F3.1 | Done | `proxmox/defaults.yaml` (every default in 3.1's mapping, equal to today's `vars.yaml`) and `proxmox/schema/site-proxmox.json`, `site-templates.json`, tested in `tests/test_site_settings.py` |
 | F2.9 | **Waiting for the user** | Move today's UI machine (VM 101): a `ui-host.yaml` run from the workstation, with the UI down for the copy. Needs a backup from the Secrets page first, and a quiet time |
 
 ### Phase 0 results (2026-12-20)

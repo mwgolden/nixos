@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/site/templates",
+  "title": "site/templates.yaml",
+  "description": "This site's NixOS templates, each with its release, its nixpkgs pin and its Proxmox VM (docs/plans/NIXOS-TEMPLATES.md, 3.1).",
+  "type": "object",
+  "properties": {
+    "default": {
+      "type": "string",
+      "description": "The template a host uses when neither it nor its network names one.",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "templates": {
+      "type": "object",
+      "description": "The templates, by name: lower case letters, digits and dashes, since names appear in Proxmox tags and VM names.",
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "description": "One template. Unset build settings come from site/proxmox.yaml, then proxmox/defaults.yaml.",
+        "properties": {
+          "release": {
+            "type": "string",
+            "description": "The NixOS release, such as \"26.05\". Also the stateVersion of hosts first made from it. Can't change: a new release is a new template.",
+            "pattern": "^[0-9]{2}\\.(05|11)$"
+          },
+          "nixpkgs": {
+            "type": "object",
+            "description": "The pin: what the template's ISO and its hosts build against. scripts/template-pin prints it.",
+            "properties": {
+              "branch": {
+                "type": "string",
+                "description": "The release branch, such as nixos-26.05.",
+                "pattern": "^nixos-[0-9]{2}\\.(05|11)$"
+              },
+              "rev": {
+                "type": "string",
+                "description": "The full commit on that branch.",
+                "pattern": "^[0-9a-f]{40}$"
+              },
+              "narHash": {
+                "type": "string",
+                "description": "The source's NAR hash, as flake.lock writes it (sha256-...).",
+                "pattern": "^sha256-[A-Za-z0-9+/]{43}=$"
+              },
+              "date": {
+                "type": "string",
+                "description": "The commit's UTC date, YYYY-MM-DD: the version suffix, and the age shown in the UI.",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+              }
+            },
+            "required": ["branch", "rev", "narHash", "date"],
+            "additionalProperties": false
+          },
+          "vm_id": {
+            "type": "integer",
+            "description": "The template's Proxmox VM ID, by default in 9000-9099.",
+            "minimum": 100
+          },
+          "vm_name": {
+            "type": "string",
+            "description": "The template VM's name. Defaults to the template's name.",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "x-advanced": true
+          },
+          "cores": {"type": "integer", "description": "Overrides the site's cores for this template's build and first clones.", "minimum": 1, "maximum": 64, "x-advanced": true},
+          "memory_mb": {"type": "integer", "description": "Overrides the site's memory_mb.", "minimum": 512, "maximum": 262144, "x-advanced": true},
+          "disk_size_gb": {"type": "integer", "description": "Overrides the site's disk_size_gb.", "minimum": 4, "x-advanced": true},
+          "disk_storage": {"type": "string", "description": "Overrides the site's disk_storage.", "x-advanced": true},
+          "cloudinit_storage": {"type": "string", "description": "Overrides the site's cloudinit_storage.", "x-advanced": true},
+          "cpu_type": {"type": "string", "description": "Overrides the site's cpu_type.", "enum": ["x86-64-v2-AES", "x86-64-v2", "host"], "x-advanced": true},
+          "eol": {
+            "type": "string",
+            "description": "When the release stops getting security fixes, YYYY-MM-DD. Only to override the rule: YY.05 ends 31 December, YY.11 on 30 June of the next year.",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "x-advanced": true
+          }
+        },
+        "required": ["release", "nixpkgs", "vm_id"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["default", "templates"],
+  "additionalProperties": false
+}
