@@ -662,7 +662,7 @@ class TestDataDiskConfiguration(unittest.TestCase):
 
     def test_playbook_passes_the_disk_and_finds_the_state(self):
         text = (ROOT / "playbooks" / "ui-host.yaml").read_text()
-        self.assertIn("proxmox_vm_data_disk: \"{{ ui_host | ui_host_data_disk(template_disk_storage) }}\"", text)
+        self.assertIn("proxmox_vm_data_disk: \"{{ ui_host | ui_host_data_disk(nixlab_site.disk_storage) }}\"", text)
         self.assertLess(text.index("tasks/ui-host-state.yml"), text.index("Install the UI machine's configuration"))
 
 

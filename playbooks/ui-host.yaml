@@ -69,7 +69,7 @@
     - name: Check the settings against the network files
       ansible.builtin.set_fact:
         ui_host_errors: >-
-          {{ ui_host | ui_host_errors(network_config_files, template_vm_id, template_ip,
+          {{ ui_host | ui_host_errors(network_config_files, nixlab_template_ids, nixlab_site.template_build.address,
                                       ui_host_keys | default(none)) }}
 
     - name: Report problems in the settings
@@ -148,10 +148,10 @@
         msg: >-
           {{ 'VM ' ~ ui_host.vm_id ~ ' (' ~ ui_host.name ~ ') exists; it would be checked and its configuration installed.'
              if ui_host_exists else
-             'VM ' ~ ui_host.vm_id ~ ' (' ~ ui_host.name ~ ') would be created: a full clone of VM ' ~ template_vm_id
+             'VM ' ~ ui_host.vm_id ~ ' (' ~ ui_host.name ~ ') would be created: a full clone of VM ' ~ nixlab_default_template.vm_id ~ ' (' ~ nixlab_default_template.name ~ ')'
              ~ ' on ' ~ (ui_host.storage | default("the template's storage"))
-             ~ ', untagged, with ' ~ (ui_host.cores | default(template_cores)) ~ ' cores and '
-             ~ (ui_host.memory_mb | default(template_memory_mb)) ~ ' MB, starting on its own address through cloud-init, then configured at '
+             ~ ', untagged, with ' ~ (ui_host.cores | default(nixlab_site.cores)) ~ ' cores and '
+             ~ (ui_host.memory_mb | default(nixlab_site.memory_mb)) ~ ' MB, starting on its own address through cloud-init, then configured at '
              ~ ui_host.ip ~ '.' }}
 
     - name: Stop here (ui_host_check_only)
@@ -160,7 +160,7 @@
 
     - name: Note where the UI machine goes
       ansible.builtin.set_fact:
-        ui_host_place: "{{ ui_host | ui_host_vm(network_config_files, network_bridge) }}"
+        ui_host_place: "{{ ui_host | ui_host_vm(network_config_files, nixlab_site.home_bridge) }}"
 
     - name: Create or update the UI machine's VM, and start it
       ansible.builtin.include_role:
@@ -171,11 +171,11 @@
         proxmox_vm_full_clone: true
         proxmox_vm_clone_storage: "{{ ui_host.storage | default('') }}"
         proxmox_vm_tags: []
-        proxmox_vm_cpu_type: "{{ vm_cpu_type }}"
-        proxmox_vm_cores: "{{ ui_host.cores | default(template_cores) }}"
-        proxmox_vm_memory_mb: "{{ ui_host.memory_mb | default(template_memory_mb) }}"
+        proxmox_vm_cpu_type: "{{ nixlab_site.cpu_type }}"
+        proxmox_vm_cores: "{{ ui_host.cores | default(nixlab_site.cores) }}"
+        proxmox_vm_memory_mb: "{{ ui_host.memory_mb | default(nixlab_site.memory_mb) }}"
         # /var/lib/nixlab's own disk (docs/plans/NIXOS-TEMPLATES.md, 3.12).
-        proxmox_vm_data_disk: "{{ ui_host | ui_host_data_disk(template_disk_storage) }}"
+        proxmox_vm_data_disk: "{{ ui_host | ui_host_data_disk(nixlab_site.disk_storage) }}"
         # A new clone boots on its own address on the home LAN.
         proxmox_vm_net0_bridge: "{{ ui_host_place.final.bridge }}"
         proxmox_vm_cloudinit: "{{ ui_host_place.final | proxmox_cloudinit_wanted }}"
@@ -184,7 +184,7 @@
       ansible.builtin.set_fact:
         ui_host_places: >-
           {{ ui_host | ui_host_places(proxmox_vm_config.description | default(''),
-                                      proxmox_vm_new_clone, template_ip) }}
+                                      proxmox_vm_new_clone, nixlab_site.template_build.address) }}
 
     # A new clone arrives at its address with the template's host key,
     # which may differ from the one recorded there by a VM that used it.
@@ -239,7 +239,7 @@
           {{ (proxmox_vm_config.net0 | default('') | regex_search('=([0-9A-Fa-f:]{17})', '\1') or ['']) | first | lower }}
         connect:
           ip: "{{ ui_host_connect_ip }}"
-          bridge: "{{ (proxmox_vm_config.net0 | default('') | regex_search('bridge=([^,]+)', '\\1') or [network_bridge]) | first }}"
+          bridge: "{{ (proxmox_vm_config.net0 | default('') | regex_search('bridge=([^,]+)', '\\1') or [nixlab_site.home_bridge]) | first }}"
           via_router: ""
           ssh_args: "{{ ui_host_place.final.ssh_args }}"
         final: "{{ ui_host_place.final }}"
