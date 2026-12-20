@@ -14,6 +14,11 @@
 #   tls/        the UI's certificate and key, from nixlab-ui-cert
 #
 # Until the checkout and virtualenv are there, the service doesn't start.
+{% if ui_host_state_on_data_disk | default(false) %}
+#
+# {{ ui_host_home }} is the data disk (serial nixlab-data), so the root disk
+# stays the template's (docs/plans/NIXOS-TEMPLATES.md, 3.12).
+{% endif %}
 {% if ui_host_tls %}
 #
 # HTTPS (roadmap S9.2): nixlab-ui-cert, daily, renews the UI's token and
@@ -115,6 +120,17 @@ in
     shell = pkgs.bash;
   };
 
+{% if ui_host_state_on_data_disk | default(false) %}
+  # Everything the UI keeps. nofail: without the disk the machine still
+  # boots and answers SSH, and the UI's units, which require this mount,
+  # fail rather than start on an empty folder on the root disk.
+  fileSystems.${home} = {
+    device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_nixlab-data";
+    fsType = "ext4";
+    options = [ "nofail" ];
+  };
+
+{% endif %}
   systemd.tmpfiles.rules = [
     "d ${home}/ui 0700 nixlab nixlab -"
     "d ${home}/keys 0700 nixlab nixlab -"
@@ -144,6 +160,9 @@ in
     wants = [ "network-online.target" ];
     after = [ "network-online.target" ];
     unitConfig.ConditionPathExists = runsFrom;
+{% if ui_host_state_on_data_disk | default(false) %}
+    unitConfig.RequiresMountsFor = [ home ];
+{% endif %}
 
     path = playbookPath;
 
@@ -194,6 +213,9 @@ in
     # The switch comes before the install step brings new code, and the
     # timer may fire at once: skipped, not failed, until the code has it.
     unitConfig.ConditionPathExists = runsFrom ++ [ "${home}/nixos/ui/server/tlscert.py" ];
+{% if ui_host_state_on_data_disk | default(false) %}
+    unitConfig.RequiresMountsFor = [ home ];
+{% endif %}
     environment = tls // {
       PYTHONPATH = "${home}/nixos";
       LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib pkgs.zlib ];

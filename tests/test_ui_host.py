@@ -560,7 +560,7 @@ TLS = {"url": "https://192.168.1.20:8200", "ca_file": "secrets/home/openbao-tls.
        "names": ["nixlab.home.arpa", "192.168.1.2"]}
 
 
-def render_configuration(out, tls):
+def render_configuration(out, tls, on_data_disk=False):
     """The files ui-host.yaml installs in /etc/nixos, with the same variables."""
     import jinja2
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
@@ -568,7 +568,7 @@ def render_configuration(out, tls):
     values = dict(ui_host_home="/var/lib/nixlab", ui_host_port=8470, ui_host_allow=["192.168.1.0/24"],
                   ui_host_admin_keys=[KEY.strip()], host_name="nixlab", host_ip="192.168.1.2",
                   host_prefix_length=24, host_gateway="192.168.1.1", host_nameserver="192.168.1.1",
-                  final={"ip": "192.168.1.2"}, ui_host_tls=tls)
+                  final={"ip": "192.168.1.2"}, ui_host_tls=tls, ui_host_state_on_data_disk=on_data_disk)
     for src, dst in (("ui-host/configuration.nix.j2", "configuration.nix"), ("modules/common.nix", "common.nix"),
                      ("modules/network.nix.j2", "network.nix")):
         (out / dst).write_text(env.from_string((ROOT / src).read_text()).render(**values))
@@ -616,16 +616,55 @@ class TestTls(unittest.TestCase):
             self.assertNotIn(unwanted, text)
 
 
+class TestDataDiskConfiguration(unittest.TestCase):
+    """The data disk is mounted only once the state is on it (F2.2, F2.3)."""
+
+    def render(self, tls, on_data_disk):
+        out = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        render_configuration(out, tls, on_data_disk)
+        return (out / "configuration.nix").read_text()
+
+    def test_mounted_and_required_when_on_the_data_disk(self):
+        text = self.render(TLS, True)
+        self.assertIn('fileSystems.${home} = {', text)
+        self.assertIn('device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_nixlab-data";', text)
+        self.assertIn('options = [ "nofail" ];', text)
+        # The UI and its certificate renewal both require the mount.
+        self.assertEqual(text.count("unitConfig.RequiresMountsFor = [ home ];"), 2)
+
+    def test_without_a_certificate_only_the_ui_requires_it(self):
+        self.assertEqual(self.render({}, True).count("unitConfig.RequiresMountsFor = [ home ];"), 1)
+
+    def test_not_mounted_while_the_state_is_on_the_root_disk(self):
+        text = self.render(TLS, False)
+        self.assertNotIn("fileSystems", text)
+        self.assertNotIn("RequiresMountsFor", text)
+
+    def test_state_tasks_parse(self):
+        tasks = yaml.safe_load((ROOT / "playbooks" / "tasks" / "ui-host-state.yml").read_text())
+        names = [t["name"] for t in tasks]
+        self.assertIn("Stop for a person to look", names)
+        fmt = next(t for t in tasks if t["name"].startswith("Format"))
+        # Only a disk with no file system is formatted.
+        self.assertIn("fstype | length == 0", fmt["when"])
+
+    def test_playbook_passes_the_disk_and_finds_the_state(self):
+        text = (ROOT / "playbooks" / "ui-host.yaml").read_text()
+        self.assertIn("proxmox_vm_data_disk: \"{{ ui_host | ui_host_data_disk(template_disk_storage) }}\"", text)
+        self.assertLess(text.index("tasks/ui-host-state.yml"), text.index("Install the UI machine's configuration"))
+
+
 @unittest.skipUnless(os.environ.get("NIXLAB_TEST_NIX") == "1", "set NIXLAB_TEST_NIX=1 to evaluate with Nix")
 class TestNixConfiguration(unittest.TestCase):
     """Renders the files ui-host.yaml installs in /etc/nixos, with the same
     variables, and evaluates the system they make, with and without a
     certificate to get."""
 
-    def evaluate(self, tls):
+    def evaluate(self, tls, on_data_disk=False):
         out = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, out)
-        render_configuration(out, tls)
+        render_configuration(out, tls, on_data_disk)
         system = ('(f.inputs.nixpkgs.lib.nixosSystem { system = "x86_64-linux"; '
                   'modules = [ /cfg/configuration.nix ]; }).config')
         expr = (f'let f = builtins.getFlake "path:/repo"; c = {system}; in {{ '
@@ -638,7 +677,10 @@ class TestNixConfiguration(unittest.TestCase):
                 'certExec = c.systemd.services.nixlab-ui-cert.serviceConfig.ExecStart or ""; '
                 'timer = c.systemd.timers.nixlab-ui-cert.wantedBy or []; '
                 'ca = builtins.hasAttr "nixlab/openbao-ca.crt" c.environment.etc; '
-                'rules = c.networking.firewall.extraInputRules; nixld = c.programs.nix-ld.enable; }')
+                'rules = c.networking.firewall.extraInputRules; nixld = c.programs.nix-ld.enable; '
+                'mount = c.fileSystems."/var/lib/nixlab".device or ""; '
+                'uiRequires = c.systemd.services.nixlab-ui.unitConfig.RequiresMountsFor or []; '
+                'certRequires = c.systemd.services.nixlab-ui-cert.unitConfig.RequiresMountsFor or []; }')
         result = subprocess.run(
             ["docker", "run", "--rm", "-v", f"{ROOT}:/repo:ro", "-v", f"{out}:/cfg:ro", "nixos-lab:nix",
              "nix", "--extra-experimental-features", "nix-command flakes", "eval", "--json", "--impure",
@@ -659,6 +701,13 @@ class TestNixConfiguration(unittest.TestCase):
         self.assertEqual(got["env"]["NIXLAB_UI_PORT"], "8470")
         self.assertNotIn("NIXLAB_UI_LISTEN", got["env"])
         self.assertEqual((got["caps"], got["cert"], got["timer"], got["ca"]), ([], {}, [], False))
+        self.assertEqual((got["mount"], got["uiRequires"]), ("", []))
+
+    def test_evaluates_with_the_state_on_the_data_disk(self):
+        got = self.evaluate(TLS, on_data_disk=True)
+        self.assertEqual(got["mount"], "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_nixlab-data")
+        self.assertEqual(got["uiRequires"], ["/var/lib/nixlab"])
+        self.assertEqual(got["certRequires"], ["/var/lib/nixlab"])
 
     def test_evaluates_with_a_certificate(self):
         got = self.evaluate(TLS)

@@ -1,0 +1,96 @@
+# Finds where the UI machine's state (/var/lib/nixlab) is, and readies its
+# data disk (docs/plans/NIXOS-TEMPLATES.md, 3.12). Imported by
+# playbooks/ui-host.yaml on the UI machine, with become: true, before its
+# configuration is installed. Sets:
+#   ui_host_state               ui_host_state_action's answer: none, move or stop
+#   ui_host_state_on_data_disk  whether the configuration mounts the disk
+# Only reads, except that it formats a data disk that has no file system
+# yet, and grows the file system of one that is in use and was grown.
+
+- name: Wait for the data disk to appear
+  ansible.builtin.wait_for:
+    path: "{{ ui_host_data_disk_link }}"
+    timeout: 60
+  failed_when: false
+
+- name: Find the data disk and what holds {{ ui_host_home }}
+  ansible.builtin.shell: |
+    set -eu
+    dev=$(readlink -f {{ ui_host_data_disk_link }} 2>/dev/null || true)
+    [ -b "$dev" ] || dev=""
+    # A new clone has no {{ ui_host_home }} until its first switch.
+    path={{ ui_host_home }}; [ -e "$path" ] || path=$(dirname "$path")
+    echo "device=$dev"
+    echo "target=$(findmnt -n -o TARGET --target "$path")"
+    echo "source=$(findmnt -n -o SOURCE --target "$path")"
+    echo "fstype=$( [ -n "$dev" ] && blkid -o value -s TYPE "$dev" || true)"
+  register: ui_host_state_probe
+  changed_when: false
+  check_mode: false
+
+- name: Note what was found
+  ansible.builtin.set_fact:
+    ui_host_state_found: >-
+      {{ dict(ui_host_state_probe.stdout_lines | select('search', '=')
+              | map('split', '=', 1) | list) }}
+
+# Read-only, and only when the disk has a file system but isn't where the
+# state is: whatever is on it decides between a move and a stop.
+- name: List what is on the data disk
+  ansible.builtin.shell: |
+    set -eu
+    if [ "{{ ui_host_state_found.target }}" = "{{ ui_host_home }}" ]; then
+      find {{ ui_host_home }} -mindepth 1 -maxdepth 1 -printf '%f\n'
+    else
+      dir=$(mktemp -d /run/nixlab-data-check.XXXXXX)
+      mount -o ro "{{ ui_host_state_found.device }}" "$dir"
+      find "$dir" -mindepth 1 -maxdepth 1 -printf '%f\n' || true
+      umount "$dir"; rmdir "$dir"
+    fi
+  register: ui_host_state_entries
+  changed_when: false
+  check_mode: false
+  when:
+    - ui_host_state_found.device | length > 0
+    - ui_host_state_found.fstype | length > 0
+
+- name: Decide what to do with the state
+  ansible.builtin.set_fact:
+    ui_host_state: >-
+      {{ ui_host_state_found
+         | combine({'entries': ui_host_state_entries.stdout_lines
+                    if ui_host_state_entries is not skipped else none})
+         | ui_host_state_action }}
+
+- name: Say where the state is
+  ansible.builtin.debug:
+    msg: "{{ ui_host_state.reason }}"
+
+- name: Stop for a person to look
+  ansible.builtin.fail:
+    msg: >-
+      {{ ui_host_state.reason }}
+      {{ ('On the data disk: ' ~ ui_host_state.files | join(', ') ~ '.') if ui_host_state.files else '' }}
+  when: ui_host_state.action == 'stop'
+
+# Only a disk with no file system is formatted, so nothing on it is ever
+# wiped. One in use that was grown gets its file system grown.
+- name: Format the new data disk, or grow its file system
+  community.general.filesystem:
+    dev: "{{ ui_host_data_disk_link }}"
+    fstype: ext4
+    resizefs: "{{ ui_host_state.action == 'none' }}"
+  when: ui_host_state_found.fstype | length == 0 or ui_host_state.action == 'none'
+
+- name: Note whether the configuration mounts it
+  ansible.builtin.set_fact:
+    ui_host_state_on_data_disk: "{{ ui_host_state.action == 'none' }}"
+
+# Until the move exists (story F2.5), the state stays where it is.
+- name: Say that the state stays on the root disk for now
+  ansible.builtin.debug:
+    msg: >-
+      The state stays on the root disk for now: moving it to the data disk isn't
+      built yet (docs/plans/NIXOS-TEMPLATES.md, F2.5). The data disk is attached
+      and formatted, and not mounted.
+  when: ui_host_state.action == 'move'
