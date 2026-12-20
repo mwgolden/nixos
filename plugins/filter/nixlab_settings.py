@@ -292,6 +292,11 @@ def load_texts(code_root, texts, site_label=""):
 
     values, sources = merge(defaults, site)
     errors += schema_problems(schema, values, f"{shown}:")
+    build = values.get("template_build")
+    if isinstance(build, dict) and build.get("gateway") and not build.get("nameserver"):
+        # The DNS server during a build is the gateway unless the site says otherwise.
+        build["nameserver"] = build["gateway"]
+        sources["template_build.nameserver"] = "default"
     if shown == VARS_FILE:
         sources = {k: ("vars.yaml" if v == "site" else v) for k, v in sources.items()}
     return {"values": values, "sources": sources, "errors": errors, "legacy": legacy(values, template),
@@ -320,6 +325,12 @@ def load(code_root, site_dir):
 def nixlab_settings(code_root, site_dir):
     """Ansible filter: load(code_root, site_dir)."""
     return load(os.path.realpath(code_root), os.path.realpath(site_dir) if site_dir else "")
+
+
+def template_ids(loaded):
+    """Every declared template's VM ID, sorted."""
+    templates = (loaded.get("templates") or {}).get("templates") or {}
+    return sorted(t["vm_id"] for t in templates.values() if isinstance(t, dict) and isinstance(t.get("vm_id"), int))
 
 
 def site_dir(code_root, environ=os.environ):
@@ -365,7 +376,7 @@ def main(argv, environ=os.environ):
 
 class FilterModule:
     def filters(self):
-        return {"nixlab_settings": nixlab_settings}
+        return {"nixlab_settings": nixlab_settings, "nixlab_template_ids": template_ids}
 
 
 if __name__ == "__main__":

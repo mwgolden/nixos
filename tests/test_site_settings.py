@@ -149,7 +149,8 @@ class Loader(unittest.TestCase):
         self.assertEqual(got["sources"]["memory_mb"], "default")
         # One level down: the site's address and gateway, the default prefix.
         self.assertEqual(got["values"]["template_build"],
-                         {"prefix_length": 24, "address": "10.0.0.10", "gateway": "10.0.0.1"})
+                         {"prefix_length": 24, "address": "10.0.0.10", "gateway": "10.0.0.1",
+                          "nameserver": "10.0.0.1"})  # the DNS server defaults to the gateway
         self.assertEqual(got["sources"]["template_build.prefix_length"], "default")
         self.assertEqual(got["sources"]["template_build.address"], "site")
 

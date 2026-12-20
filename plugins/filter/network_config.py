@@ -591,8 +591,11 @@ def _known_ports(host, hosts):
 
 class _Checker:
     def __init__(self, template_vm_id, template_ip):
+        # template_vm_id: one template's VM ID, or every template's (a list):
+        # no host may have one (docs/plans/NIXOS-TEMPLATES.md, 3.7).
         self.errors = []
-        self.template_vm_id = _int(template_vm_id)
+        ids = template_vm_id if isinstance(template_vm_id, (list, tuple, set)) else [template_vm_id]
+        self.template_vm_ids = {i for i in map(_int, ids) if i is not None}
         self.template_ip = _addr(template_ip)
         # Per network: host name -> "where it was first seen".
         self.names = {}
@@ -830,8 +833,8 @@ class _Checker:
         vm_id = _int(host.get("vm_id"))
         if vm_id is None or not 100 <= vm_id <= 999999999:
             self.error(where, f"vm_id must be a number from 100 to 999999999, not '{host.get('vm_id')}'.")
-        elif vm_id == self.template_vm_id:
-            self.error(where, f"vm_id {vm_id} is the template's ID.")
+        elif vm_id in self.template_vm_ids:
+            self.error(where, f"vm_id {vm_id} is the template's ID: a template's VM can't be a host.")
         else:
             self.unique(self.vm_ids, vm_id, where, "vm_id")
 

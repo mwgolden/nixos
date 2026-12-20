@@ -34,6 +34,9 @@ def _addr(value):
 def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=None):
     """Every problem with the settings, given every network file.
 
+    template_vm_id: a template's VM ID, or every template's (a list).
+    template_ip: the template build's address.
+
     settings: the parsed settings file. network_files: network_config's
     network_config_files ([{file, config}]), already checked on their own.
     keys: path -> the file's contents, for admin_key_files (None skips).
@@ -53,7 +56,8 @@ def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=No
     vm_id = _int(settings["vm_id"])
     if vm_id is None or not 100 <= vm_id <= 999999999:
         errors.append(f"{where}: vm_id must be a whole number from 100 up.")
-    elif vm_id == int(template_vm_id):
+    elif vm_id in {int(i) for i in (template_vm_id if isinstance(template_vm_id, (list, tuple, set))
+                                      else [template_vm_id])}:
         errors.append(f"{where}: vm_id {vm_id} is the template's.")
 
     name = settings["name"]

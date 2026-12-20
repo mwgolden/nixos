@@ -15,8 +15,17 @@
 # them. Until story F5.6, a folder without site/proxmox.yaml uses the code's
 # proxmox/vars.yaml instead.
 #
-# It sets the variables proxmox/vars.yaml did, under the same names, so
-# nothing else has to change yet. -e still overrides any of them.
+# It sets:
+#   nixlab_site              the merged values (cores, memory_mb, cpu_type,
+#                            home_bridge, disk_storage, template_build...)
+#   nixlab_default_template  site/templates.yaml's default, resolved
+#                            (plugins/filter/nixos_templates.py)
+#   nixlab_template_ids      every declared template's VM ID
+#   proxmox_api_host, proxmox_api_user, proxmox_api_token_id,
+#   proxmox_validate_certs, proxmox_node, iso_storage, isolated_bridge and
+#   install_disk, the names the Proxmox modules and scripts use
+# and, until story F5.6, the old template_* names too. -e still overrides
+# any of them.
 
 - name: Load the settings
   ansible.builtin.set_fact:
@@ -40,6 +49,9 @@
 
 - name: Use the settings
   ansible.builtin.set_fact:
+    nixlab_site: "{{ nixlab_settings_loaded['values'] }}"
+    nixlab_default_template: "{{ nixlab_settings_loaded | nixlab_template }}"
+    nixlab_template_ids: "{{ nixlab_settings_loaded | nixlab_template_ids }}"
     proxmox_api_host: "{{ nixlab_settings_loaded.legacy.proxmox_api_host }}"
     proxmox_api_user: "{{ nixlab_settings_loaded.legacy.proxmox_api_user }}"
     proxmox_api_token_id: "{{ nixlab_settings_loaded.legacy.proxmox_api_token_id }}"
