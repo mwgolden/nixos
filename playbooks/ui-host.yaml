@@ -4,6 +4,7 @@
 #   source proxmox/.env
 #   ansible-playbook playbooks/ui-host.yaml
 #   ansible-playbook playbooks/ui-host.yaml -e ui_host_check_only=true   # checks, changes nothing
+#   ansible-playbook playbooks/ui-host.yaml -e ui_host_remove_old_state=true   # after the state moved
 #
 # Before anything changes it checks that the address is in reserved: in the
 # home network's file, that no network file's host has the VM ID or the
@@ -14,7 +15,10 @@
 # so a template rebuild can't break it, with no project tags, so
 # destroy-network and pruning never touch it. It gets a data disk for
 # /var/lib/nixlab (docs/plans/NIXOS-TEMPLATES.md, 3.12), which is mounted
-# there once the state is on it (tasks/ui-host-state.yml). A new clone gets its own
+# there once the state is on it (tasks/ui-host-state.yml). A machine whose
+# state is still on its root disk has it moved there once, with the UI
+# down for the copy (tasks/ui-host-move-state.yml); the old copy is kept
+# until -e ui_host_remove_old_state=true. A new clone gets its own
 # address through its cloud-init drive before it first starts, as deployed
 # VMs do. It starts it, finds it, checks it is VM vm_id by its MAC address
 # and gives it its own SSH host keys, as deploys do, then installs its
@@ -332,6 +336,16 @@
         - id nixlab
         - nft list chain inet nixos-fw input-allow
       changed_when: false
+
+    # Once, on a machine whose state is still on its root disk: an existing
+    # one, or a new clone, whose state is only what the switch just made.
+    - name: Move the UI's state to its data disk
+      ansible.builtin.include_tasks: tasks/ui-host-move-state.yml
+      when: ui_host_state.action == 'move'
+
+    - name: Remove the UI's old state (ui_host_remove_old_state)
+      ansible.builtin.include_tasks: tasks/ui-host-old-state.yml
+      when: ui_host_remove_old_state | default(false) | bool
 
     - name: Install what the UI runs from
       ansible.builtin.import_tasks: tasks/ui-host-install.yml

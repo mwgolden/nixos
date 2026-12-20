@@ -1,0 +1,45 @@
+# Removes the UI machine's old state, /var/lib/nixlab.pre-data-disk, left
+# by the move to its data disk (docs/plans/NIXOS-TEMPLATES.md, 3.12, story
+# F2.7). Imported by playbooks/ui-host.yaml with
+# -e ui_host_remove_old_state=true, on the UI machine, with become: true,
+# after tasks/ui-host-state.yml.
+#
+# Only while /var/lib/nixlab is mounted from the data disk, so the copy in
+# use is never the one removed.
+
+- name: Look for the old state
+  ansible.builtin.stat:
+    path: "{{ ui_host_home }}.pre-data-disk"
+  register: ui_host_old_state
+
+- name: Require the state to be on the data disk
+  ansible.builtin.assert:
+    that:
+      - ui_host_state.action == 'none'
+      - ui_host_state_found.target == ui_host_home
+      - ui_host_state_found.source == ui_host_state_found.device
+    fail_msg: >-
+      {{ ui_host_home }} isn't mounted from the data disk ({{ ui_host_state.reason }}), so
+      {{ ui_host_home }}.pre-data-disk may be the only copy. Nothing was removed.
+    quiet: true
+  when: ui_host_old_state.stat.exists
+
+- name: Measure it
+  ansible.builtin.command:
+    cmd: du -sh {{ ui_host_home }}.pre-data-disk
+  register: ui_host_old_state_size
+  changed_when: false
+  when: ui_host_old_state.stat.exists
+
+- name: Remove the old state
+  ansible.builtin.file:
+    path: "{{ ui_host_home }}.pre-data-disk"
+    state: absent
+  when: ui_host_old_state.stat.exists
+
+- name: Say what was removed
+  ansible.builtin.debug:
+    msg: >-
+      {{ ('Removed ' ~ ui_host_home ~ '.pre-data-disk (' ~ ui_host_old_state_size.stdout.split()[0] ~ ').')
+         if ui_host_old_state.stat.exists else
+         'There is no ' ~ ui_host_home ~ '.pre-data-disk to remove.' }}

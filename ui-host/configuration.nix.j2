@@ -151,6 +151,8 @@ in
     pkgs.nodejs_22
     pkgs.git
     pkgs.qrencode
+    # Moves /var/lib/nixlab to its data disk (playbooks/tasks/ui-host-move-state.yml).
+    pkgs.rsync
     nixlab-ui
   ];
 

@@ -655,6 +655,75 @@ class TestDataDiskConfiguration(unittest.TestCase):
         self.assertLess(text.index("tasks/ui-host-state.yml"), text.index("Install the UI machine's configuration"))
 
 
+def _task_names(tasks):
+    """Every task's name, inside blocks and rescues too, in order."""
+    names = []
+    for t in tasks:
+        names.append(t.get("name", ""))
+        for key in ("block", "rescue", "always"):
+            names += _task_names(t.get(key) or [])
+    return names
+
+
+class TestStateMove(unittest.TestCase):
+    """The move of /var/lib/nixlab to the data disk, its rollback and the
+    removal of the old copy (3.12, F2.5-F2.7)."""
+
+    def tasks(self, name):
+        return yaml.safe_load((ROOT / "playbooks" / "tasks" / name).read_text())
+
+    def test_order_in_the_playbook(self):
+        text = (ROOT / "playbooks" / "ui-host.yaml").read_text()
+        text = text[text.index("- name: Configure the UI machine"):]
+        order = [text.index(x) for x in ("tasks/ui-host-state.yml", "Install the UI machine's configuration",
+                                          "tasks_from: switch", "tasks/ui-host-move-state.yml",
+                                          "tasks/ui-host-old-state.yml", "tasks/ui-host-install.yml")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("when: ui_host_state.action == 'move'", text)
+
+    def test_refuses_while_a_run_holds_a_lock_before_stopping_anything(self):
+        names = _task_names(self.tasks("ui-host-move-state.yml"))
+        self.assertLess(names.index("Require no run in progress"), names.index("Stop the UI and its timers"))
+        self.assertLess(names.index("Require no old copy"), names.index("Stop the UI and its timers"))
+        text = (ROOT / "playbooks" / "tasks" / "ui-host-move-state.yml").read_text()
+        self.assertIn('flock -n -x "$f" true', text)
+
+    def test_copy_is_checked_by_content(self):
+        text = (ROOT / "playbooks" / "tasks" / "ui-host-move-state.yml").read_text()
+        self.assertIn("rsync -aHAX --numeric-ids {{ ui_host_home }}/ {{ ui_host_move_staging }}/", text)
+        self.assertIn("--dry-run --checksum --itemize-changes", text)
+
+    def test_both_failures_put_things_back(self):
+        tasks = self.tasks("ui-host-move-state.yml")
+        blocks = [t for t in tasks if "block" in t]
+        self.assertEqual(len(blocks), 2)
+        copy, switch = blocks
+        self.assertIn("Start the UI again", _task_names(copy["rescue"]))
+        rescue = _task_names(switch["rescue"])
+        for name in ("Unmount the data disk", "Put the old state back", "Install the configuration without the mount",
+                     "Switch back to the generation from before the move", "Start the UI again", "Report the rollback"):
+            self.assertIn(name, rescue)
+        # The rollback goes to the recorded generation, never --rollback.
+        text = (ROOT / "playbooks" / "tasks" / "ui-host-move-state.yml").read_text()
+        self.assertIn("--switch-generation", text)
+        self.assertNotIn("--rollback", text)
+
+    def test_checks_compare_before_and_after(self):
+        text = (ROOT / "playbooks" / "tasks" / "ui-host-move-state.yml").read_text()
+        self.assertIn("loop: [selected, runs, networks, head]", text)
+        self.assertIn("ui_host_move_test_fail", text)
+
+    def test_old_state_removed_only_from_the_data_disk(self):
+        tasks = self.tasks("ui-host-old-state.yml")
+        names = _task_names(tasks)
+        self.assertLess(names.index("Require the state to be on the data disk"), names.index("Remove the old state"))
+        require = next(t for t in tasks if t["name"] == "Require the state to be on the data disk")
+        self.assertIn("ui_host_state_found.source == ui_host_state_found.device", require["ansible.builtin.assert"]["that"])
+
+    def test_rsync_is_installed(self):
+        self.assertIn("pkgs.rsync", (ROOT / "ui-host" / "configuration.nix.j2").read_text())
+
+
 @unittest.skipUnless(os.environ.get("NIXLAB_TEST_NIX") == "1", "set NIXLAB_TEST_NIX=1 to evaluate with Nix")
 class TestNixConfiguration(unittest.TestCase):
     """Renders the files ui-host.yaml installs in /etc/nixos, with the same

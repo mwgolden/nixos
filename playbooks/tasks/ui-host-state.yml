@@ -85,12 +85,3 @@
 - name: Note whether the configuration mounts it
   ansible.builtin.set_fact:
     ui_host_state_on_data_disk: "{{ ui_host_state.action == 'none' }}"
-
-# Until the move exists (story F2.5), the state stays where it is.
-- name: Say that the state stays on the root disk for now
-  ansible.builtin.debug:
-    msg: >-
-      The state stays on the root disk for now: moving it to the data disk isn't
-      built yet (docs/plans/NIXOS-TEMPLATES.md, F2.5). The data disk is attached
-      and formatted, and not mounted.
-  when: ui_host_state.action == 'move'
