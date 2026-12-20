@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
-# Build the NixOS installer ISO, upload it to Proxmox and turn VM 110 into
-# a NixOS template.
+# Build a NixOS template's installer ISO from its nixpkgs pin, upload it to
+# Proxmox and turn the template's VM (110 for nixos-2605) into a NixOS
+# template. The template comes from site/templates.yaml: --template, else
+# its default (docs/plans/NIXOS-TEMPLATES.md, 3.2).
 #
 # On a workstation the ISO is built in the project's Docker image (its nix
 # stage). With NIXLAB_NATIVE_NIX=1, as on the UI machine, which is NixOS, it
 # is built with the machine's own Nix instead.
 #
-# Usage: ./bootstrap.sh [--force] [--check | --iso-only] [-- <extra ansible-playbook args>]
+# Usage: ./bootstrap.sh [--template <name>] [--force] [--check | --iso-only] [-- <extra ansible-playbook args>]
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./bootstrap.sh [--force] [--check | --iso-only] [-- <extra ansible-playbook args>]
+Usage: ./bootstrap.sh [--template <name>] [--force] [--check | --iso-only] [-- <extra ansible-playbook args>]
 
-  --force      Destroy VM 110 first if it already exists.
+  --template   The template to build, from site/templates.yaml (default: its
+               default). Its ISO is built from its nixpkgs pin.
+  --force      Destroy the template's VM first if it already exists.
   --check      Only check the prerequisites, then stop.
   --iso-only   Only build the ISO; print its path on the last line.
   --           Pass the remaining arguments to ansible-playbook (e.g. -- -vv).
@@ -27,10 +31,12 @@ step() { printf '\n==> %s\n' "$*"; }
 
 force=false
 mode=all
+template=""
 ansible_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --force) force=true ;;
+    --template) [ $# -ge 2 ] || { usage >&2; exit 2; }; template="$2"; shift ;;
     --check) mode=check ;;
     --iso-only) mode=iso ;;
     -h|--help) usage; exit 0 ;;
@@ -120,6 +126,11 @@ settings_python=python3
 installer_env="$("$settings_python" plugins/filter/nixlab_settings.py installer-env)" \
   || die "the settings have problems (above)"
 eval "$installer_env"
+# The template: its name, VM ID and nixpkgs pin (docs/plans/NIXOS-TEMPLATES.md, 3.2).
+template_env="$("$settings_python" plugins/filter/nixos_templates.py template-env ${template:+"$template"})" \
+  || die "no such template (above)"
+eval "$template_env"
+echo "Template: $NIXLAB_TEMPLATE_NAME (NixOS $NIXLAB_TEMPLATE_RELEASE, VM $NIXLAB_TEMPLATE_VM_ID, nixpkgs ${NIXLAB_TEMPLATE_REV:0:7})"
 if $native_nix; then
   step "Building the installer ISO"
   iso_name="$(NIXOS_INSTALLER_AUTHORIZED_KEY="$installer_key" scripts/build-iso | tail -n 1)"
@@ -145,6 +156,7 @@ else
       -e NIXOS_INSTALLER_AUTHORIZED_KEY="$installer_key" \
       -e NIXOS_INSTALLER_ADDRESS -e NIXOS_INSTALLER_PREFIX_LENGTH \
       -e NIXOS_INSTALLER_GATEWAY -e NIXOS_INSTALLER_NAMESERVER \
+      -e NIXLAB_TEMPLATE_REV -e NIXLAB_TEMPLATE_NARHASH \
       nixos-lab:nix \
       scripts/build-iso | tail -n 1
   )"
@@ -157,7 +169,7 @@ fi
 
 step "Uploading the ISO and building the Proxmox template"
 ansible-playbook proxmox/bootstrap.yaml \
-  -e "{\"installer_iso\": \"$repo_root/build/$iso_name\", \"force_recreate\": $force}" \
+  -e "{\"installer_iso\": \"$repo_root/build/$iso_name\", \"force_recreate\": $force, \"template\": \"$NIXLAB_TEMPLATE_NAME\"}" \
   "${ansible_args[@]}"
 
-step "Done: VM 110 is now a NixOS template"
+step "Done: VM $NIXLAB_TEMPLATE_VM_ID is now the NixOS template $NIXLAB_TEMPLATE_NAME"

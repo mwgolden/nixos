@@ -141,7 +141,51 @@ def template_errors(templates, host_vm_ids=(), host_vm_names=()):
     return errors
 
 
+def template_env(template):
+    """A resolved template as shell lines exporting NIXLAB_TEMPLATE_NAME,
+    _RELEASE, _VM_ID, _REV and _NARHASH (bootstrap.sh evaluates them)."""
+    pin = template.get("nixpkgs") or {}
+    values = {"NIXLAB_TEMPLATE_NAME": template["name"], "NIXLAB_TEMPLATE_RELEASE": template.get("release"),
+              "NIXLAB_TEMPLATE_VM_ID": template.get("vm_id"), "NIXLAB_TEMPLATE_REV": pin.get("rev"),
+              "NIXLAB_TEMPLATE_NARHASH": pin.get("narHash")}
+    return "".join(f"export {k}={v}\n" for k, v in values.items())
+
+
+def main(argv, environ=None):
+    """python3 plugins/filter/nixos_templates.py template-env [<name>] prints
+    the template (the default when no name is given) as shell exports, from
+    the settings the playbooks read. Problems go to stderr, with status 1."""
+    import os
+    import sys
+    environ = os.environ if environ is None else environ
+    if len(argv) not in (2, 3) or argv[1] != "template-env":
+        print("usage: nixos_templates.py template-env [<name>]", file=sys.stderr)
+        return 2
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import nixlab_settings
+    root = nixlab_settings.OWN_ROOT
+    loaded = nixlab_settings.load(root, os.path.realpath(nixlab_settings.site_dir(root, environ)))
+    if loaded["errors"]:
+        print("The settings have problems:\n  " + "\n  ".join(loaded["errors"]), file=sys.stderr)
+        return 1
+    try:
+        template = nixlab_template(loaded, argv[2] if len(argv) == 3 else None)
+    except TemplateError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    if not (template.get("nixpkgs") or {}).get("rev"):
+        print(f"Template {template['name']} has no nixpkgs pin.", file=sys.stderr)
+        return 1
+    sys.stdout.write(template_env(template))
+    return 0
+
+
 class FilterModule:
     def filters(self):
         return {"nixlab_template": nixlab_template, "template_errors": template_errors,
                 "release_steps": release_steps, "release_eol": release_eol}
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main(sys.argv))

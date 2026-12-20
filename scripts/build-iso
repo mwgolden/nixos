@@ -17,8 +17,22 @@ for v in NIXOS_INSTALLER_ADDRESS NIXOS_INSTALLER_PREFIX_LENGTH NIXOS_INSTALLER_G
   [ -n "${!v:-}" ] || { echo "error: $v is not set (eval \"\$(python3 plugins/filter/nixlab_settings.py installer-env)\")" >&2; exit 1; }
 done
 
+# A template's pin (NIXLAB_TEMPLATE_REV and NIXLAB_TEMPLATE_NARHASH, from
+# site/templates.yaml through bootstrap.sh) replaces flake.lock's nixpkgs
+# for this build only: the lock file is never rewritten
+# (docs/plans/NIXOS-TEMPLATES.md, 3.2). The source's NAR hash must be the
+# template's, or nothing is built.
+override=()
+if [ -n "${NIXLAB_TEMPLATE_REV:-}" ]; then
+  [ -n "${NIXLAB_TEMPLATE_NARHASH:-}" ] || { echo "error: NIXLAB_TEMPLATE_REV without NIXLAB_TEMPLATE_NARHASH" >&2; exit 1; }
+  # Nix checks the hash given in the reference, and stops on a mismatch.
+  hash="$(printf '%s' "$NIXLAB_TEMPLATE_NARHASH" | sed 's/+/%2B/g; s|/|%2F|g; s/=/%3D/g')"
+  override=(--override-input nixpkgs "github:NixOS/nixpkgs/$NIXLAB_TEMPLATE_REV?narHash=$hash" --no-write-lock-file)
+  echo "nixpkgs: $NIXLAB_TEMPLATE_REV, with the template's NAR hash" >&2
+fi
+
 mkdir -p build
-out="$(nix build --impure --no-link --print-out-paths \
+out="$(nix build --impure --no-link --print-out-paths "${override[@]}" \
   .#nixosConfigurations.installer.config.system.build.isoImage)"
 iso="$(find "$out/iso" -name "*.iso" | head -n 1)"
 [ -n "$iso" ] || { echo "error: no ISO found in $out/iso" >&2; exit 1; }
