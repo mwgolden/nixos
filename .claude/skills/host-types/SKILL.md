@@ -19,7 +19,8 @@ Ask or work out:
 |---|---|
 | `name` | lowercase letters, digits and `-`; unique in its network. Its ID is `<network>.<name>`. On a home network it's also `<name>.home.arpa`, so it can't clash with another home host's name or alias. |
 | `type` | one of `HOST_TYPES` in `plugins/filter/network_config.py`. Not `router` (one per isolated network, made with the network). |
-| `vm_id` | free in Proxmox and in every network file, not the template's (110). The web UI suggests the next free one (`next_vm_id`). |
+| `vm_id` | free in Proxmox and in every network file, not a template's (`vm_id` in `site/templates.yaml`, 110 today) or a scratch ID (998, 999). The web UI suggests the next free one (`next_vm_id`). |
+| `template` | optional: a name from `site/templates.yaml`. Leave it out to use the network's `template:`, else the site's `default`. A new VM is cloned from it; on an existing host, changing it asks for a move, never a reclone (`networks/README.md#templates`). |
 | `ip` | in the zone's subnet, outside DHCP, not the gateway, not in the home file's `reserved`, unique across all networks. |
 | `zone` | `lan` (default) or `dmz`, only on an isolated network with a `dmz:` block. Published hosts belong in the DMZ; validation warns otherwise. |
 | `data_disk` | required for the types in `DATA_DISK_TYPES` (`size_gb`, `storage`). It can grow, never shrink. |
