@@ -31,6 +31,12 @@ class Template:
         return int(default["vm_id"]) if default else None
 
     @property
+    def template_name(self):
+        """The default template's name, as its tpl- tag has it."""
+        default = self.settings.default_template()
+        return str(default["name"]) if default else ""
+
+    @property
     def name(self):
         """The default template's VM name."""
         default = self.settings.default_template()
@@ -77,7 +83,8 @@ class Template:
 
     def status(self, refresh=False):
         vm, state = self.vm()
-        clones = self.proxmox.linked_clones(self.vm_id) if vm else {"known": state["available"], "error": state["error"], "clones": []}
+        clones = self.proxmox.linked_clones(self.vm_id, self.template_name) if vm else \
+            {"known": state["available"], "error": state["error"], "storage_type": "", "clones": []}
         return {
             "vm_id": self.vm_id,
             "name": self.name,
@@ -101,13 +108,20 @@ class Template:
             return None
         if not force:
             return f"VM {self.vm_id} ({vm['name']}) already exists. Rebuilding it replaces it."
-        clones = self.proxmox.linked_clones(self.vm_id)
+        # Per storage (docs/plans/NIXOS-TEMPLATES.md, 3.11): on LVM-thin a
+        # linked clone stands on its own once made, so a rebuild is allowed
+        # (the run asks for the template's name to be typed); on storage
+        # that records a parent, Proxmox won't delete a template whose base
+        # disk a VM uses.
+        clones = self.proxmox.linked_clones(self.vm_id, self.template_name)
         if not clones["known"]:
             return f"Can't check what was cloned from VM {self.vm_id}: {clones['error']}"
-        if clones["clones"]:
-            names = ", ".join(f"{c['name']} ({c['vmid']})" for c in clones["clones"])
-            return (f"VM {self.vm_id} can't be rebuilt from here while VMs that are or may be linked clones of it "
-                    f"exist, since Proxmox won't delete a template whose disk they use, and on LVM-thin storage it "
-                    f"doesn't say which they are: {names}. Destroy them first, or rebuild from a terminal with "
-                    f"./bootstrap.sh --force if you know they're full clones.")
+        if clones.get("storage_type") == "lvmthin":
+            return None
+        blocking = [c for c in clones["clones"] if c.get("base_disk")]
+        if blocking:
+            names = ", ".join(f"{c['name']} ({c['vmid']})" for c in blocking)
+            return (f"VM {self.vm_id} can't be rebuilt while VMs use its base disk, since Proxmox won't delete a "
+                    f"template under its linked clones on {clones.get('storage_type') or 'this'} storage: {names}. "
+                    f"Destroy or full-clone them first.")
         return None

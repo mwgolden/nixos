@@ -109,30 +109,37 @@ class Proxmox:
                 "template": bool(r.get("template")), "tags": r.get("tags") or ""} for r in rows]
         return {"available": True, "vms": sorted(vms, key=lambda v: v["vmid"]), "error": None}
 
-    def linked_clones(self, template_id):
-        """{"known": bool, "error": str or None, "clones": [{"vmid", "name", "why"}]}:
-        the VMs that are, or may be, linked clones of the template, which
-        Proxmox won't let the template be deleted under. Always read fresh:
-        it guards a rebuild.
+    def linked_clones(self, template_id, template_name=None):
+        """{"known": bool, "error": str or None, "storage_type": str,
+        "clones": [{"vmid", "name", "why", "base_disk"}]}: the VMs that are,
+        or may be, linked clones of the template, and the type of the
+        storage its disk is on. Always read fresh: it guards a rebuild
+        (docs/plans/NIXOS-TEMPLATES.md, 3.11).
 
         On storage such as ZFS or a directory, a linked clone's disk is named
-        after the template's (base-110-disk-0/vm-301-disk-0). On LVM-thin
-        (local-lvm) it's a thin snapshot named like any other disk, and the
-        API doesn't say what it was cloned from. So every VM this project
-        deployed (tagged nixlab) counts too, unless it's known to be
-        something else."""
+        after the template's (base-110-disk-0/vm-301-disk-0), and Proxmox
+        won't delete the template under it (base_disk true). On LVM-thin
+        (local-lvm) it's a thin snapshot named like any other disk, which
+        keeps working without its template; there only the VMs tagged
+        tpl-<template_name> (which run it) are listed."""
         state = self.vms(refresh=True)
         if not state["available"]:
-            return {"known": False, "error": state["error"], "clones": []}
+            return {"known": False, "error": state["error"], "storage_type": "", "clones": []}
         secret = token_secret(self.root)
         base = re.compile(rf"(^|[:/])base-{int(template_id)}-disk-\d+/")
         disk_key = re.compile(r"^(scsi|virtio|sata|ide|efidisk|tpmstate)\d+$")
         clones = []
+        storage_type = ""
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 api = self.client(self.settings, secret)
                 node = api.nodes(self.settings["proxmox_node"])
+                template_config = node.qemu(int(template_id)).config.get()
+                storage = next((str(v).split(":", 1)[0] for k, v in sorted(template_config.items())
+                                if disk_key.match(k) and isinstance(v, str) and ":" in v and "cloudinit" not in v), "")
+                if storage:
+                    storage_type = str((api.storage(storage).get() or {}).get("type", ""))
                 for vm in state["vms"]:
                     tags = set(re.split(r"[;, ]+", vm.get("tags") or ""))
                     # Templates, template builds and check VMs are never hosts
@@ -142,11 +149,12 @@ class Proxmox:
                         continue
                     config = node.qemu(vm["vmid"]).config.get()
                     if any(disk_key.match(k) and isinstance(v, str) and base.search(v) for k, v in config.items()):
-                        clones.append({"vmid": vm["vmid"], "name": vm["name"], "why": "its disk is on the template's"})
-                    elif "nixlab" in re.split(r"[;, ]+", vm.get("tags") or ""):
-                        clones.append({"vmid": vm["vmid"], "name": vm["name"],
-                                       "why": "deployed by this project, so possibly a linked clone"})
+                        clones.append({"vmid": vm["vmid"], "name": vm["name"], "base_disk": True,
+                                       "why": "its disk is on the template's"})
+                    elif template_name and f"tpl-{template_name}" in tags:
+                        clones.append({"vmid": vm["vmid"], "name": vm["name"], "base_disk": False,
+                                       "why": f"it runs {template_name}, so it may be a linked clone"})
         except Exception as err:  # noqa: BLE001
             message = str(err).replace(secret, "…") or type(err).__name__
-            return {"known": False, "error": f"Couldn't read Proxmox: {message}", "clones": []}
-        return {"known": True, "error": None, "clones": clones}
+            return {"known": False, "error": f"Couldn't read Proxmox: {message}", "storage_type": "", "clones": []}
+        return {"known": True, "error": None, "storage_type": storage_type, "clones": clones}

@@ -54,8 +54,18 @@ CONFIGS = {
 class FakeApi:
     """Enough of proxmoxer: nodes(n).qemu.get() and nodes(n).qemu(id).config.get()."""
 
-    def __init__(self, vms, configs):
+    def __init__(self, vms, configs, storage_type="lvmthin"):
         self.vms, self.configs, self.calls = vms, configs, []
+        self.storage_type = storage_type
+
+    def storage(self, name):
+        api = self
+
+        class Storage:
+            def get(self):
+                return {"storage": name, "type": api.storage_type}
+
+        return Storage()
 
     def nodes(self, node):
         api = self
@@ -86,8 +96,8 @@ class FakeApi:
         return Node()
 
 
-def make_proxmox(repo, vms):
-    api = FakeApi(vms, CONFIGS)
+def make_proxmox(repo, vms, storage_type="lvmthin"):
+    api = FakeApi(vms, CONFIGS, storage_type)
     (repo / "proxmox").mkdir(exist_ok=True)
     (repo / "proxmox" / ".env").write_text("export PROXMOX_TOKEN_SECRET=s\n")
     return Proxmox(repo, SETTINGS, client=lambda settings, secret: api), api
@@ -95,8 +105,11 @@ def make_proxmox(repo, vms):
 
 ALL = [{"vmid": 110, "name": "nixos-template", "template": 1}, {"vmid": 301, "name": "router"},
        {"vmid": 302, "name": "web"}, {"vmid": 303, "name": "other"}]
-# 304 is the project's, on LVM-thin: its disk is named like any other.
-TAGGED = ALL + [{"vmid": 304, "name": "ws", "tags": "nixlab;net-lab;type-workstation"}]
+# 304 runs the template (tpl- tag), on LVM-thin: its disk is named like any
+# other. 305 is the project's too, but runs another template.
+TAGGED = ALL + [{"vmid": 304, "name": "ws", "tags": "nixlab;net-lab;tpl-nixos-2605;type-workstation"},
+                {"vmid": 305, "name": "db", "tags": "nixlab;net-lab;tpl-nixos-2611;type-postgres"}]
+CONFIGS[305] = {"scsi0": "local-lvm:vm-305-disk-0,size=20G"}
 CONFIGS[304] = {"scsi0": "local-lvm:vm-304-disk-0,size=20G"}
 
 
@@ -116,13 +129,17 @@ class LinkedClones(TemplateTestCase):
         proxmox, api = make_proxmox(self.repo, ALL)
         result = proxmox.linked_clones(110)
         self.assertEqual([(c["vmid"], c["why"]) for c in result["clones"]], [(301, "its disk is on the template's")])
-        self.assertNotIn(("config", 110), api.calls)
+        # The template's own config is read only for its disk's storage.
+        self.assertEqual(api.calls.count(("config", 110)), 1)
 
-    def test_project_vms_count_on_lvm_thin(self):
+    def test_hosts_running_the_template_count(self):
+        # F12.3: only VMs tagged tpl-<name>, or on its base disk.
         proxmox, _ = make_proxmox(self.repo, TAGGED)
-        clones = proxmox.linked_clones(110)["clones"]
-        self.assertEqual([c["vmid"] for c in clones], [301, 304])
-        self.assertIn("possibly a linked clone", clones[1]["why"])
+        result = proxmox.linked_clones(110, "nixos-2605")
+        self.assertEqual([(c["vmid"], c["base_disk"]) for c in result["clones"]], [(301, True), (304, False)])
+        self.assertIn("it runs nixos-2605", result["clones"][1]["why"])
+        self.assertEqual(result["storage_type"], "lvmthin")
+        self.assertEqual([c["vmid"] for c in proxmox.linked_clones(110)["clones"]], [301])
 
     def test_template_builds_and_check_vms_never_count(self):
         # F10.6: tagged nixlab-template (a build, even a failed one) or
@@ -131,7 +148,7 @@ class LinkedClones(TemplateTestCase):
                         {"vmid": 999, "name": "check", "tags": "nixlab;nixlab-template-check"}]
         CONFIGS[998] = CONFIGS[999] = {"scsi0": "local-lvm:base-110-disk-0/vm-999-disk-0"}
         proxmox, _ = make_proxmox(self.repo, vms)
-        self.assertEqual([c["vmid"] for c in proxmox.linked_clones(110)["clones"]], [301, 304])
+        self.assertEqual([c["vmid"] for c in proxmox.linked_clones(110, "nixos-2605")["clones"]], [301, 304])
 
     def test_reads_fresh(self):
         proxmox, api = make_proxmox(self.repo, ALL)
@@ -141,24 +158,33 @@ class LinkedClones(TemplateTestCase):
 
 
 class Guard(TemplateTestCase):
+    def template(self, vms, storage_type="zfspool"):
+        proxmox, self.api = make_proxmox(self.repo, vms, storage_type)
+        return Template(self.repo, SETTINGS, proxmox, Locks(self.repo))
+
     def test_no_vm_110(self):
         self.assertIsNone(self.template([{"vmid": 302, "name": "web"}]).guard(force=False))
 
     def test_exists_without_force(self):
         self.assertIn("already exists", self.template(ALL).guard(force=False))
 
-    def test_linked_clones_block_a_rebuild(self):
-        problem = self.template(ALL).guard(force=True)
-        self.assertIn("may be linked clones", problem)
-        self.assertIn("router (301)", problem)
+    def test_base_disk_clones_block_a_rebuild_on_zfs(self):
+        problem = self.template(TAGGED).guard(force=True)
+        self.assertIn("can't be rebuilt while VMs use its base disk", problem)
+        self.assertIn("on zfspool storage: router (301)", problem)
+        self.assertNotIn("ws (304)", problem)  # runs it, but on its own disk there
+
+    def test_lvm_thin_allows_a_rebuild_with_clones(self):
+        # F12.3: linked clones on LVM-thin don't need their template.
+        self.assertIsNone(self.template(TAGGED, storage_type="lvmthin").guard(force=True))
 
     def test_rebuild_without_clones(self):
         vms = [v for v in ALL if v["vmid"] != 301]
         self.assertIsNone(self.template(vms).guard(force=True))
 
-    def test_project_vms_block_a_rebuild(self):
+    def test_hosts_on_their_own_disks_dont_block(self):
         vms = [v for v in TAGGED if v["vmid"] != 301]
-        self.assertIn("ws (304)", self.template(vms).guard(force=True))
+        self.assertIsNone(self.template(vms).guard(force=True))
 
     def test_proxmox_unreadable(self):
         template = self.template(ALL)
@@ -209,7 +235,7 @@ class BuildApi(unittest.TestCase):
     def setUp(self):
         self.repo = make_repo()
         self.addCleanup(shutil.rmtree, self.repo)
-        proxmox, _ = make_proxmox(self.repo, ALL)
+        proxmox, _ = make_proxmox(self.repo, ALL, "zfspool")
         locks = Locks(self.repo)
         self.runs = Runs(self.repo, Networks(self.repo), locks, template_name="nixos-template")
         template = Template(self.repo, SETTINGS, proxmox, locks)
@@ -229,7 +255,7 @@ class BuildApi(unittest.TestCase):
     def test_refused_while_clones_exist(self):
         response = self.post(options={"force": True}, confirm="nixos-template")
         self.assertEqual(response.status_code, 409)
-        self.assertIn("may be linked clones", response.json()["detail"])
+        self.assertIn("use its base disk", response.json()["detail"])
         self.assertEqual(self.runs.list(), [])
 
     def test_refused_without_force(self):
