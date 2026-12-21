@@ -8,7 +8,7 @@
 # stage). With NIXLAB_NATIVE_NIX=1, as on the UI machine, which is NixOS, it
 # is built with the machine's own Nix instead.
 #
-# Usage: ./bootstrap.sh [--template <name>] [--force]
+# Usage: ./bootstrap.sh [--template <name>] [--force | --rebuild]
 #                       [--check | --iso-only | --upload-only <iso> | --from-iso <iso> [--allow-unknown] | --clean]
 #                       [-- <extra ansible-playbook args>]
 #
@@ -22,13 +22,16 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./bootstrap.sh [--template <name>] [--force]
+Usage: ./bootstrap.sh [--template <name>] [--force | --rebuild]
                       [--check | --iso-only | --upload-only <iso> | --from-iso <iso> [--allow-unknown] | --clean]
                       [-- <extra ansible-playbook args>]
 
   --template     The template to build, from site/templates.yaml (default: its
                  default). Its ISO is built from its nixpkgs pin.
-  --force        Destroy the template's VM first if it already exists.
+  --force        Destroy the template's VM first if it already exists (for a
+                 template no host was made from).
+  --rebuild      Rebuild a template that may be in use: build and check into the
+                 build scratch ID, then replace the template's VM with it.
   --check        Only check the prerequisites, then stop.
   --iso-only     Only build the ISO; print its path on the last line.
   --upload-only  Only upload this ISO (such as build/<iso>) to Proxmox.
@@ -47,6 +50,7 @@ die() { echo "error: $*" >&2; exit 1; }
 step() { printf '\n==> %s\n' "$*"; }
 
 force=false
+rebuild=false
 mode=all
 template=""
 iso_arg=""
@@ -55,6 +59,7 @@ ansible_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --force) force=true ;;
+    --rebuild) rebuild=true ;;
     --template) [ $# -ge 2 ] || { usage >&2; exit 2; }; template="$2"; shift ;;
     --check) mode=check ;;
     --iso-only) mode=iso ;;
@@ -191,13 +196,20 @@ template_env="$("$settings_python" plugins/filter/nixos_templates.py template-en
   || die "no such template (above)"
 eval "$template_env"
 echo "Template: $NIXLAB_TEMPLATE_NAME (NixOS $NIXLAB_TEMPLATE_RELEASE, VM $NIXLAB_TEMPLATE_VM_ID, nixpkgs ${NIXLAB_TEMPLATE_REV:0:7})"
+# A rebuild builds into the scratch ID, where a leftover build is replaced.
+build_playbook=proxmox/bootstrap.yaml
+if $rebuild; then
+  $force && die "--force and --rebuild don't go together: --rebuild never destroys the template first"
+  build_playbook=proxmox/rebuild.yaml
+  force=true
+fi
 if [ "$mode" = from-iso ]; then
   # Only an ISO built from this template's pin (its .json says so).
   "$settings_python" scripts/iso_tool.py from-iso "$iso_arg" $($allow_unknown && echo --allow-unknown) \
     || die "can't build $NIXLAB_TEMPLATE_NAME from $iso_arg (above)"
   iso_dir="$(cd "$(dirname "$iso_arg")" && pwd)"
   step "Uploading the ISO and building the Proxmox template from $(basename "$iso_arg")"
-  ansible-playbook proxmox/bootstrap.yaml \
+  ansible-playbook "$build_playbook" \
     -e "{\"installer_iso\": \"$iso_dir/$(basename "$iso_arg")\", \"force_recreate\": $force, \"template\": \"$NIXLAB_TEMPLATE_NAME\"}" \
     "${ansible_args[@]}"
   step "Done: VM $NIXLAB_TEMPLATE_VM_ID is now the NixOS template $NIXLAB_TEMPLATE_NAME"
@@ -268,7 +280,7 @@ if [ "$mode" = iso ]; then
 fi
 
 step "Uploading the ISO and building the Proxmox template"
-ansible-playbook proxmox/bootstrap.yaml \
+ansible-playbook "$build_playbook" \
   -e "{\"installer_iso\": \"$repo_root/build/$iso_name\", \"force_recreate\": $force, \"template\": \"$NIXLAB_TEMPLATE_NAME\"}" \
   "${ansible_args[@]}"
 

@@ -1,0 +1,159 @@
+# Rebuilds a template that may be in use (docs/plans/NIXOS-TEMPLATES.md,
+# 3.11, "Rebuilding a template"), through bootstrap.sh --rebuild:
+#
+#   1. build into the build scratch ID (template_build_vm_id, 998) and check
+#      it there (the check clones it to 999);
+#   2. destroy the old template VM;
+#   3. full-clone the new build to the template's ID, and convert it;
+#   4. destroy the scratch build.
+#
+# A failure before step 2 leaves the old template as it was. Hosts made
+# from the old build keep their disks: on LVM-thin, linked clones don't
+# need their template once made (docs/plans/TEMPLATE-IP.md, phase 0). On
+# storage that records a parent, Proxmox refuses step 2 while clones use
+# its base disk, and the run stops there, with the new build kept at 998.
+# Passes: installer_iso, template.
+
+- name: Lock the template
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab_lock: template-build
+  tasks:
+    - ansible.builtin.import_tasks: ../playbooks/tasks/lock.yml
+
+- name: Upload installer ISO
+  ansible.builtin.import_playbook: scripts/upload-iso.yaml
+
+- name: Build into the scratch ID
+  ansible.builtin.import_playbook: scripts/create-template.yaml
+  vars:
+    template_rebuild: true
+
+- name: Install NixOS on the scratch build
+  ansible.builtin.import_playbook: scripts/install-nix.yaml
+  vars:
+    template_rebuild: true
+
+- name: Check the scratch build
+  ansible.builtin.import_playbook: ../playbooks/check-template.yaml
+  vars:
+    template_rebuild: true
+
+- name: Replace the template with the new build
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    template_rebuild: true
+
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+
+  tasks:
+    - ansible.builtin.import_tasks: ../playbooks/tasks/settings.yml
+    - ansible.builtin.import_tasks: ../playbooks/tasks/template.yml
+
+    - name: Read the VMs on the node
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        type: qemu
+        config: current
+      register: rebuild_vms
+
+    # The scratch build must be a checked template of this pin before
+    # anything else is touched.
+    - name: Require a checked scratch build
+      ansible.builtin.assert:
+        that:
+          - (nixlab_tpl | template_state(rebuild_vms.proxmox_vms)).state == 'checked'
+        fail_msg: >-
+          The new build at VM {{ nixlab_tpl.vm_id }} isn't checked
+          ({{ (nixlab_tpl | template_state(rebuild_vms.proxmox_vms)).message }}).
+          The old template, VM {{ nixlab_tpl.target_vm_id }}, was left as it was.
+        quiet: true
+
+    # Only a template build (tagged nixlab-template) is ever destroyed.
+    - name: Note the old template VM
+      ansible.builtin.set_fact:
+        rebuild_old: >-
+          {{ rebuild_vms.proxmox_vms | selectattr('vmid', 'equalto', nixlab_tpl.target_vm_id | int)
+             | first | default(none) }}
+
+    - name: Refuse to replace a VM that isn't a template build
+      ansible.builtin.assert:
+        that:
+          - rebuild_old is none or 'nixlab-template' in (rebuild_old.config.tags | default('')).split(';')
+        fail_msg: >-
+          VM {{ nixlab_tpl.target_vm_id }} isn't tagged nixlab-template, so it isn't replaced
+          (adopt an unrecorded template first: check-template.yaml -e adopt=true). The new build
+          is kept at VM {{ nixlab_tpl.vm_id }}.
+        quiet: true
+
+    - name: Destroy the old template VM
+      community.proxmox.proxmox_kvm:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ nixlab_tpl.target_vm_id }}"
+        state: absent
+        purge: true
+        timeout: 300
+      when: rebuild_old is not none
+
+    # Proxmox can't renumber a VM, so the new build is copied to the
+    # template's ID. Its notes and tags come with it.
+    - name: Full-clone the new build to VM {{ nixlab_tpl.target_vm_id }}
+      community.proxmox.proxmox_kvm:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ nixlab_tpl.vm_id }}"
+        clone: "{{ nixlab_tpl.vm_name }}"
+        newid: "{{ nixlab_tpl.target_vm_id }}"
+        name: "{{ nixlab_tpl.target_vm_name }}"
+        full: true
+        storage: "{{ nixlab_tpl.disk_storage }}"
+        format: raw
+        timeout: 900
+
+    - name: Make VM {{ nixlab_tpl.target_vm_id }} a template
+      community.proxmox.proxmox_kvm:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ nixlab_tpl.target_vm_id }}"
+        state: template
+
+    - name: Read the new template's tags
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ nixlab_tpl.target_vm_id }}"
+        config: current
+      register: rebuild_new
+
+    - name: Require the new template's record
+      ansible.builtin.assert:
+        that:
+          - rebuild_record.rev == nixlab_tpl.nixpkgs.rev
+          - rebuild_record.checked | length > 0
+          - "'nixlab-template' in ((rebuild_new.proxmox_vms | first).config.tags | default('')).split(';')"
+        fail_msg: >-
+          VM {{ nixlab_tpl.target_vm_id }} was made from the new build but doesn't carry its record;
+          the scratch build is kept at VM {{ nixlab_tpl.vm_id }}.
+        quiet: true
+      vars:
+        rebuild_record: "{{ (rebuild_new.proxmox_vms | first).config.description | default('') | recorded_template }}"
+
+    - name: Destroy the scratch build
+      community.proxmox.proxmox_kvm:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ nixlab_tpl.vm_id }}"
+        state: absent
+        purge: true
+        timeout: 300
+
+    - name: Say the template was rebuilt
+      ansible.builtin.debug:
+        msg: >-
+          Template {{ nixlab_tpl.name }} (VM {{ nixlab_tpl.target_vm_id }}) was rebuilt and checked.
+          Hosts made from the old build are unchanged; they take the new pin with -e nixos_update=true.
