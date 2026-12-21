@@ -194,6 +194,81 @@ def state_version_action(exists, nixos_version=""):
                        "then deploy again. Nothing was changed."}
 
 
+def _release_of(nixos_version):
+    """"26.05" from nixos-version's "26.05.20260918.cf9d2fb (Yarara)"."""
+    return ".".join(str(nixos_version or "").split(".")[:2])
+
+
+def template_deploy_action(recorded, wanted, nixos_version="", new_clone=False):
+    """What a deploy does with a host, from what its VM runs and the pin of
+    the template its file resolves to (docs/plans/NIXOS-TEMPLATES.md, 3.6).
+
+    recorded: /etc/nixos/nixpkgs.json on the VM ({template, release, rev,
+    narHash, date}), or {} when it has none. wanted: the resolved template
+    (resolve()). nixos_version: nixos-version on the VM, read when there's
+    no record. new_clone: the VM was cloned by this run.
+
+    Returns {action, reason, message}. action is one of
+      deploy  as today: same release and revision
+      retag   as today, then the tag and notes name the new template: same
+              pin under another template's name
+      pin     a new clone's first deploy: write nixpkgs.json from the template
+      adopt   a VM from before the record, on the template's release: tag
+              and note it, leave its nixpkgs alone
+      stop    fail this host, unchanged. reason: "older" (an update within
+              the release: -e nixos_update=true), "newer" (the VM is ahead of
+              the pin), "release" (another release: a move), "adopt" (no
+              record and another release), "unknown" (no record and no
+              release to compare)
+    """
+    name = wanted.get("name")
+    release = str(wanted.get("release") or "")
+    pin = wanted.get("nixpkgs") or {}
+    recorded = recorded or {}
+
+    def stop(reason, message):
+        return {"action": "stop", "reason": reason, "message": message + " Nothing was changed."}
+
+    if not recorded.get("release"):
+        runs = _release_of(nixos_version)
+        if not runs:
+            return stop("unknown", f"The VM has no /etc/nixos/nixpkgs.json and its NixOS release can't be read "
+                                   f"('{nixos_version}').")
+        if runs != release:
+            return stop("adopt", f"The VM runs NixOS {runs} and has no record of its template, but its file asks "
+                                 f"for {name} ({release}). Adopt it on a {runs} template first: set template: to "
+                                 f"one on {runs}, deploy, then move it (move-template.yaml).")
+        if new_clone:
+            return {"action": "pin", "reason": "", "message": f"Pinning the new VM to {name} ({release}, "
+                                                              f"{str(pin.get('rev', ''))[:7]})."}
+        return {"action": "adopt", "reason": "", "message": f"Adopting the VM as {name}: it runs {runs}. Its "
+                                                            "nixpkgs is left as it is until it is pinned "
+                                                            "(-e nixos_update=true)."}
+    if str(recorded["release"]) != release:
+        try:
+            backwards = release_steps(recorded["release"], release) < 0
+        except ValueError:
+            backwards = False
+        if backwards:
+            return stop("release", f"The VM runs {recorded['release']}, newer than {name} ({release}). Releases "
+                                   "only go forward; choose a template on its release or later.")
+        return stop("release", f"The VM runs {recorded['release']} ({recorded.get('template')}), and its file asks "
+                               f"for {name} ({release}). That is a template move: run move-template.yaml.")
+    if recorded.get("rev") == pin.get("rev"):
+        if recorded.get("template") != name:
+            return {"action": "retag", "reason": "", "message": f"Same pin as {recorded.get('template')}; the VM is "
+                                                                f"now recorded as {name}."}
+        return {"action": "deploy", "reason": "", "message": ""}
+    have, want = str(recorded.get("date") or ""), str(pin.get("date") or "")
+    if have and want and have > want:
+        return stop("newer", f"The VM runs {release} at {str(recorded.get('rev'))[:7]} ({have}), newer than "
+                             f"{name}'s pin ({str(pin.get('rev', ''))[:7]}, {want}). A revision never moves back: "
+                             "update the template's pin, or choose another template.")
+    return stop("older", f"The VM runs {release} at {str(recorded.get('rev'))[:7]} ({have or 'unknown date'}), and "
+                         f"{name} is pinned to {str(pin.get('rev', ''))[:7]} ({want}). Updating is its own run: "
+                         "deploy with -e nixos_update=true.")
+
+
 def template_env(template):
     """A resolved template as shell lines exporting NIXLAB_TEMPLATE_NAME,
     _RELEASE, _VM_ID, _REV and _NARHASH (bootstrap.sh evaluates them)."""
@@ -238,6 +313,7 @@ class FilterModule:
         return {"nixlab_template": nixlab_template, "template_errors": template_errors,
                 "scratch_errors": scratch_errors,
                 "state_version_nix": state_version_nix, "state_version_action": state_version_action,
+                "template_deploy_action": template_deploy_action,
                 "release_steps": release_steps, "release_eol": release_eol}
 
 
