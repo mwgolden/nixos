@@ -28,6 +28,10 @@
         fstype: ext4
         resizefs: true
 
+# Before common.nix, which imports it.
+- name: Make sure the VM records its stateVersion
+  ansible.builtin.include_tasks: state-version.yml
+
 # Rendering fills in the deployment SSH public key.
 - name: Install common NixOS configuration
   ansible.builtin.template:

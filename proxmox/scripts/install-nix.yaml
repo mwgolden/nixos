@@ -124,6 +124,14 @@
         mode: "0644"
       loop: [ssh-trust.nix, openbao-client.nix, pki-trust.nix, app-settings.nix]
 
+    # The template's release, which every clone keeps as its stateVersion
+    # (docs/plans/NIXOS-TEMPLATES.md, 3.4). common.nix imports it.
+    - name: Record the release as the stateVersion
+      ansible.builtin.copy:
+        dest: /mnt/etc/nixos/state-version.nix
+        content: "{{ nixlab_tpl.release | state_version_nix }}"
+        mode: "0644"
+
     - name: Create NixOS configuration
       ansible.builtin.copy:
         dest: /mnt/etc/nixos/configuration.nix

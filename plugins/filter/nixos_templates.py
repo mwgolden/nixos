@@ -160,6 +160,40 @@ def template_errors(templates, host_vm_ids=(), host_vm_names=(), scratch_vm_ids=
     return errors
 
 
+# The release every VM built before state-version.nix existed was
+# installed with (docs/plans/NIXOS-TEMPLATES.md, 3.4; phase 0 confirmed it).
+LEGACY_STATE_VERSION = "26.05"
+
+
+def state_version_nix(release):
+    """The text of /etc/nixos/state-version.nix for release, which
+    common.nix imports. Written once, never overwritten."""
+    release_key(release)
+    return ("# The NixOS release this machine was first installed with. Written once\n"
+            "# (roles/nixos_base/tasks/state-version.yml) and never changed: it decides\n"
+            "# data formats, such as the PostgreSQL major version, not what the VM runs.\n"
+            f'{{ system.stateVersion = "{release}"; }}\n')
+
+
+def state_version_action(exists, nixos_version=""):
+    """What to do about /etc/nixos/state-version.nix: {action, value,
+    message}. action is "keep" when it exists; "write" (value: the
+    release) when it's missing on a VM running LEGACY_STATE_VERSION, the
+    only release a VM from before the file can have been installed with;
+    else "stop", since guessing could change data formats."""
+    if exists:
+        return {"action": "keep", "value": "", "message": ""}
+    release = ".".join(str(nixos_version or "").split(".")[:2])
+    if release == LEGACY_STATE_VERSION:
+        return {"action": "write", "value": LEGACY_STATE_VERSION, "message": ""}
+    return {"action": "stop", "value": "",
+            "message": f"/etc/nixos/state-version.nix is missing and the VM runs NixOS "
+                       f"'{nixos_version or 'unknown'}', not {LEGACY_STATE_VERSION}, so its stateVersion "
+                       "can't be known. Find the release it was first installed with (nixos-option "
+                       "system.stateVersion under the old configuration) and write the file by hand, "
+                       "then deploy again. Nothing was changed."}
+
+
 def template_env(template):
     """A resolved template as shell lines exporting NIXLAB_TEMPLATE_NAME,
     _RELEASE, _VM_ID, _REV and _NARHASH (bootstrap.sh evaluates them)."""
@@ -203,6 +237,7 @@ class FilterModule:
     def filters(self):
         return {"nixlab_template": nixlab_template, "template_errors": template_errors,
                 "scratch_errors": scratch_errors,
+                "state_version_nix": state_version_nix, "state_version_action": state_version_action,
                 "release_steps": release_steps, "release_eol": release_eol}
 
 

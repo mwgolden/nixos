@@ -276,6 +276,13 @@
     - name: Find where the UI's state is
       ansible.builtin.import_tasks: tasks/ui-host-state.yml
 
+    # Before common.nix, which imports it: written once, with 26.05 on a
+    # machine from before the file (docs/plans/NIXOS-TEMPLATES.md, 3.13).
+    - name: Make sure the machine records its stateVersion
+      ansible.builtin.include_role:
+        name: nixos_base
+        tasks_from: state-version
+
     - name: Install the shared NixOS configuration
       ansible.builtin.template:
         src: ../modules/common.nix
