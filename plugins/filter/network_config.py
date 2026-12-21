@@ -74,7 +74,7 @@ MEMORY_MB_RANGE = (512, 262144)
 
 HOST_KEYS = {"name", "type", "vm_id", "ip", "wan_ip", "full_clone", "cpu", "cores", "memory_mb",
              "data_disk", "settings", "expose", "proxy", "zone", "reach", "core", "aliases", "uses",
-             "uses_ignore", "template"}
+             "uses_ignore", "template", "skip_release_check"}
 ZONES = ("lan", "dmz")
 # A template's name, as site/templates.yaml allows (nixos_templates.NAME_RE).
 TEMPLATE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
@@ -939,6 +939,8 @@ class _Checker:
 
         if "full_clone" in host and not isinstance(host["full_clone"], bool):
             self.error(where, "full_clone must be true or false.")
+        if "skip_release_check" in host and not isinstance(host["skip_release_check"], bool):
+            self.error(where, "skip_release_check must be true or false.")
 
         # The home core (docs/plans/HOME-CORE.md, 6.4): hosts destroy-network
         # refuses to delete, and destroy-host asks twice for.
@@ -1904,19 +1906,89 @@ def template_change_warnings(old_configs, new_configs, old_templates, new_templa
     return messages
 
 
-def network_config_proxmox_errors(network_configs, vms, ifaces, template_vm_id, node):
+def _release_key(release):
+    """A NixOS release's place in order (nixos_templates.release_key), or
+    None for anything that isn't YY.05 or YY.11."""
+    match = re.match(r"^([0-9]{2})\.(05|11)$", str(release))
+    return int(match.group(1)) * 2 + (0 if match.group(2) == "05" else 1) if match else None
+
+
+def template_proxmox_errors(network_configs, vms, templates):
+    """The template checks that need Proxmox (docs/plans/NIXOS-TEMPLATES.md,
+    3.7). templates: site/templates.yaml's data.
+
+    - every template a host not created yet resolves to exists, is a
+      template and has a cloud-init drive; one used only by existing hosts
+      may be missing, which is what lets it be retired;
+    - a host's file may not ask for an older release than its VM's notes
+      say it runs;
+    - a move may skip at most one release, unless the host sets
+      skip_release_check: true.
+    """
+    declared = (templates or {}).get("templates") or {}
+    by_id = {int(vm["vmid"]): vm for vm in vms}
+    wanted_by = {}
+    errors = []
+    resolved = resolved_templates(network_configs, templates)
+    for name, config in network_configs.items():
+        for host in config.get("hosts") or []:
+            hid = host_id(name, host["name"])
+            template = resolved.get(hid)
+            entry = declared.get(template) or {}
+            vm = by_id.get(int(host["vm_id"]))
+            if vm is None:
+                wanted_by.setdefault(template, []).append(hid)
+                continue
+            runs = recorded_nixpkgs((vm.get("config") or {}).get("description"))
+            have, want = _release_key(runs.get("release")), _release_key(entry.get("release"))
+            if have is None or want is None:
+                continue
+            if want < have:
+                errors.append(f"host {hid}: its template {template} is release {entry['release']}, but its VM runs "
+                              f"{runs['release']}. Releases only go forward: NixOS doesn't support going back "
+                              "once services have moved their data. Choose a template on "
+                              f"{runs['release']} or later.")
+            elif want - have > 1 and host.get("skip_release_check") is not True:
+                errors.append(f"host {hid}: moving from {runs['release']} to {entry['release']} skips a release. "
+                              "NixOS keeps renamed options for about one release, and services only promise "
+                              "migrations from the previous one; move through each release in turn, or set "
+                              "skip_release_check: true on the host.")
+    for template, hosts in sorted(wanted_by.items(), key=lambda item: str(item[0])):
+        entry = declared.get(template) or {}
+        vm_id = entry.get("vm_id")
+        shown = ", ".join(hosts[:5]) + (f" and {len(hosts) - 5} more" if len(hosts) > 5 else "")
+        vm = by_id.get(int(vm_id)) if isinstance(vm_id, int) else None
+        if vm is None:
+            errors.append(f"template {template}: VM {vm_id} does not exist, and new hosts ({shown}) are cloned "
+                          f"from it. Build it with ./bootstrap.sh --template {template}.")
+            continue
+        config = vm.get("config") or {}
+        if not (vm.get("template") or str(config.get("template", "")) in ("1", "True", "true")):
+            errors.append(f"template {template}: VM {vm_id} ({vm.get('name')}) isn't a Proxmox template, and new "
+                          f"hosts ({shown}) are cloned from it.")
+        elif config and not proxmox_has_cloudinit(config):
+            errors.append(f"template {template}: VM {vm_id} has no cloud-init drive, so new hosts ({shown}) "
+                          f"wouldn't get their own address. Rebuild it with ./bootstrap.sh --template {template} --force.")
+    return errors
+
+
+def network_config_proxmox_errors(network_configs, vms, ifaces, templates, node):
     """Compares valid network files with what exists in Proxmox.
 
     network_configs: network name -> parsed file.
-    vms: proxmox_vm_info's proxmox_vms. ifaces: proxmox_node_network_info's
-    proxmox_node_networks.
+    vms: proxmox_vm_info's proxmox_vms, with config. ifaces:
+    proxmox_node_network_info's proxmox_node_networks.
+    templates: site/templates.yaml's data (template_proxmox_errors), or,
+    where names don't matter, the one template's VM ID, which must exist.
     """
     errors = []
     by_id = {int(vm["vmid"]): vm.get("name") for vm in vms}
     nets_by_id = {s["vmid"]: s["networks"] for s in map(_vm_summary, vms)}
     by_iface = {i.get("iface"): i for i in ifaces}
-    if int(template_vm_id) not in by_id:
-        errors.append(f"The template, VM {template_vm_id}, does not exist. Run ./bootstrap.sh first.")
+    if isinstance(templates, dict):
+        errors += template_proxmox_errors(network_configs, vms, templates)
+    elif int(templates) not in by_id:
+        errors.append(f"The template, VM {templates}, does not exist. Run ./bootstrap.sh first.")
     for name, config in network_configs.items():
         net = config["network"]
         iface = by_iface.get(net["bridge"])
@@ -2496,6 +2568,21 @@ def recorded_address(description):
 
 
 DNS_RE = re.compile(r"^nixlab-dns: (\S+)$", re.M)
+# What a VM runs, as a deploy records it after each switch
+# (docs/plans/NIXOS-TEMPLATES.md, 3.4): rev is channel:<rev> for a host
+# adopted but not pinned yet.
+NIXPKGS_RE = re.compile(r"^nixpkgs: template=(\S+) release=(\S+) rev=(\S+)$", re.M)
+
+
+def recorded_nixpkgs(description):
+    """What a VM's Proxmox notes say it runs: {template, release, rev,
+    pinned}, or {} when they don't say."""
+    match = NIXPKGS_RE.search(description or "")
+    if not match:
+        return {}
+    rev = match.group(3)
+    return {"template": match.group(1), "release": match.group(2),
+            "rev": rev.removeprefix("channel:"), "pinned": not rev.startswith("channel:")}
 
 
 def recorded_dns_name(description):
@@ -3501,6 +3588,7 @@ class FilterModule:
             "recorded_address": recorded_address,
             "record_address": record_address,
             "recorded_dns_name": recorded_dns_name,
+            "recorded_nixpkgs": recorded_nixpkgs,
             "network_config_deploy_order": network_config_deploy_order,
             "network_config_deploy_batches": network_config_deploy_batches,
             "deploy_parallel_error": deploy_parallel_error,

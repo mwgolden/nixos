@@ -180,6 +180,106 @@ class Warnings(unittest.TestCase):
         self.assertEqual(nc.template_change_warnings(self.configs, self.configs, TEMPLATES, TEMPLATES), [])
 
 
+TEMPLATE_CONFIG = {"template": 1, "ide2": "local-lvm:vm-110-cloudinit,media=cdrom", "tags": "nixlab-template"}
+
+
+def notes(release, template="nixos-2605", rev="c" * 40):
+    return f"nixlab-address: 10.0.0.5 on vmbr1\nnixpkgs: template={template} release={release} rev={rev}"
+
+
+class ProxmoxChecks(unittest.TestCase):
+    """F6.4: the template checks that need what Proxmox has."""
+
+    def setUp(self):
+        self.configs = {p.stem: yaml.safe_load(p.read_text()) for p in sorted(FIXTURES.glob("*.yaml"))}
+        self.hosts = {f"{n}.{h['name']}": h for n, c in self.configs.items() for h in c["hosts"]}
+        self.templates = two_templates()
+        self.templates["templates"]["nixos-2705"] = dict(self.templates["templates"]["nixos-2611"],
+                                                         release="27.05", vm_id=9012, vm_name="nixos-2705")
+
+    def vms(self, missing=(), runs=None, template_vms=(110, 9011, 9012)):
+        """Every host's VM (but missing ones), each noted as running runs
+        ({host ID: release}), and the template VMs."""
+        runs = runs or {}
+        out = [{"vmid": vm_id, "name": f"t{vm_id}", "template": 1, "config": dict(TEMPLATE_CONFIG)}
+               for vm_id in template_vms]
+        for hid, h in self.hosts.items():
+            if hid in missing:
+                continue
+            config = {"description": notes(runs[hid])} if hid in runs else {}
+            out.append({"vmid": h["vm_id"], "name": h["name"], "config": config})
+        return out
+
+    def check(self, vms):
+        return nc.template_proxmox_errors(self.configs, vms, self.templates)
+
+    def test_all_there(self):
+        self.assertEqual(self.check(self.vms()), [])
+
+    def test_recorded_nixpkgs(self):
+        self.assertEqual(nc.recorded_nixpkgs(notes("26.05", rev="b" * 40)),
+                         {"template": "nixos-2605", "release": "26.05", "rev": "b" * 40, "pinned": True})
+        self.assertEqual(nc.recorded_nixpkgs(notes("26.05", rev="channel:" + "b" * 40))["pinned"], False)
+        self.assertEqual(nc.recorded_nixpkgs("nixlab-address: 1.2.3.4 on vmbr0"), {})
+        self.assertEqual(nc.recorded_nixpkgs(None), {})
+
+    def test_a_template_for_new_hosts_must_exist(self):
+        new = next(iter(self.hosts))
+        self.hosts[new]["template"] = "nixos-2611"
+        found = self.check(self.vms(missing={new}, template_vms=(110,)))
+        self.assertEqual(len(found), 1, found)
+        self.assertIn(f"template nixos-2611: VM 9011 does not exist, and new hosts ({new}) are cloned from it", found[0])
+        self.assertIn("./bootstrap.sh --template nixos-2611", found[0])
+
+    def test_a_template_used_only_by_existing_hosts_may_be_missing(self):
+        # Retiring a template (section 6): its hosts run on.
+        self.assertEqual(self.check(self.vms(template_vms=())), [])
+
+    def test_a_template_for_new_hosts_must_be_a_template_with_cloud_init(self):
+        new = next(iter(self.hosts))
+        vms = self.vms(missing={new})
+        plain = next(vm for vm in vms if vm["vmid"] == 110)
+        plain.pop("template")
+        plain["config"].pop("template")
+        self.assertIn("VM 110 (t110) isn't a Proxmox template", self.check(vms)[0])
+        plain["config"]["template"] = 1
+        plain["config"].pop("ide2")
+        self.assertIn("VM 110 has no cloud-init drive", self.check(vms)[0])
+
+    def test_releases_only_go_forward(self):
+        hid = next(iter(self.hosts))
+        found = self.check(self.vms(runs={hid: "26.11"}))
+        self.assertEqual(len(found), 1, found)
+        self.assertIn(f"host {hid}: its template nixos-2605 is release 26.05, but its VM runs 26.11", found[0])
+
+    def test_one_release_forward_is_a_move_not_an_error(self):
+        hid = next(iter(self.hosts))
+        self.hosts[hid]["template"] = "nixos-2611"
+        self.assertEqual(self.check(self.vms(runs={hid: "26.05"})), [])
+
+    def test_skipping_a_release(self):
+        hid = next(iter(self.hosts))
+        self.hosts[hid]["template"] = "nixos-2705"
+        found = self.check(self.vms(runs={hid: "26.05"}))
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("moving from 26.05 to 27.05 skips a release", found[0])
+        self.hosts[hid]["skip_release_check"] = True
+        self.assertEqual(self.check(self.vms(runs={hid: "26.05"})), [])
+
+    def test_through_network_config_proxmox_errors(self):
+        hid = next(iter(self.hosts))
+        found = nc.network_config_proxmox_errors(self.configs, self.vms(runs={hid: "26.11"}), [
+            {"iface": "vmbr0", "type": "bridge"}, {"iface": "vmbr1", "type": "bridge"}], self.templates, "com")
+        self.assertTrue(any("Releases only go forward" in e for e in found), found)
+
+    def test_skip_release_check_is_a_boolean(self):
+        files = [{"file": k, "config": v} for k, v in self.configs.items()]
+        next(iter(self.hosts.values()))["skip_release_check"] = "yes"
+        found = nc.network_config_errors(files, self.templates, BUILD_ADDRESS)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("skip_release_check must be true or false", found[0])
+
+
 class Inventory(unittest.TestCase):
     def configs(self):
         return {p.stem: yaml.safe_load(p.read_text()) for p in sorted(FIXTURES.glob("*.yaml"))}
