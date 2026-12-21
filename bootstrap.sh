@@ -85,10 +85,15 @@ if [ -f proxmox/.env ]; then
   source proxmox/.env
 fi
 
-# Prefer the project's Ansible install when there is one.
-if [ -x .venv/bin/ansible-playbook ]; then
-  PATH="$repo_root/.venv/bin:$PATH"
-fi
+# Prefer the project's Ansible install when there is one: .venv here, or
+# ../venv on the UI machine (beside the code), whose service has no python3
+# or ansible-playbook on its PATH.
+for venv in "$repo_root/.venv" "$repo_root/../venv"; do
+  if [ -x "$venv/bin/ansible-playbook" ]; then
+    PATH="$(cd "$venv/bin" && pwd):$PATH"
+    break
+  fi
+done
 
 # Each check prints "ok: ..." or "missing: ...", and all of them run, so
 # --check lists every problem at once.
