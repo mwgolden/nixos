@@ -53,6 +53,15 @@ class Files(unittest.TestCase):
         for name in ("final", "nixos_base_ssh_trust", "nixos_base_pki", "nixos_base_bao_store"):
             self.assertIn(name, facts)
 
+    def test_ui_host_stand_ins(self):
+        # Every value ui-host/configuration.nix.j2 uses.
+        import jinja2
+        import jinja2.meta
+        used = jinja2.meta.find_undeclared_variables(
+            jinja2.Environment().parse((ROOT / "ui-host" / "configuration.nix.j2").read_text()))
+        given = yaml.safe_load((EVAL / "ui-host.yml").read_text())
+        self.assertEqual(sorted(used - set(given)), [])
+
     def test_script_parses(self):
         script = ROOT / "scripts" / "check-eval.sh"
         self.assertTrue(script.stat().st_mode & 0o111)

@@ -5,6 +5,9 @@
 #
 #   ansible-playbook playbooks/check-eval.yaml -e eval_dir=<folder> [-e template=<name>] [-e types=gitea,nats]
 #
+# The type ui-host is the UI machine, rendered as playbooks/ui-host.yaml
+# writes it (stand-ins: scripts/check-eval/ui-host.yml).
+#
 # The hosts come from scripts/check-eval/eval.yaml, which check-eval.sh puts
 # beside the site's files (NIXLAB_NETWORKS_DIR). Each host's facts are what
 # the network files give it, its role's defaults, and stand-ins for what a
@@ -40,18 +43,23 @@
       ansible.builtin.set_fact:
         eval_hosts: >-
           {{ network_config.hosts
-             | selectattr('type', 'in', (types | default('') | split(',') | select | list)
-                                        or (network_config.hosts | map(attribute='type') | list))
+             | selectattr('type', 'in', eval_types or (network_config.hosts | map(attribute='type') | list))
              | map(attribute='name') | map('regex_replace', '^', 'eval.') | list }}
+        eval_ui_host: "{{ not eval_types or 'ui-host' in eval_types }}"
+      vars:
+        eval_types: "{{ types | default('') | split(',') | select | list }}"
 
     - name: Require a host of each type asked for
       ansible.builtin.assert:
         that:
-          - eval_hosts | length > 0
+          - (types | default('') | split(',') | select | reject('in', eval_known) | list) | length == 0
         fail_msg: >-
-          No stub host has the type {{ types | default('') }}. Types:
-          {{ network_config.hosts | map(attribute='type') | sort | join(', ') }}.
+          No stub host has the type
+          {{ types | default('') | split(',') | select | reject('in', eval_known) | join(', ') }}.
+          Types: {{ eval_known | sort | join(', ') }}.
         quiet: true
+      vars:
+        eval_known: "{{ network_config.hosts | map(attribute='type') | list + ['ui-host'] }}"
 
     - name: Add the hosts to the inventory
       ansible.builtin.include_role:
@@ -59,6 +67,7 @@
         tasks_from: inventory
       vars:
         network_config_deploy: "{{ eval_hosts }}"
+      when: eval_hosts | length > 0
 
 - name: Render each host's NixOS files
   hosts: nixlab_deploy
@@ -151,3 +160,64 @@
         src: "{{ eval_code }}/roles/{{ vm.type }}/files/configuration.nix"
         dest: "{{ eval_out }}/configuration.nix"
         mode: "0644"
+
+- name: Render the UI machine's NixOS files
+  hosts: localhost
+  gather_facts: false
+  vars:
+    eval_out: "{{ eval_dir }}/ui-host"
+    eval_code: "{{ playbook_dir }}/.."
+  tasks:
+    - name: Render as ui-host.yaml writes them
+      when: eval_ui_host | bool
+      block:
+        - name: Load the stand-ins for what ui-host.yaml works out
+          ansible.builtin.include_vars:
+            file: "{{ eval_code }}/scripts/check-eval/ui-host.yml"
+
+        - name: Make the UI machine's folder
+          ansible.builtin.file:
+            path: "{{ eval_out }}"
+            state: directory
+            mode: "0755"
+
+        # The network files' SSH CA, OpenBao client and TLS root don't apply
+        # to it, so ui-host.yaml writes { } for them.
+        - name: Write the files ui-host.yaml writes from facts
+          ansible.builtin.copy:
+            dest: "{{ eval_out }}/{{ item.name }}"
+            content: "{{ item.content }}"
+            mode: "0644"
+          loop:
+            - name: state-version.nix
+              content: "{{ eval_template.release | state_version_nix }}"
+            - name: nixpkgs.json
+              content: "{{ eval_template | nixpkgs_record | to_nice_json }}\n"
+            - name: hardware-configuration.nix
+              content: "{{ lookup('ansible.builtin.file', eval_code ~ '/scripts/check-eval/hardware-configuration.nix') }}\n"
+            - name: nixlab-openbao-ca.crt
+              content: "{{ lookup('ansible.builtin.file', eval_code ~ '/scripts/check-eval/stub-root.crt') }}\n"
+            - {name: ssh-trust.nix, content: "{ }\n"}
+            - {name: openbao-client.nix, content: "{ }\n"}
+            - {name: pki-trust.nix, content: "{ }\n"}
+            - {name: app-settings.nix, content: "{ }\n"}
+          loop_control:
+            label: "{{ item.name }}"
+
+        - name: Render the UI machine's configuration
+          ansible.builtin.template:
+            src: "{{ eval_code }}/{{ item.src }}"
+            dest: "{{ eval_out }}/{{ item.dest }}"
+            mode: "0644"
+          loop:
+            - {src: modules/common.nix, dest: common.nix}
+            - {src: modules/network.nix.j2, dest: network.nix}
+            - {src: ui-host/configuration.nix.j2, dest: configuration.nix}
+          loop_control:
+            label: "{{ item.dest }}"
+          vars:
+            host_name: nixlab
+            host_ip: "{{ final.ip }}"
+            host_prefix_length: "{{ final.prefix_length }}"
+            host_gateway: "{{ final.gateway }}"
+            host_nameserver: "{{ final.nameserver }}"

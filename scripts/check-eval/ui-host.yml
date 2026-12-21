@@ -1,0 +1,21 @@
+# Stand-ins for what playbooks/ui-host.yaml works out before writing the
+# UI machine's configuration (ui-host/configuration.nix.j2), for
+# playbooks/check-eval.yaml's stub "ui-host". Each turns on what it stands
+# for: HTTPS with a certificate from OpenBao, and its state on a data disk.
+final:
+  ip: 192.168.199.10
+  prefix_length: 24
+  gateway: 192.168.199.1
+  nameserver: 192.168.199.1
+ui_host_home: /var/lib/nixlab
+ui_host_port: 8470
+ui_host_state_on_data_disk: true
+ui_host_admin_keys:
+  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEvalStubKeyNotUsedAnywhere0000000000000000 check-eval"
+ui_host_allow: [192.168.199.0/24]
+ui_host_tls:
+  url: https://192.168.199.20:8200
+  ca_file: public/eval/openbao-ca.crt
+  issue: pki-nixlab/issue/ui
+  token_file: secrets/eval/nixlab-ui-token
+  names: [nixlab.eval.home.arpa, 192.168.199.10]
