@@ -69,7 +69,8 @@
         fail_msg: >-
           The NixOS template {{ proxmox_vm_template.name }} (VM {{ proxmox_vm_template.vm_id }}) has no cloud-init drive, so a
           new clone would not get its own address. Rebuild the template with
-          ./bootstrap.sh --force, then deploy again. Nothing was created.
+          ./bootstrap.sh --template {{ proxmox_vm_template.name }} --force, then deploy again.
+          Nothing was created.
         quiet: true
       when: proxmox_vm_template_info is not skipped
 
