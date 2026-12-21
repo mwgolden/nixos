@@ -3306,19 +3306,42 @@ def _tags(value):
     return [t for t in re.split(r"[;, ]+", value or "") if t]
 
 
+# The project's kinds of tag. tpl-<template> says which template a VM
+# runs, written after each switch (docs/plans/NIXOS-TEMPLATES.md, 3.4).
+TAG_PREFIXES = ("net-", "type-", "tpl-")
+
+
+def _tag_kind(tag):
+    """The project's kind of a tag ("nixlab", "net-", "type-", "tpl-"), or
+    None for anyone else's."""
+    if tag == OWNER_TAG:
+        return OWNER_TAG
+    return next((p for p in TAG_PREFIXES if tag.startswith(p)), None)
+
+
 def _is_managed_tag(tag):
-    return tag == OWNER_TAG or tag.startswith("net-") or tag.startswith("type-")
+    return _tag_kind(tag) is not None
 
 
 def nixlab_tags(vm):
-    """The tags a deployed VM should carry."""
+    """The tags a deployed VM should carry before its switch. Its tpl- tag
+    is written after the switch (template_tag), since it says what runs."""
     return [OWNER_TAG, f"net-{vm['network']['name']}", f"type-{vm['type']}"]
 
 
+def template_tag(template_name):
+    """The tag naming the template a VM runs."""
+    return f"tpl-{template_name}"
+
+
 def proxmox_tags_merge(existing, desired):
-    """existing (a Proxmox tags string) with the project's own tags replaced
-    by desired, keeping every other tag. Returns a Proxmox tags string."""
-    others = [t for t in _tags(existing) if not _is_managed_tag(t)]
+    """existing (a Proxmox tags string) with each of the project's kinds of
+    tag that desired has replaced by desired's, keeping every other tag:
+    anyone else's, and the project's kinds desired doesn't mention (so the
+    tpl- tag survives the pre-switch tags, and one tpl- tag replaces
+    another). Returns a Proxmox tags string."""
+    kinds = {_tag_kind(t) for t in desired} - {None}
+    others = [t for t in _tags(existing) if _tag_kind(t) not in kinds]
     return ";".join(others + [t for t in desired if t not in others])
 
 
@@ -3333,8 +3356,9 @@ def _vm_summary(vm):
     tags = _tags(config.get("tags") or vm.get("tags"))
     kind = next((t[len("type-"):] for t in tags if t.startswith("type-")), "")
     nets = [t[len("net-"):] for t in tags if t.startswith("net-")]
+    template = next((t[len("tpl-"):] for t in tags if t.startswith("tpl-")), "")
     return {"vmid": int(vm["vmid"]), "name": vm.get("name"), "type": kind,
-            "owned": OWNER_TAG in tags, "networks": nets,
+            "owned": OWNER_TAG in tags, "networks": nets, "template": template,
             "address": recorded_address(config.get("description"))}
 
 
@@ -3589,6 +3613,7 @@ class FilterModule:
             "record_address": record_address,
             "recorded_dns_name": recorded_dns_name,
             "recorded_nixpkgs": recorded_nixpkgs,
+            "template_tag": template_tag,
             "network_config_deploy_order": network_config_deploy_order,
             "network_config_deploy_batches": network_config_deploy_batches,
             "deploy_parallel_error": deploy_parallel_error,

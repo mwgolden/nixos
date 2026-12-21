@@ -51,6 +51,32 @@ class Tags(unittest.TestCase):
         self.assertFalse(nc.proxmox_tags_same(merged, ""))
 
 
+class TemplateTags(unittest.TestCase):
+    """F8.3: tpl- is a project kind (docs/plans/NIXOS-TEMPLATES.md, 3.4)."""
+
+    def test_the_pre_switch_tags_keep_the_template_tag(self):
+        merged = nc.proxmox_tags_merge("backup;nixlab;net-home;tpl-nixos-2605;type-nats",
+                                       nc.nixlab_tags(inventory()["hosts"]["lab.postgres"]))
+        self.assertTrue(nc.proxmox_tags_same(merged, "backup;nixlab;net-lab;tpl-nixos-2605;type-postgres"))
+
+    def test_one_template_tag_at_a_time_and_other_tags_kept(self):
+        stored = "backup;nixlab;net-home;tpl-nixos-2605;tpl-stray;type-nats"
+        merged = nc.proxmox_tags_merge(stored, [nc.template_tag("nixos-2611")])
+        self.assertTrue(nc.proxmox_tags_same(merged, "backup;nixlab;net-home;tpl-nixos-2611;type-nats"), merged)
+
+    def test_the_template_tag_alone_on_an_untagged_vm(self):
+        self.assertEqual(nc.proxmox_tags_merge("", ["tpl-nixos-2605"]), "tpl-nixos-2605")
+
+    def test_summary_reads_it(self):
+        vm = {"vmid": 118, "name": "nats", "config": {"tags": "nixlab;net-home;tpl-nixos-2605;type-nats"}}
+        self.assertEqual(nc._vm_summary(vm)["template"], "nixos-2605")
+        self.assertEqual(nc._vm_summary({"vmid": 1, "name": "x"})["template"], "")
+
+    def test_it_is_a_project_tag(self):
+        self.assertTrue(nc._is_managed_tag("tpl-nixos-2605"))
+        self.assertFalse(nc._is_managed_tag("template"))
+
+
 class Ownership(unittest.TestCase):
     def setUp(self):
         self.inv = inventory()
