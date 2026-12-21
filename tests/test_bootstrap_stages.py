@@ -1,0 +1,121 @@
+"""bootstrap.sh's stages, run in a scratch copy with stubs for nix and
+ansible-playbook (docs/plans/NIXOS-TEMPLATES.md, 3.11; F11).
+
+    .venv/bin/python -m unittest discover -s tests -p test_bootstrap_stages.py
+"""
+
+import fcntl
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from site_fixture import write_site
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+VENV_PYTHON = ROOT / ".venv" / "bin" / "python"
+
+
+@unittest.skipUnless(VENV_PYTHON.exists(), "needs .venv")
+class Stages(unittest.TestCase):
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.work = self.dir / "repo"
+        (self.work / "scripts").mkdir(parents=True)
+        (self.work / "proxmox").mkdir()
+        for name in ("bootstrap.sh",):
+            shutil.copy(ROOT / name, self.work / name)
+        for name in ("build-iso", "iso_tool.py"):
+            if (ROOT / "scripts" / name).exists():
+                shutil.copy(ROOT / "scripts" / name, self.work / "scripts" / name)
+        for name in ("plugins", "playbooks"):
+            (self.work / name).symlink_to(ROOT / name)
+        (self.work / "proxmox" / "defaults.yaml").symlink_to(ROOT / "proxmox" / "defaults.yaml")
+        (self.work / "proxmox" / "schema").symlink_to(ROOT / "proxmox" / "schema")
+        write_site(self.work / "networks")
+        keys = self.dir / "keys"
+        keys.mkdir()
+        for k in ("installer", "installer.pub", "deploy", "deploy.pub"):
+            (keys / k).write_text("ssh-ed25519 AAAA key\n")
+        (self.work / "proxmox" / ".env").write_text(
+            f"export PROXMOX_TOKEN_SECRET=s\nexport NIXOS_INSTALLER_KEY={keys}/installer\n"
+            f"export NIXOS_INSTALLER_PUBLIC_KEY={keys}/installer.pub\nexport NIXOS_DEPLOYMENT_PUBLIC_KEY={keys}/deploy.pub\n"
+            f"export NIXOS_DEPLOYMENT_PRIVATE_KEY={keys}/deploy\n")
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        self.log = self.dir / "calls.log"
+        store = self.dir / "store" / "abcdefghijkl-iso"
+        (store / "iso").mkdir(parents=True)
+        (store / "iso" / "nixos.iso").write_text("iso")
+        self.stub(bin_dir / "nix", f'#!/bin/sh\necho "nix $*" >> {self.log}\necho {store}\n')
+        self.stub(bin_dir / "nix-collect-garbage", f'#!/bin/sh\necho "nix-collect-garbage $*" >> {self.log}\n')
+        self.stub(bin_dir / "ansible-playbook",
+                  f"#!{VENV_PYTHON}\nimport sys\nopen({str(self.log)!r}, 'a').write('ansible-playbook ' + ' '.join(sys.argv[1:]) + '\\n')\n")
+        self.stub(bin_dir / "ansible-galaxy",
+                  "#!/bin/sh\necho \"$3 1.0.0\"\n")
+        self.env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", NIXLAB_NATIVE_NIX="1",
+                        NIXLAB_NETWORKS_DIR=str(self.work / "networks"))
+        for k in list(self.env):
+            if k.startswith(("ANSIBLE_", "PROXMOX_", "NIXOS_")):
+                del self.env[k]
+
+    @staticmethod
+    def stub(path, text):
+        path.write_text(text)
+        path.chmod(0o755)
+
+    def run_bootstrap(self, *args):
+        return subprocess.run(["./bootstrap.sh", *args], cwd=self.work, env=self.env, capture_output=True, text=True,
+                              timeout=120)
+
+    def calls(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_iso_only_builds_and_stops(self):
+        got = self.run_bootstrap("--iso-only")
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertEqual(got.stdout.strip().splitlines()[-1],
+                         f"{self.work}/build/nixos-installer-nixos-2605-abcdefghijkl.iso")
+        self.assertTrue((self.work / "build" / "nixos-installer-nixos-2605-abcdefghijkl.iso.json").exists())
+        self.assertFalse([c for c in self.calls() if c.startswith("ansible-playbook")])
+
+    def test_iso_only_waits_for_no_one(self):
+        (self.work / ".locks").mkdir()
+        fd = os.open(self.work / ".locks" / "iso.lock", os.O_RDWR | os.O_CREAT)
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        try:
+            got = self.run_bootstrap("--iso-only")
+        finally:
+            os.close(fd)
+        self.assertNotEqual(got.returncode, 0)
+        self.assertIn(".locks/iso.lock is held", got.stderr)
+        self.assertFalse([c for c in self.calls() if c.startswith("nix ")])
+
+    def test_upload_only(self):
+        iso = self.work / "build" / "nixos-installer-x-abc.iso"
+        iso.parent.mkdir()
+        iso.write_text("iso")
+        got = self.run_bootstrap("--upload-only", "build/nixos-installer-x-abc.iso")
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        (call,) = [c for c in self.calls() if c.startswith("ansible-playbook")]
+        self.assertIn("proxmox/upload.yaml", call)
+        self.assertIn(json.dumps({"installer_iso": str(iso)}), call)
+        self.assertFalse([c for c in self.calls() if c.startswith("nix ")])
+
+    def test_upload_only_needs_the_file(self):
+        got = self.run_bootstrap("--upload-only", "build/nope.iso")
+        self.assertNotEqual(got.returncode, 0)
+        self.assertIn("no ISO at build/nope.iso", got.stderr)
+
+    def test_upload_playbook_shares_the_iso_lock(self):
+        import yaml
+        plays = yaml.safe_load((ROOT / "proxmox" / "upload.yaml").read_text())
+        self.assertEqual(plays[0]["vars"]["nixlab_lock"], "iso-upload")
+
+
+if __name__ == "__main__":
+    unittest.main()

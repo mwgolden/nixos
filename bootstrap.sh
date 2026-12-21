@@ -8,18 +8,25 @@
 # stage). With NIXLAB_NATIVE_NIX=1, as on the UI machine, which is NixOS, it
 # is built with the machine's own Nix instead.
 #
-# Usage: ./bootstrap.sh [--template <name>] [--force] [--check | --iso-only] [-- <extra ansible-playbook args>]
+# Usage: ./bootstrap.sh [--template <name>] [--force] [--check | --iso-only | --upload-only <iso>]
+#                       [-- <extra ansible-playbook args>]
+#
+# The stages (docs/plans/NIXOS-TEMPLATES.md, 3.11, "Building the ISO") can
+# run one at a time: --iso-only builds the ISO (holding .locks/iso.lock
+# alone), --upload-only uploads one (sharing it).
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./bootstrap.sh [--template <name>] [--force] [--check | --iso-only] [-- <extra ansible-playbook args>]
+Usage: ./bootstrap.sh [--template <name>] [--force] [--check | --iso-only | --upload-only <iso>]
+                      [-- <extra ansible-playbook args>]
 
-  --template   The template to build, from site/templates.yaml (default: its
-               default). Its ISO is built from its nixpkgs pin.
-  --force      Destroy the template's VM first if it already exists.
-  --check      Only check the prerequisites, then stop.
-  --iso-only   Only build the ISO; print its path on the last line.
+  --template     The template to build, from site/templates.yaml (default: its
+                 default). Its ISO is built from its nixpkgs pin.
+  --force        Destroy the template's VM first if it already exists.
+  --check        Only check the prerequisites, then stop.
+  --iso-only     Only build the ISO; print its path on the last line.
+  --upload-only  Only upload this ISO (such as build/<iso>) to Proxmox.
   --           Pass the remaining arguments to ansible-playbook (e.g. -- -vv).
 
 Settings are read from the environment, or from proxmox/.env if present.
@@ -32,6 +39,7 @@ step() { printf '\n==> %s\n' "$*"; }
 force=false
 mode=all
 template=""
+iso_arg=""
 ansible_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -39,6 +47,7 @@ while [ $# -gt 0 ]; do
     --template) [ $# -ge 2 ] || { usage >&2; exit 2; }; template="$2"; shift ;;
     --check) mode=check ;;
     --iso-only) mode=iso ;;
+    --upload-only) [ $# -ge 2 ] || { usage >&2; exit 2; }; mode=upload; iso_arg="$2"; shift ;;
     -h|--help) usage; exit 0 ;;
     --) shift; ansible_args=("$@"); break ;;
     *) usage >&2; exit 2 ;;
@@ -69,7 +78,12 @@ ok() { echo "ok: $*"; }
 missing() { echo "missing: $*"; problems=$((problems + 1)); }
 
 step "Checking prerequisites"
-if $native_nix; then
+# Only the stages that build an ISO need Nix (or Docker for it).
+builds=false
+case "$mode" in all|iso|check) builds=true ;; esac
+if ! $builds; then
+  :
+elif $native_nix; then
   command -v nix >/dev/null && ok "nix" || missing "nix (NIXLAB_NATIVE_NIX=1 builds with this machine's own)"
 else
   if command -v docker >/dev/null; then
@@ -87,8 +101,9 @@ if [ "$mode" != iso ]; then
 fi
 
 required_vars=(NIXOS_INSTALLER_PUBLIC_KEY)
-[ "$mode" != iso ] && required_vars=(PROXMOX_TOKEN_SECRET NIXOS_INSTALLER_KEY NIXOS_INSTALLER_PUBLIC_KEY
-                                     NIXOS_DEPLOYMENT_PUBLIC_KEY NIXOS_DEPLOYMENT_PRIVATE_KEY)
+[ "$mode" = upload ] && required_vars=(PROXMOX_TOKEN_SECRET)
+case "$mode" in all|check) required_vars=(PROXMOX_TOKEN_SECRET NIXOS_INSTALLER_KEY NIXOS_INSTALLER_PUBLIC_KEY
+                                          NIXOS_DEPLOYMENT_PUBLIC_KEY NIXOS_DEPLOYMENT_PRIVATE_KEY) ;; esac
 for var in "${required_vars[@]}"; do
   if [ -z "${!var:-}" ]; then
     missing "$var is not set (see README)"
@@ -118,6 +133,15 @@ fi
 [ "$problems" -eq 0 ] || die "$problems prerequisite(s) missing"
 [ "$mode" = check ] && { echo "All prerequisites are present."; exit 0; }
 
+if [ "$mode" = upload ]; then
+  [ -f "$iso_arg" ] || die "no ISO at $iso_arg"
+  step "Uploading $(basename "$iso_arg")"
+  ansible-playbook proxmox/upload.yaml -e "{\"installer_iso\": \"$(cd "$(dirname "$iso_arg")" && pwd)/$(basename "$iso_arg")\"}" \
+    "${ansible_args[@]}"
+  step "Done: $(basename "$iso_arg") is in Proxmox's ISO storage"
+  exit 0
+fi
+
 installer_key="$(cat "$NIXOS_INSTALLER_PUBLIC_KEY")"
 # The installer's address on the home LAN, from the site's settings
 # (template_build in site/proxmox.yaml).
@@ -134,6 +158,11 @@ echo "Template: $NIXLAB_TEMPLATE_NAME (NixOS $NIXLAB_TEMPLATE_RELEASE, VM $NIXLA
 # Recorded in the ISO's .json file (scripts/build-iso).
 NIXLAB_CODE_COMMIT="$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)"
 export NIXLAB_CODE_COMMIT
+# Building holds the iso lock alone (plugins/callback/nixlab_lock.py takes the
+# same flock for Ansible runs): no clean-up or second build meanwhile.
+mkdir -p .locks
+exec 9>.locks/iso.lock
+flock -n 9 || die "An ISO is being built, uploaded or used for a template build (.locks/iso.lock is held). Wait for it to finish."
 if $native_nix; then
   step "Building the installer ISO"
   iso_name="$(NIXOS_INSTALLER_AUTHORIZED_KEY="$installer_key" scripts/build-iso | tail -n 1)"
@@ -166,6 +195,8 @@ else
   )"
 fi
 echo "Installer ISO: build/$iso_name"
+# The template build below shares the lock instead.
+exec 9>&-
 if [ "$mode" = iso ]; then
   echo "$repo_root/build/$iso_name"
   exit 0
