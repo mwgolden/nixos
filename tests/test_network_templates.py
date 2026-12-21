@@ -18,6 +18,9 @@ FIXTURES = ROOT / "tests" / "fixtures" / "networks"
 spec = importlib.util.spec_from_file_location("network_config", ROOT / "plugins" / "filter" / "network_config.py")
 nc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nc)
+nt_spec = importlib.util.spec_from_file_location("nixos_templates", ROOT / "plugins" / "filter" / "nixos_templates.py")
+nt = importlib.util.module_from_spec(nt_spec)
+nt_spec.loader.exec_module(nt)
 
 
 def two_templates():
@@ -197,12 +200,25 @@ class ProxmoxChecks(unittest.TestCase):
         self.templates["templates"]["nixos-2705"] = dict(self.templates["templates"]["nixos-2611"],
                                                          release="27.05", vm_id=9012, vm_name="nixos-2705")
 
-    def vms(self, missing=(), runs=None, template_vms=(110, 9011, 9012)):
+    def vms(self, missing=(), runs=None, template_vms=(110, 9011, 9012), states=None):
         """Every host's VM (but missing ones), each noted as running runs
-        ({host ID: release}), and the template VMs."""
+        ({host ID: release}), and the template VMs, each checked unless
+        states ({VM ID: unrecorded, built or stale}) says otherwise."""
         runs = runs or {}
-        out = [{"vmid": vm_id, "name": f"t{vm_id}", "template": 1, "config": dict(TEMPLATE_CONFIG)}
-               for vm_id in template_vms]
+        states = states or {}
+        by_vm_id = {t["vm_id"]: dict(t, name=n) for n, t in self.templates["templates"].items()}
+        out = []
+        for vm_id in template_vms:
+            config = dict(TEMPLATE_CONFIG)
+            state = states.get(vm_id, "checked")
+            if state != "unrecorded":
+                template = copy.deepcopy(by_vm_id[vm_id])
+                if state == "stale":
+                    template["nixpkgs"]["rev"] = "0" * 40
+                built = nt.record_template_build("", template, "2026-12-01", "", "")
+                config["description"] = (nt.record_template_check(built, "2026-12-02", "")
+                                         if state != "built" else built)
+            out.append({"vmid": vm_id, "name": f"t{vm_id}", "template": 1, "config": config})
         for hid, h in self.hosts.items():
             if hid in missing:
                 continue
@@ -271,6 +287,42 @@ class ProxmoxChecks(unittest.TestCase):
         found = nc.network_config_proxmox_errors(self.configs, self.vms(runs={hid: "26.11"}), [
             {"iface": "vmbr0", "type": "bridge"}, {"iface": "vmbr1", "type": "bridge"}], self.templates, "com")
         self.assertTrue(any("Releases only go forward" in e for e in found), found)
+
+    def test_a_new_host_needs_a_checked_template(self):
+        # F10.5, decision 13.
+        new = next(iter(self.hosts))
+        for state in ("unrecorded", "built"):
+            found = self.check(self.vms(missing={new}, states={110: state}))
+            self.assertEqual(len(found), 1, found)
+            self.assertIn(f"template nixos-2605: it is {state}, not checked, and new hosts ({new}) are cloned "
+                          "from it. Only a checked template can be used.", found[0])
+            self.assertIn("-e template_unchecked=true", found[0])
+        self.assertEqual(self.check(self.vms(missing={new}, states={110: "stale"})), [])
+
+    def test_a_move_target_must_be_checked(self):
+        hid = next(iter(self.hosts))
+        self.hosts[hid]["template"] = "nixos-2611"
+        found = self.check(self.vms(runs={hid: "26.05"}, states={9011: "built"}))
+        self.assertEqual(len(found), 1, found)
+        self.assertIn(f"template nixos-2611: it is built, not checked, and hosts ({hid}) would move to it", found[0])
+
+    def test_existing_hosts_may_stay_on_an_unchecked_template(self):
+        # Neither a clone nor a move: nothing is asked of their template.
+        hid = next(iter(self.hosts))
+        self.assertEqual(self.check(self.vms(runs={hid: "26.05"}, states={110: "unrecorded"})), [])
+        # A VM with no record yet is adopted, not moved.
+        self.hosts[hid]["template"] = "nixos-2611"
+        self.assertEqual(self.check(self.vms(states={9011: "unrecorded"})), [])
+
+    def test_template_unchecked_allows_it(self):
+        new = next(iter(self.hosts))
+        vms = self.vms(missing={new}, states={110: "built"})
+        self.assertEqual(nc.template_proxmox_errors(self.configs, vms, self.templates, True), [])
+        ifaces = [{"iface": "vmbr0", "type": "bridge"}, {"iface": "vmbr1", "type": "bridge"}]
+        self.assertTrue(any("not checked" in e for e in
+                            nc.network_config_proxmox_errors(self.configs, vms, ifaces, self.templates, "com")))
+        self.assertFalse(any("not checked" in e for e in
+                             nc.network_config_proxmox_errors(self.configs, vms, ifaces, self.templates, "com", True)))
 
     def test_skip_release_check_is_a_boolean(self):
         files = [{"file": k, "config": v} for k, v in self.configs.items()]

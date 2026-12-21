@@ -1913,9 +1913,20 @@ def _release_key(release):
     return int(match.group(1)) * 2 + (0 if match.group(2) == "05" else 1) if match else None
 
 
-def template_proxmox_errors(network_configs, vms, templates):
+def _templates_module():
+    """nixos_templates.py beside this file. Ansible loads each filter file
+    on its own, so it isn't importable by name."""
+    import importlib.util
+    path = pathlib.Path(__file__).resolve().parent / "nixos_templates.py"
+    spec = importlib.util.spec_from_file_location("nixlab_nixos_templates", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def template_proxmox_errors(network_configs, vms, templates, allow_unchecked=False):
     """The template checks that need Proxmox (docs/plans/NIXOS-TEMPLATES.md,
-    3.7). templates: site/templates.yaml's data.
+    3.7 and 3.11). templates: site/templates.yaml's data.
 
     - every template a host not created yet resolves to exists, is a
       template and has a cloud-init drive; one used only by existing hosts
@@ -1923,11 +1934,17 @@ def template_proxmox_errors(network_configs, vms, templates):
     - a host's file may not ask for an older release than its VM's notes
       say it runs;
     - a move may skip at most one release, unless the host sets
-      skip_release_check: true.
+      skip_release_check: true;
+    - only a usable (checked or stale) template may be cloned for a new
+      host or be a move's target (decision 13). A change of default is
+      caught here too, as the moves it makes. allow_unchecked
+      (-e template_unchecked=true, from a terminal, for testing) turns
+      this rule off.
     """
     declared = (templates or {}).get("templates") or {}
     by_id = {int(vm["vmid"]): vm for vm in vms}
     wanted_by = {}
+    moved_to = {}
     errors = []
     resolved = resolved_templates(network_configs, templates)
     for name, config in network_configs.items():
@@ -1940,6 +1957,8 @@ def template_proxmox_errors(network_configs, vms, templates):
                 wanted_by.setdefault(template, []).append(hid)
                 continue
             runs = recorded_nixpkgs((vm.get("config") or {}).get("description"))
+            if runs.get("template") and template and runs["template"] != template:
+                moved_to.setdefault(template, []).append(hid)
             have, want = _release_key(runs.get("release")), _release_key(entry.get("release"))
             if have is None or want is None:
                 continue
@@ -1969,10 +1988,31 @@ def template_proxmox_errors(network_configs, vms, templates):
         elif config and not proxmox_has_cloudinit(config):
             errors.append(f"template {template}: VM {vm_id} has no cloud-init drive, so new hosts ({shown}) "
                           f"wouldn't get their own address. Rebuild it with ./bootstrap.sh --template {template} --force.")
+        elif not allow_unchecked:
+            errors += _unusable_template(template, entry, vms, f"new hosts ({shown}) are cloned from it")
+    if not allow_unchecked:
+        for template, hosts in sorted(moved_to.items(), key=lambda item: str(item[0])):
+            shown = ", ".join(hosts[:5]) + (f" and {len(hosts) - 5} more" if len(hosts) > 5 else "")
+            errors += _unusable_template(template, declared.get(template) or {}, vms,
+                                         f"hosts ({shown}) would move to it")
     return errors
 
 
-def network_config_proxmox_errors(network_configs, vms, ifaces, templates, node):
+def _unusable_template(name, entry, vms, use):
+    """[message] when the template called name isn't checked or stale
+    (nixos_templates.template_state), else []."""
+    if not entry:
+        return []
+    state = _templates_module().template_state(
+        {"name": name, "vm_id": entry.get("vm_id"), "nixpkgs": entry.get("nixpkgs") or {}}, vms, True)
+    if state["usable"]:
+        return []
+    return [f"template {name}: it is {state['state']}, not checked, and {use}. Only a checked template "
+            f"can be used. {state['message']} (From a terminal, -e template_unchecked=true allows it, "
+            "for testing.)"]
+
+
+def network_config_proxmox_errors(network_configs, vms, ifaces, templates, node, allow_unchecked=False):
     """Compares valid network files with what exists in Proxmox.
 
     network_configs: network name -> parsed file.
@@ -1980,13 +2020,14 @@ def network_config_proxmox_errors(network_configs, vms, ifaces, templates, node)
     proxmox_node_network_info's proxmox_node_networks.
     templates: site/templates.yaml's data (template_proxmox_errors), or,
     where names don't matter, the one template's VM ID, which must exist.
+    allow_unchecked: -e template_unchecked=true (template_proxmox_errors).
     """
     errors = []
     by_id = {int(vm["vmid"]): vm.get("name") for vm in vms}
     nets_by_id = {s["vmid"]: s["networks"] for s in map(_vm_summary, vms)}
     by_iface = {i.get("iface"): i for i in ifaces}
     if isinstance(templates, dict):
-        errors += template_proxmox_errors(network_configs, vms, templates)
+        errors += template_proxmox_errors(network_configs, vms, templates, allow_unchecked)
     elif int(templates) not in by_id:
         errors.append(f"The template, VM {templates}, does not exist. Run ./bootstrap.sh first.")
     for name, config in network_configs.items():

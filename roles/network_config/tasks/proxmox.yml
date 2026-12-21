@@ -55,7 +55,8 @@
       {{ network_configs | network_config_proxmox_errors(
            network_config_vms.proxmox_vms,
            network_config_ifaces.proxmox_node_networks,
-           nixlab_templates, proxmox_node)
+           nixlab_templates, proxmox_node,
+           template_unchecked | default(false) | bool)
          + (network_configs | network_config_capacity_errors(network_config_node.maxcpu | default(0))) }}
 
 - name: Report problems found in Proxmox
