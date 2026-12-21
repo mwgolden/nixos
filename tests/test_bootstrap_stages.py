@@ -111,6 +111,27 @@ class Stages(unittest.TestCase):
         self.assertNotEqual(got.returncode, 0)
         self.assertIn("no ISO at build/nope.iso", got.stderr)
 
+    # F11.5: free space.
+    def test_too_little_space_stops_the_build(self):
+        site = self.work / "networks" / "site" / "proxmox.yaml"
+        site.write_text(site.read_text() + "iso_build_min_free_gb: 999999\nnix_build_min_free_gb: 999999\n")
+        got = self.run_bootstrap("--iso-only")
+        self.assertNotEqual(got.returncode, 0)
+        self.assertIn("an ISO build needs 999999 GB (iso_build_min_free_gb)", got.stderr)
+        self.assertIn("(nix_build_min_free_gb)", got.stderr)
+        self.assertIn("./bootstrap.sh --clean", got.stderr)
+        self.assertFalse([c for c in self.calls() if c.startswith("nix ")])
+
+    def test_space_messages(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("iso_tool", ROOT / "scripts" / "iso_tool.py")
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        self.assertEqual(tool.space_problems(20 * tool.GB, 9 * tool.GB, 10, 8), [])
+        found = tool.space_problems(5 * tool.GB, 9 * tool.GB, 10, 8)
+        self.assertEqual(len(found), 2)
+        self.assertIn("build/ has 5.0 GB free", found[0])
+
     # F11.4: --from-iso.
     def iso(self, record=None, name="nixos-installer-nixos-2605-abc.iso"):
         path = self.work / "build" / name

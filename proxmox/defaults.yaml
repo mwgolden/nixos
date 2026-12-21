@@ -39,6 +39,12 @@ isolated_bridge: vmbr1
 # The disk the installer partitions in a template build.
 install_disk: /dev/sda
 
+# Free space an ISO build needs, in GB: build/ (on the UI machine, its data
+# disk) for the ISO, and the Nix store for building it. Below either, the
+# build stops and names bootstrap.sh --clean (docs/plans/NIXOS-TEMPLATES.md, 3.11).
+iso_build_min_free_gb: 10
+nix_build_min_free_gb: 8
+
 # Scratch VM IDs, used only under the template lock: a template being
 # built or rebuilt (998), and the clone a template's check boots (999).
 # No host or template may have either (docs/plans/NIXOS-TEMPLATES.md, 3.11).

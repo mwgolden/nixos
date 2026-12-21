@@ -179,6 +179,17 @@ fi
 # Recorded in the ISO's .json file (scripts/build-iso).
 NIXLAB_CODE_COMMIT="$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)"
 export NIXLAB_CODE_COMMIT
+# Room for the build: build/ and the Nix store (Docker's data directory,
+# where its volume lives, when building in the container).
+if $native_nix; then
+  nix_store_dir=/nix
+  [ -d "$nix_store_dir" ] || nix_store_dir=/
+else
+  nix_store_dir="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || echo /)"
+  [ -d "$nix_store_dir" ] || nix_store_dir=/
+fi
+"$settings_python" scripts/iso_tool.py space build "$nix_store_dir" || die "not enough free space to build the ISO (above)"
+
 # Building holds the iso lock alone (plugins/callback/nixlab_lock.py takes the
 # same flock for Ansible runs): no clean-up or second build meanwhile.
 mkdir -p .locks

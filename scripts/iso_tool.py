@@ -7,11 +7,20 @@ the ISO"), for bootstrap.sh:
         NIXLAB_TEMPLATE_NARHASH, from nixos_templates.py template-env).
         An ISO without one (built before records) is refused unless
         --allow-unknown. Exit 0 to go ahead, 1 with the reason.
+
+    iso_tool.py space <build dir> <nix store dir>
+        Whether there is room to build an ISO: at least
+        iso_build_min_free_gb free for build/ and nix_build_min_free_gb
+        for the Nix store (the site's settings). Exit 0, or 1 with the
+        reason, naming bootstrap.sh --clean.
 """
 
 import json
 import os
+import shutil
 import sys
+
+GB = 1024 ** 3
 
 
 def record(iso_path):
@@ -43,7 +52,41 @@ def from_iso_problem(iso_path, template, allow_unknown=False):
     return ""
 
 
+def space_problems(build_free, nix_free, min_build_gb, min_nix_gb):
+    """Messages for too little space: build_free and nix_free in bytes."""
+    problems = []
+    for label, free, need, key in (("build/", build_free, min_build_gb, "iso_build_min_free_gb"),
+                                   ("the Nix store", nix_free, min_nix_gb, "nix_build_min_free_gb")):
+        if free < need * GB:
+            problems.append(f"{label} has {free / GB:.1f} GB free, and an ISO build needs {need} GB ({key}).")
+    if problems:
+        problems.append("Free some with ./bootstrap.sh --clean, which removes ISOs no longer needed and "
+                        "collects the Nix store's garbage.")
+    return problems
+
+
+def _settings(environ):
+    here = os.path.dirname(os.path.realpath(__file__))
+    sys.path.insert(0, os.path.join(os.path.dirname(here), "plugins", "filter"))
+    import nixlab_settings
+    root = nixlab_settings.OWN_ROOT
+    code_root = os.path.dirname(here)
+    return nixlab_settings.load(root, os.path.realpath(nixlab_settings.site_dir(code_root, environ)))
+
+
 def main(argv, environ=os.environ):
+    if len(argv) == 4 and argv[1] == "space":
+        loaded = _settings(environ)
+        if loaded["errors"]:
+            print("The settings have problems:\n  " + "\n  ".join(loaded["errors"]), file=sys.stderr)
+            return 1
+        values = loaded["values"]
+        os.makedirs(argv[2], exist_ok=True)
+        problems = space_problems(shutil.disk_usage(argv[2]).free, shutil.disk_usage(argv[3]).free,
+                                  values.get("iso_build_min_free_gb", 10), values.get("nix_build_min_free_gb", 8))
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        return 1 if problems else 0
     if len(argv) >= 3 and argv[1] == "from-iso":
         template = {"name": environ.get("NIXLAB_TEMPLATE_NAME", "?"), "rev": environ.get("NIXLAB_TEMPLATE_REV"),
                     "narHash": environ.get("NIXLAB_TEMPLATE_NARHASH")}

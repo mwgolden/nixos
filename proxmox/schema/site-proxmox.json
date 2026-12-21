@@ -81,6 +81,18 @@
       "enum": ["/dev/sda"],
       "x-advanced": true
     },
+    "iso_build_min_free_gb": {
+      "type": "integer",
+      "description": "Free space in GB that build/ needs before an ISO build.",
+      "minimum": 1,
+      "x-advanced": true
+    },
+    "nix_build_min_free_gb": {
+      "type": "integer",
+      "description": "Free space in GB that the Nix store needs before an ISO build.",
+      "minimum": 1,
+      "x-advanced": true
+    },
     "template_build_vm_id": {
       "type": "integer",
       "description": "Scratch VM ID for a template being built or rebuilt, used only under the template lock. No host or template may have it.",
