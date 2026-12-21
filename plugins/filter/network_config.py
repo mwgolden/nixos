@@ -2,7 +2,7 @@
 
 Used from roles/network_config:
 
-    {{ network_files | network_config_errors(template_vm_id, template_ip) }}
+    {{ network_files | network_config_errors(templates, template_ip) }}
 
 network_files is a list of {"file": <name without .yaml>, "config": <parsed
 YAML>}. The result is a list of error messages, empty when every file is
@@ -37,7 +37,7 @@ def host_id(network, name):
     return f"{network}.{name}"
 
 NETWORK_KEYS = {"name", "type", "bridge", "cidr", "gateway", "nameserver",
-                "upstream", "dhcp", "reserved", "domain", "dmz", "security"}
+                "upstream", "dhcp", "reserved", "domain", "dmz", "security", "template"}
 DMZ_KEYS = {"bridge", "cidr", "gateway", "dhcp", "reserved"}
 # Proxmox CPU types a VM may have (cpu: on a host, cpu_type in the settings:
 # site/proxmox.yaml or proxmox/defaults.yaml). The node com has SSE4.2 and AES but no AVX2, so
@@ -74,8 +74,10 @@ MEMORY_MB_RANGE = (512, 262144)
 
 HOST_KEYS = {"name", "type", "vm_id", "ip", "wan_ip", "full_clone", "cpu", "cores", "memory_mb",
              "data_disk", "settings", "expose", "proxy", "zone", "reach", "core", "aliases", "uses",
-             "uses_ignore"}
+             "uses_ignore", "template"}
 ZONES = ("lan", "dmz")
+# A template's name, as site/templates.yaml allows (nixos_templates.NAME_RE).
+TEMPLATE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 REACH_KEYS = {"host", "port", "proto"}
 # uses: entries (docs/plans/completed/HOST-DEPENDENCIES.md). port is optional.
 USES_KEYS = {"host", "port", "proto", "why"}
@@ -590,11 +592,22 @@ def _known_ports(host, hosts):
 
 
 class _Checker:
-    def __init__(self, template_vm_id, template_ip):
-        # template_vm_id: one template's VM ID, or every template's (a list):
-        # no host may have one (docs/plans/NIXOS-TEMPLATES.md, 3.7).
+    def __init__(self, templates, template_ip):
+        # templates: site/templates.yaml's data ({default, templates}), as
+        # nixlab_settings loads it, so template: names can be checked; or,
+        # where only IDs matter, one template's VM ID or a list of them.
+        # No host may have a template's ID (docs/plans/NIXOS-TEMPLATES.md, 3.7).
         self.errors = []
-        ids = template_vm_id if isinstance(template_vm_id, (list, tuple, set)) else [template_vm_id]
+        if isinstance(templates, dict) and isinstance(templates.get("templates"), dict):
+            self.declared_templates = {name: entry for name, entry in templates["templates"].items()
+                                       if isinstance(entry, dict)}
+            self.default_template = templates.get("default")
+            ids = [entry.get("vm_id") for entry in self.declared_templates.values()]
+        else:
+            # Names aren't known: template: is checked for its form only.
+            self.declared_templates = None
+            self.default_template = None
+            ids = templates if isinstance(templates, (list, tuple, set)) else [templates]
         self.template_vm_ids = {i for i in map(_int, ids) if i is not None}
         self.template_ip = _addr(template_ip)
         # Per network: host name -> "where it was first seen".
@@ -624,6 +637,14 @@ class _Checker:
     def warn(self, where, message):
         self.warnings.append(f"{where}: {message}")
 
+    def check_template_name(self, where, key, value):
+        """template: on a network or a host names a declared template."""
+        if not isinstance(value, str) or not TEMPLATE_NAME_RE.match(value):
+            self.error(where, f"{key} must be a template's name (lower case letters, digits and '-'), not '{value}'.")
+        elif self.declared_templates is not None and value not in self.declared_templates:
+            self.error(where, f"{key} '{value}' isn't a template in site/templates.yaml. "
+                              f"Declared: {', '.join(sorted(self.declared_templates)) or 'none'}.")
+
     def unique(self, seen, value, where, what):
         if value in seen:
             self.error(where, f"{what} {value} is already used by {seen[value]}.")
@@ -640,6 +661,8 @@ class _Checker:
         net = config["network"]
         for key in sorted(set(net) - NETWORK_KEYS):
             self.error(where, f"unknown setting network.{key}.")
+        if "template" in net:
+            self.check_template_name(where, "network.template", net["template"])
         if "app_settings" in config:
             self.error(where, f"app_settings: doesn't go in a network file. Each host's application settings "
                               f"go in {APP_SETTINGS_DIR}/{file}/<host>.yaml.")
@@ -825,6 +848,8 @@ class _Checker:
         self.unique(self.names.setdefault(net["name"], {}), name, where, "host name")
         for key in sorted(set(host) - HOST_KEYS):
             self.error(where, f"unknown setting {key}. Type-specific settings go under settings:.")
+        if "template" in host:
+            self.check_template_name(where, "template", host["template"])
 
         kind = host.get("type")
         if kind not in HOST_TYPES:
@@ -1779,14 +1804,15 @@ class _Checker:
         return self.errors
 
 
-def network_config_errors(network_files, template_vm_id=None, template_ip=None, app_settings=None):
-    """app_settings: what app_settings_load read beside the files."""
-    return _Checker(template_vm_id, template_ip).run(network_files, app_settings)
+def network_config_errors(network_files, templates=None, template_ip=None, app_settings=None):
+    """templates: site/templates.yaml's data (see _Checker). app_settings:
+    what app_settings_load read beside the files."""
+    return _Checker(templates, template_ip).run(network_files, app_settings)
 
 
-def network_config_warnings(network_files, template_vm_id=None, template_ip=None, app_settings=None):
+def network_config_warnings(network_files, templates=None, template_ip=None, app_settings=None):
     """Things in valid files that work but are likely mistakes."""
-    checker = _Checker(template_vm_id, template_ip)
+    checker = _Checker(templates, template_ip)
     checker.run(network_files, app_settings)
     return checker.warnings
 
@@ -1993,6 +2019,9 @@ def network_config_inventory(network_configs):
     memory_mb are 0 when not set, which leaves the VM's own) plus:
       id       its host ID, also its name in the Ansible inventory
       network  the network it belongs to
+      template the template it asks for: its own template:, else its
+               network's, else None for the site's default
+               (nixos_templates.resolve, docs/plans/NIXOS-TEMPLATES.md 3.3)
       zone     "lan" or "dmz": which of its network's bridges it is on.
                Routers are "lan".
       attach   where its first network card (net0, ens18) sits: the bridge,
@@ -2171,6 +2200,7 @@ def network_config_inventory(network_configs):
                 "name": h["name"],
                 "type": h["type"],
                 "vm_id": int(h["vm_id"]),
+                "template": h.get("template") or config["network"].get("template") or None,
                 "ip": str(h["ip"]),
                 "full_clone": bool(h.get("full_clone", False)),
                 "core": h.get("core") is True,

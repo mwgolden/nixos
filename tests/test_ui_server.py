@@ -367,6 +367,18 @@ class NetworksApi(UiTestCase):
         self.assertTrue(any("111" in e for e in data["errors"] + data["other_errors"]))
         self.assertEqual(path.read_text(), before)
 
+    def test_validate_checks_template_names_against_the_site(self):
+        # docs/plans/NIXOS-TEMPLATES.md, 3.3: template: names one in site/templates.yaml.
+        path = self.repo / "networks" / "lab.yaml"
+        text = path.read_text().replace("network:\n", "network:\n  template: nixos-2611\n", 1)
+        data = self.client.post("/api/validate", json={"name": "lab", "text": text}, headers=ORIGIN).json()
+        self.assertFalse(data["valid"])
+        self.assertTrue(any("'nixos-2611' isn't a template in site/templates.yaml" in e and "nixos-2605" in e
+                            for e in data["errors"]), data["errors"])
+        text = text.replace("template: nixos-2611", "template: nixos-2605")
+        data = self.client.post("/api/validate", json={"name": "lab", "text": text}, headers=ORIGIN).json()
+        self.assertTrue(data["valid"], data["errors"])
+
     def test_validate_new_file(self):
         data = self.client.post("/api/validate", json={"name": "fresh", "text": "network:\n  name: fresh\n"},
                                 headers=ORIGIN).json()

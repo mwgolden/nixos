@@ -350,15 +350,15 @@ class Networks:
             loaded = self.vars.loaded
         else:
             loaded = settings_module.load_texts(str(self.root.resolve()), site_texts)
-        template_ids = settings_module.template_ids(loaded)
+        templates = loaded.get("templates")
         build_address = self._build_address(loaded)
         # A problem in the settings is every file's problem, as for a deploy.
         errors = list(loaded["errors"])
-        errors += self.nc.network_config_errors(files, template_ids, build_address, app)
+        errors += self.nc.network_config_errors(files, templates, build_address, app)
         errors += self.nc.network_config_cpu_type_errors((loaded.get("values") or {}).get("cpu_type"))
         # Warnings are only computed for valid files, as the playbooks do.
         warnings = [] if errors or parse_errors else \
-            self.nc.network_config_warnings(files, template_ids, build_address, app)
+            self.nc.network_config_warnings(files, templates, build_address, app)
         return files, parse_errors, errors, warnings
 
     # How the checker names where a problem is (see _Checker in
