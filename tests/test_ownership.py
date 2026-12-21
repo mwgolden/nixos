@@ -51,6 +51,47 @@ class Tags(unittest.TestCase):
         self.assertFalse(nc.proxmox_tags_same(merged, ""))
 
 
+class ClonedFromATemplate(unittest.TestCase):
+    """F13.7: a clone copies its template's tags and notes. The template's
+    own record comes off it, so the host isn't taken for a template."""
+
+    TEMPLATE_NOTES = ("nixlab-template: nixos-2611 release=26.11 rev=1fbe61b built=2026-12-21 "
+                      "run=terminal iso=nixos-installer-nixos-2611-ggkff4xvkx1l.iso\n"
+                      "nixlab-template-checked: 2026-12-21 run=terminal")
+
+    def test_a_fresh_clone_loses_the_tag_and_the_notes(self):
+        self.assertEqual(nc.proxmox_template_record_cleared(
+            {"tags": "nixlab-template;tpl-nixos-2611", "description": self.TEMPLATE_NOTES}),
+            {"tags": "tpl-nixos-2611", "delete": "description"})
+
+    def test_other_tags_and_lines_are_kept(self):
+        notes = "backup nightly\n" + self.TEMPLATE_NOTES + "\nnixlab-address: 10.9.0.11 on vmbr2"
+        got = nc.proxmox_template_record_cleared(
+            {"tags": "backup;nixlab-template;tpl-nixos-2611", "description": notes})
+        self.assertEqual(got, {"tags": "backup;tpl-nixos-2611",
+                               "description": "backup nightly\nnixlab-address: 10.9.0.11 on vmbr2"})
+
+    def test_only_template_tags_removes_the_tags(self):
+        self.assertEqual(nc.proxmox_template_record_cleared({"tags": "nixlab-template"}), {"delete": "tags"})
+
+    def test_a_template_without_a_record_changes_nothing(self):
+        self.assertEqual(nc.proxmox_template_record_cleared({"tags": "", "description": ""}), {})
+        self.assertEqual(nc.proxmox_template_record_cleared({}), {})
+
+    def test_a_host_record_is_left_alone(self):
+        notes = "nixlab-address: 192.168.1.18 on vmbr0\nnixpkgs: template=nixos-2605 release=26.05 rev=channel:cf9d2fb"
+        self.assertEqual(nc.template_notes_cleared(notes), notes)
+        self.assertTrue(nc.proxmox_tags_same(nc.template_tags_cleared("net-home;nixlab;tpl-nixos-2605;type-nats"),
+                                             "net-home;nixlab;tpl-nixos-2605;type-nats"))
+
+    def test_the_record_after_a_switch(self):
+        # template-record.yml: cleared, then the host's own record.
+        tags = nc.proxmox_tags_merge(nc.template_tags_cleared("net-test;nixlab;nixlab-template;tpl-nixos-2611;type-web"),
+                                     ["tpl-nixos-2611"])
+        self.assertTrue(nc.proxmox_tags_same(tags, "net-test;nixlab;tpl-nixos-2611;type-web"))
+        self.assertFalse(nc._vm_summary({"vmid": 902, "name": "test-web", "config": {"tags": tags}}).get("template_vm"))
+
+
 class TemplateTags(unittest.TestCase):
     """F8.3: tpl- is a project kind (docs/plans/NIXOS-TEMPLATES.md, 3.4)."""
 

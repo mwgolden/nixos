@@ -6,7 +6,9 @@
 #     else channel:<the channel's revision> (an adopted host);
 #   - a tpl-<template> tag, replacing any other tpl- tag.
 #
-# Other lines in the notes and other tags are kept. The VM's configuration
+# The template's own record, which a clone copies from its template (the
+# nixlab-template tag and its build and check lines), is removed; other
+# lines in the notes and other tags are kept. The VM's configuration
 # is read again first: the tags were changed earlier in this run.
 #
 # Runs on the VM after switch.yml's switch. Needs nixos_base_template, set
@@ -47,10 +49,12 @@
     nixos_base_record: >-
       {{ {'notes_old': nixos_base_record_config.description | default(''),
           'notes_new': nixos_base_record_config.description | default('')
+                       | template_notes_cleared
                        | record_nixpkgs(nixos_base_template.name, nixos_base_template.release,
                                         nixos_base_record_rev, nixos_base_record_pinned),
           'tags_old': nixos_base_record_config.tags | default(''),
           'tags_new': nixos_base_record_config.tags | default('')
+                      | template_tags_cleared
                       | proxmox_tags_merge([nixos_base_template.name | template_tag])} }}
   vars:
     nixos_base_record_config: "{{ (nixos_base_record_vm.proxmox_vms | first).config }}"

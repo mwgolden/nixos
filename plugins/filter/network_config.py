@@ -3449,6 +3449,45 @@ def proxmox_tags_merge(existing, desired):
     return ";".join(others + [t for t in desired if t not in others])
 
 
+def template_tags_cleared(tags):
+    """A Proxmox tags string without a template VM's own tags
+    (nixlab-template, nixlab-template-check). A VM cloned from a template
+    gets its tags, which would make a host look like a template: never
+    pruned or destroyed with its network."""
+    return ";".join(t for t in _tags(tags) if t not in TEMPLATE_VM_TAGS)
+
+
+def template_notes_cleared(description):
+    """Proxmox notes without a template VM's own record (its
+    nixlab-template: and nixlab-template-checked: lines), which a clone
+    copies from its template. Other lines are kept."""
+    nt = _templates_module()
+    out = description or ""
+    for pattern in (nt.BUILT_RE, nt.CHECKED_RE):
+        out = nt._set_note(out, pattern, "")
+    return out
+
+
+def proxmox_template_record_cleared(config):
+    """The options to PUT on a VM just cloned from a template to take the
+    template's own record off it (its tags and notes, as above): tags,
+    description, and delete for either that ends up empty. {} when there's
+    nothing of the template's."""
+    config = config or {}
+    changes, delete = {}, []
+    tags, notes = config.get("tags") or "", config.get("description") or ""
+    cleared = {"tags": (template_tags_cleared(tags), not proxmox_tags_same(tags, template_tags_cleared(tags))),
+               "description": (template_notes_cleared(notes), template_notes_cleared(notes) != notes)}
+    for key, (value, changed) in cleared.items():
+        if changed and value:
+            changes[key] = value
+        elif changed:
+            delete.append(key)
+    if delete:
+        changes["delete"] = ",".join(delete)
+    return changes
+
+
 def proxmox_tags_same(a, b):
     """Whether two Proxmox tags strings hold the same tags. Proxmox sorts
     tags when it stores them, so their order says nothing."""
@@ -3740,6 +3779,9 @@ class FilterModule:
             "openbao_deploy_token": openbao_deploy_token,
             "nixlab_tags": nixlab_tags,
             "proxmox_tags_merge": proxmox_tags_merge,
+            "proxmox_template_record_cleared": proxmox_template_record_cleared,
+            "template_notes_cleared": template_notes_cleared,
+            "template_tags_cleared": template_tags_cleared,
             "proxmox_tags_same": proxmox_tags_same,
             "proxmox_tags_list": _tags,
             "network_config_ownership": network_config_ownership,
