@@ -1,6 +1,7 @@
 # Uploads the installer ISO, creates the template's VM (-e template=<name>,
 # else the default; VM 110 for nixos-2605), installs NixOS on it and
-# converts it into a template. Run through ../bootstrap.sh, which builds the
+# converts it into a template, then checks it (../playbooks/check-template.yaml).
+# Run through ../bootstrap.sh, which builds the
 # ISO and passes:
 #   installer_iso   local path of the ISO to upload
 #   force_recreate  true to destroy the template's existing VM first
@@ -24,3 +25,8 @@
 
 - name: Install NixOS and convert to template
   ansible.builtin.import_playbook: scripts/install-nix.yaml
+
+# A new build is unchecked until a clone of it boots and builds against its
+# pin (docs/plans/NIXOS-TEMPLATES.md, 3.11, step 4).
+- name: Check the new template
+  ansible.builtin.import_playbook: ../playbooks/check-template.yaml

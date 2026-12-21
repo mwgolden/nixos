@@ -125,5 +125,38 @@ class Wiring(unittest.TestCase):
         self.assertEqual(order, sorted(order))
 
 
+class CheckTemplate(unittest.TestCase):
+    """F10.3: playbooks/check-template.yaml's shape; the checks themselves
+    are proven on a throwaway template."""
+
+    def setUp(self):
+        self.plays = yaml.safe_load((ROOT / "playbooks" / "check-template.yaml").read_text())
+
+    def test_takes_the_template_lock_first(self):
+        self.assertEqual(self.plays[0]["vars"]["nixlab_lock"], "template")
+
+    def test_clone_and_checks_are_caught_so_clean_up_always_runs(self):
+        clone, check, clean = self.plays[1], self.plays[2], self.plays[3]
+        for play in (clone, check):
+            blocks = [t for t in play["tasks"] if "block" in t and "rescue" in t]
+            self.assertTrue(blocks, play["name"])
+        self.assertEqual(clean["hosts"], "localhost")
+        names = [t.get("name") for t in clean["tasks"]]
+        self.assertLess(names.index("Destroy the check VM"), names.index("Report the check"))
+        self.assertLess(names.index("Record the check in template {{ nixlab_tpl.name }}'s notes"),
+                        names.index("Report the check"))
+
+    def test_builds_against_the_fetched_store_path(self):
+        block = next(t for t in self.plays[2]["tasks"] if "block" in t)["block"]
+        build = next(t for t in block if t.get("name") == "Build the configuration against the pin")
+        self.assertEqual(build["ansible.builtin.command"]["argv"][:3], ["nixos-rebuild", "build", "-I"])
+        self.assertIn("check_pin.stdout | from_json", build["ansible.builtin.command"]["argv"][3])
+        self.assertFalse(any("switch" in str(t) for t in block if "nixos-rebuild" in str(t)))
+
+    def test_bootstrap_checks_after_building(self):
+        plays = yaml.safe_load((ROOT / "proxmox" / "bootstrap.yaml").read_text())
+        self.assertEqual(plays[-1]["ansible.builtin.import_playbook"], "../playbooks/check-template.yaml")
+
+
 if __name__ == "__main__":
     unittest.main()
