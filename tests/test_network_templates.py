@@ -110,6 +110,76 @@ class TemplateKey(unittest.TestCase):
         nc.network_config_warnings(self.files, self.templates, BUILD_ADDRESS)
 
 
+class Warnings(unittest.TestCase):
+    """F6.3: a template no host uses, and changes that move hosts."""
+
+    def setUp(self):
+        self.configs = {p.stem: yaml.safe_load(p.read_text()) for p in sorted(FIXTURES.glob("*.yaml"))}
+
+    def files(self, configs=None):
+        return [{"file": k, "config": v} for k, v in (configs or self.configs).items()]
+
+    def unused(self, templates):
+        return [w for w in nc.network_config_warnings(self.files(), templates, BUILD_ADDRESS)
+                if "has no hosts" in w]
+
+    def test_a_template_with_no_hosts(self):
+        found = self.unused(two_templates())
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("site/templates.yaml: template nixos-2611 has no hosts", found[0])
+        self.assertEqual(self.unused(TEMPLATES), [])
+
+    def test_a_template_used_by_one_host_or_a_network(self):
+        lab = self.configs["lab"]
+        lab["hosts"][0]["template"] = "nixos-2611"
+        self.assertEqual(self.unused(two_templates()), [])
+        del lab["hosts"][0]["template"]
+        lab["network"]["template"] = "nixos-2611"
+        # Now nothing on lab takes the default, but home does.
+        self.assertEqual(self.unused(two_templates()), [])
+
+    def test_the_default_unused(self):
+        for config in self.configs.values():
+            config["network"]["template"] = "nixos-2611"
+        found = self.unused(two_templates())
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("template nixos-2605 has no hosts", found[0])
+
+    def test_changing_the_default_counts_the_hosts_it_moves(self):
+        new = copy.deepcopy(two_templates())
+        new["default"] = "nixos-2611"
+        new_configs = copy.deepcopy(self.configs)
+        kept = new_configs["lab"]["hosts"][0]
+        kept["template"] = "nixos-2605"  # pins its current one
+        changes = nc.template_changes(self.configs, new_configs, two_templates(), new)
+        hosts = {f"{n}.{h['name']}" for n, c in self.configs.items() for h in c["hosts"]}
+        self.assertEqual({c["host"] for c in changes}, hosts - {f"lab.{kept['name']}"})
+        self.assertTrue(all((c["old"], c["new"]) == ("nixos-2605", "nixos-2611") for c in changes))
+        warnings = nc.template_change_warnings(self.configs, new_configs, two_templates(), new, limit=2)
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn(f"changing the default from nixos-2605 to nixos-2611 changes the template of "
+                      f"{len(changes)} hosts", warnings[0])
+        self.assertIn(f"and {len(changes) - 2} more", warnings[0])
+
+    def test_a_host_or_network_change(self):
+        new_configs = copy.deepcopy(self.configs)
+        new_configs["lab"]["hosts"][0]["template"] = "nixos-2611"
+        name = new_configs["lab"]["hosts"][0]["name"]
+        warnings = nc.template_change_warnings(self.configs, new_configs, two_templates(), two_templates())
+        self.assertEqual(warnings, [f"host lab.{name}: its template changes from nixos-2605 to nixos-2611. "
+                                    "It needs a move (move-template.yaml) before its next deploy."])
+
+    def test_new_and_removed_hosts_arent_changes(self):
+        new_configs = copy.deepcopy(self.configs)
+        new_configs["lab"]["hosts"].pop()
+        new_configs["home"]["hosts"].append(dict(new_configs["home"]["hosts"][0], name="fresh",
+                                                 template="nixos-2611"))
+        self.assertEqual(nc.template_changes(self.configs, new_configs, two_templates(), two_templates()), [])
+
+    def test_no_change_no_warning(self):
+        self.assertEqual(nc.template_change_warnings(self.configs, self.configs, TEMPLATES, TEMPLATES), [])
+
+
 class Inventory(unittest.TestCase):
     def configs(self):
         return {p.stem: yaml.safe_load(p.read_text()) for p in sorted(FIXTURES.glob("*.yaml"))}

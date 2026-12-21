@@ -379,6 +379,23 @@ class NetworksApi(UiTestCase):
         data = self.client.post("/api/validate", json={"name": "lab", "text": text}, headers=ORIGIN).json()
         self.assertTrue(data["valid"], data["errors"])
 
+    def test_validate_warns_when_a_hosts_template_changes(self):
+        # F6.3: the editor says a host needs a move before the save.
+        site = self.repo / "networks" / "site" / "templates.yaml"
+        data = yaml.safe_load(site.read_text())
+        data["templates"]["nixos-2611"] = dict(data["templates"]["nixos-2605"], release="26.11", vm_id=9011,
+                                               vm_name="nixos-2611",
+                                               nixpkgs=dict(data["templates"]["nixos-2605"]["nixpkgs"],
+                                                            branch="nixos-26.11"))
+        site.write_text(yaml.safe_dump(data))
+        path = self.repo / "networks" / "lab.yaml"
+        text = path.read_text().replace("network:\n", "network:\n  template: nixos-2611\n", 1)
+        result = self.client.post("/api/validate", json={"name": "lab", "text": text}, headers=ORIGIN).json()
+        self.assertTrue(result["valid"], result)
+        moved = [w for w in result["warnings"] if "its template changes from nixos-2605 to nixos-2611" in w]
+        self.assertTrue(moved, result["warnings"])
+        self.assertTrue(all(w.startswith("host lab.") for w in moved))
+
     def test_validate_new_file(self):
         data = self.client.post("/api/validate", json={"name": "fresh", "text": "network:\n  name: fresh\n"},
                                 headers=ORIGIN).json()

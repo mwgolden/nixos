@@ -651,6 +651,20 @@ class _Checker:
             self.error(where, f"{key} '{value}' isn't a template in site/templates.yaml. "
                               f"Declared: {', '.join(sorted(self.declared_templates)) or 'none'}.")
 
+    def check_unused_templates(self, parsed):
+        """Warns about a declared template that no host resolves to."""
+        if not self.declared_templates:
+            return
+        used = set()
+        for net, config in parsed:
+            for host in self.hosts_by_network.get(net["name"], []):
+                name = host.get("template") or (config.get("network") or {}).get("template") or self.default_template
+                if isinstance(name, str):
+                    used.add(name)
+        for name in sorted(set(self.declared_templates) - used):
+            self.warn("site/templates.yaml", f"template {name} has no hosts. Nothing asks for it; "
+                                             "it can be retired once no VM runs it (docs/plans/NIXOS-TEMPLATES.md, 6).")
+
     def unique(self, seen, value, where, what):
         if value in seen:
             self.error(where, f"{what} {value} is already used by {seen[value]}.")
@@ -1811,6 +1825,7 @@ class _Checker:
             if upstream is not None:
                 self.check_address(upstream, where, "wan_ip", wan_ip)
         self.check_app_settings(app_settings)
+        self.check_unused_templates(parsed)
         if not self.errors:
             self.check_relations(parsed, app_settings)
         return self.errors
@@ -1830,6 +1845,63 @@ def network_config_warnings(network_files, templates=None, template_ip=None, app
     checker = _Checker(templates, template_ip, scratch_vm_ids)
     checker.run(network_files, app_settings)
     return checker.warnings
+
+
+def resolved_templates(network_configs, templates):
+    """Each host's template name, by host ID: its own template:, else its
+    network's, else templates' default (site/templates.yaml's data)."""
+    default = (templates or {}).get("default")
+    out = {}
+    for name, config in (network_configs or {}).items():
+        if not isinstance(config, dict):
+            continue
+        net = config.get("network") or {}
+        for host in config.get("hosts") or []:
+            if isinstance(host, dict) and isinstance(host.get("name"), str):
+                found = host.get("template") or net.get("template") or default
+                out[host_id(name, host["name"])] = found if isinstance(found, str) or found is None else str(found)
+    return out
+
+
+def template_changes(old_configs, new_configs, old_templates, new_templates):
+    """The hosts whose template a change of network files or of
+    site/templates.yaml changes: [{host, old, new}], sorted by host ID.
+    Hosts that are new, or removed, aren't changes. Each change needs a
+    move (docs/plans/NIXOS-TEMPLATES.md, 3.3 and 4)."""
+    before = resolved_templates(old_configs, old_templates)
+    after = resolved_templates(new_configs, new_templates)
+    return [{"host": h, "old": before[h], "new": after[h]}
+            for h in sorted(set(before) & set(after)) if before[h] != after[h]]
+
+
+def template_change_warnings(old_configs, new_configs, old_templates, new_templates, limit=10):
+    """template_changes as messages: one for the hosts a new default moves,
+    then one per host whose own or network's template: changed."""
+    changes = template_changes(old_configs, new_configs, old_templates, new_templates)
+    old_default = (old_templates or {}).get("default")
+    new_default = (new_templates or {}).get("default")
+    by_default, others = [], []
+    if old_default != new_default:
+        # Hosts that took the default before and after.
+        unset_before = {h for h, t in resolved_templates(old_configs, {"default": None}).items() if t is None}
+        unset_after = {h for h, t in resolved_templates(new_configs, {"default": None}).items() if t is None}
+        for c in changes:
+            (by_default if c["host"] in unset_before & unset_after else others).append(c)
+    else:
+        others = changes
+    messages = []
+    if by_default:
+        shown = ", ".join(c["host"] for c in by_default[:limit])
+        more = f" and {len(by_default) - limit} more" if len(by_default) > limit else ""
+        count = f"{len(by_default)} host" + ("s" if len(by_default) != 1 else "")
+        messages.append(f"site/templates.yaml: changing the default from {old_default} to {new_default} changes "
+                        f"the template of {count} ({shown}{more}). Each needs a move "
+                        "(move-template.yaml) before its next deploy; set template: on a host or network "
+                        "to keep its current one.")
+    for c in others:
+        messages.append(f"host {c['host']}: its template changes from {c['old']} to {c['new']}. "
+                        "It needs a move (move-template.yaml) before its next deploy.")
+    return messages
 
 
 def network_config_proxmox_errors(network_configs, vms, ifaces, template_vm_id, node):
@@ -3407,6 +3479,8 @@ class FilterModule:
             "network_config_errors": network_config_errors,
             "network_config_warnings": network_config_warnings,
             "network_config_proxmox_errors": network_config_proxmox_errors,
+            "network_config_template_changes": template_changes,
+            "network_config_template_change_warnings": template_change_warnings,
             "network_config_summary": network_config_summary,
             "network_config_inventory": network_config_inventory,
             "network_config_with_app_settings": network_config_with_app_settings,

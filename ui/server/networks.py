@@ -452,13 +452,27 @@ class Networks:
         # reported on both) are shown too, so a save can't break them.
         others = sorted(m for n in names if n != name for m in errors_by[n] + (
             [parse_errors[n]] if n in parse_errors else []))
+        valid = not file_errors and not others and not errors_by[None]
         return {
             "name": name,
-            "valid": not file_errors and not others and not errors_by[None],
+            "valid": valid,
             "errors": file_errors,
-            "warnings": warnings_by[name],
+            "warnings": warnings_by[name] + (self._template_changes(name, text) if valid else []),
             "other_errors": others + errors_by[None],
         }
+
+    def _template_changes(self, name, text):
+        """Warnings for the hosts whose template the unsaved text changes
+        from the file on disk: each needs a move (docs/plans/NIXOS-TEMPLATES.md, 3.3)."""
+        path = self.dir / f"{name}.yaml"
+        if not path.is_file():
+            return []
+        try:
+            old, new = yaml.safe_load(path.read_text()), yaml.safe_load(text)
+        except yaml.YAMLError:
+            return []
+        templates = self.vars.loaded.get("templates")
+        return self.nc.template_change_warnings({name: old}, {name: new}, templates, templates)
 
     def inventory(self, drafts=None):
         """The playbooks' inventory of every network file
