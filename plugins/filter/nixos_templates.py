@@ -370,6 +370,67 @@ def recorded_template(description):
     return out
 
 
+def _vm_tags(vm):
+    config = vm.get("config") or {}
+    return [t for t in re.split(r"[;, ]+", str(config.get("tags") or vm.get("tags") or "")) if t]
+
+
+def _vm_is_template(vm):
+    config = vm.get("config") or {}
+    return str(vm.get("template", config.get("template", ""))) in ("1", "True", "true")
+
+
+# A template's states (docs/plans/NIXOS-TEMPLATES.md, 3.11). Only checked and
+# stale templates can be used: cloned, moved to, or made the default.
+TEMPLATE_STATES = ("declared", "failed", "foreign", "unrecorded", "built", "checked", "stale")
+USABLE_STATES = ("checked", "stale")
+
+
+def template_state(template, vms, in_use=False):
+    """A declared template's state: {state, usable, in_use, vm, record,
+    message}. template: resolve()'s result. vms: proxmox_vm_info's VMs,
+    with config. in_use: whether any host resolves to it or runs it.
+
+      declared    no VM at its ID yet
+      failed      a VM at its ID, tagged nixlab-template, that isn't a
+                  template: a build stopped partway; building again replaces it
+      foreign     a VM at its ID that is neither a template nor tagged
+                  nixlab-template: someone else's, never touched
+      unrecorded  a Proxmox template without a build record, such as one
+                  built before records existed; unchecked until adopted
+      built       built from a recorded pin, not checked yet
+      checked     built and checked, from the pin the file has now
+      stale       built (and checked) from an older pin than the file has
+    """
+    vm_id = template.get("vm_id")
+    vm = next((v for v in vms or [] if str(v.get("vmid")) == str(vm_id)), None)
+    record = recorded_template((vm or {}).get("config", {}).get("description") if vm else "")
+    pin = (template.get("nixpkgs") or {}).get("rev")
+    name = template.get("name")
+    if vm is None:
+        state, message = "declared", f"VM {vm_id} doesn't exist yet: build it with ./bootstrap.sh --template {name}."
+    elif not _vm_is_template(vm):
+        if TEMPLATE_VM_TAG in _vm_tags(vm):
+            state, message = "failed", (f"VM {vm_id} is a build that stopped partway. Building again replaces it.")
+        else:
+            state, message = "foreign", (f"VM {vm_id} ({vm.get('name')}) isn't a template or a template build. It "
+                                         "might be someone else's VM, so it is never touched: choose another vm_id.")
+    elif not record["name"]:
+        state, message = "unrecorded", (f"VM {vm_id} is a template with no build record. Check and adopt it with "
+                                        f"check-template.yaml -e template={name} -e adopt=true, or rebuild it.")
+    elif record["rev"] != pin:
+        state, message = "stale", (f"Built from {record['rev'][:7]}; the pin is now {str(pin)[:7]}. New hosts take "
+                                   "the newer pin on their first deploy; rebuild it to update the template.")
+        if not record["checked"]:
+            state, message = "built", f"Built from an older pin ({record['rev'][:7]}) and not checked."
+    elif not record["checked"]:
+        state, message = "built", f"Built {record['built']}, not checked: run check-template.yaml -e template={name}."
+    else:
+        state, message = "checked", f"Built {record['built']} and checked {record['checked']}."
+    return {"state": state, "usable": state in USABLE_STATES, "in_use": bool(in_use),
+            "vm": vm_id if vm else None, "record": record, "message": message}
+
+
 def template_env(template):
     """A resolved template as shell lines exporting NIXLAB_TEMPLATE_NAME,
     _RELEASE, _VM_ID, _REV and _NARHASH (bootstrap.sh evaluates them)."""
@@ -419,6 +480,7 @@ class FilterModule:
                 "nixpkgs_record": nixpkgs_record, "nixpkgs_fetch_expr": nixpkgs_fetch_expr,
                 "template_vm_tags": template_vm_tags, "record_template_build": record_template_build,
                 "record_template_check": record_template_check, "recorded_template": recorded_template,
+                "template_state": template_state,
                 "release_steps": release_steps, "release_eol": release_eol}
 
 

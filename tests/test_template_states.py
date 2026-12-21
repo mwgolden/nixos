@@ -48,6 +48,63 @@ class Records(unittest.TestCase):
         self.assertEqual(set(nt.recorded_template(None).values()), {""})
 
 
+def vm(vm_id=110, template=True, tags="nixlab-template;tpl-nixos-2605", notes=""):
+    out = {"vmid": vm_id, "name": "nixos-template", "config": {"tags": tags, "description": notes}}
+    if template:
+        out["template"] = 1
+    return out
+
+
+BUILT = nt.record_template_build("", TEMPLATE, "2026-12-21", "r1", ISO)
+CHECKED = nt.record_template_check(BUILT, "2026-12-21", "r2")
+
+
+class States(unittest.TestCase):
+    """F10.2: one test per state."""
+
+    def state(self, vms, template=TEMPLATE, in_use=False):
+        return nt.template_state(template, vms, in_use)
+
+    def test_declared(self):
+        found = self.state([vm(vm_id=200)])
+        self.assertEqual((found["state"], found["usable"], found["vm"]), ("declared", False, None))
+        self.assertIn("./bootstrap.sh --template nixos-2605", found["message"])
+
+    def test_failed_build(self):
+        self.assertEqual(self.state([vm(template=False)])["state"], "failed")
+
+    def test_someone_elses_vm(self):
+        found = self.state([vm(template=False, tags="backup")])
+        self.assertEqual(found["state"], "foreign")
+        self.assertIn("never touched", found["message"])
+
+    def test_unrecorded_template(self):
+        # VM 110 today: a template from before records.
+        found = self.state([vm(tags="")])
+        self.assertEqual((found["state"], found["usable"]), ("unrecorded", False))
+        self.assertIn("-e adopt=true", found["message"])
+
+    def test_built(self):
+        self.assertEqual(self.state([vm(notes=BUILT)])["state"], "built")
+
+    def test_checked_and_in_use(self):
+        found = self.state([vm(notes=CHECKED)], in_use=True)
+        self.assertEqual((found["state"], found["usable"], found["in_use"]), ("checked", True, True))
+
+    def test_stale(self):
+        newer = dict(TEMPLATE, nixpkgs=dict(TEMPLATE["nixpkgs"], rev="d" * 40))
+        found = self.state([vm(notes=CHECKED)], template=newer)
+        self.assertEqual((found["state"], found["usable"]), ("stale", True))
+        # An older build that was never checked isn't usable.
+        self.assertEqual(self.state([vm(notes=BUILT)], template=newer)["state"], "built")
+
+    def test_template_flag_in_config_or_listing(self):
+        listed = vm(notes=CHECKED)
+        listed.pop("template")
+        listed["config"]["template"] = 1
+        self.assertEqual(self.state([listed])["state"], "checked")
+
+
 def tasks(path):
     plays = yaml.safe_load((ROOT / path).read_text())
     return [t for p in plays for t in p.get("tasks") or []]
