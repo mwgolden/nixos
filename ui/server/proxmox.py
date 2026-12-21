@@ -134,7 +134,11 @@ class Proxmox:
                 api = self.client(self.settings, secret)
                 node = api.nodes(self.settings["proxmox_node"])
                 for vm in state["vms"]:
-                    if vm["vmid"] == int(template_id) or vm["template"]:
+                    tags = set(re.split(r"[;, ]+", vm.get("tags") or ""))
+                    # Templates, template builds and check VMs are never hosts
+                    # (docs/plans/NIXOS-TEMPLATES.md, 3.11).
+                    if vm["vmid"] == int(template_id) or vm["template"] or tags & {"nixlab-template",
+                                                                                     "nixlab-template-check"}:
                         continue
                     config = node.qemu(vm["vmid"]).config.get()
                     if any(disk_key.match(k) and isinstance(v, str) and base.search(v) for k, v in config.items()):

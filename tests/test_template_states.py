@@ -125,6 +125,19 @@ class Wiring(unittest.TestCase):
         self.assertEqual(order, sorted(order))
 
 
+class BuildGuard(unittest.TestCase):
+    """F10.6: what create-template.yaml does with a VM at the template's ID."""
+
+    def test_refusals(self):
+        found = {t.get("name"): t for t in tasks("proxmox/scripts/create-template.yaml")}
+        foreign = found["Refuse a VM that isn't a template build"]
+        self.assertIn("existing_state in ['foreign', 'unrecorded']", foreign["when"])
+        force = found["Refuse to replace an existing template without --force"]
+        self.assertIn("existing_state != 'failed'", force["when"])  # a failed build is replaced
+        names = list(found)
+        self.assertLess(names.index("Refuse a VM that isn't a template build"), names.index("Destroy existing VM"))
+
+
 class CheckTemplate(unittest.TestCase):
     """F10.3: playbooks/check-template.yaml's shape; the checks themselves
     are proven on a throwaway template."""

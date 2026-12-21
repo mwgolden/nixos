@@ -22,6 +22,7 @@
       community.proxmox.proxmox_vm_info:
         node: "{{ proxmox_node }}"
         type: qemu
+        config: current
       register: node_vms
 
     - name: Find existing template VM
@@ -31,13 +32,36 @@
              | selectattr('vmid', 'equalto', nixlab_tpl.vm_id | int)
              | first | default(none) }}
 
-    - name: Refuse to replace an existing VM without --force
+    # What is at the template's ID (docs/plans/NIXOS-TEMPLATES.md, 3.11,
+    # "Failures"): nothing; a build that stopped partway (tagged
+    # nixlab-template, not a template), replaced without asking; a template
+    # build, replaced only with --force; or a VM without the tag, which
+    # might be someone else's and is never touched.
+    - name: Note what is at the template's ID
+      ansible.builtin.set_fact:
+        existing_state: "{{ (nixlab_tpl | template_state(node_vms.proxmox_vms)).state }}"
+
+    - name: Refuse a VM that isn't a template build
       ansible.builtin.fail:
         msg: >-
-          VM {{ nixlab_tpl.vm_id }} ({{ existing_vm.name }}) already exists.
+          VM {{ nixlab_tpl.vm_id }} ({{ existing_vm.name }}) isn't tagged nixlab-template, so it
+          might be someone else's VM and is never replaced. Remove it yourself, or give the
+          template another vm_id in site/templates.yaml.
+          {{ 'If it is a template built before build records, check and adopt it first: '
+             ~ 'ansible-playbook playbooks/check-template.yaml -e template=' ~ nixlab_tpl.name ~ ' -e adopt=true.'
+             if existing_state == 'unrecorded' else '' }}
+      when:
+        - existing_vm is not none
+        - existing_state in ['foreign', 'unrecorded']
+
+    - name: Refuse to replace an existing template without --force
+      ansible.builtin.fail:
+        msg: >-
+          VM {{ nixlab_tpl.vm_id }} ({{ existing_vm.name }}) is template {{ nixlab_tpl.name }} already.
           Run bootstrap.sh with --force to destroy and recreate it.
       when:
         - existing_vm is not none
+        - existing_state != 'failed'
         - not (force_recreate | bool)
 
     - name: Stop existing VM

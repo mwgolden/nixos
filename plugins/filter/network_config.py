@@ -3308,6 +3308,10 @@ def openbao_read_tokens(inventory, network):
 # Ownership: tags the project puts on the VMs it deploys. Only these kinds
 # of tag are ever changed; any others on a VM are kept.
 OWNER_TAG = "nixlab"
+# A template's VM (or a build of one) and a template check's scratch VM
+# (docs/plans/NIXOS-TEMPLATES.md, 3.11): never pruned or destroyed with a
+# network, whatever else they are tagged.
+TEMPLATE_VM_TAGS = {"nixlab-template", "nixlab-template-check"}
 
 
 def _tags(value):
@@ -3368,6 +3372,8 @@ def _vm_summary(vm):
     template = next((t[len("tpl-"):] for t in tags if t.startswith("tpl-")), "")
     return {"vmid": int(vm["vmid"]), "name": vm.get("name"), "type": kind,
             "owned": OWNER_TAG in tags, "networks": nets, "template": template,
+            # A template, its build or its check VM: never a host.
+            "template_vm": bool(set(tags) & TEMPLATE_VM_TAGS),
             "address": recorded_address(config.get("description"))}
 
 
@@ -3390,6 +3396,8 @@ def network_config_ownership(inventory, network, vms):
     result = {"orphans": [], "moved": [], "untagged": [], "conflicts": []}
     for raw in vms:
         vm = _vm_summary(raw)
+        if vm["template_vm"]:
+            continue
         host = declared.get((vm["vmid"], vm["name"]))
         if host and host["network"]["name"] == network and not vm["owned"]:
             result["untagged"].append(vm)
@@ -3413,7 +3421,7 @@ def network_config_destroy_order(inventory, network, vms):
     chosen = []
     for raw in vms:
         vm = _vm_summary(raw)
-        if not (vm["owned"] and network in vm["networks"]):
+        if vm["template_vm"] or not (vm["owned"] and network in vm["networks"]):
             continue
         host = declared.get((vm["vmid"], vm["name"]))
         if host and host["network"]["name"] != network:

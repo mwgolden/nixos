@@ -124,6 +124,15 @@ class LinkedClones(TemplateTestCase):
         self.assertEqual([c["vmid"] for c in clones], [301, 304])
         self.assertIn("possibly a linked clone", clones[1]["why"])
 
+    def test_template_builds_and_check_vms_never_count(self):
+        # F10.6: tagged nixlab-template (a build, even a failed one) or
+        # nixlab-template-check are never linked clones.
+        vms = TAGGED + [{"vmid": 998, "name": "build", "tags": "nixlab-template;tpl-nixos-2605"},
+                        {"vmid": 999, "name": "check", "tags": "nixlab;nixlab-template-check"}]
+        CONFIGS[998] = CONFIGS[999] = {"scsi0": "local-lvm:base-110-disk-0/vm-999-disk-0"}
+        proxmox, _ = make_proxmox(self.repo, vms)
+        self.assertEqual([c["vmid"] for c in proxmox.linked_clones(110)["clones"]], [301, 304])
+
     def test_reads_fresh(self):
         proxmox, api = make_proxmox(self.repo, ALL)
         proxmox.vms()

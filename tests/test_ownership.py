@@ -77,6 +77,20 @@ class TemplateTags(unittest.TestCase):
         self.assertFalse(nc._is_managed_tag("template"))
 
 
+class TemplateVmsAreNeverHosts(unittest.TestCase):
+    """F10.6: a template's VM, its build or its check VM is never pruned or
+    destroyed with a network, whatever else it is tagged."""
+
+    def test_not_an_orphan_or_destroyed(self):
+        vms = [{"vmid": 990, "name": "stray", "config": {"tags": "nixlab;net-lab;nixlab-template;tpl-x"}},
+               {"vmid": 999, "name": "check-x", "config": {"tags": "nixlab;net-lab;nixlab-template-check"}},
+               {"vmid": 991, "name": "gone", "config": {"tags": "nixlab;net-lab;type-webserver"}}]
+        found = nc.network_config_ownership(inventory(), "lab", vms)
+        self.assertEqual([v["vmid"] for v in found["orphans"]], [991])
+        self.assertEqual([v["vmid"] for v in nc.network_config_destroy_order(inventory(), "lab", vms)], [991])
+        self.assertTrue(nc._vm_summary(vms[0])["template_vm"])
+
+
 class Ownership(unittest.TestCase):
     def setUp(self):
         self.inv = inventory()
