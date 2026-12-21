@@ -2,6 +2,18 @@
 
 { config, lib, pkgs, ... }:
 
+let
+  # The template's nixpkgs pin, when the VM has one (/etc/nixos/nixpkgs.json,
+  # written by its first deploy or a pinning run: docs/plans/NIXOS-TEMPLATES.md,
+  # 3.4). Without it, the VM builds against its channel, as before.
+  pin = if builtins.pathExists ./nixpkgs.json then lib.importJSON ./nixpkgs.json else null;
+  # The same fetch the deploy runs before building, so both find one store
+  # path, checked against the pin's hash.
+  pinnedSource = builtins.fetchTarball {
+    url = "https://github.com/NixOS/nixpkgs/archive/${pin.rev}.tar.gz";
+    sha256 = pin.narHash;
+  };
+in
 {
   # Which SSH CAs this host trusts and its host certificate (ssh-trust.nix),
   # its read-only OpenBao token (openbao-client.nix), and the TLS root it
@@ -38,4 +50,18 @@
   };
 
   security.sudo.wheelNeedsPassword = false;
+
+  # A manual nixos-rebuild on the VM uses the same pinned source as the
+  # deploy. A GitHub archive has no revision information, so the revision
+  # and the version label (.<date>.<rev7>, as a channel build reports) come
+  # from the pin; otherwise pinning even the same revision would make a new
+  # generation.
+  nix.nixPath = lib.mkIf (pin != null) [
+    "nixpkgs=${pinnedSource}"
+    "nixos-config=/etc/nixos/configuration.nix"
+  ];
+  nix.channel.enable = lib.mkIf (pin != null) false;
+  system.nixos.revision = lib.mkIf (pin != null) pin.rev;
+  system.nixos.versionSuffix = lib.mkIf (pin != null)
+    ".${lib.replaceStrings [ "-" ] [ "" ] pin.date}.${builtins.substring 0 7 pin.rev}";
 }

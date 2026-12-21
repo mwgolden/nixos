@@ -4,10 +4,11 @@
 # (plugins/filter/nixos_templates.py):
 #
 #   deploy, retag  carry on; the record after the switch names the template
-#   adopt, pin     carry on, leaving the VM's nixpkgs alone; the record
-#                  after the switch says it runs its channel. (A new
-#                  clone's pin is written once pinning on the VM exists,
-#                  story F9.2; until then it is adopted like any other.)
+#   pin            carry on; nixos_base writes nixpkgs.json from the
+#                  template before common.nix, so the first build is pinned
+#                  (ui-host.yaml writes none: the UI machine is adopted)
+#   adopt          carry on, leaving the VM's nixpkgs alone; the record
+#                  after the switch says it runs its channel
 #   stop           fail this host before anything on it is written
 #
 # Runs on the VM, from identity.yml, right after the MAC check. Sets

@@ -12,11 +12,47 @@
 # where placement.yml looks for it next time, and what it now runs
 # (template-record.yml).
 
+# A pinned VM (/etc/nixos/nixpkgs.json) builds against its template's
+# nixpkgs, fetched here once and checked against the pin's hash: the fetch
+# prints a store path only if the hash matches. That path, never a URL,
+# goes to the build and the switch as -I nixpkgs=, so both see the same
+# source (docs/plans/NIXOS-TEMPLATES.md, 3.4). Without the file, the VM
+# builds against its channel, as before.
+- name: Read the VM's nixpkgs pin
+  ansible.builtin.slurp:
+    src: /etc/nixos/nixpkgs.json
+  register: nixos_base_switch_pin
+  failed_when: false
+
+- name: Fetch and check the pinned nixpkgs
+  ansible.builtin.command:
+    argv: [nix-instantiate, --eval, --read-write-mode, --json, --expr,
+           "{{ nixos_base_switch_pin.content | b64decode | from_json | nixpkgs_fetch_expr }}"]
+  register: nixos_base_pin_fetch
+  changed_when: false
+  when: nixos_base_switch_pin.content is defined
+
+# Holds the source between the fetch and the switch; afterwards the running
+# system's closure holds it too.
+- name: Keep the pinned nixpkgs from garbage collection
+  ansible.builtin.file:
+    src: "{{ nixos_base_pin_fetch.stdout | from_json }}"
+    dest: /nix/var/nix/gcroots/nixlab-nixpkgs
+    state: link
+    force: true
+  when: nixos_base_switch_pin.content is defined
+
+- name: Note how to build
+  ansible.builtin.set_fact:
+    nixos_base_nixpkgs_args: >-
+      {{ ['-I', 'nixpkgs=' ~ (nixos_base_pin_fetch.stdout | from_json)]
+         if nixos_base_switch_pin.content is defined else [] }}
+
 # Building first downloads everything and shows any errors here, so the
 # switch below is quick and unlikely to fail.
 - name: Build NixOS configuration
   ansible.builtin.command:
-    cmd: nixos-rebuild build
+    argv: "{{ ['nixos-rebuild', 'build'] + nixos_base_nixpkgs_args }}"
     chdir: /tmp
   changed_when: false
 
@@ -27,7 +63,7 @@
 
 - name: Switch to NixOS configuration
   ansible.builtin.command:
-    cmd: nixos-rebuild switch
+    argv: "{{ ['nixos-rebuild', 'switch'] + nixos_base_nixpkgs_args }}"
   when: connect.ip == final.ip
 
 # A service that fails its health check with new application settings is
@@ -48,7 +84,7 @@
     # background and keeps going on the VM after the connection is gone.
     - name: Switch to NixOS configuration in the background
       ansible.builtin.command:
-        cmd: nixos-rebuild switch
+        argv: "{{ ['nixos-rebuild', 'switch'] + nixos_base_nixpkgs_args }}"
       async: 300
       poll: 0
       register: switch_job

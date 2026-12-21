@@ -293,6 +293,32 @@ def template_deploy_action(recorded, wanted, nixos_version="", new_clone=False):
                          "deploy with -e nixos_update=true.")
 
 
+def nixpkgs_record(template):
+    """/etc/nixos/nixpkgs.json for a VM pinned to template: {template,
+    release, rev, narHash, date} (docs/plans/NIXOS-TEMPLATES.md, 3.4).
+    common.nix pins only when the file exists. Raises TemplateError for a
+    template without a complete pin."""
+    pin = template.get("nixpkgs") or {}
+    missing = [k for k in ("rev", "narHash", "date") if not pin.get(k)]
+    if missing or not template.get("release"):
+        raise TemplateError(f"Template {template.get('name')} has no complete nixpkgs pin "
+                            f"(missing {', '.join(missing) or 'release'}).")
+    return {"template": template["name"], "release": str(template["release"]), "rev": pin["rev"],
+            "narHash": pin["narHash"], "date": str(pin["date"])}
+
+
+def nixpkgs_fetch_expr(record):
+    """The Nix expression that fetches a pin's source and checks its hash:
+    builtins.fetchTarball of the GitHub archive with the narHash. Evaluated
+    on the VM before building, it prints the store path only if the hash
+    matches. The same expression as common.nix's, so both find one path."""
+    rev, nar_hash = str(record["rev"]), str(record["narHash"])
+    if not re.fullmatch(r"[0-9a-f]{40}", rev) or not re.fullmatch(r"sha256-[A-Za-z0-9+/]{43}=", nar_hash):
+        raise TemplateError(f"'{rev}' / '{nar_hash}' isn't a pin.")
+    return (f'builtins.fetchTarball {{ url = "https://github.com/NixOS/nixpkgs/archive/{rev}.tar.gz"; '
+            f'sha256 = "{nar_hash}"; }}')
+
+
 def template_env(template):
     """A resolved template as shell lines exporting NIXLAB_TEMPLATE_NAME,
     _RELEASE, _VM_ID, _REV and _NARHASH (bootstrap.sh evaluates them)."""
@@ -339,6 +365,7 @@ class FilterModule:
                 "state_version_nix": state_version_nix, "state_version_action": state_version_action,
                 "template_deploy_action": template_deploy_action,
                 "state_version_problem": state_version_problem,
+                "nixpkgs_record": nixpkgs_record, "nixpkgs_fetch_expr": nixpkgs_fetch_expr,
                 "release_steps": release_steps, "release_eol": release_eol}
 
 

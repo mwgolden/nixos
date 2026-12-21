@@ -32,6 +32,16 @@
 - name: Make sure the VM records its stateVersion
   ansible.builtin.include_tasks: state-version.yml
 
+# A new clone is pinned to its template's nixpkgs by its first deploy
+# (template-check.yml decided "pin"); common.nix pins only when this file
+# exists. Adopted hosts are left on their channel until pinned on purpose.
+- name: Pin the new VM to its template's nixpkgs
+  ansible.builtin.copy:
+    dest: /etc/nixos/nixpkgs.json
+    content: "{{ nixos_base_template | nixpkgs_record | to_nice_json }}\n"
+    mode: "0644"
+  when: (nixos_base_template_action | default({})).action | default('') == 'pin'
+
 # Rendering fills in the deployment SSH public key.
 - name: Install common NixOS configuration
   ansible.builtin.template:
