@@ -8,17 +8,20 @@
 # stage). With NIXLAB_NATIVE_NIX=1, as on the UI machine, which is NixOS, it
 # is built with the machine's own Nix instead.
 #
-# Usage: ./bootstrap.sh [--template <name>] [--force] [--check | --iso-only | --upload-only <iso>]
+# Usage: ./bootstrap.sh [--template <name>] [--force]
+#                       [--check | --iso-only | --upload-only <iso> | --from-iso <iso> [--allow-unknown]]
 #                       [-- <extra ansible-playbook args>]
 #
 # The stages (docs/plans/NIXOS-TEMPLATES.md, 3.11, "Building the ISO") can
 # run one at a time: --iso-only builds the ISO (holding .locks/iso.lock
-# alone), --upload-only uploads one (sharing it).
+# alone), --upload-only uploads one (sharing it), --from-iso builds the
+# template from one already built for its pin.
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./bootstrap.sh [--template <name>] [--force] [--check | --iso-only | --upload-only <iso>]
+Usage: ./bootstrap.sh [--template <name>] [--force]
+                      [--check | --iso-only | --upload-only <iso> | --from-iso <iso> [--allow-unknown]]
                       [-- <extra ansible-playbook args>]
 
   --template     The template to build, from site/templates.yaml (default: its
@@ -27,6 +30,9 @@ Usage: ./bootstrap.sh [--template <name>] [--force] [--check | --iso-only | --up
   --check        Only check the prerequisites, then stop.
   --iso-only     Only build the ISO; print its path on the last line.
   --upload-only  Only upload this ISO (such as build/<iso>) to Proxmox.
+  --from-iso     Build the template from this ISO instead of building one. Its
+                 build/<iso>.json must record the template's pin.
+  --allow-unknown  With --from-iso: accept an ISO without a record.
   --           Pass the remaining arguments to ansible-playbook (e.g. -- -vv).
 
 Settings are read from the environment, or from proxmox/.env if present.
@@ -40,6 +46,7 @@ force=false
 mode=all
 template=""
 iso_arg=""
+allow_unknown=false
 ansible_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -48,6 +55,8 @@ while [ $# -gt 0 ]; do
     --check) mode=check ;;
     --iso-only) mode=iso ;;
     --upload-only) [ $# -ge 2 ] || { usage >&2; exit 2; }; mode=upload; iso_arg="$2"; shift ;;
+    --from-iso) [ $# -ge 2 ] || { usage >&2; exit 2; }; mode=from-iso; iso_arg="$2"; shift ;;
+    --allow-unknown) allow_unknown=true ;;
     -h|--help) usage; exit 0 ;;
     --) shift; ansible_args=("$@"); break ;;
     *) usage >&2; exit 2 ;;
@@ -102,7 +111,7 @@ fi
 
 required_vars=(NIXOS_INSTALLER_PUBLIC_KEY)
 [ "$mode" = upload ] && required_vars=(PROXMOX_TOKEN_SECRET)
-case "$mode" in all|check) required_vars=(PROXMOX_TOKEN_SECRET NIXOS_INSTALLER_KEY NIXOS_INSTALLER_PUBLIC_KEY
+case "$mode" in all|check|from-iso) required_vars=(PROXMOX_TOKEN_SECRET NIXOS_INSTALLER_KEY NIXOS_INSTALLER_PUBLIC_KEY
                                           NIXOS_DEPLOYMENT_PUBLIC_KEY NIXOS_DEPLOYMENT_PRIVATE_KEY) ;; esac
 for var in "${required_vars[@]}"; do
   if [ -z "${!var:-}" ]; then
@@ -155,6 +164,18 @@ template_env="$("$settings_python" plugins/filter/nixos_templates.py template-en
   || die "no such template (above)"
 eval "$template_env"
 echo "Template: $NIXLAB_TEMPLATE_NAME (NixOS $NIXLAB_TEMPLATE_RELEASE, VM $NIXLAB_TEMPLATE_VM_ID, nixpkgs ${NIXLAB_TEMPLATE_REV:0:7})"
+if [ "$mode" = from-iso ]; then
+  # Only an ISO built from this template's pin (its .json says so).
+  "$settings_python" scripts/iso_tool.py from-iso "$iso_arg" $($allow_unknown && echo --allow-unknown) \
+    || die "can't build $NIXLAB_TEMPLATE_NAME from $iso_arg (above)"
+  iso_dir="$(cd "$(dirname "$iso_arg")" && pwd)"
+  step "Uploading the ISO and building the Proxmox template from $(basename "$iso_arg")"
+  ansible-playbook proxmox/bootstrap.yaml \
+    -e "{\"installer_iso\": \"$iso_dir/$(basename "$iso_arg")\", \"force_recreate\": $force, \"template\": \"$NIXLAB_TEMPLATE_NAME\"}" \
+    "${ansible_args[@]}"
+  step "Done: VM $NIXLAB_TEMPLATE_VM_ID is now the NixOS template $NIXLAB_TEMPLATE_NAME"
+  exit 0
+fi
 # Recorded in the ISO's .json file (scripts/build-iso).
 NIXLAB_CODE_COMMIT="$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)"
 export NIXLAB_CODE_COMMIT

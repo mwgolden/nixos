@@ -111,6 +111,43 @@ class Stages(unittest.TestCase):
         self.assertNotEqual(got.returncode, 0)
         self.assertIn("no ISO at build/nope.iso", got.stderr)
 
+    # F11.4: --from-iso.
+    def iso(self, record=None, name="nixos-installer-nixos-2605-abc.iso"):
+        path = self.work / "build" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("iso")
+        if record is not None:
+            (self.work / "build" / f"{name}.json").write_text(json.dumps(record))
+        return f"build/{name}"
+
+    PIN = {"rev": "cf9d2fb3e50fa1cd5114c47505ea9177f7ff5f49",
+           "narHash": "sha256-cFTsMQz8Hzn8MT49oaeLSHg62tE86NykugCWkeM2ypk="}
+
+    def test_from_iso_with_the_templates_pin(self):
+        got = self.run_bootstrap("--from-iso", self.iso(dict(self.PIN, template="nixos-2605")))
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        (call,) = [c for c in self.calls() if c.startswith("ansible-playbook")]
+        self.assertIn("proxmox/bootstrap.yaml", call)
+        self.assertIn(f'"installer_iso": "{self.work}/build/nixos-installer-nixos-2605-abc.iso"', call)
+        self.assertIn('"template": "nixos-2605"', call)
+        self.assertFalse([c for c in self.calls() if c.startswith("nix ")])
+
+    def test_from_iso_refuses_another_pin(self):
+        got = self.run_bootstrap("--from-iso", self.iso(dict(self.PIN, rev="a" * 40, template="nixos-2611")))
+        self.assertNotEqual(got.returncode, 0)
+        self.assertIn("was built from aaaaaaa (nixos-2611), but template nixos-2605 is pinned to cf9d2fb", got.stderr)
+        self.assertFalse([c for c in self.calls() if c.startswith("ansible-playbook")])
+
+    def test_from_iso_refuses_an_unknown_iso_unless_allowed(self):
+        path = self.iso(None, name="nixos-installer-7sff6fc9glcw.iso")
+        got = self.run_bootstrap("--from-iso", path)
+        self.assertNotEqual(got.returncode, 0)
+        self.assertIn("has no record", got.stderr)
+        self.assertIn("--allow-unknown", got.stderr)
+        got = self.run_bootstrap("--from-iso", path, "--allow-unknown")
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertEqual(len([c for c in self.calls() if c.startswith("ansible-playbook")]), 1)
+
     def test_upload_playbook_shares_the_iso_lock(self):
         import yaml
         plays = yaml.safe_load((ROOT / "proxmox" / "upload.yaml").read_text())
