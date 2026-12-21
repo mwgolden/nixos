@@ -86,6 +86,23 @@
         bios: "seabios"
         state: present
 
+    # A build's VM is never treated as a host: never pruned, never counted
+    # as a linked clone; tpl-<name> says which template it is
+    # (docs/plans/NIXOS-TEMPLATES.md, 3.11).
+    - name: Tag the VM as template {{ nixlab_tpl.name }}
+      ansible.builtin.uri:
+        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ nixlab_tpl.vm_id }}/config"
+        method: PUT
+        headers:
+          Authorization: >-
+            PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
+        body_format: form-urlencoded
+        body:
+          tags: "{{ nixlab_tpl.name | template_vm_tags | join(';') }}"
+        validate_certs: "{{ proxmox_validate_certs }}"
+      no_log: true
+      changed_when: true
+
     - name: Start NixOS VM
       community.proxmox.proxmox_kvm:
         node: "{{ proxmox_node }}"

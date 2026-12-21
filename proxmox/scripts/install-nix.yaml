@@ -274,6 +274,25 @@
       ansible.builtin.debug:
         msg: "Installed system is up: NixOS {{ nixos_version.stdout }}"
 
+    # The ISO was built from the template's pin, so the installed system
+    # must report it (docs/plans/NIXOS-TEMPLATES.md, 3.11, step 5).
+    - name: Read the installed nixpkgs revision
+      ansible.builtin.command:
+        cmd: nixos-version --revision
+      register: nixos_revision
+      changed_when: false
+
+    - name: Require the pinned release and revision
+      ansible.builtin.assert:
+        that:
+          - nixos_version.stdout is match(nixlab_tpl.release | regex_escape ~ '\\.')
+          - nixos_revision.stdout | trim == nixlab_tpl.nixpkgs.rev
+        fail_msg: >-
+          The installed system reports NixOS {{ nixos_version.stdout }} at
+          {{ nixos_revision.stdout | trim }}, not {{ nixlab_tpl.release }} at the pin
+          {{ nixlab_tpl.nixpkgs.rev }}. The ISO wasn't built from this template's pin.
+        quiet: true
+
     - name: Read what the first-boot address service did
       ansible.builtin.command:
         cmd: journalctl -b -u nixlab-first-address -o cat --no-pager
@@ -312,6 +331,35 @@
         body_format: form-urlencoded
         body:
           delete: ipconfig0,nameserver
+        validate_certs: "{{ proxmox_validate_certs }}"
+      delegate_to: localhost
+      no_log: true
+      changed_when: true
+
+    # What was built, from which pin and ISO, by which run: the template's
+    # state is read from here (docs/plans/NIXOS-TEMPLATES.md, 3.11).
+    - name: Read the template VM's notes
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ nixlab_tpl.vm_id }}"
+        config: current
+      register: template_vm_info
+      delegate_to: localhost
+
+    - name: Record the build in the template VM's notes
+      ansible.builtin.uri:
+        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ nixlab_tpl.vm_id }}/config"
+        method: PUT
+        headers:
+          Authorization: >-
+            PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
+        body_format: form-urlencoded
+        body:
+          description: >-
+            {{ (template_vm_info.proxmox_vms | first).config.description | default('')
+               | record_template_build(nixlab_tpl, now(utc=true, fmt='%Y-%m-%d'),
+                                       lookup('env', 'NIXLAB_UI_RUN') | default('terminal', true),
+                                       installer_iso | default('') | basename) }}
         validate_certs: "{{ proxmox_validate_certs }}"
       delegate_to: localhost
       no_log: true

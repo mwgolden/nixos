@@ -333,6 +333,8 @@ class Runs:
             # The run's own files (run_source), so the playbook reads what was checked.
             "NIXLAB_NETWORKS_DIR": str(networks_dir or self.networks.dir.resolve()),
             "NIXLAB_RUN_SOURCE": "the app",
+            # Recorded where a run leaves a mark, such as a template's notes.
+            "NIXLAB_UI_RUN": path.name,
             "ANSIBLE_FORCE_COLOR": "0",
             "ANSIBLE_NOCOLOR": "1",
             "PYTHONUNBUFFERED": "1",

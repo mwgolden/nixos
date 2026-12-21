@@ -319,6 +319,57 @@ def nixpkgs_fetch_expr(record):
             f'sha256 = "{nar_hash}"; }}')
 
 
+# What a build and a check record on a template's VM, so its state can be
+# read from Proxmox (docs/plans/NIXOS-TEMPLATES.md, 3.11).
+TEMPLATE_VM_TAG = "nixlab-template"
+BUILT_RE = re.compile(r"^nixlab-template: (\S+) release=(\S+) rev=(\S+) built=(\S+) run=(\S+) iso=(\S+)$", re.M)
+CHECKED_RE = re.compile(r"^nixlab-template-checked: (\S+) run=(\S+)$", re.M)
+
+
+def template_vm_tags(name):
+    """The tags a template's VM carries: nixlab-template and tpl-<name>."""
+    return [TEMPLATE_VM_TAG, f"tpl-{name}"]
+
+
+def _set_note(description, pattern, line):
+    """description with the line matching pattern replaced by line (or
+    removed when line is empty), or line added at the end."""
+    description = description or ""
+    if pattern.search(description):
+        out = pattern.sub(line, description, count=1)
+        return re.sub(r"\n{2,}", "\n", out).strip("\n") if not line else out
+    if not line:
+        return description
+    return (description.rstrip("\n") + "\n" + line) if description.strip() else line
+
+
+def record_template_build(description, template, built, run, iso):
+    """A template VM's notes after a build: its nixlab-template line set,
+    and any check of a previous build removed."""
+    pin = template.get("nixpkgs") or {}
+    line = (f"nixlab-template: {template['name']} release={template['release']} rev={pin.get('rev')} "
+            f"built={built} run={run or 'terminal'} iso={iso or 'unknown'}")
+    return _set_note(_set_note(description, CHECKED_RE, ""), BUILT_RE, line)
+
+
+def record_template_check(description, checked, run):
+    """A template VM's notes after a passed check."""
+    return _set_note(description, CHECKED_RE, f"nixlab-template-checked: {checked} run={run or 'terminal'}")
+
+
+def recorded_template(description):
+    """What a template VM's notes say: {name, release, rev, built, run, iso,
+    checked, checked_run}, with "" for what they don't say."""
+    out = dict.fromkeys(("name", "release", "rev", "built", "run", "iso", "checked", "checked_run"), "")
+    built = BUILT_RE.search(description or "")
+    if built:
+        out.update(zip(("name", "release", "rev", "built", "run", "iso"), built.groups()))
+    checked = CHECKED_RE.search(description or "")
+    if checked:
+        out["checked"], out["checked_run"] = checked.groups()
+    return out
+
+
 def template_env(template):
     """A resolved template as shell lines exporting NIXLAB_TEMPLATE_NAME,
     _RELEASE, _VM_ID, _REV and _NARHASH (bootstrap.sh evaluates them)."""
@@ -366,6 +417,8 @@ class FilterModule:
                 "template_deploy_action": template_deploy_action,
                 "state_version_problem": state_version_problem,
                 "nixpkgs_record": nixpkgs_record, "nixpkgs_fetch_expr": nixpkgs_fetch_expr,
+                "template_vm_tags": template_vm_tags, "record_template_build": record_template_build,
+                "record_template_check": record_template_check, "recorded_template": recorded_template,
                 "release_steps": release_steps, "release_eol": release_eol}
 
 
