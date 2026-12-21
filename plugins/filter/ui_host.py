@@ -9,7 +9,7 @@ import ipaddress
 import re
 
 KEYS = {"vm_id", "name", "ip", "network", "cores", "memory_mb", "storage", "data_disk", "admin_key_files",
-        "networks_from", "bootstrap_from"}
+        "networks_from", "bootstrap_from", "template"}
 DATA_DISK_KEYS = {"size_gb", "storage"}
 # The data disk that holds /var/lib/nixlab (docs/plans/NIXOS-TEMPLATES.md, 3.12).
 DATA_DISK_SIZE_GB = 60
@@ -31,11 +31,12 @@ def _addr(value):
         return None
 
 
-def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=None):
+def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=None, templates=None):
     """Every problem with the settings, given every network file.
 
     template_vm_id: a template's VM ID, or every template's (a list).
-    template_ip: the template build's address.
+    template_ip: the template build's address. templates: site/templates.yaml's
+    data, to check template: against (None skips that check).
 
     settings: the parsed settings file. network_files: network_config's
     network_config_files ([{file, config}]), already checked on their own.
@@ -59,6 +60,15 @@ def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=No
     elif vm_id in {int(i) for i in (template_vm_id if isinstance(template_vm_id, (list, tuple, set))
                                       else [template_vm_id])}:
         errors.append(f"{where}: vm_id {vm_id} is the template's.")
+
+    if "template" in settings:
+        declared = sorted(((templates or {}).get("templates") or {}))
+        value = settings["template"]
+        if not isinstance(value, str) or not value:
+            errors.append(f"{where}: template must be a template's name.")
+        elif templates is not None and value not in declared:
+            errors.append(f"{where}: template '{value}' isn't a template in site/templates.yaml. "
+                          f"Declared: {', '.join(declared) or 'none'}.")
 
     name = settings["name"]
     if not isinstance(name, str) or not NAME.match(name):
@@ -240,7 +250,9 @@ def ui_host_vm(settings, network_files, bridge_default):
     prefix = ipaddress.IPv4Network(str(net["cidr"]), strict=False).prefixlen
     return {
         "vm": {"name": settings["name"], "vm_id": int(settings["vm_id"]),
-               "dns_name": f"{settings['name']}.home.arpa"},
+               "dns_name": f"{settings['name']}.home.arpa",
+               # None: the site's default (docs/plans/NIXOS-TEMPLATES.md, 3.13).
+               "template": settings.get("template") or None},
         "final": {"ip": str(settings["ip"]), "bridge": net.get("bridge") or bridge_default,
                   "via_router": "", "network": settings["network"], "prefix_length": prefix,
                   "gateway": str(net["gateway"]), "nameserver": str(net.get("nameserver") or net["gateway"]),

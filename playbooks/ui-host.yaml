@@ -70,7 +70,7 @@
       ansible.builtin.set_fact:
         ui_host_errors: >-
           {{ ui_host | ui_host_errors(network_config_files, nixlab_template_ids, nixlab_site.template_build.address,
-                                      ui_host_keys | default(none)) }}
+                                      ui_host_keys | default(none), nixlab_templates) }}
 
     - name: Report problems in the settings
       ansible.builtin.fail:
@@ -168,6 +168,8 @@
       vars:
         proxmox_vm_id: "{{ ui_host.vm_id }}"
         proxmox_vm_name: "{{ ui_host.name }}"
+        # template: in the settings, else the site's default (3.13).
+        proxmox_vm_template: "{{ nixlab_settings_loaded | nixlab_template(ui_host.template | default(none)) }}"
         proxmox_vm_full_clone: true
         proxmox_vm_clone_storage: "{{ ui_host.storage | default('') }}"
         proxmox_vm_tags: []
@@ -235,6 +237,9 @@
         vm_id: "{{ ui_host.vm_id }}"
         # A new clone's state is only what its first switch made.
         ui_host_new_clone: "{{ proxmox_vm_new_clone }}"
+        # template-check.yml: the UI machine is adopted, even a new clone, and
+        # stays on its channel until it is pinned on purpose (3.13).
+        nixos_base_new_clone: false
         vm_mac: >-
           {{ (proxmox_vm_config.net0 | default('') | regex_search('=([0-9A-Fa-f:]{17})', '\1') or ['']) | first | lower }}
         connect:

@@ -103,6 +103,20 @@ class TestSettings(unittest.TestCase):
         self.assertTrue(any("unknown setting 'colour'" in x for x in e))
         self.assertEqual(ui_host.ui_host_errors([], [], 110, "x"), ["ui-host/settings.yaml must be a mapping of settings."])
 
+    def test_template(self):
+        # docs/plans/NIXOS-TEMPLATES.md, 3.13: a declared name, else the default.
+        templates = {"default": "nixos-2605", "templates": {"nixos-2605": {"vm_id": 110}, "nixos-2611": {"vm_id": 9011}}}
+        files = network_files()
+        check = lambda s: ui_host.ui_host_errors(s, files, [110, 9011], "192.168.1.10", None, templates)
+        self.assertEqual(check(changed(template="nixos-2611")), [])
+        e = check(changed(template="nixos-2511"))
+        self.assertTrue(any("template 'nixos-2511' isn't a template in site/templates.yaml. "
+                            "Declared: nixos-2605, nixos-2611." in x for x in e), e)
+        self.assertTrue(any("template must be a template's name" in x for x in check(changed(template=5))))
+        vm = ui_host.ui_host_vm(changed(template="nixos-2611"), files, "vmbr0")["vm"]
+        self.assertEqual(vm["template"], "nixos-2611")
+        self.assertIsNone(ui_host.ui_host_vm(SETTINGS, files, "vmbr0")["vm"]["template"])
+
     def test_values(self):
         self.assertTrue(any("vm_id must be" in x for x in errors(changed(vm_id="101"))))
         self.assertTrue(any("cores must be" in x for x in errors(changed(cores=0))))
@@ -219,7 +233,7 @@ class TestPlaces(unittest.TestCase):
 
     def test_final_place_from_the_home_network(self):
         place = ui_host.ui_host_vm(SETTINGS, network_files(), "vmbr0")
-        self.assertEqual(place["vm"], {"name": "nixlab", "vm_id": 101, "dns_name": "nixlab.home.arpa"})
+        self.assertEqual(place["vm"], {"name": "nixlab", "vm_id": 101, "dns_name": "nixlab.home.arpa", "template": None})
         final = place["final"]
         self.assertEqual((final["ip"], final["prefix_length"], final["gateway"], final["via_router"]),
                          ("192.168.1.2", 24, "192.168.1.1", ""))
