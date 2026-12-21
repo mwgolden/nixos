@@ -1,0 +1,10 @@
+# The upstream of scripts/check-eval/eval.yaml, which an isolated network
+# needs. Never deployed; it has no hosts.
+network:
+  name: eval-upstream
+  type: home
+  bridge: vmbr0
+  cidr: 192.168.199.0/24
+  gateway: 192.168.199.1
+  nameserver: 192.168.199.1
+hosts: []

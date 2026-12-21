@@ -1,0 +1,153 @@
+# Renders the NixOS files of one stub host per type, as a deploy would
+# write them to /etc/nixos, without a VM or Proxmox: the first half of
+# scripts/check-eval.sh (docs/plans/NIXOS-TEMPLATES.md, 3.9), which then
+# evaluates each one against a template's nixpkgs.
+#
+#   ansible-playbook playbooks/check-eval.yaml -e eval_dir=<folder> [-e template=<name>] [-e types=gitea,nats]
+#
+# The hosts come from scripts/check-eval/eval.yaml, which check-eval.sh puts
+# beside the site's files (NIXLAB_NETWORKS_DIR). Each host's facts are what
+# the network files give it, its role's defaults, and stand-ins for what a
+# deploy learns on the way (scripts/check-eval/facts.yml): its address, the
+# network's CA and OpenBao, a TLS certificate. Nothing reads secrets, and
+# nothing is changed outside eval_dir.
+
+- name: Load the stub network
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Check the arguments
+      ansible.builtin.assert:
+        that:
+          - eval_dir | default('') | length > 0
+        fail_msg: "Run with -e eval_dir=<folder> (scripts/check-eval.sh does)."
+        quiet: true
+
+    - name: Note the template
+      ansible.builtin.set_fact:
+        eval_template: "{{ nixlab_settings_loaded | nixlab_template(template | default(none)) }}"
+
+    - name: Load and check the network files
+      ansible.builtin.include_role:
+        name: network_config
+      vars:
+        network_config_name: eval
+        network_config_check_proxmox: false
+
+    - name: Note the hosts to render
+      ansible.builtin.set_fact:
+        eval_hosts: >-
+          {{ network_config.hosts
+             | selectattr('type', 'in', (types | default('') | split(',') | select | list)
+                                        or (network_config.hosts | map(attribute='type') | list))
+             | map(attribute='name') | map('regex_replace', '^', 'eval.') | list }}
+
+    - name: Require a host of each type asked for
+      ansible.builtin.assert:
+        that:
+          - eval_hosts | length > 0
+        fail_msg: >-
+          No stub host has the type {{ types | default('') }}. Types:
+          {{ network_config.hosts | map(attribute='type') | sort | join(', ') }}.
+        quiet: true
+
+    - name: Add the hosts to the inventory
+      ansible.builtin.include_role:
+        name: network_config
+        tasks_from: inventory
+      vars:
+        network_config_deploy: "{{ eval_hosts }}"
+
+- name: Render each host's NixOS files
+  hosts: nixlab_deploy
+  gather_facts: false
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    eval_template: "{{ hostvars.localhost.eval_template }}"
+    eval_out: "{{ hostvars.localhost.eval_dir }}/{{ vm.type }}"
+    eval_code: "{{ playbook_dir }}/.."
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Load nixos_base's defaults
+      ansible.builtin.include_vars:
+        file: "{{ eval_code }}/roles/nixos_base/defaults/main.yml"
+
+    - name: Load the {{ vm.type }} role's defaults
+      ansible.builtin.include_vars:
+        file: "{{ eval_code }}/roles/{{ vm.type }}/defaults/main.yml"
+      when: (eval_code ~ '/roles/' ~ vm.type ~ '/defaults/main.yml') is file
+
+    - name: Load the stand-ins for what a deploy learns
+      ansible.builtin.include_vars:
+        file: "{{ eval_code }}/scripts/check-eval/facts.yml"
+
+    - name: Make the host's folder
+      ansible.builtin.file:
+        path: "{{ eval_out }}"
+        state: directory
+        mode: "0755"
+
+    - name: Write the files a deploy writes from facts
+      ansible.builtin.copy:
+        dest: "{{ eval_out }}/{{ item.name }}"
+        content: "{{ item.content }}"
+        mode: "0644"
+      loop:
+        - name: state-version.nix
+          content: "{{ eval_template.release | state_version_nix }}"
+        - name: nixpkgs.json
+          content: "{{ eval_template | nixpkgs_record | to_nice_json }}\n"
+        - name: app-settings.json
+          content: "{}\n"
+        - name: hardware-configuration.nix
+          content: "{{ lookup('ansible.builtin.file', eval_code ~ '/scripts/check-eval/hardware-configuration.nix') }}\n"
+        - name: nixlab-root.crt
+          content: "{{ lookup('ansible.builtin.file', eval_code ~ '/scripts/check-eval/stub-root.crt') }}\n"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Render the shared configuration
+      ansible.builtin.template:
+        src: "{{ eval_code }}/{{ item.src }}"
+        dest: "{{ eval_out }}/{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - {src: modules/common.nix, dest: common.nix}
+        - {src: modules/network.nix.j2, dest: network.nix}
+        - {src: roles/nixos_base/templates/app-settings.nix.j2, dest: app-settings.nix}
+        - {src: roles/nixos_base/templates/pki-trust.nix.j2, dest: pki-trust.nix}
+        - {src: roles/nixos_base/templates/ssh-trust.nix.j2, dest: ssh-trust.nix}
+        - {src: roles/nixos_base/templates/openbao-client.nix.j2, dest: openbao-client.nix}
+      loop_control:
+        label: "{{ item.dest }}"
+      vars:
+        host_name: "{{ vm.name }}"
+        host_ip: "{{ final.ip }}"
+        host_prefix_length: "{{ final.prefix_length }}"
+        host_gateway: "{{ final.gateway }}"
+        host_nameserver: "{{ final.nameserver }}"
+
+    - name: Find the {{ vm.type }} role's Nix files
+      ansible.builtin.find:
+        paths: "{{ eval_code }}/roles/{{ vm.type }}/templates"
+        patterns: "*.nix.j2"
+      register: eval_role_templates
+
+    - name: Render the {{ vm.type }} role's Nix files
+      ansible.builtin.template:
+        src: "{{ item.path }}"
+        dest: "{{ eval_out }}/{{ item.path | basename | regex_replace('\\.j2$', '') }}"
+        mode: "0644"
+      loop: "{{ eval_role_templates.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+
+    - name: Copy the {{ vm.type }} role's configuration
+      ansible.builtin.copy:
+        src: "{{ eval_code }}/roles/{{ vm.type }}/files/configuration.nix"
+        dest: "{{ eval_out }}/configuration.nix"
+        mode: "0644"

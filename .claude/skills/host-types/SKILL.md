@@ -66,6 +66,7 @@ Ask first:
 - `HOST_TYPES`, and `DATA_DISK_TYPES` if it needs a disk, in `plugins/filter/network_config.py`.
 - `SECRET_TYPES` there too if its `prepare.yml` reads secrets with `host_secrets` (its hosts then use their network's OpenBao; `tests/test_host_relations.py` checks the list). If its settings name other hosts, consider an edge in `host_relations`, as the runner's gitea has, so deploy order and dependencies know about it.
 - `networks/schema/<type>.json`: `additionalProperties: false`, a `description` for every setting (the web UI shows them as help), `default`s matching `defaults/main.yml`, and `x-advanced: true` for rarely changed ones. The web UI's palette and forms come from it; nothing to add in `ui/web`.
+- A stub host in `scripts/check-eval/eval.yaml` (with a data disk if it needs one), and in `scripts/check-eval/facts.yml` any fact its templates use that `prepare.yml` or `configure.yml` works out from secrets or files. `tests/test_check_eval.py` requires one stub host per type. Then `scripts/check-eval.sh <type>` evaluates its Nix against each template's nixpkgs without a VM (needs Nix, or Docker and the `nixos-lab:nix` image).
 - The types-with-secrets list in `playbooks/destroy-host.yaml` (the warning when an OpenBao is destroyed), and the one in `ui/web/src/Secrets.tsx`'s empty-state text.
 
 **Application settings** (`roles/README.md#application-settings`, `docs/plans/completed/APP-SETTINGS.md`):
