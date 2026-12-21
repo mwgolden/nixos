@@ -138,6 +138,40 @@ class BuildGuard(unittest.TestCase):
         self.assertLess(names.index("Refuse a VM that isn't a template build"), names.index("Destroy existing VM"))
 
 
+class CleanPlan(unittest.TestCase):
+    """F11.6: what a clean-up keeps and removes."""
+
+    def iso(self, name, rev=REV, built="2026-12-01T00:00:00Z", mtime=0, record=True):
+        return {"name": name, "mtime": mtime,
+                "record": {"rev": rev, "narHash": "sha256-x", "built": built} if record else None}
+
+    def test_keeps_the_newest_current_and_the_one_built_from(self):
+        tpl2611 = dict(TEMPLATE, name="nixos-2611", vm_id=9011,
+                       nixpkgs=dict(TEMPLATE["nixpkgs"], rev="e" * 40))
+        local = [self.iso("nixos-installer-nixos-2605-old.iso", built="2026-11-01T00:00:00Z"),
+                 self.iso("nixos-installer-nixos-2605-new.iso", built="2026-12-20T00:00:00Z"),
+                 self.iso("nixos-installer-nixos-2605-stale.iso", rev="b" * 40),
+                 self.iso("nixos-installer-7sff6fc9glcw.iso", record=False),
+                 self.iso("nixos-installer-nixos-2611-a.iso", rev="e" * 40),
+                 {"name": "something-else.iso", "mtime": 0, "record": None}]
+        vms = [vm(notes=nt.record_template_build("", TEMPLATE, "2026-11-01", "r", "nixos-installer-nixos-2605-old.iso"))]
+        proxmox = ["nixos-installer-nixos-2605-old.iso", "nixos-installer-7sff6fc9glcw.iso", "debian.iso",
+                   "nixos-installer-gone.iso"]
+        plan = nt.iso_clean_plan(local, proxmox, [TEMPLATE, tpl2611], vms)
+        self.assertEqual(sorted(plan["keep"]), ["nixos-installer-nixos-2605-new.iso", "nixos-installer-nixos-2605-old.iso",
+                                                "nixos-installer-nixos-2611-a.iso"])
+        self.assertEqual(plan["remove_local"], ["nixos-installer-7sff6fc9glcw.iso", "nixos-installer-nixos-2605-stale.iso"])
+        self.assertEqual(plan["remove_proxmox"], ["nixos-installer-7sff6fc9glcw.iso", "nixos-installer-gone.iso"])
+
+    def test_never_touches_other_files(self):
+        plan = nt.iso_clean_plan([{"name": "notes.txt", "mtime": 0, "record": None}], ["debian-12.iso"], [TEMPLATE], [])
+        self.assertEqual((plan["remove_local"], plan["remove_proxmox"]), ([], []))
+
+    def test_newest_by_built_then_mtime(self):
+        local = [self.iso("nixos-installer-a.iso", built="", mtime=5), self.iso("nixos-installer-b.iso", built="", mtime=9)]
+        self.assertEqual(list(nt.iso_clean_plan(local, [], [TEMPLATE], [])["keep"]), ["nixos-installer-b.iso"])
+
+
 class CheckTemplate(unittest.TestCase):
     """F10.3: playbooks/check-template.yaml's shape; the checks themselves
     are proven on a throwaway template."""

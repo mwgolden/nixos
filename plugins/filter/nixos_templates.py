@@ -91,6 +91,11 @@ def nixlab_template(settings, name=None):
     return resolve(settings.get("templates"), settings.get("values") or {}, name)
 
 
+def nixlab_template_of(name, settings):
+    """nixlab_template with the name first, for map()."""
+    return nixlab_template(settings, name)
+
+
 def template_names(settings):
     """The declared templates' names, sorted, and the default's."""
     templates = settings.get("templates") or {}
@@ -431,6 +436,41 @@ def template_state(template, vms, in_use=False):
             "vm": vm_id if vm else None, "record": record, "message": message}
 
 
+ISO_NAME_RE = re.compile(r"^nixos-installer-[A-Za-z0-9._-]+\.iso$")
+
+
+def iso_clean_plan(local_isos, proxmox_isos, templates, vms):
+    """What a clean-up keeps and removes (docs/plans/NIXOS-TEMPLATES.md,
+    3.11, decision 18). For each template it keeps its newest current ISO
+    (built from the pin the template has now) and the ISO its VM was built
+    from (iso= in the VM's notes). Every other nixos-installer-*.iso goes,
+    from build/ and from Proxmox's ISO storage; nothing else is touched.
+    ISOs a run is using are safe because the clean-up holds the iso lock
+    alone.
+
+    local_isos: [{name, record (build/<iso>.json, or None), mtime}].
+    proxmox_isos: the ISO file names in Proxmox's ISO storage.
+    templates: resolved templates. vms: proxmox_vm_info's VMs, with config.
+    Returns {keep: {name: why}, remove_local: [...], remove_proxmox: [...]}.
+    """
+    keep = {}
+    local = [i for i in local_isos or [] if ISO_NAME_RE.match(str(i.get("name", "")))]
+    for template in templates or []:
+        pin = template.get("nixpkgs") or {}
+        current = [i for i in local if (i.get("record") or {}).get("rev") == pin.get("rev")
+                   and (i.get("record") or {}).get("narHash") == pin.get("narHash")]
+        if current:
+            newest = max(current, key=lambda i: (str((i.get("record") or {}).get("built", "")), i.get("mtime", 0)))
+            keep.setdefault(newest["name"], f"the newest ISO for {template.get('name')}'s pin")
+        vm = next((v for v in vms or [] if str(v.get("vmid")) == str(template.get("vm_id"))), None)
+        built_from = recorded_template(((vm or {}).get("config") or {}).get("description"))["iso"]
+        if built_from and built_from != "unknown":
+            keep.setdefault(built_from, f"template {template.get('name')} was built from it")
+    remove_local = sorted(i["name"] for i in local if i["name"] not in keep)
+    remove_proxmox = sorted(n for n in proxmox_isos or [] if ISO_NAME_RE.match(str(n)) and n not in keep)
+    return {"keep": keep, "remove_local": remove_local, "remove_proxmox": remove_proxmox}
+
+
 def template_env(template):
     """A resolved template as shell lines exporting NIXLAB_TEMPLATE_NAME,
     _RELEASE, _VM_ID, _REV and _NARHASH (bootstrap.sh evaluates them)."""
@@ -481,6 +521,8 @@ class FilterModule:
                 "template_vm_tags": template_vm_tags, "record_template_build": record_template_build,
                 "record_template_check": record_template_check, "recorded_template": recorded_template,
                 "template_state": template_state,
+                "iso_clean_plan": iso_clean_plan,
+                "nixlab_template_of": nixlab_template_of,
                 "release_steps": release_steps, "release_eol": release_eol}
 
 

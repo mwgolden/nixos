@@ -9,19 +9,21 @@
 # is built with the machine's own Nix instead.
 #
 # Usage: ./bootstrap.sh [--template <name>] [--force]
-#                       [--check | --iso-only | --upload-only <iso> | --from-iso <iso> [--allow-unknown]]
+#                       [--check | --iso-only | --upload-only <iso> | --from-iso <iso> [--allow-unknown] | --clean]
 #                       [-- <extra ansible-playbook args>]
 #
 # The stages (docs/plans/NIXOS-TEMPLATES.md, 3.11, "Building the ISO") can
 # run one at a time: --iso-only builds the ISO (holding .locks/iso.lock
 # alone), --upload-only uploads one (sharing it), --from-iso builds the
-# template from one already built for its pin.
+# template from one already built for its pin. After every ISO build, and
+# with --clean, ISOs no longer needed are removed and the Nix store's
+# garbage is collected (proxmox/clean-isos.yaml).
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
 Usage: ./bootstrap.sh [--template <name>] [--force]
-                      [--check | --iso-only | --upload-only <iso> | --from-iso <iso> [--allow-unknown]]
+                      [--check | --iso-only | --upload-only <iso> | --from-iso <iso> [--allow-unknown] | --clean]
                       [-- <extra ansible-playbook args>]
 
   --template     The template to build, from site/templates.yaml (default: its
@@ -33,6 +35,8 @@ Usage: ./bootstrap.sh [--template <name>] [--force]
   --from-iso     Build the template from this ISO instead of building one. Its
                  build/<iso>.json must record the template's pin.
   --allow-unknown  With --from-iso: accept an ISO without a record.
+  --clean        Remove ISOs no longer needed (build/ and Proxmox) and collect
+                 the Nix store's garbage. Also runs after every ISO build.
   --           Pass the remaining arguments to ansible-playbook (e.g. -- -vv).
 
 Settings are read from the environment, or from proxmox/.env if present.
@@ -57,6 +61,7 @@ while [ $# -gt 0 ]; do
     --upload-only) [ $# -ge 2 ] || { usage >&2; exit 2; }; mode=upload; iso_arg="$2"; shift ;;
     --from-iso) [ $# -ge 2 ] || { usage >&2; exit 2; }; mode=from-iso; iso_arg="$2"; shift ;;
     --allow-unknown) allow_unknown=true ;;
+    --clean) mode=clean ;;
     -h|--help) usage; exit 0 ;;
     --) shift; ansible_args=("$@"); break ;;
     *) usage >&2; exit 2 ;;
@@ -110,7 +115,7 @@ if [ "$mode" != iso ]; then
 fi
 
 required_vars=(NIXOS_INSTALLER_PUBLIC_KEY)
-[ "$mode" = upload ] && required_vars=(PROXMOX_TOKEN_SECRET)
+case "$mode" in upload|clean) required_vars=(PROXMOX_TOKEN_SECRET) ;; esac
 case "$mode" in all|check|from-iso) required_vars=(PROXMOX_TOKEN_SECRET NIXOS_INSTALLER_KEY NIXOS_INSTALLER_PUBLIC_KEY
                                           NIXOS_DEPLOYMENT_PUBLIC_KEY NIXOS_DEPLOYMENT_PRIVATE_KEY) ;; esac
 for var in "${required_vars[@]}"; do
@@ -141,6 +146,28 @@ fi
 
 [ "$problems" -eq 0 ] || die "$problems prerequisite(s) missing"
 [ "$mode" = check ] && { echo "All prerequisites are present."; exit 0; }
+
+# Keeps, per template, the newest ISO for its pin and the one its VM was
+# built from; removes every other nixos-installer-*.iso here and in Proxmox,
+# then collects the Nix store's garbage older than 14 days.
+clean_up() {
+  step "Cleaning up ISOs"
+  ansible-playbook proxmox/clean-isos.yaml "${ansible_args[@]}"
+  step "Collecting the Nix store's garbage"
+  if $native_nix; then
+    nix-collect-garbage --delete-older-than 14d
+  elif docker image inspect nixos-lab:nix >/dev/null 2>&1; then
+    image_id="$(docker image inspect -f '{{.Id}}' nixos-lab:nix | cut -d: -f2 | cut -c1-12)"
+    docker run --rm -v "nixos-lab-nix-$image_id:/nix" nixos-lab:nix nix-collect-garbage --delete-older-than 14d
+  else
+    echo "No build image yet: nothing to collect."
+  fi
+}
+
+if [ "$mode" = clean ]; then
+  clean_up
+  exit 0
+fi
 
 if [ "$mode" = upload ]; then
   [ -f "$iso_arg" ] || die "no ISO at $iso_arg"
@@ -229,6 +256,12 @@ fi
 echo "Installer ISO: build/$iso_name"
 # The template build below shares the lock instead.
 exec 9>&-
+# A build without Proxmox access (--iso-only on its own) cleans build/ next time.
+if [ "$mode" = all ] || { [ -n "${PROXMOX_TOKEN_SECRET:-}" ] && command -v ansible-playbook >/dev/null; }; then
+  clean_up
+else
+  echo "Skipping the clean-up: it needs Ansible and PROXMOX_TOKEN_SECRET. Run ./bootstrap.sh --clean later."
+fi
 if [ "$mode" = iso ]; then
   echo "$repo_root/build/$iso_name"
   exit 0

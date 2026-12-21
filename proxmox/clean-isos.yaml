@@ -1,0 +1,103 @@
+# Removes installer ISOs no longer needed, from build/ and from Proxmox's
+# ISO storage (docs/plans/NIXOS-TEMPLATES.md, 3.11, decision 18). For each
+# template it keeps the newest ISO for its current pin and the one its VM
+# was built from; it never touches a file that isn't nixos-installer-*.iso.
+# bootstrap.sh runs it after each ISO build and with --clean, then collects
+# the Nix store's garbage. Holds the iso lock alone, so no ISO is in use.
+
+- name: Lock the ISOs
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab_lock: iso
+  tasks:
+    - ansible.builtin.import_tasks: ../playbooks/tasks/lock.yml
+
+- name: Clean up installer ISOs
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    clean_build_dir: "{{ playbook_dir }}/../build"
+
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+
+  tasks:
+    - ansible.builtin.import_tasks: ../playbooks/tasks/settings.yml
+
+    - name: Find the ISOs in build/
+      ansible.builtin.find:
+        paths: "{{ clean_build_dir }}"
+        patterns: "nixos-installer-*.iso"
+      register: clean_local
+
+    - name: Read their records
+      ansible.builtin.set_fact:
+        clean_local_isos: >-
+          {{ clean_local_isos | default([]) + [{'name': item.path | basename, 'mtime': item.mtime,
+             'record': (lookup('ansible.builtin.file', item.path ~ '.json', errors='ignore') or 'null') | from_json}] }}
+      loop: "{{ clean_local.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+
+    - name: Read the ISOs in Proxmox
+      ansible.builtin.uri:
+        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/storage/{{ iso_storage }}/content?content=iso"
+        headers:
+          Authorization: >-
+            PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
+        validate_certs: "{{ proxmox_validate_certs }}"
+      register: clean_proxmox
+      no_log: true
+
+    - name: Read the template VMs
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        type: qemu
+        config: current
+      register: clean_vms
+
+    - name: Work out what to keep
+      ansible.builtin.set_fact:
+        clean_plan: >-
+          {{ clean_local_isos | default([])
+             | iso_clean_plan(clean_proxmox.json.data | map(attribute='volid') | map('regex_replace', '^.*/', '') | list,
+                              clean_templates, clean_vms.proxmox_vms) }}
+      vars:
+        clean_templates: >-
+          {{ (nixlab_settings_loaded.templates.templates | default({})).keys()
+             | map('nixlab_template_of', nixlab_settings_loaded) | list }}
+
+    - name: Remove ISOs from build/
+      ansible.builtin.file:
+        path: "{{ clean_build_dir }}/{{ item.0 }}{{ item.1 }}"
+        state: absent
+      loop: "{{ clean_plan.remove_local | product(['', '.json']) | list }}"
+      loop_control:
+        label: "{{ item.0 }}{{ item.1 }}"
+
+    - name: Remove ISOs from Proxmox's {{ iso_storage }} storage
+      ansible.builtin.uri:
+        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/storage/{{ iso_storage }}/content/{{ (iso_storage ~ ':iso/' ~ item) | urlencode | replace('/', '%2F') }}"
+        method: DELETE
+        headers:
+          Authorization: >-
+            PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
+        validate_certs: "{{ proxmox_validate_certs }}"
+      loop: "{{ clean_plan.remove_proxmox }}"
+      no_log: true
+      changed_when: true
+
+    - name: Say what was kept and removed
+      ansible.builtin.debug:
+        msg: >-
+          {{ ['Kept: ' ~ (clean_plan.keep.items() | map('join', ' (') | map('regex_replace', '$', ')') | join('; ')
+                          or 'nothing')]
+             + ['Removed from build/: ' ~ (clean_plan.remove_local | join(', ') or 'nothing')]
+             + ['Removed from Proxmox: ' ~ (clean_plan.remove_proxmox | join(', ') or 'nothing')] }}

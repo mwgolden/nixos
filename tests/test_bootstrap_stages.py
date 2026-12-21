@@ -81,7 +81,10 @@ class Stages(unittest.TestCase):
         self.assertEqual(got.stdout.strip().splitlines()[-1],
                          f"{self.work}/build/nixos-installer-nixos-2605-abcdefghijkl.iso")
         self.assertTrue((self.work / "build" / "nixos-installer-nixos-2605-abcdefghijkl.iso.json").exists())
-        self.assertFalse([c for c in self.calls() if c.startswith("ansible-playbook")])
+        # Then the clean-up (F11.6), and nothing else.
+        playbooks = [c.split()[1] for c in self.calls() if c.startswith("ansible-playbook")]
+        self.assertEqual(playbooks, ["proxmox/clean-isos.yaml"])
+        self.assertIn("nix-collect-garbage --delete-older-than 14d", self.calls())
 
     def test_iso_only_waits_for_no_one(self):
         (self.work / ".locks").mkdir()
@@ -168,6 +171,26 @@ class Stages(unittest.TestCase):
         got = self.run_bootstrap("--from-iso", path, "--allow-unknown")
         self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
         self.assertEqual(len([c for c in self.calls() if c.startswith("ansible-playbook")]), 1)
+
+    # F11.6: clean-up.
+    def test_clean(self):
+        got = self.run_bootstrap("--clean")
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertEqual([c.split()[1] for c in self.calls() if c.startswith("ansible-playbook")],
+                         ["proxmox/clean-isos.yaml"])
+        self.assertIn("nix-collect-garbage --delete-older-than 14d", self.calls())
+        self.assertFalse([c for c in self.calls() if c.startswith("nix ")])
+
+    def test_a_full_build_cleans_up_before_the_template_build(self):
+        got = self.run_bootstrap()
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertEqual([c.split()[1] for c in self.calls() if c.startswith("ansible-playbook")],
+                         ["proxmox/clean-isos.yaml", "proxmox/bootstrap.yaml"])
+
+    def test_clean_up_takes_the_iso_lock_alone(self):
+        import yaml
+        plays = yaml.safe_load((ROOT / "proxmox" / "clean-isos.yaml").read_text())
+        self.assertEqual(plays[0]["vars"]["nixlab_lock"], "iso")
 
     def test_upload_playbook_shares_the_iso_lock(self):
         import yaml
