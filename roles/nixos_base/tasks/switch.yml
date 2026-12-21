@@ -9,7 +9,8 @@
 # role. Needs the settings loaded (playbooks/tasks/settings.yml) and
 # PROXMOX_TOKEN_SECRET set.
 # Afterwards it records the VM's address in its Proxmox notes, which is
-# where placement.yml looks for it next time.
+# where placement.yml looks for it next time, and what it now runs
+# (template-record.yml).
 
 # Building first downloads everything and shows any errors here, so the
 # switch below is quick and unlikely to fail.
@@ -129,3 +130,10 @@
     notes_old: "{{ proxmox_vm_config.description | default('') }}"
     notes_new: "{{ notes_old | record_address(final.ip, final.bridge, vm.dns_name) }}"
   when: notes_new != notes_old
+
+# What it runs now: the nixpkgs: line in the notes and the tpl- tag
+# (docs/plans/NIXOS-TEMPLATES.md, 3.4). After the address, which writes the
+# notes as they were at the start of the run.
+- name: Record what the VM runs
+  ansible.builtin.include_tasks: template-record.yml
+  when: nixos_base_template is defined and not ansible_check_mode

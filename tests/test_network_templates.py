@@ -280,6 +280,29 @@ class ProxmoxChecks(unittest.TestCase):
         self.assertIn("skip_release_check must be true or false", found[0])
 
 
+class Notes(unittest.TestCase):
+    """F8.4: the nixpkgs: line in a VM's notes, written and read back."""
+
+    def test_written_and_read_back_keeping_other_lines(self):
+        notes = nc.record_address("My notes\nmore", "10.1.0.12", "vmbr1", "postgres.lab.home.arpa")
+        notes = nc.record_nixpkgs(notes, "nixos-2605", "26.05", "c" * 40, pinned=False)
+        self.assertIn("My notes\nmore", notes)
+        self.assertEqual(nc.recorded_address(notes), {"ip": "10.1.0.12", "bridge": "vmbr1"})
+        self.assertEqual(nc.recorded_dns_name(notes), "postgres.lab.home.arpa")
+        self.assertEqual(nc.recorded_nixpkgs(notes), {"template": "nixos-2605", "release": "26.05",
+                                                      "rev": "c" * 40, "pinned": False})
+        self.assertIn(f"rev=channel:{'c' * 40}", notes)
+
+    def test_replaced_not_repeated(self):
+        notes = nc.record_nixpkgs("", "nixos-2605", "26.05", "c" * 40, pinned=False)
+        notes = nc.record_nixpkgs(notes, "nixos-2611", "26.11", "d" * 40)
+        self.assertEqual(notes, f"nixpkgs: template=nixos-2611 release=26.11 rev={'d' * 40}")
+        # The address line written afterwards keeps it.
+        notes = nc.record_address(notes, "1.2.3.4", "vmbr0")
+        self.assertEqual(nc.recorded_nixpkgs(notes)["template"], "nixos-2611")
+        self.assertEqual(notes.count("nixpkgs:"), 1)
+
+
 class Inventory(unittest.TestCase):
     def configs(self):
         return {p.stem: yaml.safe_load(p.read_text()) for p in sorted(FIXTURES.glob("*.yaml"))}

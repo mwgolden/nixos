@@ -1,6 +1,7 @@
 # Checks that the VM placement.yml connected to is the right one, before
-# anything on it is read or changed. Runs on the VM, from roles/host_deploy,
-# right after placement.yml (which sets vm_id and vm_mac).
+# anything on it is read or changed, and that it runs what its template
+# asks for (template-check.yml). Runs on the VM, from roles/host_deploy and
+# ui-host.yaml, right after placement.yml (which sets vm_id and vm_mac).
 
 - name: Wait for login
   ansible.builtin.wait_for_connection:
@@ -25,6 +26,11 @@
       already using the address in the network file (an old VM, or another
       device). Nothing was changed on it.
     quiet: true
+
+# Before anything on the VM is written: does it run what its file asks
+# for? Stops this host if not (docs/plans/NIXOS-TEMPLATES.md, 3.6).
+- name: Compare what the VM runs with its template
+  ansible.builtin.include_tasks: template-check.yml
 
 # ---- Its own SSH host keys ----
 # Every clone starts with the template's host keys, so they can't tell VMs

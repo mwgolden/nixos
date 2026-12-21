@@ -2603,6 +2603,15 @@ def _set_line(description, pattern, line):
     return (description.rstrip("\n") + "\n" + line) if description.strip() else line
 
 
+def record_nixpkgs(description, template, release, rev, pinned=True):
+    """The VM's notes with its nixpkgs: line set to what it now runs
+    (docs/plans/NIXOS-TEMPLATES.md, 3.4), keeping every other line. rev is
+    the pin's, or the channel's revision (written channel:<rev>) for a host
+    adopted but not pinned yet."""
+    shown = rev if pinned else f"channel:{rev}"
+    return _set_line(description or "", NIXPKGS_RE, f"nixpkgs: template={template} release={release} rev={shown}")
+
+
 def record_address(description, ip, bridge, dns_name=""):
     """The VM's notes with its recorded address set to ip on bridge, and its
     DNS name set to dns_name (or removed, when dns_name is empty).
@@ -3613,6 +3622,7 @@ class FilterModule:
             "record_address": record_address,
             "recorded_dns_name": recorded_dns_name,
             "recorded_nixpkgs": recorded_nixpkgs,
+            "record_nixpkgs": record_nixpkgs,
             "template_tag": template_tag,
             "network_config_deploy_order": network_config_deploy_order,
             "network_config_deploy_batches": network_config_deploy_batches,
