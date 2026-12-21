@@ -89,7 +89,7 @@ This deploys a throwaway network from a workstation. Each step links to the sect
    ssh-keygen -t ed25519 -f ~/.ssh/nixos-deployment
    ```
 
-2. **Point it at Proxmox.** Create a user and API token for the playbooks ([Creating the Proxmox user and API token](#creating-the-proxmox-user-and-api-token)), put its secret and the key paths in `proxmox/.env` ([Configuration](#configuration)), and check the host, node and addresses in `proxmox/vars.yaml`.
+2. **Point it at Proxmox.** Create a user and API token for the playbooks ([Creating the Proxmox user and API token](#creating-the-proxmox-user-and-api-token)), put its secret and the key paths in `proxmox/.env` ([Configuration](#configuration)), and write this site's Proxmox host, node and template build address in `site/proxmox.yaml` beside the network files, with its templates in `site/templates.yaml` ([Site settings](#site-settings)).
 
 3. **Build the template**, VM 110 ([Building the template](#building-the-template)):
 
@@ -148,7 +148,8 @@ On the home core it runs on the UI machine. On a workstation, run it from this c
 | `flake.nix`                  | Nix definitions, including the installer ISO                  |
 | `installer/configuration.nix`| The installer ISO's NixOS configuration                       |
 | `modules/common.nix`         | Base configuration shared by the template and every VM        |
-| `proxmox/vars.yaml`          | Proxmox host, VM size, IPs and other bootstrap settings       |
+| `proxmox/defaults.yaml`      | Defaults for every site: VM size, CPU type, storage, bridges  |
+| `<networks>/site/`           | This site's Proxmox (`proxmox.yaml`) and templates (`templates.yaml`) |
 | `proxmox/bootstrap.yaml`     | Runs the three template playbooks below in order              |
 | `proxmox/scripts/`           | `upload-iso.yaml`, `create-template.yaml`, `install-nix.yaml`, and `isolated-bridge.yaml` for the isolated network |
 | `ansible.cfg`                | Ansible settings. Run playbooks from the repository root so it is used |
@@ -214,7 +215,7 @@ You'll make four things:
 | Two custom roles | `NixlabStorage`, `NixlabNode` | Proxmox's built-in roles don't cover ISO uploads and bridge changes without granting much more. |
 | Permissions | below | Proxmox grants nothing by default. A user or token with no permissions can log in but can't see anything. |
 
-The names `ansible@pve` and `automation` are what `proxmox/vars.yaml` expects (`proxmox_api_user`, `proxmox_api_token_id`). If you choose others, change them there too.
+The names `ansible@pve` and `automation` are the defaults in `proxmox/defaults.yaml` (`api_user`, `api_token_id`). If you choose others, set them in `site/proxmox.yaml`.
 
 **What each permission is for:**
 
@@ -227,7 +228,7 @@ The names `ansible@pve` and `automation` are what `proxmox/vars.yaml` expects (`
 
 #### On the command line
 
-Open a shell on the Proxmox host as root: SSH in, or use **Datacenter → your node → Shell** in the web interface. Set `NODE` to your node's name, the one shown under **Datacenter** and in `proxmox_node` in `proxmox/vars.yaml`:
+Open a shell on the Proxmox host as root: SSH in, or use **Datacenter → your node → Shell** in the web interface. Set `NODE` to your node's name, the one shown under **Datacenter** and in `node` in `site/proxmox.yaml`:
 
 ```bash
 NODE=com
@@ -282,7 +283,7 @@ pveum user token permissions ansible@pve automation
 
 The list should include `/vms`, `/storage` and `/nodes/<node>` with the privileges above. If it's empty, privilege separation is on.
 
-From the workstation, check that the token works over the network. Use `proxmox_api_host` from `proxmox/vars.yaml`:
+From the workstation, check that the token works over the network. Use `api_host` from `site/proxmox.yaml`:
 
 ```bash
 source proxmox/.env
@@ -304,7 +305,11 @@ export NIXOS_DEPLOYMENT_PUBLIC_KEY="$HOME/.ssh/nixos-deployment.pub"
 export NIXOS_DEPLOYMENT_PRIVATE_KEY="$HOME/.ssh/nixos-deployment"
 ```
 
-The key variables are file paths. The Proxmox host, node, VM ID, IPs, VM size and storage names are in `proxmox/vars.yaml`.
+The key variables are file paths. The Proxmox host, node and template build address are in `site/proxmox.yaml`, and the templates (VM IDs, NixOS releases, nixpkgs pins) in `site/templates.yaml`, both beside the network files. Values every site shares (VM size, CPU type, storage names) have defaults in `proxmox/defaults.yaml`, which the site file can override.
+
+#### Site settings
+
+`site/proxmox.yaml` and `site/templates.yaml` sit beside the network files and are committed and released with them (docs/plans/NIXOS-TEMPLATES.md, 3.1). Each value overrides `proxmox/defaults.yaml`; the API host, node and template build address have no default. `install-home-core.sh` writes both. `scripts/template-pin <branch>` prints a template's `nixpkgs:` block. `validate-network.yaml` checks them with the network files.
 
 ## Building the template
 

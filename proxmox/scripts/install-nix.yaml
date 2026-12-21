@@ -9,7 +9,7 @@
   tasks:
     # The installer and the installed system share one IP but have different
     # host keys, so drop whatever key was recorded for it last time.
-    # The settings, from the site files (or vars.yaml until F5.6).
+    # The settings: proxmox/defaults.yaml and the site files (site/).
     - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
     - ansible.builtin.import_tasks: ../../playbooks/tasks/template.yml
 
@@ -47,7 +47,7 @@
       validate_certs: "{{ proxmox_validate_certs }}"
 
   tasks:
-    # The settings, from the site files (or vars.yaml until F5.6).
+    # The settings: proxmox/defaults.yaml and the site files (site/).
     - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
     - ansible.builtin.import_tasks: ../../playbooks/tasks/template.yml
 
@@ -207,7 +207,7 @@
   gather_facts: false
 
   tasks:
-    # The settings, from the site files (or vars.yaml until F5.6).
+    # The settings: proxmox/defaults.yaml and the site files (site/).
     - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
     - ansible.builtin.import_tasks: ../../playbooks/tasks/template.yml
 
@@ -248,7 +248,7 @@
     # Only the installed system has the admin user with the deployment key,
     # so logging in proves the VM booted from disk and not the installer ISO,
     # and that first-address.py gave it its cloud-init address.
-    # The settings, from the site files (or vars.yaml until F5.6).
+    # The settings: proxmox/defaults.yaml and the site files (site/).
     - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
     - ansible.builtin.import_tasks: ../../playbooks/tasks/template.yml
 

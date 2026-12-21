@@ -22,6 +22,7 @@ ANSIBLE_PLAYBOOK = ROOT / ".venv" / "bin" / "ansible-playbook"
 sys.path.insert(0, str(ROOT / "plugins" / "filter"))
 
 import openbao_identity as oi  # noqa: E402
+from site_fixture import write_site  # noqa: E402
 
 
 class TestFilters(unittest.TestCase):
@@ -169,6 +170,7 @@ class TestCheckPlaybook(unittest.TestCase):
                         "gateway": "127.0.0.254", "nameserver": "127.0.0.254"},
             "hosts": [{"name": "openbao", "type": "openbao", "vm_id": 501, "ip": "127.0.0.1",
                        "data_disk": {"size_gb": 10, "storage": "local-lvm"}, "settings": {"port": port}}]}))
+        write_site(self.dir / "networks")
         self.secrets = self.dir / "secrets" / "baotest"
         self.secrets.mkdir(parents=True)
         (self.secrets / "openbao-init.json").write_text(json.dumps({"root_token": "ROOT", "unseal_keys_b64": ["K"]}))

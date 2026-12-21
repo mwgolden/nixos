@@ -47,15 +47,12 @@ class Resolve(unittest.TestCase):
         with self.assertRaises(nt.TemplateError):
             nt.resolve(None, VALUES)
 
-    def test_filter_from_the_loader_today(self):
-        """Before site/templates.yaml exists, the loader gives the template
-        site-settings-init would write, so VM 110 resolves."""
+    def test_filter_from_this_sites_files(self):
+        """networks/site/templates.yaml declares VM 110 as nixos-2605."""
         loaded = nixlab_settings.load(str(ROOT), str(ROOT / "networks"))
-        if loaded["files"]["templates"] is not None:
-            self.skipTest("site/templates.yaml is in place")
         t = nt.nixlab_template(loaded)
         self.assertEqual((t["name"], t["vm_id"], t["vm_name"], t["release"]), ("nixos-2605", 110, "nixos-template", "26.05"))
-        self.assertEqual(t["cores"], loaded["legacy"]["template_cores"])
+        self.assertEqual(t["cores"], loaded["values"]["cores"])
 
 
 class Releases(unittest.TestCase):

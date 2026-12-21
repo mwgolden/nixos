@@ -86,12 +86,12 @@ class Refused(Exception):
 # ---- Settings ----
 
 def code_settings():
-    """What the code alone gives (proxmox/defaults.yaml, and proxmox/vars.yaml
-    until F5.6), for the questions' defaults: {proxmox_api_host,
-    proxmox_node, template_ip, template_vm_id, template_vm_name}, each
-    missing when the code has none."""
-    loaded = nixlab_settings.load(str(ROOT), "")
-    out = {k: loaded["legacy"][k] for k in ("proxmox_api_host", "proxmox_node") if k in loaded["legacy"]}
+    """The settings this checkout's network folder gives, if it has site
+    files, for the questions' defaults: {proxmox_api_host, proxmox_node,
+    template_ip, template_vm_id, template_vm_name}, each missing when there
+    is none (a fresh checkout has no site/)."""
+    loaded = nixlab_settings.load(str(ROOT), nixlab_settings.site_dir(str(ROOT)))
+    out = {k: loaded["names"][k] for k in ("proxmox_api_host", "proxmox_node") if k in loaded["names"]}
     build = ((loaded.get("values") or {}).get("template_build") or {}).get("address")
     if build:
         out["template_ip"] = build
@@ -361,7 +361,7 @@ class Install:
     def vms(self, s):
         if self.proxmox is None:
             from ui.server.proxmox import Proxmox
-            self.proxmox = Proxmox(self.root, site_settings(s)["legacy"])
+            self.proxmox = Proxmox(self.root, site_settings(s)["names"])
         listing = self.proxmox.vms(refresh=True)
         if not listing["available"]:
             raise Refused([listing["error"]])

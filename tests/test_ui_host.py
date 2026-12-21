@@ -32,6 +32,8 @@ sys.path.insert(0, str(ROOT / "plugins" / "filter"))
 
 import network_config as nc  # noqa: E402
 import ui_host  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests"))
+from site_fixture import write_site  # noqa: E402
 
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq3x0b2uTzL7Wj9f0m1Jx8bJq2y1lY0y4Q0wJ7sX0aB nixlab admin\n"
 SETTINGS = {"vm_id": 101, "name": "nixlab", "ip": "192.168.1.2", "network": "home", "cores": 2,
@@ -233,6 +235,7 @@ class TestPlaybook(unittest.TestCase):
         self.nets.mkdir()
         for f in FIXTURES.glob("*.yaml"):
             shutil.copy(f, self.nets)
+        write_site(self.nets)
         self.key = self.dir / "admin.pub"
         self.key.write_text(KEY)
 

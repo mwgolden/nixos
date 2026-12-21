@@ -24,6 +24,7 @@ ANSIBLE_PLAYBOOK = ROOT / ".venv" / "bin" / "ansible-playbook"
 sys.path.insert(0, str(ROOT))
 
 from ui.server.networks import load_filter  # noqa: E402
+from site_fixture import BUILD_ADDRESS, TEMPLATE_VM_ID, write_site  # noqa: E402
 
 nc = load_filter(ROOT, "network_config")
 
@@ -66,8 +67,7 @@ class TestExample(unittest.TestCase):
 
     def setUp(self):
         self.doc = yaml.safe_load((ROOT / "networks" / "examples" / "home-core.yaml").read_text())
-        vars_ = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
-        self.template = (vars_["template_vm_id"], vars_["template_ip"])
+        self.template = (TEMPLATE_VM_ID, BUILD_ADDRESS)
 
     def test_validates_on_its_own(self):
         files = [{"file": "home", "config": self.doc}]
@@ -114,6 +114,7 @@ class TestPlaybooks(unittest.TestCase):
         self.dir = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir)
         (self.dir / "coretest.yaml").write_text(yaml.safe_dump(coretest()))
+        write_site(self.dir)
 
     def play(self, playbook, *extra):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_", "PROXMOX_"))}
@@ -143,9 +144,9 @@ class TestUiChecks(unittest.TestCase):
         self.dir = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir)
         (self.dir / "proxmox").mkdir()
-        shutil.copy(ROOT / "proxmox" / "vars.yaml", self.dir / "proxmox")
         (self.dir / "plugins").symlink_to(ROOT / "plugins")
         (self.dir / "networks").mkdir()
+        write_site(self.dir / "networks")
         (self.dir / "networks" / "coretest.yaml").write_text(yaml.safe_dump(coretest()))
         self.networks = Networks(self.dir)
         self.runs = Runs(self.dir, self.networks, Locks(self.dir))

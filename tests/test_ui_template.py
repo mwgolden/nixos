@@ -32,9 +32,16 @@ try:
 except ImportError as err:
     raise unittest.SkipTest(f"UI server libraries missing: {err}")
 
-SETTINGS = {"proxmox_api_host": "pve.example", "proxmox_api_user": "ansible@pve",
-            "proxmox_api_token_id": "automation", "proxmox_node": "com",
-            "template_vm_id": 110, "template_vm_name": "nixos-template"}
+class Settings(dict):
+    """The UI's settings as LiveSettings gives them: the Proxmox names, and
+    the default template."""
+
+    def default_template(self):
+        return {"name": "nixos-2605", "vm_id": 110, "vm_name": "nixos-template"}
+
+
+SETTINGS = Settings({"proxmox_api_host": "pve.example", "proxmox_api_user": "ansible@pve",
+                     "proxmox_api_token_id": "automation", "proxmox_node": "com"})
 
 CONFIGS = {
     110: {"scsi0": "local-lvm:base-110-disk-0,size=20G", "template": 1},
@@ -193,7 +200,6 @@ class BuildApi(unittest.TestCase):
     def setUp(self):
         self.repo = make_repo()
         self.addCleanup(shutil.rmtree, self.repo)
-        (self.repo / "proxmox" / "vars.yaml").write_text("template_vm_id: 110\ntemplate_vm_name: nixos-template\n")
         proxmox, _ = make_proxmox(self.repo, ALL)
         locks = Locks(self.repo)
         self.runs = Runs(self.repo, Networks(self.repo), locks, template_name="nixos-template")

@@ -1,8 +1,7 @@
 # Loads the project's settings: proxmox/defaults.yaml in the code, then
 # site/proxmox.yaml and site/templates.yaml beside the network files
 # (plugins/filter/nixlab_settings.py, docs/plans/NIXOS-TEMPLATES.md 3.1).
-# Import it as the first task of every play that needs them, in place of
-# vars_files: ../proxmox/vars.yaml:
+# Import it as the first task of every play that needs them:
 #
 #   - ansible.builtin.import_tasks: tasks/settings.yml            # playbooks/
 #   - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml  # proxmox/scripts/
@@ -12,8 +11,7 @@
 # release the web UI selected, else $NIXLAB_NETWORKS_DIR, else networks/.
 # They are read once per run, by the first play that imports this, and
 # later plays reuse that, so a release selected during the run can't change
-# them. Until story F5.6, a folder without site/proxmox.yaml uses the code's
-# proxmox/vars.yaml instead.
+# them. A folder without them is an error.
 #
 # It sets:
 #   nixlab_site              the merged values (cores, memory_mb, cpu_type,
@@ -24,8 +22,7 @@
 #   proxmox_api_host, proxmox_api_user, proxmox_api_token_id,
 #   proxmox_validate_certs, proxmox_node, iso_storage, isolated_bridge and
 #   install_disk, the names the Proxmox modules and scripts use
-# and, until story F5.6, the old template_* names too. -e still overrides
-# any of them.
+# -e still overrides any of them.
 
 - name: Load the settings
   ansible.builtin.set_fact:
@@ -52,24 +49,11 @@
     nixlab_site: "{{ nixlab_settings_loaded['values'] }}"
     nixlab_default_template: "{{ nixlab_settings_loaded | nixlab_template }}"
     nixlab_template_ids: "{{ nixlab_settings_loaded | nixlab_template_ids }}"
-    proxmox_api_host: "{{ nixlab_settings_loaded.legacy.proxmox_api_host }}"
-    proxmox_api_user: "{{ nixlab_settings_loaded.legacy.proxmox_api_user }}"
-    proxmox_api_token_id: "{{ nixlab_settings_loaded.legacy.proxmox_api_token_id }}"
-    proxmox_validate_certs: "{{ nixlab_settings_loaded.legacy.proxmox_validate_certs }}"
-    proxmox_node: "{{ nixlab_settings_loaded.legacy.proxmox_node }}"
-    iso_storage: "{{ nixlab_settings_loaded.legacy.iso_storage }}"
-    template_vm_id: "{{ nixlab_settings_loaded.legacy.template_vm_id }}"
-    template_vm_name: "{{ nixlab_settings_loaded.legacy.template_vm_name }}"
-    template_memory_mb: "{{ nixlab_settings_loaded.legacy.template_memory_mb }}"
-    template_cores: "{{ nixlab_settings_loaded.legacy.template_cores }}"
-    vm_cpu_type: "{{ nixlab_settings_loaded.legacy.vm_cpu_type }}"
-    template_disk_size_gb: "{{ nixlab_settings_loaded.legacy.template_disk_size_gb }}"
-    template_disk_storage: "{{ nixlab_settings_loaded.legacy.template_disk_storage }}"
-    template_cloudinit_storage: "{{ nixlab_settings_loaded.legacy.template_cloudinit_storage }}"
-    network_bridge: "{{ nixlab_settings_loaded.legacy.network_bridge }}"
-    isolated_bridge: "{{ nixlab_settings_loaded.legacy.isolated_bridge }}"
-    template_ip: "{{ nixlab_settings_loaded.legacy.template_ip }}"
-    network_prefix_length: "{{ nixlab_settings_loaded.legacy.network_prefix_length }}"
-    network_gateway: "{{ nixlab_settings_loaded.legacy.network_gateway }}"
-    network_nameserver: "{{ nixlab_settings_loaded.legacy.network_nameserver }}"
-    install_disk: "{{ nixlab_settings_loaded.legacy.install_disk }}"
+    proxmox_api_host: "{{ nixlab_settings_loaded.names.proxmox_api_host }}"
+    proxmox_api_user: "{{ nixlab_settings_loaded.names.proxmox_api_user }}"
+    proxmox_api_token_id: "{{ nixlab_settings_loaded.names.proxmox_api_token_id }}"
+    proxmox_validate_certs: "{{ nixlab_settings_loaded.names.proxmox_validate_certs }}"
+    proxmox_node: "{{ nixlab_settings_loaded.names.proxmox_node }}"
+    iso_storage: "{{ nixlab_settings_loaded.names.iso_storage }}"
+    isolated_bridge: "{{ nixlab_settings_loaded.names.isolated_bridge }}"
+    install_disk: "{{ nixlab_settings_loaded.names.install_disk }}"

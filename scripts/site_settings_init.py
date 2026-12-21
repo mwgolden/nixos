@@ -1,5 +1,11 @@
-"""Writes a site's settings files from today's proxmox/vars.yaml
-(docs/plans/NIXOS-TEMPLATES.md, 3.1 and story F4.3):
+"""Writes a site's settings files from a proxmox/vars.yaml from before they
+existed (docs/plans/NIXOS-TEMPLATES.md, 3.1 and stories F4.3, F5.6). The
+code no longer has one; take it from an old checkout, or from git:
+
+    git show 9b51485:proxmox/vars.yaml > /tmp/vars.yaml
+    scripts/site-settings-init --from /tmp/vars.yaml [<network folder>]
+
+It writes:
 
     <network folder>/site/proxmox.yaml   only the values that differ from
                                          proxmox/defaults.yaml
@@ -67,9 +73,10 @@ def render(header, data):
     return header + "\n" + yaml.safe_dump(data, sort_keys=False, default_flow_style=False)
 
 
-def plan(root, folder):
-    """[(path, text)] to write into folder/site/."""
-    with open(os.path.join(root, "proxmox", "vars.yaml")) as f:
+def plan(root, folder, vars_path=None):
+    """[(path, text)] to write into folder/site/, from vars_path (default:
+    the checkout's proxmox/vars.yaml)."""
+    with open(vars_path or os.path.join(root, "proxmox", "vars.yaml")) as f:
         old = yaml.safe_load(f)
     with open(os.path.join(root, "proxmox", "defaults.yaml")) as f:
         defaults = yaml.safe_load(f)
@@ -80,12 +87,12 @@ def plan(root, folder):
             (os.path.join(site, "templates.yaml"), render(TEMPLATES_HEADER, site_templates(old, lock)))]
 
 
-def write(root, folder, out=print):
+def write(root, folder, out=print, vars_path=None):
     """Writes the files that are missing; returns the exit status: 0 when
     every file is written or already the same, 1 when one differs (left
     alone) or the result has problems."""
     status = 0
-    for path, text in plan(root, folder):
+    for path, text in plan(root, folder, vars_path):
         shown = _shown(path)
         if os.path.exists(path):
             with open(path) as f:
@@ -111,20 +118,26 @@ def write(root, folder, out=print):
 
 
 def main(argv):
-    if len(argv) > 2 or (len(argv) == 2 and argv[1] in ("-h", "--help")):
-        print("usage: scripts/site-settings-init [<network folder>]\n"
+    args = argv[1:]
+    vars_path = None
+    if len(args) >= 2 and args[0] == "--from":
+        vars_path, args = os.path.abspath(args[1]), args[2:]
+    if len(args) > 1 or (args and args[0] in ("-h", "--help")):
+        print("usage: scripts/site-settings-init [--from <old proxmox/vars.yaml>] [<network folder>]\n"
               "Default folder: $NIXLAB_NETWORKS_DIR, else networks/ (never a release's checkout).",
               file=sys.stderr)
         return 2
-    folder = argv[1] if len(argv) == 2 else (os.environ.get("NIXLAB_NETWORKS_DIR") or "networks")
+    folder = args[0] if args else (os.environ.get("NIXLAB_NETWORKS_DIR") or "networks")
     folder = os.path.abspath(os.path.join(ROOT, folder) if not os.path.isabs(folder) else folder)
     if not os.path.isdir(folder):
         print(f"{folder} isn't a folder.", file=sys.stderr)
         return 2
-    if not os.path.isfile(os.path.join(ROOT, "proxmox", "vars.yaml")):
-        print("proxmox/vars.yaml is gone, so there is nothing to write the site files from.", file=sys.stderr)
+    vars_path = vars_path or os.path.join(ROOT, "proxmox", "vars.yaml")
+    if not os.path.isfile(vars_path):
+        print(f"{vars_path} doesn't exist: pass --from with an old proxmox/vars.yaml, for example from\n"
+              "  git show 9b51485:proxmox/vars.yaml > /tmp/vars.yaml", file=sys.stderr)
         return 2
-    return write(ROOT, folder)
+    return write(ROOT, folder, vars_path=vars_path)
 
 
 if __name__ == "__main__":

@@ -94,7 +94,7 @@ class Proxmox:
                    if not self.settings.get(k)]
         if missing:
             return {"available": False, "vms": [],
-                    "error": f"The settings (site/proxmox.yaml, or proxmox/vars.yaml) don't set {', '.join(missing)}."}
+                    "error": f"The settings (site/proxmox.yaml) don't set {', '.join(missing)}."}
         try:
             with warnings.catch_warnings():
                 # proxmox_validate_certs: false is the project's setting;

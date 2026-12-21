@@ -39,15 +39,15 @@ def load_filter(root, name):
 def settings(root, directory):
     """The project's settings, as the playbooks get them
     (plugins/filter/nixlab_settings.py): proxmox/defaults.yaml, then
-    directory's site/proxmox.yaml and site/templates.yaml, or the code's
-    proxmox/vars.yaml until F5.6. {values, sources, errors, legacy, files};
-    legacy has the old variable names (proxmox_api_host, template_vm_id...)."""
+    directory's site/proxmox.yaml and site/templates.yaml. {values, sources,
+    errors, names, templates, files}; names has the Proxmox client's names
+    (proxmox_api_host, proxmox_node...)."""
     return load_filter(root, "nixlab_settings").load(str(pathlib.Path(root).resolve()),
                                                      str(pathlib.Path(directory).resolve()))
 
 
 class LiveSettings(collections.abc.Mapping):
-    """The settings' old names (legacy), read again whenever the folder they
+    """The settings' Proxmox names (proxmox_api_host...), read again whenever the folder they
     come from or its site files change: a release selected, a site file
     saved. folder: a function giving the folder of network files to read.
     errors: the problems found by the last read."""
@@ -56,7 +56,7 @@ class LiveSettings(collections.abc.Mapping):
         self.root = pathlib.Path(root)
         self.folder = folder
         self._key = None
-        self._loaded = {"legacy": {}, "errors": []}
+        self._loaded = {"names": {}, "errors": []}
 
     def _current(self):
         folder = pathlib.Path(self.folder()).resolve()
@@ -66,10 +66,6 @@ class LiveSettings(collections.abc.Mapping):
                 stamps.append((folder / "site" / name).stat().st_mtime_ns)
             except OSError:
                 stamps.append(None)
-        try:
-            stamps.append((self.root / "proxmox" / "vars.yaml").stat().st_mtime_ns)
-        except OSError:
-            stamps.append(None)
         key = (str(folder), tuple(stamps))
         if key != self._key:
             self._loaded, self._key = settings(self.root, folder), key
@@ -81,7 +77,7 @@ class LiveSettings(collections.abc.Mapping):
 
     @property
     def loaded(self):
-        """Everything the last read gave: {values, templates, legacy, errors...}."""
+        """Everything the last read gave: {values, templates, names, errors...}."""
         return self._current()
 
     def default_template(self):
@@ -94,13 +90,13 @@ class LiveSettings(collections.abc.Mapping):
             return None
 
     def __getitem__(self, key):
-        return self._current()["legacy"][key]
+        return self._current()["names"][key]
 
     def __iter__(self):
-        return iter(self._current()["legacy"])
+        return iter(self._current()["names"])
 
     def __len__(self):
-        return len(self._current()["legacy"])
+        return len(self._current()["names"])
 
 
 def selected_dir(root, environ=os.environ):
@@ -354,15 +350,15 @@ class Networks:
             loaded = self.vars.loaded
         else:
             loaded = settings_module.load_texts(str(self.root.resolve()), site_texts)
-        template_vm_id = settings_module.template_ids(loaded)
-        template_ip = self._build_address(loaded)
+        template_ids = settings_module.template_ids(loaded)
+        build_address = self._build_address(loaded)
         # A problem in the settings is every file's problem, as for a deploy.
         errors = list(loaded["errors"])
-        errors += self.nc.network_config_errors(files, template_vm_id, template_ip, app)
+        errors += self.nc.network_config_errors(files, template_ids, build_address, app)
         errors += self.nc.network_config_cpu_type_errors((loaded.get("values") or {}).get("cpu_type"))
         # Warnings are only computed for valid files, as the playbooks do.
         warnings = [] if errors or parse_errors else \
-            self.nc.network_config_warnings(files, template_vm_id, template_ip, app)
+            self.nc.network_config_warnings(files, template_ids, build_address, app)
         return files, parse_errors, errors, warnings
 
     # How the checker names where a problem is (see _Checker in

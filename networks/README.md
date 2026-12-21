@@ -36,7 +36,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `nameserver` | yes | DNS server for hosts. |
 | `upstream` | isolated only | The home network that the router's WAN side is on. |
 | `dhcp` | isolated: yes. home: optional | `start`, `end` and `lease_time` (such as `12h`). On an isolated network the router serves this range. On a home network it records the home router's pool, so that no host is given an address from it. |
-| `reserved` | no | Addresses no host may use. The gateway and the template build's address (`template_ip` in `proxmox/vars.yaml`, used by the installer and a template being rebuilt) are always reserved. |
+| `reserved` | no | Addresses no host may use. The gateway and the template build's address (`template_build.address` in `site/proxmox.yaml`, used by the installer and a template being rebuilt) are always reserved. |
 | `dmz` | no, isolated only | A second bridge behind the router, for hosts that are published. See [DMZ](#dmz). |
 | `security` | no | Which authorities the network uses for administrators' SSH certificates, its hosts' secrets and its TLS certificates. Leave it out to keep today's behaviour. See [Security](#security). |
 | `domain` | no | DNS domain, unique across networks. Defaults to `<name>.home.arpa`. `home.arpa` is reserved for home networks by [RFC 8375](https://www.rfc-editor.org/rfc/rfc8375), so it never clashes with a public domain. On an isolated network, the router's DNS server answers for each host as `<host>` and `<host>.<domain>`. A home network's DNS is the home router's, so there it is only recorded. |
@@ -56,7 +56,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `wan_ip` | routers only | The router's address on the upstream network |
 | `full_clone` | no | `true` for a full copy of the template instead of a linked clone. Defaults to `false`. |
 | `core` | no | `true` for a host of the home core, such as `openbao` or the git server ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 6.4): `destroy-network` refuses its network, and `destroy-host` asks twice (`-e confirm_core=<host>`, or typing `core <host>` in the web UI). Only on home networks. Defaults to `false`. |
-| `cpu` | no | The VM's [CPU type](#cpu-type-cores-and-memory): `x86-64-v2-AES`, `x86-64-v2` or `host`. Defaults to `vm_cpu_type` in `proxmox/vars.yaml`. |
+| `cpu` | no | The VM's [CPU type](#cpu-type-cores-and-memory): `x86-64-v2-AES`, `x86-64-v2` or `host`. Defaults to `cpu_type` in the settings (`site/proxmox.yaml`, else `proxmox/defaults.yaml`). |
 | `aliases` | no | More names for a host on a home network, each `<alias>.home.arpa`, such as `[git]` for a gitea host. A home host is `<name>.home.arpa` in any case. Each name goes in its TLS and SSH host certificates; add a DNS record for each on your home router, which the deploy lists. Names and aliases are unique across home networks, and can't be a network's name (whose domain is `<network>.home.arpa`) or `nixlab` (the web UI's). A new or changed name needs the network's OpenBao deployed first, which signs home's intermediate for exactly these names. Only on home networks. |
 | `cores` | no | CPU cores, 1 to 64 and no more than the Proxmox node has. Not set: the VM keeps what it has; a new VM gets the template's (`template_cores`, 2). |
 | `memory_mb` | no | Memory in MB, 512 to 262144. Not set: the VM keeps what it has; a new VM gets the template's (`template_memory_mb`, 4096). |
@@ -79,7 +79,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 
 `cores` and `memory_mb` are left as the VM has them unless set, so changes made by hand in Proxmox stay. Asking for more cores than the node has stops the deploy before anything changes. When all hosts together ask for more memory than the node has, the deploy warns but goes ahead: Proxmox allows it, but under load the node may swap or stop VMs. Keep services at 2048 MB or more unless you've checked they fit in less.
 
-Each VM gets the CPU type in its host's `cpu:`, or else `vm_cpu_type` in [proxmox/vars.yaml](../proxmox/vars.yaml) (`x86-64-v2-AES`). Proxmox's own default, `kvm64`, lacks SSE4.2, which software such as Claude Code needs.
+Each VM gets the CPU type in its host's `cpu:`, or else `cpu_type` in the settings: `site/proxmox.yaml` beside the network files, else [proxmox/defaults.yaml](../proxmox/defaults.yaml) (`x86-64-v2-AES`). Proxmox's own default, `kvm64`, lacks SSE4.2, which software such as Claude Code needs.
 
 | Type | What the VM gets | When to use it |
 |---|---|---|

@@ -57,7 +57,6 @@ def make_repo():
     tmp = pathlib.Path(tempfile.mkdtemp())
     shutil.copytree(FIXTURES, tmp / "networks")
     (tmp / "proxmox").mkdir()
-    shutil.copy(ROOT / "proxmox" / "vars.yaml", tmp / "proxmox" / "vars.yaml")
     (tmp / "plugins").symlink_to(ROOT / "plugins")
     return tmp
 
@@ -69,17 +68,23 @@ class SettingsTest(unittest.TestCase):
         self.root = make_repo()
         self.addCleanup(shutil.rmtree, self.root)
 
-    def test_same_values_as_vars_yaml_until_the_site_files_exist(self):
+    def test_the_site_files_give_the_proxmox_names(self):
         from ui.server.networks import settings
-        old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
         got = settings(self.root, self.root / "networks")
         self.assertEqual(got["errors"], [])
-        self.assertEqual({k: got["legacy"][k] for k in old}, old)
+        self.assertEqual((got["names"]["proxmox_api_host"], got["names"]["proxmox_node"]), ("proxmox.home.lan", "com"))
+        self.assertEqual(got["values"]["template_build"]["address"], "192.168.1.10")
+
+    def test_no_site_files_is_a_problem(self):
+        from ui.server.networks import Networks
+        shutil.rmtree(self.root / "networks" / "site")
+        problems = " ".join(Networks(self.root).vars.errors)
+        self.assertIn("site/proxmox.yaml is missing", problems)
 
     def test_site_files_win_and_problems_reach_the_editor(self):
         from ui.server.networks import Networks
         site = self.root / "networks" / "site"
-        site.mkdir()
+        (site / "templates.yaml").unlink()
         (site / "proxmox.yaml").write_text("api_host: pve.example\nnode: pve1\n")
         networks = Networks(self.root)
         self.assertEqual(networks.vars["proxmox_api_host"], "pve.example")
@@ -107,21 +112,21 @@ class LiveSettingsTest(unittest.TestCase):
     def test_follows_the_selected_release(self):
         from ui.server.networks import LiveSettings, selected_dir
         live = LiveSettings(self.root, lambda: selected_dir(self.root))
-        self.assertEqual(live["proxmox_api_host"], "proxmox.home.lan")  # vars.yaml, no site files yet
+        self.assertEqual(live["proxmox_api_host"], "proxmox.home.lan")  # the branch's site files
         release = self.root / "releases" / "r1"
         shutil.copytree(self.root / "networks", release)
         self.site(release, "pve-release.example")
         (self.root / "releases" / "selected").symlink_to("r1")
         self.assertEqual(live["proxmox_api_host"], "pve-release.example")
         self.assertEqual(live.errors, [])
-        self.assertEqual(live["template_vm_id"], 110)
+        self.assertEqual(live.default_template()["vm_id"], 110)
 
     def test_default_template_for_the_template_page(self):
         from ui.server.networks import LiveSettings, selected_dir
         from ui.server.template import Template
         live = LiveSettings(self.root, lambda: selected_dir(self.root))
         template = Template(self.root, live, proxmox=None, locks=None)
-        self.assertEqual((template.vm_id, template.name), (110, "nixos-template"))  # vars.yaml today
+        self.assertEqual((template.vm_id, template.name), (110, "nixos-template"))  # the fixture's site files
         self.site(self.root / "networks", "pve.example")
         tpl = yaml.safe_load((self.root / "networks" / "site" / "templates.yaml").read_text())
         tpl["templates"]["t"]["vm_id"] = 9000
@@ -657,7 +662,9 @@ class RepoEndpoint(UiTestCase):
         state = self.client.get("/api/repo").json()
         self.assertTrue(state["git"])
         self.assertEqual(state["branch"], "main")
-        self.assertEqual(len(state["changed"]), 2)  # home.yaml, lab.yaml: not committed yet
+        # home.yaml, lab.yaml and the two site files: not committed yet
+        self.assertEqual(sorted(c["path"] for c in state["changed"]),
+                         ["home.yaml", "lab.yaml", "site/proxmox.yaml", "site/templates.yaml"])
 
     def test_saving_commits(self):
         import subprocess

@@ -16,6 +16,7 @@ import unittest
 import yaml
 
 from test_network_config import FIXTURES, TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+from site_fixture import write_site
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -241,6 +242,7 @@ class UiServer(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir)
         for f in FIXTURES.glob("*.yaml"):
             shutil.copy(f, self.dir)
+        write_site(self.dir)
         self.networks = Networks(ROOT, directory=self.dir)
 
     def write(self, rel, text):

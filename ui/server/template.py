@@ -27,18 +27,14 @@ class Template:
     @property
     def vm_id(self):
         """The default template's VM ID (docs/plans/NIXOS-TEMPLATES.md, 3.1)."""
-        default = self.settings.default_template() if hasattr(self.settings, "default_template") else None
-        if default is not None:
-            return int(default["vm_id"])
-        return int(self.settings.get("template_vm_id", 110))
+        default = self.settings.default_template()
+        return int(default["vm_id"]) if default else None
 
     @property
     def name(self):
         """The default template's VM name."""
-        default = self.settings.default_template() if hasattr(self.settings, "default_template") else None
-        if default is not None:
-            return str(default["vm_name"])
-        return str(self.settings.get("template_vm_name") or "nixos-template")
+        default = self.settings.default_template()
+        return str(default["vm_name"]) if default else ""
 
     def prerequisites(self, refresh=False):
         """bootstrap.sh --check, as [{"ok", "text"}] and whether all passed."""

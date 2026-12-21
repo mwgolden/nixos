@@ -1,3 +1,5 @@
+# proxmox/vars.yaml as it was before story F5.6 (docs/plans/NIXOS-TEMPLATES.md),
+# for the tests of scripts/site-settings-init --from.
 # Shared settings for the template bootstrap playbooks.
 
 proxmox_api_host: "proxmox.home.lan"

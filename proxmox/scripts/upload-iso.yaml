@@ -11,7 +11,7 @@
       validate_certs: "{{ proxmox_validate_certs }}"
 
   tasks:
-    # The settings, from the site files (or vars.yaml until F5.6).
+    # The settings: proxmox/defaults.yaml and the site files (site/).
     - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
 
     - name: Check the installer ISO exists locally

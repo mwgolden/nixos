@@ -91,7 +91,7 @@ def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=No
     if ip is None:
         errors.append(f"{where}: ip '{settings['ip']}' is not an IPv4 address.")
     elif str(ip) == str(template_ip):
-        errors.append(f"{where}: ip {ip} is the template build's address (template_build.address in site/proxmox.yaml, or template_ip in proxmox/vars.yaml), which the installer and the new template boot on while it is rebuilt.")
+        errors.append(f"{where}: ip {ip} is the template build's address (template_build.address in site/proxmox.yaml), which the installer and the new template boot on while it is rebuilt.")
 
     by_file = {f["file"]: f["config"] for f in network_files}
     home = by_file.get(settings["network"])

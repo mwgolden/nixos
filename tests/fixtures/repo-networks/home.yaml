@@ -10,7 +10,7 @@ network:
   nameserver: 192.168.1.1
 
   # Addresses no VM may use, besides the gateway and the template build's
-  # address (template_ip in proxmox/vars.yaml), which are always reserved.
+  # address (template_build.address in site/proxmox.yaml), which are always reserved.
   reserved: []
 
   # Which authorities this network uses. See README.md#security.

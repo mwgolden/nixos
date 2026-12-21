@@ -8,14 +8,15 @@ A later layer overrides an earlier one key by key (one level down too, for
 template_build). The site file is checked against proxmox/schema/
 site-proxmox.json, and every problem names the file and the key.
 
-Until story F5.6, a folder of network files without site/proxmox.yaml
-falls back to the code's proxmox/vars.yaml as its site layer, read under
-its old names, and every caller still gets the old variable names
-(legacy). That lets playbooks and the UI move to this loader one at a
-time. Both go away in F5.6.
+There is no fallback: a folder of network files without site/proxmox.yaml
+and site/templates.yaml is an error. The playbooks also get a few values
+under the names the Proxmox modules and scripts use (names: proxmox_api_host,
+proxmox_node...). Before story F5.6 the site layer was the code's
+proxmox/vars.yaml; _from_vars and templates_from_vars still read one, for
+scripts/site-settings-init.
 
     nixlab_settings(code_root, site_dir)  for Ansible: {values, sources, errors,
-                                         legacy, files}
+                                         names, templates, files}
     load(code_root, site_dir)            the same, for Python callers
     load_texts(code_root, texts)         the same from the site files' texts,
                                          such as a commit's
@@ -32,12 +33,12 @@ SITE_FILE = os.path.join("site", "proxmox.yaml")
 TEMPLATES_FILE = os.path.join("site", "templates.yaml")
 DEFAULTS_FILE = os.path.join("proxmox", "defaults.yaml")
 SCHEMA_FILE = os.path.join("proxmox", "schema", "site-proxmox.json")
-VARS_FILE = os.path.join("proxmox", "vars.yaml")
 # The checkout this file is in: the defaults and the schema are code, and
 # come with it when a caller's root has none (a test's scratch root).
 OWN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
-# Today's proxmox/vars.yaml names, for the fallback and for legacy().
+# proxmox/vars.yaml's names, from before story F5.6, for
+# scripts/site-settings-init, which writes the site files from one.
 VARS_NAMES = {
     "api_host": "proxmox_api_host", "node": "proxmox_node", "api_user": "proxmox_api_user",
     "api_token_id": "proxmox_api_token_id", "validate_certs": "proxmox_validate_certs",
@@ -129,7 +130,7 @@ def _read_yaml(path):
 
 
 def _from_vars(old):
-    """The site layer from today's proxmox/vars.yaml, under the new names,
+    """The site layer from an old proxmox/vars.yaml, under the new names,
     and its template's VM ID and name."""
     site = {new: old[name] for new, name in VARS_NAMES.items() if name in old}
     build = {new: old[name] for new, name in TEMPLATE_BUILD_NAMES.items() if name in old}
@@ -179,21 +180,16 @@ def merge(defaults, site):
     return values, sources
 
 
-def legacy(values, template):
-    """The old variable names (proxmox/vars.yaml's) from merged values and
-    the default template's {vm_id, vm_name}, until F5.6."""
-    old = {name: values[new] for new, name in VARS_NAMES.items() if new in values}
-    build = values.get("template_build") or {}
-    for new, name in TEMPLATE_BUILD_NAMES.items():
-        if new in build:
-            old[name] = build[new]
-    if "network_nameserver" not in old and "network_gateway" in old:
-        old["network_nameserver"] = old["network_gateway"]
-    if template.get("vm_id") is not None:
-        old["template_vm_id"] = template["vm_id"]
-    if template.get("vm_name"):
-        old["template_vm_name"] = template["vm_name"]
-    return old
+# The values the playbooks also get under the names the Proxmox modules,
+# the UI's Proxmox client and the scripts use (tasks/settings.yml).
+NAMES = {"api_host": "proxmox_api_host", "api_user": "proxmox_api_user", "api_token_id": "proxmox_api_token_id",
+         "validate_certs": "proxmox_validate_certs", "node": "proxmox_node", "iso_storage": "iso_storage",
+         "isolated_bridge": "isolated_bridge", "install_disk": "install_disk"}
+
+
+def names(values):
+    """{proxmox_api_host, proxmox_node, ...} from the merged values."""
+    return {name: values[key] for key, name in NAMES.items() if key in values}
 
 
 def _default_template(templates):
@@ -228,26 +224,25 @@ def _schema(code_files, name):
 
 def load_texts(code_root, texts, site_label=""):
     """The merged settings from the site files' texts: {values, sources,
-    errors, legacy, files}.
+    errors, names, templates, files}.
 
     texts: {"proxmox.yaml": text or None, "templates.yaml": text or None},
     the files in site/, such as a commit's (a release's) or a folder's.
-    Without site/proxmox.yaml, the code's proxmox/vars.yaml is the site
-    layer until F5.6. site_label: where site/ is, for files.
+    site_label: where site/ is, for files.
     """
     errors = []
     code_files = code_root if os.path.isfile(os.path.join(code_root, DEFAULTS_FILE)) else OWN_ROOT
     defaults_path = os.path.join(code_files, DEFAULTS_FILE)
     defaults, error = _read_yaml(defaults_path)
     if error:
-        return {"values": {}, "sources": {}, "errors": [error], "legacy": {}, "templates": None, "files": {}}
+        return {"values": {}, "sources": {}, "errors": [error], "names": {}, "templates": None, "files": {}}
     schema, templates_schema = (_schema(code_files, name) for name in (SCHEMA_FILE, TEMPLATES_SCHEMA_FILE))
 
     site_text, templates_text = texts.get("proxmox.yaml"), texts.get("templates.yaml")
     site_path = os.path.join(site_label, SITE_FILE) if site_label else SITE_FILE
     templates_path = os.path.join(site_label, TEMPLATES_FILE) if site_label else TEMPLATES_FILE
-    shown = SITE_FILE
-    template, templates = {}, None
+    shown = SITE_FILE  # what schema problems name
+    templates = None
     if site_text is not None:
         site, error = _parse(site_text, SITE_FILE)
         if error:
@@ -262,33 +257,19 @@ def load_texts(code_root, texts, site_label=""):
                 errors.append(error)
             else:
                 errors += schema_problems(templates_schema, templates, f"{TEMPLATES_FILE}:")
-                template = _default_template(templates)
-                if not template and isinstance(templates, dict) and "default" in templates:
+                if not _default_template(templates) and isinstance(templates, dict) and "default" in templates:
                     errors.append(f"{TEMPLATES_FILE}: default must name one of its templates.")
         else:
             templates_path = None
             errors.append(f"{TEMPLATES_FILE} is missing: with {SITE_FILE}, the templates are there "
                           "too. scripts/site-settings-init writes both.")
     else:
-        # Until F5.6: today's vars.yaml in the code is the site layer.
-        site_path = os.path.join(code_root, VARS_FILE)
-        templates_path = None
-        if not os.path.isfile(site_path):
-            missing = os.path.join(site_label or "<the network folder>", SITE_FILE)
-            return {"values": {}, "sources": {}, "legacy": {}, "templates": None, "files": {"defaults": defaults_path},
-                    "errors": [f"{missing} is missing. scripts/site-settings-init writes it from "
-                               "proxmox/vars.yaml, or install-home-core.sh from its questions."]}
-        old, error = _read_yaml(site_path)
-        if error:
-            return {"values": {}, "sources": {}, "errors": [error], "legacy": {}, "templates": None, "files": {}}
-        site, template = _from_vars(old)
-        shown = VARS_FILE
-        # The templates block site-settings-init would write, so templates
-        # can be resolved before site/templates.yaml exists.
-        lock_path = os.path.join(code_files, "flake.lock")
-        if template.get("vm_id") is not None and os.path.isfile(lock_path):
-            with open(lock_path) as f:
-                templates = templates_from_vars(old, json.load(f))
+        missing = os.path.join(site_label or "<the network folder>", SITE_FILE)
+        return {"values": {}, "sources": {}, "names": {}, "templates": None, "files": {"defaults": defaults_path},
+                "errors": [f"{missing} is missing: this site's Proxmox and templates are in site/ beside the "
+                           "network files (docs/plans/NIXOS-TEMPLATES.md, 3.1). install-home-core.sh writes "
+                           "them; scripts/site-settings-init --from <an old proxmox/vars.yaml> writes them "
+                           "from a checkout from before they existed."]}
 
     values, sources = merge(defaults, site)
     errors += schema_problems(schema, values, f"{shown}:")
@@ -297,9 +278,7 @@ def load_texts(code_root, texts, site_label=""):
         # The DNS server during a build is the gateway unless the site says otherwise.
         build["nameserver"] = build["gateway"]
         sources["template_build.nameserver"] = "default"
-    if shown == VARS_FILE:
-        sources = {k: ("vars.yaml" if v == "site" else v) for k, v in sources.items()}
-    return {"values": values, "sources": sources, "errors": errors, "legacy": legacy(values, template),
+    return {"values": values, "sources": sources, "errors": errors, "names": names(values),
             "templates": templates if isinstance(templates, dict) else None,
             "files": {"defaults": defaults_path, "site": site_path, "templates": templates_path}}
 
@@ -307,8 +286,7 @@ def load_texts(code_root, texts, site_label=""):
 def load(code_root, site_dir):
     """The merged settings from the site files in site_dir (the folder of
     network files): load_texts with what is there. files says which files
-    were read: {defaults, site, templates}, site being proxmox/vars.yaml
-    during the fallback, and templates None when it wasn't read."""
+    were read: {defaults, site, templates}."""
     texts = {}
     for name in ("proxmox.yaml", "templates.yaml"):
         path = os.path.join(site_dir, "site", name) if site_dir else ""
@@ -317,7 +295,7 @@ def load(code_root, site_dir):
                 with open(path) as f:
                     texts[name] = f.read()
             except OSError as e:
-                return {"values": {}, "sources": {}, "legacy": {}, "templates": None, "files": {},
+                return {"values": {}, "sources": {}, "names": {}, "templates": None, "files": {},
                         "errors": [f"{path} can't be read: {e.strerror}."]}
     return load_texts(code_root, texts, site_dir)
 
@@ -348,11 +326,11 @@ def installer_env(loaded):
     """The template build's address for the installer ISO, as shell lines
     that export NIXOS_INSTALLER_ADDRESS, _PREFIX_LENGTH, _GATEWAY and
     _NAMESERVER (installer/configuration.nix reads them)."""
-    old = loaded["legacy"]
-    values = {"NIXOS_INSTALLER_ADDRESS": old.get("template_ip"),
-              "NIXOS_INSTALLER_PREFIX_LENGTH": old.get("network_prefix_length"),
-              "NIXOS_INSTALLER_GATEWAY": old.get("network_gateway"),
-              "NIXOS_INSTALLER_NAMESERVER": old.get("network_nameserver")}
+    build = (loaded.get("values") or {}).get("template_build") or {}
+    values = {"NIXOS_INSTALLER_ADDRESS": build.get("address"),
+              "NIXOS_INSTALLER_PREFIX_LENGTH": build.get("prefix_length"),
+              "NIXOS_INSTALLER_GATEWAY": build.get("gateway"),
+              "NIXOS_INSTALLER_NAMESERVER": build.get("nameserver") or build.get("gateway")}
     return "".join(f"export {k}={v}\n" for k, v in values.items())
 
 

@@ -17,8 +17,25 @@ PROXMOX = json.loads((SCHEMA_DIR / "site-proxmox.json").read_text())
 TEMPLATES = json.loads((SCHEMA_DIR / "site-templates.json").read_text())
 
 TYPES = {"string": str, "integer": int, "boolean": bool, "object": dict, "array": list}
+# proxmox/vars.yaml as it was before story F5.6, for site-settings-init.
+OLD_VARS_FILE = ROOT / "tests" / "fixtures" / "old-vars.yaml"
+OLD_VARS = yaml.safe_load(OLD_VARS_FILE.read_text())
 
-# Today's proxmox/vars.yaml key for each default that replaces one (3.1's
+
+def todays_values(loaded):
+    """What the old vars.yaml called each value, from loaded settings: the
+    site files must give what it gave."""
+    import nixos_templates
+    values, build = loaded["values"], loaded["values"]["template_build"]
+    template = nixos_templates.nixlab_template(loaded)
+    return dict(loaded["names"], template_vm_id=template["vm_id"], template_vm_name=template["vm_name"],
+                template_memory_mb=values["memory_mb"], template_cores=values["cores"], vm_cpu_type=values["cpu_type"],
+                template_disk_size_gb=values["disk_size_gb"], template_disk_storage=values["disk_storage"],
+                template_cloudinit_storage=values["cloudinit_storage"], network_bridge=values["home_bridge"],
+                template_ip=build["address"], network_prefix_length=build["prefix_length"],
+                network_gateway=build["gateway"], network_nameserver=build["nameserver"])
+
+# The old proxmox/vars.yaml's key for each default that replaces one (3.1's
 # mapping). The values must match, so moving to the defaults changes
 # nothing.
 FROM_VARS = {
@@ -83,10 +100,7 @@ class Defaults(unittest.TestCase):
             self.assertNotIn(key, DEFAULTS["template_build"])
 
     def test_defaults_match_todays_vars(self):
-        path = ROOT / "proxmox" / "vars.yaml"
-        if not path.is_file():
-            self.skipTest("proxmox/vars.yaml is gone (F5.6)")
-        old = yaml.safe_load(path.read_text())
+        old = OLD_VARS
         for key, old_key in FROM_VARS.items():
             self.assertEqual(DEFAULTS[key], old[old_key], f"{key} (was {old_key})")
         self.assertEqual(DEFAULTS["template_build"]["prefix_length"], old["network_prefix_length"])
@@ -179,12 +193,15 @@ class Loader(unittest.TestCase):
         (self.site_dir / "site" / "proxmox.yaml").write_text("a: [unclosed\n")
         self.assertTrue(any("isn't valid YAML" in e for e in self.load()["errors"]))
 
-    def test_legacy_names_from_the_site_files(self):
+    def test_names_and_values_from_the_site_files(self):
         self.write(SITE)
         self.write(TEMPLATES_DATA, "templates.yaml")
         got = self.load()
-        old = got["legacy"]
-        self.assertEqual((old["proxmox_api_host"], old["proxmox_node"]), ("pve.example", "pve1"))
+        self.assertEqual(got["names"], {"proxmox_api_host": "pve.example", "proxmox_api_user": "ansible@pve",
+                                        "proxmox_api_token_id": "automation", "proxmox_validate_certs": False,
+                                        "proxmox_node": "pve1", "iso_storage": "local", "isolated_bridge": "vmbr1",
+                                        "install_disk": "/dev/sda"})
+        old = todays_values(got)
         self.assertEqual((old["template_vm_id"], old["template_vm_name"]), (110, "nixos-template"))
         self.assertEqual((old["template_ip"], old["network_prefix_length"], old["network_gateway"]),
                          ("10.0.0.10", 24, "10.0.0.1"))
@@ -198,33 +215,23 @@ class Loader(unittest.TestCase):
         t = yaml.safe_load(yaml.safe_dump(TEMPLATES_DATA))
         del t["templates"]["nixos-2605"]["vm_name"]
         self.write(t, "templates.yaml")
-        self.assertEqual(self.load()["legacy"]["template_vm_name"], "nixos-2605")
+        self.assertEqual(todays_values(self.load())["template_vm_name"], "nixos-2605")
 
-    def test_falls_back_to_vars_yaml_until_the_site_files_exist(self):
-        shutil.copy(ROOT / "proxmox" / "vars.yaml", self.code / "proxmox" / "vars.yaml")
-        got = self.load()
-        self.assertEqual(got["errors"], [])
-        self.assertTrue(got["files"]["site"].endswith("proxmox/vars.yaml"))
-        self.assertIsNone(got["files"]["templates"])
-        self.assertEqual(got["sources"]["api_host"], "vars.yaml")
-        old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
-        for name, value in old.items():
-            self.assertEqual(got["legacy"][name], value, name)
-
-    def test_nothing_at_all_names_the_script(self):
+    def test_no_site_files_no_fallback(self):
+        """A vars.yaml in the code is never read any more (F5.6)."""
+        shutil.copy(OLD_VARS_FILE, self.code / "proxmox" / "vars.yaml")
         errors = self.load()["errors"]
         self.assertEqual(len(errors), 1)
         self.assertIn("site/proxmox.yaml is missing", errors[0])
-        self.assertIn("scripts/site-settings-init", errors[0])
+        self.assertIn("install-home-core.sh", errors[0])
+        self.assertIn("scripts/site-settings-init --from", errors[0])
 
-    def test_real_files_today(self):
-        """The repository's own vars.yaml, through the fallback, gives exactly
-        what the playbooks read today."""
+    def test_real_files_give_what_vars_yaml_gave(self):
+        """This checkout's networks/site/ gives exactly what the old
+        proxmox/vars.yaml gave the playbooks."""
         got = ns.load(str(ROOT), str(ROOT / "networks"))
-        if got["files"].get("site", "").endswith("vars.yaml"):
-            old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
-            self.assertEqual(got["errors"], [])
-            self.assertEqual({k: got["legacy"][k] for k in old}, old)
+        self.assertEqual(got["errors"], [])
+        self.assertEqual({k: todays_values(got)[k] for k in OLD_VARS}, OLD_VARS)
 
 
 class SchemaSubset(unittest.TestCase):
@@ -256,7 +263,7 @@ class SiteFolderIsNotANetwork(unittest.TestCase):
         root = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
         shutil.copytree(ROOT / "tests" / "fixtures" / "networks", root / "networks")
-        (root / "networks" / "site").mkdir()
+        (root / "networks" / "site").mkdir(exist_ok=True)
         (root / "networks" / "site" / "proxmox.yaml").write_text("api_host: x\n")
         (root / "networks" / "site" / "templates.yaml").write_text("default: x\n")
         (root / "proxmox").mkdir()
@@ -280,23 +287,23 @@ class SiteSettingsInit(unittest.TestCase):
         self.out = []
 
     def run_init(self):
-        return ssi.write(str(ROOT), str(self.folder), out=self.out.append)
+        return ssi.write(str(ROOT), str(self.folder), out=self.out.append, vars_path=str(OLD_VARS_FILE))
 
     def test_writes_only_what_differs_from_the_defaults(self):
-        old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
+        old = OLD_VARS
         site = ssi.site_proxmox(old, DEFAULTS)
         self.assertEqual(site, {"api_host": old["proxmox_api_host"], "node": old["proxmox_node"],
                                 "template_build": {"address": old["template_ip"], "gateway": old["network_gateway"]}})
 
     def test_a_changed_default_is_kept(self):
-        old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
+        old = dict(OLD_VARS)
         old.update(template_cores=4, network_nameserver="192.168.1.53")
         site = ssi.site_proxmox(old, DEFAULTS)
         self.assertEqual(site["cores"], 4)
         self.assertEqual(site["template_build"]["nameserver"], "192.168.1.53")
 
     def test_template_from_flake_lock(self):
-        old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
+        old = OLD_VARS
         lock = json.loads((ROOT / "flake.lock").read_text())
         data = ssi.site_templates(old, lock)
         self.assertEqual(data["default"], "nixos-2605")
@@ -310,8 +317,19 @@ class SiteSettingsInit(unittest.TestCase):
         got = ns.load(str(ROOT), str(self.folder))
         self.assertEqual(got["errors"], [])
         self.assertTrue(got["files"]["site"].endswith("site/proxmox.yaml"))
-        old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
-        self.assertEqual({k: got["legacy"][k] for k in old}, old)
+        self.assertEqual({k: todays_values(got)[k] for k in OLD_VARS}, OLD_VARS)
+
+    def test_from_the_command_line(self):
+        import subprocess
+        got = subprocess.run([sys.executable, str(ROOT / "scripts" / "site_settings_init.py"), "--from",
+                              str(OLD_VARS_FILE), str(self.folder)], capture_output=True, text=True)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual((self.folder / "site" / "proxmox.yaml").read_text(),
+                         (ROOT / "networks" / "site" / "proxmox.yaml").read_text())
+        got = subprocess.run([sys.executable, str(ROOT / "scripts" / "site_settings_init.py"), str(self.folder)],
+                             capture_output=True, text=True)
+        self.assertEqual(got.returncode, 2)
+        self.assertIn("pass --from", got.stderr)
 
     def test_running_twice_changes_nothing(self):
         self.run_init()
@@ -337,9 +355,7 @@ class InstallerEnv(unittest.TestCase):
 
     def test_exports_todays_address(self):
         loaded = ns.load(str(ROOT), str(ROOT / "networks"))
-        if not loaded["files"]["site"].endswith("vars.yaml"):
-            self.skipTest("the site files are in place")
-        old = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
+        old = OLD_VARS
         self.assertEqual(ns.installer_env(loaded),
                          f"export NIXOS_INSTALLER_ADDRESS={old['template_ip']}\n"
                          f"export NIXOS_INSTALLER_PREFIX_LENGTH={old['network_prefix_length']}\n"
@@ -350,7 +366,7 @@ class InstallerEnv(unittest.TestCase):
         import subprocess
         folder = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder)
-        ssi.write(str(ROOT), str(folder), out=lambda line: None)
+        ssi.write(str(ROOT), str(folder), out=lambda line: None, vars_path=str(OLD_VARS_FILE))
         text = (folder / "site" / "proxmox.yaml").read_text().replace("192.168.1.10", "192.168.1.77")
         (folder / "site" / "proxmox.yaml").write_text(text)
         got = subprocess.run([sys.executable, str(ROOT / "plugins" / "filter" / "nixlab_settings.py"),

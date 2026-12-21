@@ -59,7 +59,7 @@ def cpu_type_error(value):
     return f"'{value}' isn't an allowed CPU type. Use one of {allowed}."
 
 
-def network_config_cpu_type_errors(value, where="cpu_type in site/proxmox.yaml (or vm_cpu_type in proxmox/vars.yaml)"):
+def network_config_cpu_type_errors(value, where="cpu_type in site/proxmox.yaml"):
     """The project default CPU type checked like a host's cpu:, as a list
     of messages."""
     problem = cpu_type_error(value)
@@ -962,7 +962,7 @@ class _Checker:
         elif ip == net.get("gateway"):
             self.error(where, f"{key} {ip} is {net['name']}'s gateway.")
         if ip == self.template_ip:
-            self.error(where, f"{key} {ip} is the template build's address (template_build.address in site/proxmox.yaml, or template_ip in proxmox/vars.yaml), which the installer and the new template boot on while it is rebuilt.")
+            self.error(where, f"{key} {ip} is the template build's address (template_build.address in site/proxmox.yaml), which the installer and the new template boot on while it is rebuilt.")
         if ip in net["reserved"]:
             self.error(where, f"{key} {ip} is reserved in network {net['name']}.")
         if net["dhcp"] and net["dhcp"][0] <= ip <= net["dhcp"][1]:

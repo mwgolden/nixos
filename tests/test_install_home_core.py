@@ -22,7 +22,10 @@ from install import home_core as hc  # noqa: E402
 import network_config as nc  # noqa: E402
 import ui_host  # noqa: E402
 
-VARS = yaml.safe_load((ROOT / "proxmox" / "vars.yaml").read_text())
+# This site's values, as the old proxmox/vars.yaml had them; the code's
+# defaults for the install's questions come from networks/site/ now, with
+# the same values.
+VARS = yaml.safe_load((ROOT / "tests" / "fixtures" / "old-vars.yaml").read_text())
 
 
 def settings(**kw):
@@ -111,7 +114,7 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(templates["templates"]["nixos-2605"]["vm_id"], VARS["template_vm_id"])
         loaded = hc.site_settings(s)
         self.assertEqual(loaded["errors"], [])
-        old = loaded["legacy"]
+        old = loaded["names"]
         self.assertEqual((old["proxmox_api_host"], old["proxmox_node"]), ("pve.example", "pve9"))
         self.assertEqual(loaded["values"]["template_build"]["address"], "192.168.1.99")
         self.assertEqual(loaded["templates"]["templates"]["nixos-2605"]["vm_id"], VARS["template_vm_id"])
@@ -240,7 +243,6 @@ class TestStages(unittest.TestCase):
         shutil.copy(ROOT / hc.EXAMPLE, self.root / hc.EXAMPLE)
         (self.root / "ui-host").mkdir()
         (self.root / "proxmox").mkdir()
-        shutil.copy(ROOT / "proxmox" / "vars.yaml", self.root / "proxmox" / "vars.yaml")
         (self.root / "proxmox" / ".env").write_text("export PROXMOX_TOKEN_SECRET=x\n")
         self.said = []
 

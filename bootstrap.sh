@@ -120,7 +120,7 @@ fi
 
 installer_key="$(cat "$NIXOS_INSTALLER_PUBLIC_KEY")"
 # The installer's address on the home LAN, from the site's settings
-# (template_build in site/proxmox.yaml, or proxmox/vars.yaml until F5.6).
+# (template_build in site/proxmox.yaml).
 settings_python=python3
 [ -x .venv/bin/python ] && settings_python=.venv/bin/python
 installer_env="$("$settings_python" plugins/filter/nixlab_settings.py installer-env)" \
