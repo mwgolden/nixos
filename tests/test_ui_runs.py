@@ -407,7 +407,7 @@ class TestActions(unittest.TestCase):
         from ui.server.access import ADMIN_ACTIONS
         from ui.server.runs import ACTIONS as REAL
         root = pathlib.Path(__file__).resolve().parents[1]
-        for action in ("test-unit", "test-flake"):
+        for action in ("test-unit", "test-flake", "test-eval"):
             script, needs, options, lock = REAL[action]
             self.assertTrue(script.endswith(".sh"), action)
             self.assertTrue(os.access(root / script, os.X_OK), f"{script} isn't executable")

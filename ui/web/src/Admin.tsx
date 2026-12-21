@@ -59,6 +59,7 @@ const SUITES = [
   { action: "validate", name: "Network files", text: "Checks every network file the way deploys do (playbooks/validate-network.yaml)." },
   { action: "test-unit", name: "Unit tests", text: "The repository's tests in tests/, with unittest (scripts/run-tests.sh). Takes a few minutes." },
   { action: "test-flake", name: "Nix flake", text: "Evaluates flake.nix, the installer's configuration, without building it (scripts/check-flake.sh). Needs Nix." },
+  { action: "test-eval", name: "Host types on each template", text: "Renders a stub host of every type and evaluates its NixOS configuration against each template's nixpkgs, without building it or touching a VM (scripts/check-eval.sh). Needs Nix; a few minutes per template." },
 ];
 
 function TestsTab() {

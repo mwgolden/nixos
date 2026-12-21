@@ -72,9 +72,11 @@ ACTIONS = {
     # Builds the ISO, then runs proxmox/bootstrap.yaml, which takes the
     # template lock itself.
     "template-build": ("bootstrap.sh", ("confirm-force",), {"force": "--force"}, "template"),
-    # The Tests tab: the unit tests, and an evaluation of flake.nix.
+    # The Tests tab: the unit tests, an evaluation of flake.nix, and one of
+    # every host type against each template's nixpkgs.
     "test-unit": ("scripts/run-tests.sh", (), {}, None),
     "test-flake": ("scripts/check-flake.sh", (), {}, None),
+    "test-eval": ("scripts/check-eval.sh", (), {}, None),
 }
 
 

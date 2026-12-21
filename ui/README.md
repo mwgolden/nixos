@@ -112,7 +112,7 @@ The remote is always `origin`. Each change is logged to `ui-state/remote.log` wi
 
 A run started from a page opens in the **run console**, a drawer at the bottom of every page with a tab per run. It shows the command, the hosts, the release and the elapsed time, a **Stop** button, PLAY RECAP as a row per host (a click shows only that host's lines), and the output coloured by Ansible's result, which can be followed, searched, copied and downloaded. Hosts a run works on pulse on the topology, then turn green or red. The run page (`#/runs/<id>`) adds the task grid.
 
-The Admin page's **Tests** tab, for operators, runs the network files' checks (`validate`), the unit tests (`scripts/run-tests.sh`) and an evaluation of `flake.nix` (`scripts/check-flake.sh`, which needs Nix and the installer's key from `proxmox/.env`), as ordinary runs, with their history.
+The Admin page's **Tests** tab, for operators, runs the network files' checks (`validate`), the unit tests (`scripts/run-tests.sh`) an evaluation of `flake.nix` (`scripts/check-flake.sh`, which needs Nix and the installer's key from `proxmox/.env`), and an evaluation of a stub host of every type against each template's nixpkgs (`scripts/check-eval.sh`, which needs Nix), as ordinary runs, with their history.
 
 The server starts `ansible-playbook` from the repository root with `proxmox/.env` sourced, exactly as you would in a terminal, and the result is the same. Each run is kept in `ui-runs/<time>-<action>-<id>/` (gitignored, newest 100): `run.json`, `output.log`, and `events.jsonl`, which `plugins/callback/nixlab_events.py` writes. Nothing secret is stored there.
 
