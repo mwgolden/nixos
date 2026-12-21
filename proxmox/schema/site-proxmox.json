@@ -81,6 +81,20 @@
       "enum": ["/dev/sda"],
       "x-advanced": true
     },
+    "template_build_vm_id": {
+      "type": "integer",
+      "description": "Scratch VM ID for a template being built or rebuilt, used only under the template lock. No host or template may have it.",
+      "minimum": 100,
+      "maximum": 999999999,
+      "x-advanced": true
+    },
+    "template_check_vm_id": {
+      "type": "integer",
+      "description": "Scratch VM ID for the clone a template's check boots, used only under the template lock. No host or template may have it.",
+      "minimum": 100,
+      "maximum": 999999999,
+      "x-advanced": true
+    },
     "template_build": {
       "type": "object",
       "description": "The address a template build uses on the home LAN: the installer, and the new template through its cloud-init drive. Free while no build runs.",

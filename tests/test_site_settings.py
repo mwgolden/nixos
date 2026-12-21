@@ -152,6 +152,29 @@ class Loader(unittest.TestCase):
         self.write({"default": "nope", "templates": {}}, "templates.yaml")
         self.assertTrue(any("default must name one of its templates" in e for e in self.load()["errors"]))
 
+    def test_scratch_ids_default_and_must_be_clear(self):
+        # F6.2: no template on a scratch ID, the two scratch IDs differ, and
+        # templates don't share IDs or VM names (docs/plans/NIXOS-TEMPLATES.md, 3.7, 3.11).
+        self.write(SITE)
+        self.write(TEMPLATES_DATA, "templates.yaml")
+        loaded = self.load()
+        self.assertEqual(loaded["errors"], [])
+        self.assertEqual(ns.scratch_vm_ids(loaded), {"template_build_vm_id": 998, "template_check_vm_id": 999})
+        self.write(dict(SITE, template_check_vm_id=998))
+        self.assertTrue(any("template_build_vm_id and template_check_vm_id are both 998" in e
+                            for e in self.load()["errors"]))
+        self.write(dict(SITE, template_build_vm_id=110))
+        self.assertTrue(any("nixos-2605's vm_id 110 is the scratch ID template_build_vm_id" in e
+                            for e in self.load()["errors"]))
+        self.write(SITE)
+        pin = dict(TEMPLATES_DATA["templates"]["nixos-2605"]["nixpkgs"], branch="nixos-26.11")
+        second = {"release": "26.11", "vm_id": 110, "vm_name": "nixos-template", "nixpkgs": pin}
+        self.write({"default": "nixos-2605", "templates": dict(TEMPLATES_DATA["templates"], **{"nixos-2611": second})},
+                   "templates.yaml")
+        errors = " ".join(self.load()["errors"])
+        self.assertIn("have the same vm_id 110", errors)
+        self.assertIn("have the same VM name nixos-template", errors)
+
     def test_layers_merge_key_by_key_with_sources(self):
         self.write(TEMPLATES_DATA, "templates.yaml")
         self.write(dict(SITE, cores=4))

@@ -22,6 +22,7 @@ scripts/site-settings-init.
                                          such as a commit's
 """
 
+import importlib.util
 import ipaddress
 import json
 import os
@@ -273,6 +274,13 @@ def load_texts(code_root, texts, site_label=""):
 
     values, sources = merge(defaults, site)
     errors += schema_problems(schema, values, f"{shown}:")
+    if not errors and isinstance(templates, dict):
+        # Beyond the schemas: unique template IDs and names, a default that
+        # is declared, and no template on a scratch ID (3.7, 3.11).
+        module = _templates_module()
+        scratch = scratch_vm_ids({"values": values})
+        errors += module.scratch_errors(scratch)
+        errors += module.template_errors(templates, scratch_vm_ids=scratch)
     build = values.get("template_build")
     if isinstance(build, dict) and build.get("gateway") and not build.get("nameserver"):
         # The DNS server during a build is the gateway unless the site says otherwise.
@@ -303,6 +311,25 @@ def load(code_root, site_dir):
 def nixlab_settings(code_root, site_dir):
     """Ansible filter: load(code_root, site_dir)."""
     return load(os.path.realpath(code_root), os.path.realpath(site_dir) if site_dir else "")
+
+
+SCRATCH_KEYS = ("template_build_vm_id", "template_check_vm_id")
+
+
+def scratch_vm_ids(loaded):
+    """The scratch VM IDs (3.11) by setting name: {template_build_vm_id: 998, ...}."""
+    values = loaded.get("values") or {}
+    return {key: values[key] for key in SCRATCH_KEYS if isinstance(values.get(key), int)}
+
+
+def _templates_module():
+    """nixos_templates.py beside this file. Ansible loads each filter file
+    on its own, so it isn't importable by name."""
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "nixos_templates.py")
+    spec = importlib.util.spec_from_file_location("nixlab_nixos_templates", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def template_ids(loaded):
@@ -354,7 +381,8 @@ def main(argv, environ=os.environ):
 
 class FilterModule:
     def filters(self):
-        return {"nixlab_settings": nixlab_settings, "nixlab_template_ids": template_ids}
+        return {"nixlab_settings": nixlab_settings, "nixlab_template_ids": template_ids,
+                "nixlab_scratch_vm_ids": scratch_vm_ids}
 
 
 if __name__ == "__main__":

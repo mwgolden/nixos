@@ -50,7 +50,7 @@
   ansible.builtin.set_fact:
     network_config_errors: >-
       {{ network_config_files | network_config_errors(nixlab_templates, nixlab_site.template_build.address,
-                                                      network_config_app_settings)
+                                                      network_config_app_settings, nixlab_scratch_vm_ids)
          + (nixlab_site.cpu_type | network_config_cpu_type_errors) }}
 
 - name: Report problems in the network files
@@ -64,7 +64,7 @@
   ansible.builtin.set_fact:
     network_config_warnings: >-
       {{ network_config_files | network_config_warnings(nixlab_templates, nixlab_site.template_build.address,
-                                                        network_config_app_settings) }}
+                                                        network_config_app_settings, nixlab_scratch_vm_ids) }}
 
 - name: Show likely mistakes in the network files
   ansible.builtin.debug:

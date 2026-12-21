@@ -592,12 +592,16 @@ def _known_ports(host, hosts):
 
 
 class _Checker:
-    def __init__(self, templates, template_ip):
+    def __init__(self, templates, template_ip, scratch_vm_ids=None):
         # templates: site/templates.yaml's data ({default, templates}), as
         # nixlab_settings loads it, so template: names can be checked; or,
         # where only IDs matter, one template's VM ID or a list of them.
-        # No host may have a template's ID (docs/plans/NIXOS-TEMPLATES.md, 3.7).
+        # No host may have a template's ID or VM name, or a scratch ID:
+        # scratch_vm_ids, {setting name: VM ID} (docs/plans/NIXOS-TEMPLATES.md,
+        # 3.7 and 3.11).
         self.errors = []
+        self.scratch_vm_ids = {v: k for k, v in sorted((scratch_vm_ids or {}).items(), reverse=True)
+                               if _int(v) is not None}
         if isinstance(templates, dict) and isinstance(templates.get("templates"), dict):
             self.declared_templates = {name: entry for name, entry in templates["templates"].items()
                                        if isinstance(entry, dict)}
@@ -609,6 +613,8 @@ class _Checker:
             self.default_template = None
             ids = templates if isinstance(templates, (list, tuple, set)) else [templates]
         self.template_vm_ids = {i for i in map(_int, ids) if i is not None}
+        self.template_vm_names = {(entry.get("vm_name") or name): name
+                                  for name, entry in (self.declared_templates or {}).items()}
         self.template_ip = _addr(template_ip)
         # Per network: host name -> "where it was first seen".
         self.names = {}
@@ -846,6 +852,9 @@ class _Checker:
             self.error(net["where"], f"host name '{name}' must be lowercase letters, digits and '-', starting with a letter.")
             return
         self.unique(self.names.setdefault(net["name"], {}), name, where, "host name")
+        if name in self.template_vm_names:
+            self.error(where, f"'{name}' is template {self.template_vm_names[name]}'s VM name in Proxmox; "
+                              "a host can't share it.")
         for key in sorted(set(host) - HOST_KEYS):
             self.error(where, f"unknown setting {key}. Type-specific settings go under settings:.")
         if "template" in host:
@@ -860,6 +869,9 @@ class _Checker:
             self.error(where, f"vm_id must be a number from 100 to 999999999, not '{host.get('vm_id')}'.")
         elif vm_id in self.template_vm_ids:
             self.error(where, f"vm_id {vm_id} is the template's ID: a template's VM can't be a host.")
+        elif vm_id in self.scratch_vm_ids:
+            self.error(where, f"vm_id {vm_id} is {self.scratch_vm_ids[vm_id]} in the site's settings: "
+                              "template builds and checks reuse that VM ID.")
         else:
             self.unique(self.vm_ids, vm_id, where, "vm_id")
 
@@ -1804,15 +1816,18 @@ class _Checker:
         return self.errors
 
 
-def network_config_errors(network_files, templates=None, template_ip=None, app_settings=None):
-    """templates: site/templates.yaml's data (see _Checker). app_settings:
-    what app_settings_load read beside the files."""
-    return _Checker(templates, template_ip).run(network_files, app_settings)
+def network_config_errors(network_files, templates=None, template_ip=None, app_settings=None,
+                          scratch_vm_ids=None):
+    """templates: site/templates.yaml's data, scratch_vm_ids the site's
+    scratch IDs (see _Checker). app_settings: what app_settings_load read
+    beside the files."""
+    return _Checker(templates, template_ip, scratch_vm_ids).run(network_files, app_settings)
 
 
-def network_config_warnings(network_files, templates=None, template_ip=None, app_settings=None):
+def network_config_warnings(network_files, templates=None, template_ip=None, app_settings=None,
+                            scratch_vm_ids=None):
     """Things in valid files that work but are likely mistakes."""
-    checker = _Checker(templates, template_ip)
+    checker = _Checker(templates, template_ip, scratch_vm_ids)
     checker.run(network_files, app_settings)
     return checker.warnings
 

@@ -93,6 +93,20 @@ class Errors(unittest.TestCase):
                       "same VM name a", "vm_id 9000 is host home.x's", "VM name a is host home.a's"):
             self.assertIn(words, e)
 
+    def test_clear_of_the_scratch_ids(self):
+        scratch = {"template_build_vm_id": 998, "template_check_vm_id": 999}
+        self.assertEqual(nt.template_errors(TEMPLATES, scratch_vm_ids=scratch), [])
+        t = {"default": "a", "templates": {"a": {"release": "26.05", "vm_id": 999}}}
+        e = nt.template_errors(t, scratch_vm_ids=scratch)
+        self.assertEqual(len(e), 1, e)
+        self.assertIn("a's vm_id 999 is the scratch ID template_check_vm_id", e[0])
+
+    def test_scratch_ids_differ(self):
+        self.assertEqual(nt.scratch_errors({"template_build_vm_id": 998, "template_check_vm_id": 999}), [])
+        e = nt.scratch_errors({"template_build_vm_id": 999, "template_check_vm_id": 999})
+        self.assertEqual(len(e), 1, e)
+        self.assertIn("template_build_vm_id and template_check_vm_id are both 999", e[0])
+
     def test_branch_matches_release(self):
         t = {"default": "a", "templates": {"a": {"release": "26.11", "vm_id": 9000, "nixpkgs": PIN}}}
         self.assertTrue(any("isn't release 26.11's" in x for x in nt.template_errors(t)))

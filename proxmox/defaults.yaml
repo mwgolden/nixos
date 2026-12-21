@@ -39,6 +39,12 @@ isolated_bridge: vmbr1
 # The disk the installer partitions in a template build.
 install_disk: /dev/sda
 
+# Scratch VM IDs, used only under the template lock: a template being
+# built or rebuilt (998), and the clone a template's check boots (999).
+# No host or template may have either (docs/plans/NIXOS-TEMPLATES.md, 3.11).
+template_build_vm_id: 998
+template_check_vm_id: 999
+
 # The template build's address: the site gives address and gateway.
 template_build:
   prefix_length: 24

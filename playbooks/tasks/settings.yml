@@ -21,6 +21,8 @@
 #   nixlab_template_ids      every declared template's VM ID
 #   nixlab_templates         site/templates.yaml's data ({default, templates}),
 #                            for the network files' template: checks
+#   nixlab_scratch_vm_ids    the scratch IDs builds and checks reuse,
+#                            {template_build_vm_id: 998, template_check_vm_id: 999}
 #   proxmox_api_host, proxmox_api_user, proxmox_api_token_id,
 #   proxmox_validate_certs, proxmox_node, iso_storage, isolated_bridge and
 #   install_disk, the names the Proxmox modules and scripts use
@@ -52,6 +54,7 @@
     nixlab_default_template: "{{ nixlab_settings_loaded | nixlab_template }}"
     nixlab_template_ids: "{{ nixlab_settings_loaded | nixlab_template_ids }}"
     nixlab_templates: "{{ nixlab_settings_loaded.templates }}"
+    nixlab_scratch_vm_ids: "{{ nixlab_settings_loaded | nixlab_scratch_vm_ids }}"
     proxmox_api_host: "{{ nixlab_settings_loaded.names.proxmox_api_host }}"
     proxmox_api_user: "{{ nixlab_settings_loaded.names.proxmox_api_user }}"
     proxmox_api_token_id: "{{ nixlab_settings_loaded.names.proxmox_api_token_id }}"

@@ -89,6 +89,22 @@ class TemplateKey(unittest.TestCase):
         self.assertEqual(len(found), 1, found)
         self.assertIn("vm_id 9011 is the template's ID", found[0])
 
+    def test_a_scratch_id_is_refused_as_a_host_id(self):
+        scratch = {"template_build_vm_id": 998, "template_check_vm_id": 999}
+        self.assertEqual(nc.network_config_errors(self.files, self.templates, BUILD_ADDRESS, None, scratch), [])
+        for vm_id, key in ((998, "template_build_vm_id"), (999, "template_check_vm_id")):
+            with self.subTest(vm_id=vm_id):
+                self.host("lab", "postgres")["vm_id"] = vm_id
+                found = nc.network_config_errors(self.files, self.templates, BUILD_ADDRESS, None, scratch)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(f"vm_id {vm_id} is {key} in the site's settings", found[0])
+
+    def test_a_host_cant_have_a_templates_vm_name(self):
+        self.host("lab", "postgres")["name"] = "nixos-template"
+        found = [e for e in self.errors() if "VM name" in e]
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("'nixos-template' is template nixos-2605's VM name in Proxmox", found[0])
+
     def test_warnings_take_the_templates_too(self):
         self.host("lab", "postgres")["template"] = "nixos-2611"
         nc.network_config_warnings(self.files, self.templates, BUILD_ADDRESS)

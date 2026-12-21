@@ -5,7 +5,7 @@ validator and the UI share this one copy.
 
     nixlab_template(settings, name=None)  a template with the site's and the
                                           code's defaults filled in
-    template_errors(templates, host_vm_ids, host_vm_names)
+    template_errors(templates, host_vm_ids, host_vm_names, scratch_vm_ids)
     release_steps(older, newer)           how many releases a move crosses
     release_eol(release, override=None)   when a release stops getting fixes
 
@@ -97,16 +97,32 @@ def template_names(settings):
     return sorted((templates.get("templates") or {})), templates.get("default")
 
 
-def template_errors(templates, host_vm_ids=(), host_vm_names=()):
+def scratch_errors(scratch_vm_ids):
+    """The scratch IDs must differ from each other. scratch_vm_ids:
+    {setting name: VM ID}, such as {"template_build_vm_id": 998}."""
+    seen, errors = {}, []
+    for key, vm_id in sorted(dict(scratch_vm_ids).items()):
+        if not isinstance(vm_id, int):
+            continue
+        if vm_id in seen:
+            errors.append(f"site/proxmox.yaml: {seen[vm_id]} and {key} are both {vm_id}; "
+                          "a template build and its check need two VMs.")
+        seen.setdefault(vm_id, key)
+    return errors
+
+
+def template_errors(templates, host_vm_ids=(), host_vm_names=(), scratch_vm_ids=()):
     """What's wrong with site/templates.yaml's data beyond its schema, as
     messages: names, the default, VM IDs and names unique among templates,
-    and no template on a host's VM ID or name. host_vm_ids, host_vm_names:
-    {vm_id or name: host ID} of every host in the network files."""
+    and no template on a host's VM ID or name, or on a scratch ID.
+    host_vm_ids, host_vm_names: {vm_id or name: host ID} of every host in
+    the network files. scratch_vm_ids: {setting name: VM ID}."""
     where = "site/templates.yaml"
     if not isinstance(templates, dict) or not isinstance(templates.get("templates"), dict):
         return [f"{where}: templates must be a mapping of templates by name."]
     declared = templates["templates"]
     errors = []
+    scratch = {v: k for k, v in sorted(dict(scratch_vm_ids).items(), reverse=True) if isinstance(v, int)}
     if templates.get("default") not in declared:
         errors.append(f"{where}: default '{templates.get('default')}' isn't one of its templates "
                       f"({', '.join(sorted(declared)) or 'none'}).")
@@ -133,6 +149,9 @@ def template_errors(templates, host_vm_ids=(), host_vm_names=()):
             ids[vm_id] = name
             if vm_id in host_ids:
                 errors.append(f"{where}: {name}'s vm_id {vm_id} is host {host_ids[vm_id]}'s.")
+            if vm_id in scratch:
+                errors.append(f"{where}: {name}'s vm_id {vm_id} is the scratch ID {scratch[vm_id]} "
+                              "(site/proxmox.yaml), which builds and checks reuse.")
         if vm_name in names:
             errors.append(f"{where}: {name} and {names[vm_name]} have the same VM name {vm_name}.")
         names[vm_name] = name
@@ -183,6 +202,7 @@ def main(argv, environ=None):
 class FilterModule:
     def filters(self):
         return {"nixlab_template": nixlab_template, "template_errors": template_errors,
+                "scratch_errors": scratch_errors,
                 "release_steps": release_steps, "release_eol": release_eol}
 
 
