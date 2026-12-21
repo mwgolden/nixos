@@ -7,13 +7,14 @@
 #   force_recreate  true to destroy the template's existing VM first
 #   template        the template to build (bootstrap.sh --template)
 
-# No network runs during a template build: deploys clone templates. The lock
-# lasts for the whole run; see ../playbooks/tasks/lock.yml.
+# No network runs during a template build: deploys clone templates. The ISO
+# in use is shared, so a clean-up can't remove it meanwhile. The lock lasts
+# for the whole run; see ../playbooks/tasks/lock.yml.
 - name: Lock the template
   hosts: localhost
   gather_facts: false
   vars:
-    nixlab_lock: template
+    nixlab_lock: template-build
   tasks:
     - ansible.builtin.import_tasks: ../playbooks/tasks/lock.yml
 

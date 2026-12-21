@@ -131,6 +131,29 @@ class RunLock(unittest.TestCase):
         self.hold("template.lock", fcntl.LOCK_SH)
         self.assertRan(self.run_play("network", "-e", "network=home"))
 
+    # F11.2: the iso kinds (docs/plans/NIXOS-TEMPLATES.md, 3.11).
+    def test_iso_build_is_exclusive(self):
+        self.hold("iso.lock", fcntl.LOCK_SH)
+        self.assertRefused(self.run_play("iso"), "An ISO is being built, uploaded or used for a template build")
+
+    def test_uploads_share(self):
+        self.hold("iso.lock", fcntl.LOCK_SH)
+        self.assertRan(self.run_play("iso-upload"))
+
+    def test_upload_waits_for_a_build_or_clean_up(self):
+        self.hold("iso.lock")
+        self.assertRefused(self.run_play("iso-upload"), "An ISO is being built or cleaned up")
+
+    def test_template_build_shares_the_isos(self):
+        self.hold("iso.lock", fcntl.LOCK_SH)
+        self.assertRan(self.run_play("template-build"))
+        self.hold("template.lock", fcntl.LOCK_SH)
+        self.assertRefused(self.run_play("template-build"), "the template can't be rebuilt")
+
+    def test_an_iso_build_doesnt_stop_networks(self):
+        self.hold("iso.lock")
+        self.assertRan(self.run_play("network", "-e", "network=lab"))
+
     def test_template_alone(self):
         self.assertRan(self.run_play("template"))
 

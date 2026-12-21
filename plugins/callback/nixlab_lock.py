@@ -3,8 +3,15 @@ build. See docs/plans/completed/WEB-UI.md, "Run locks".
 
 A playbook asks for locks with a play variable on its first play:
 
-    nixlab_lock: network    # .locks/<network>.lock alone, .locks/template.lock shared
-    nixlab_lock: template   # .locks/template.lock alone
+    nixlab_lock: network         # .locks/<network>.lock alone, .locks/template.lock shared
+    nixlab_lock: template        # .locks/template.lock alone
+    nixlab_lock: template-build  # .locks/template.lock alone, .locks/iso.lock shared
+    nixlab_lock: iso             # .locks/iso.lock alone: building ISOs, cleaning up
+    nixlab_lock: iso-upload      # .locks/iso.lock shared: uploading one
+
+An ISO in use (being uploaded, or a template being built from it) is never
+removed by a clean-up, and an ISO build doesn't stop network runs
+(docs/plans/NIXOS-TEMPLATES.md, 3.11, "Building the ISO").
 
 and includes playbooks/tasks/lock.yml as that play's first task.
 
@@ -39,7 +46,7 @@ DOCUMENTATION = """
       - See docs/plans/completed/WEB-UI.md.
 """
 
-KINDS = ("network", "template")
+KINDS = ("network", "template", "template-build", "iso", "iso-upload")
 
 
 def skipped(value):
@@ -106,6 +113,12 @@ def wanted(kind, network):
     """[(lock file name, flock mode)] for a kind of run."""
     if kind == "template":
         return [("template.lock", fcntl.LOCK_EX)]
+    if kind == "template-build":
+        return [("template.lock", fcntl.LOCK_EX), ("iso.lock", fcntl.LOCK_SH)]
+    if kind == "iso":
+        return [("iso.lock", fcntl.LOCK_EX)]
+    if kind == "iso-upload":
+        return [("iso.lock", fcntl.LOCK_SH)]
     return [("template.lock", fcntl.LOCK_SH), (f"{network}.lock", fcntl.LOCK_EX)]
 
 
@@ -125,10 +138,18 @@ def acquire(directory, kind, network):
 
 
 def blocked_message(directory, kind, network, name):
-    holders = [r for r in live_runs(directory) if r.get("locked")
-               and (r.get("kind") == "template" or name == "template.lock"
-                    or r.get("network") == network)]
-    if name == "template.lock" and kind == "network":
+    if name == "iso.lock":
+        holders = [r for r in live_runs(directory) if r.get("locked")
+                   and r.get("kind") in ("iso", "iso-upload", "template-build")]
+        what = ("An ISO is being built or cleaned up" if kind != "iso"
+                else "An ISO is being built, uploaded or used for a template build")
+    else:
+        holders = [r for r in live_runs(directory) if r.get("locked")
+                   and (r.get("kind") in ("template", "template-build") or name == "template.lock"
+                        or r.get("network") == network)]
+    if name == "iso.lock":
+        pass
+    elif name == "template.lock" and kind == "network":
         what = "The template is being built"
     elif name == "template.lock":
         what = "Runs on networks are in progress, and the template can't be rebuilt during them"
@@ -182,8 +203,9 @@ class CallbackModule(CallbackBase):
         self.info = {"kind": kind, "network": network if kind == "network" else None}
         if problem:
             return {"ok": False, "locked": False, "message": problem}
-        return {"ok": True, "locked": True,
-                "message": f"Locked {'the template' if kind == 'template' else 'network ' + str(network)}."}
+        shown = {"template": "the template", "template-build": "the template and the ISOs (shared)",
+                 "iso": "the ISOs", "iso-upload": "the ISOs (shared)"}.get(kind, f"network {network}")
+        return {"ok": True, "locked": True, "message": f"Locked {shown}."}
 
     def write(self, status):
         directory = lock_dir()
