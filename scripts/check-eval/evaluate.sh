@@ -27,6 +27,10 @@ for dir in "$out"/*/; do
   if drv=$(nix-instantiate --eval --read-write-mode --json -I "nixpkgs=$src" \
              --argstr dir "$dir" --argstr nixpkgs "$src" "$evalnix" 2> "$out.$type.log"); then
     echo "ok      $type  $(echo "$drv" | tr -d '"')"
+    # What NixOS warns about, such as renamed options: next release's errors.
+    # A warning's own lines follow it, indented.
+    awk '/^(evaluation warning|trace: warning):/ { on = 1; print; next }
+         on && /^[ \t]/ { print; next } { on = 0 }' "$out.$type.log" | sed 's/^/        /'
   else
     echo "FAILED  $type"
     grep -v '^warning: ' "$out.$type.log" | tail -25 | sed 's/^/        /'

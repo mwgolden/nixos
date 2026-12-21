@@ -18,7 +18,8 @@
 #
 # Needs Nix: the machine's own (the UI machine has it), else Docker and the
 # project's Nix image (nixos-lab:nix). Started from the web UI's Tests tab;
-# works the same from a terminal.
+# works the same from a terminal. CHECK_EVAL_KEEP=1 keeps what it
+# rendered and the logs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -59,7 +60,12 @@ if [ ! -d "$site/site" ]; then
 fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/check-eval.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+# CHECK_EVAL_KEEP=1 keeps the rendered files and the logs, to look into a failure.
+if [ -n "${CHECK_EVAL_KEEP:-}" ]; then
+  trap 'echo "==> Kept $work"' EXIT
+else
+  trap 'rm -rf "$work"' EXIT
+fi
 mkdir -p "$work/net"
 cp -r "$site/site" "$work/net/site"
 cp scripts/check-eval/eval.yaml scripts/check-eval/eval-upstream.yaml "$work/net/"

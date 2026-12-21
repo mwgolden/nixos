@@ -12,6 +12,8 @@ The VMs don't use a flake. `flake.nix` only builds the installer ISO (`installer
 | File on the VM | From | How |
 |---|---|---|
 | `hardware-configuration.nix` | the template | left as installed |
+| `state-version.nix` | the template's install, or the first deploy | `system.stateVersion`, written once and never changed |
+| `nixpkgs.json` | the template's pin (`site/templates.yaml`) | written by a new clone's first deploy; `common.nix` then pins nixpkgs to it |
 | `common.nix` | `modules/common.nix` | **rendered as a Jinja template** (it fills in the deployment SSH key) |
 | `network.nix` | `modules/network.nix.j2` | template: host name, static address, gateway, DNS |
 | `ssh-trust.nix`, `openbao-client.nix`, `pki-trust.nix` | `roles/nixos_base/templates/` | template; `{ }` when the network doesn't use them |
@@ -20,7 +22,25 @@ The VMs don't use a flake. `flake.nix` only builds the installer ISO (`installer
 
 Then `nixos_base` with `tasks_from: switch` ([switch.yml](../../../roles/nixos_base/tasks/switch.yml)) runs `nixos-rebuild build` first, so download and evaluation errors show up before anything changes, and then `nixos-rebuild switch`. If the address changes, the switch runs in the background while Proxmox moves the network card.
 
-The channel is `nixos-26.05`.
+## Releases
+
+There is no single channel. Each host builds against its template's nixpkgs (`site/templates.yaml`; `docs/plans/NIXOS-TEMPLATES.md`), and templates can be on different releases at once, such as `nixos-2605` and `nixos-2611`. So every role's Nix has to evaluate on **every release in use**.
+
+Where releases differ, write the difference in place, with `lib.versionAtLeast config.system.nixos.release "<release>"` and a comment saying why. Keep what older releases had, so their hosts' systems don't change. See `roles/gitea/templates/gitea.nix.j2`'s `DOMAIN`:
+
+```nix
+{ config, lib, ... }:
+{
+  services.gitea.settings.server = {
+    ROOT_URL = "...";
+  } // lib.optionalAttrs (!lib.versionAtLeast config.system.nixos.release "26.11") {
+    # Release 26.11's module refuses DOMAIN: upstream replaced it with ROOT_URL.
+    DOMAIN = "...";
+  };
+}
+```
+
+A file that needs `config` or `lib` becomes a function (`{ config, lib, ... }:`). If the differences grow, a release gets its own `modules/release/<release>.nix`, which `common.nix` imports by release.
 
 ## Rules
 
@@ -47,11 +67,12 @@ Follow `roles/nats/files/configuration.nix`:
 
 This workstation has no `nix`. Use the tools below in this order:
 
-1. **Render and parse.** For a plain `.nix` file, or a `.j2` you've rendered by hand with sample values, parse it in the project's Nix image if it's built (`./bootstrap.sh --check` reports it):
+1. **Evaluate every host type on every template**, with no VM: `scripts/check-eval.sh [--template <name>] [<type>...]` (also on the UI's Tests tab). It renders a stub host of each type (`scripts/check-eval/`) and evaluates its system against each template's pin, in the `nixos-lab:nix` image here or with the UI machine's Nix, in about a minute per template. It shows NixOS's evaluation warnings too: a renamed option today is an error a release later. To try a release before declaring its template, copy the site's files somewhere, add the template to that copy's `site/templates.yaml` (`scripts/template-pin <branch>` gives the pin), and run it with `NIXLAB_NETWORKS_DIR=<copy>`. A stub host whose role needs a new fact gets it in `scripts/check-eval/facts.yml`.
+2. **Render and parse.** For a plain `.nix` file, or a `.j2` you've rendered by hand with sample values, parse it in the project's Nix image if it's built (`./bootstrap.sh --check` reports it):
    ```bash
    docker run --rm -v "$PWD:/src:ro" nixos-lab:nix nix-instantiate --parse /src/roles/<type>/files/configuration.nix
    ```
-   This only checks syntax. It can't evaluate the configuration without the VM's other files.
-2. **Unit tests**, for any filter feeding the templates: `.venv/bin/python -m unittest discover -s tests`
-3. **Build on a VM.** A deploy runs `nixos-rebuild build` before switching, so a bad change fails there and leaves the VM as it was. **Ask the user before you deploy.** It changes a real VM. Then deploy again: the second run should make no new NixOS generation.
-4. When a build fails during a deploy, the error is in the "Build NixOS configuration" task's output. To look on the VM: `ssh admin@<ip> 'cd /tmp && sudo nixos-rebuild build --show-trace'`. Go through the router on an isolated network.
+   This only checks syntax.
+3. **Unit tests**, for any filter feeding the templates: `.venv/bin/python -m unittest discover -s tests`
+4. **Build on a VM.** A deploy runs `nixos-rebuild build` before switching, so a bad change fails there and leaves the VM as it was. **Ask the user before you deploy.** It changes a real VM. Then deploy again: the second run should make no new NixOS generation.
+5. When a build fails during a deploy, the error is in the "Build NixOS configuration" task's output. To look on the VM: `ssh admin@<ip> 'cd /tmp && sudo nixos-rebuild build --show-trace'`. Go through the router on an isolated network.
