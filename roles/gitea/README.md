@@ -37,7 +37,7 @@ repository:
   DEFAULT_MERGE_STYLE: squash
 ```
 
-[app-settings.yml](app-settings.yml) lists the keys the role or the NixOS module sets, which are refused: the server's address, ports and HTTPS (use `settings:`), `[database]`, `[storage]`, paths, `[security] INSTALL_LOCK`, and `START_SSH_SERVER`. `APP_NAME`, `RUN_USER`, `RUN_MODE` and `WORK_PATH` sit outside any section, where the module writes them itself, so they can't be set. Secret-looking keys are refused, and so are values with `#name#` in them, which gitea's start-up replaces with a secret. Keys gitea 1.27.3's `app.example.ini` doesn't list are warned about ([app-settings-keys.json](app-settings-keys.json); `scripts/app-settings-keys gitea` after a nixpkgs update). After a deploy that changes them, gitea must answer `/api/healthz` within a minute, or the VM is rolled back.
+[app-settings.yml](app-settings.yml) lists the keys the role or the NixOS module sets, which are refused: the server's address, ports and HTTPS (use `settings:`), `[database]`, `[storage]`, paths, `[security] INSTALL_LOCK`, and `START_SSH_SERVER`. `APP_NAME`, `RUN_USER`, `RUN_MODE` and `WORK_PATH` sit outside any section, where the module writes them itself, so they can't be set. Secret-looking keys are refused, and so are values with `#name#` in them, which gitea's start-up replaces with a secret. Keys gitea 1.27.3's `app.example.ini` doesn't list are warned about (one catalogue per NixOS release, such as [app-settings-keys.26.05.json](app-settings-keys.26.05.json); `scripts/app-settings-keys --template <name> gitea` after a template's pin changes). After a deploy that changes them, gitea must answer `/api/healthz` within a minute, or the VM is rolled back.
 
 ### Importing from other servers
 
@@ -173,7 +173,7 @@ Edit the host's entry or the files here and redeploy. An existing VM is updated 
 | `templates/gitea.nix.j2` | Generated settings: addresses, ports, sign-up, proxy, firewall |
 | `defaults/main.yml` | Settings and how the address is worked out |
 | `env.example` | Template for the admin secrets file |
-| `app-settings.yml` | How [application settings](#application-settings) are merged, and the keys the role sets. `app-settings-keys.json` is the catalogue of known keys |
+| `app-settings.yml` | How [application settings](#application-settings) are merged, and the keys the role sets. `app-settings-keys.<release>.json` is the catalogue of known keys, one per NixOS release, |
 | `tasks/` | `prepare.yml` (secrets), `configure.yml` (disk, switch, admin), `verify.yml`, `ports.yml` |
 
 ## Removing it

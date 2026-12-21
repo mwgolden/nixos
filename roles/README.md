@@ -46,7 +46,7 @@ roles/<type>/
   files/configuration.nix   the VM's NixOS configuration
   templates/<type>.nix.j2   parts of the configuration made from settings, if any
   app-settings.yml          how it takes application settings, if it does (see below)
-  app-settings-keys.json    its application's known keys, made by scripts/app-settings-keys, if there's a reference
+  app-settings-keys.<release>.json  its application's known keys on each NixOS release, made by scripts/app-settings-keys, if there's a reference
   tasks/prepare.yml         required
   tasks/configure.yml       required
   tasks/verify.yml          required
@@ -110,7 +110,7 @@ A type whose service has a free-form NixOS `settings` option can take [applicati
 - `not_secret`: keys whose last word looks secret (`KEY`, `TOKEN`, …) but whose value isn't.
 - `refuse_values`: a pattern for values that would read a secret into a setting, such as gitea's `#name#`.
 
-Give the switch a health check, as above. Where the application lists its keys (an example config file, or a command such as `postgres --describe-config`), add the type to `scripts/app-settings-keys` for its catalogue. A type that writes its own configuration file, as nats does, declares its own option and adds the values to that file.
+Give the switch a health check, as above. Where the application lists its keys (an example config file, or a command such as `postgres --describe-config`), add the type to `scripts/app-settings-keys` for its catalogues: one per NixOS release, made from a template's pin (`--template <name>`). A host's settings are checked against its template's release's catalogue, or the newest one, with a note, until its release has one; `scripts/check-eval.sh` warns when a catalogue's version differs from its release's template. A type that writes its own configuration file, as nats does, declares its own option and adds the values to that file.
 
 ### configuration.nix
 

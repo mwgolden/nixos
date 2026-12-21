@@ -223,8 +223,9 @@ def schema_problems(schema, value, where, skip=()):
 # Application settings (docs/plans/completed/APP-SETTINGS.md): per-host values for an
 # application's own configuration, in app-settings/<network>/<host>.yaml
 # beside the network files. A host type that supports them says how in
-# roles/<type>/app-settings.yml, and may have a catalogue of its
-# application's keys, roles/<type>/app-settings-keys.json, made by
+# roles/<type>/app-settings.yml, and may have catalogues of its
+# application's keys, one per NixOS release,
+# roles/<type>/app-settings-keys.<release>.json, made by
 # scripts/app-settings-keys.
 ROLES_DIR = pathlib.Path(__file__).resolve().parents[2] / "roles"
 APP_SETTINGS_DIR = "app-settings"
@@ -234,12 +235,44 @@ APP_SETTINGS_DIR = "app-settings"
 APP_SETTINGS_SECRET_WORDS = {"PASSWD", "PASSWORD", "PASS", "SECRET", "TOKEN", "KEY", "APIKEY"}
 APP_SETTINGS_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]*$")
 _APP_SPECS = {}
+_APP_CATALOGUES = {}
+APP_CATALOGUE_RE = re.compile(r"^app-settings-keys\.([0-9]{2}\.(?:05|11))\.json$")
+
+
+def app_settings_catalogues(kind):
+    """A host type's catalogues of known keys, {release: catalogue}, from
+    roles/<kind>/app-settings-keys.<release>.json; {} when it has none."""
+    if kind not in _APP_CATALOGUES:
+        found = {}
+        if isinstance(kind, str) and re.match(r"^[a-z_]+$", kind) and (ROLES_DIR / kind).is_dir():
+            for path in (ROLES_DIR / kind).iterdir():
+                match = APP_CATALOGUE_RE.match(path.name)
+                if match:
+                    found[match.group(1)] = json.loads(path.read_text())
+        _APP_CATALOGUES[kind] = found
+    return _APP_CATALOGUES[kind]
+
+
+def app_settings_catalogue(kind, release=None):
+    """(catalogue, release it is for, exact): the catalogue for a host on
+    release, else the newest one, which exact=False says
+    (docs/plans/NIXOS-TEMPLATES.md, 3.9). (None, None, True) when the type
+    has none."""
+    catalogues = app_settings_catalogues(kind)
+    if not catalogues:
+        return None, None, True
+    if release in catalogues:
+        return catalogues[release], release, True
+    newest = max(catalogues, key=lambda r: _release_key(r) or -1)
+    return catalogues[newest], newest, release is None
 
 
 def app_settings_spec(kind):
     """How a host type takes application settings, from
-    roles/<kind>/app-settings.yml, with its catalogue of known keys under
-    "catalogue" when it has one; None when the type takes none."""
+    roles/<kind>/app-settings.yml, with its newest catalogue of known keys
+    under "catalogue" (and its release under "catalogue_release") when it
+    has one; None when the type takes none. A host is checked against its
+    own release's catalogue (app_settings_catalogue)."""
     if kind not in _APP_SPECS:
         spec = None
         if isinstance(kind, str) and re.match(r"^[a-z_]+$", kind):
@@ -249,8 +282,7 @@ def app_settings_spec(kind):
                 spec = yaml.safe_load(path.read_text()) or {}
                 spec["reserved"] = [dict(r, path=list(r["path"])) for r in spec.get("reserved") or []]
                 spec["not_secret"] = [list(p) for p in spec.get("not_secret") or []]
-                keys = ROLES_DIR / kind / "app-settings-keys.json"
-                spec["catalogue"] = json.loads(keys.read_text()) if keys.is_file() else None
+                spec["catalogue"], spec["catalogue_release"], _ = app_settings_catalogue(kind)
         _APP_SPECS[kind] = spec
     return _APP_SPECS[kind]
 
@@ -403,9 +435,9 @@ def _app_type_of(value):
     return "string"
 
 
-def app_settings_problems(spec, values, where, kind):
+def app_settings_problems(spec, values, where, kind, catalogue=None):
     """(errors, warnings) in one host's application settings, against its
-    type's spec."""
+    type's spec, and catalogue (default: the spec's, the newest)."""
     errors, warnings = [], []
     depth = spec.get("depth", 2)
     leaves, shape = _app_leaves(values, depth)
@@ -443,7 +475,7 @@ def app_settings_problems(spec, values, where, kind):
             continue
         if refuse_re and isinstance(value, str) and refuse_re.search(value):
             errors.append(f"{where}: {shown} can't contain {refuse_re.search(value).group(0)}: {refuse.get('why', '')}".rstrip(": "))
-    catalogue = spec.get("catalogue")
+    catalogue = catalogue or spec.get("catalogue")
     if catalogue and depth == 2 and not errors:
         warnings += _app_catalogue_warnings(catalogue, leaves, where, kind)
     elif catalogue and depth == 1 and not errors:
@@ -650,6 +682,16 @@ class _Checker:
         elif self.declared_templates is not None and value not in self.declared_templates:
             self.error(where, f"{key} '{value}' isn't a template in site/templates.yaml. "
                               f"Declared: {', '.join(sorted(self.declared_templates)) or 'none'}.")
+
+    def host_release(self, network, host):
+        """The NixOS release of the template a host resolves to (its own
+        template:, its network's, the default), or None when it isn't known."""
+        if not self.declared_templates:
+            return None
+        name = host.get("template") or (self.networks.get(network) or {}).get("template") or self.default_template
+        entry = self.declared_templates.get(name) if isinstance(name, str) else None
+        release = (entry or {}).get("release")
+        return str(release) if release is not None else None
 
     def check_unused_templates(self, parsed):
         """Warns about a declared template that no host resolves to."""
@@ -1721,7 +1763,15 @@ class _Checker:
                     self.errors.append(f"{where}: {name} is a {kind} host, and {kind} hosts take no application "
                                        "settings. Delete the file.")
                     continue
-                errors, warnings = app_settings_problems(spec, values, where, kind)
+                release = self.host_release(network, host)
+                catalogue, used, exact = app_settings_catalogue(kind, release)
+                errors, warnings = app_settings_problems(spec, values, where, kind, catalogue)
+                if catalogue and not exact and values:
+                    warnings.append(f"{where}: there's no catalogue of {catalogue.get('application', kind)}'s "
+                                    f"settings for release {release} yet, so they were checked against release "
+                                    f"{used}'s ({catalogue.get('application', kind)} {catalogue.get('version', '')}). "
+                                    f"Make one with scripts/app-settings-keys --template <a {release} template> "
+                                    f"{kind}.")
                 self.errors += errors
                 self.warnings += warnings
         self.check_moved_settings(app_settings)

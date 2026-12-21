@@ -14,10 +14,13 @@
    "google_analytics_4_send_manual_page_views": "bool",
    "google_analytics_ua_id": "string",
    "google_tag_manager_id": "string",
-   "intercom_secret": "string",
+   "plugin_import_telemetry_packages": "string",
+   "posthog_host": "string",
+   "posthog_token": "string",
    "reporting_distributor": "string",
    "reporting_enabled": "bool",
    "reporting_static_context": "string",
+   "rudderstack_batch_interval": "int",
    "rudderstack_config_url": "string",
    "rudderstack_data_plane_url": "string",
    "rudderstack_integrations_url": "string",
@@ -34,18 +37,25 @@
    "max_annotations_to_keep": "string"
   },
   "annotations.app_platform": {
+   "api_migration_phase": "string",
+   "api_server_url": "string",
+   "enable_legacy_id": "bool",
    "enabled": "bool",
+   "folder_cache_enabled": "bool",
+   "folder_cache_ttl": "string",
    "grpc_address": "string",
    "grpc_tls_ca_file": "string",
    "grpc_tls_skip_verify": "bool",
    "grpc_use_tls": "bool",
+   "max_age": "int",
+   "max_scope_count": "int",
    "postgres_conn_max_lifetime": "string",
    "postgres_connection_string": "string",
    "postgres_max_connections": "int",
    "postgres_max_idle_conns": "int",
    "postgres_tag_cache_size": "int",
    "postgres_tag_cache_ttl": "string",
-   "retention_ttl": "string",
+   "retention_ttl": "int",
    "store_backend": "string"
   },
   "annotations.dashboard": {
@@ -69,6 +79,7 @@
    "oauth_auto_login": "bool",
    "oauth_login_error_message": "string",
    "oauth_refresh_token_server_lock_min_wait_ms": "int",
+   "oauth_refresh_token_server_lock_wait_budget_ms": "int",
    "oauth_state_cookie_max_age": "int",
    "signout_redirect_url": "string",
    "sigv4_auth_enabled": "bool",
@@ -108,6 +119,7 @@
    "tls_client_cert": "string",
    "tls_client_key": "string",
    "tls_skip_verify_insecure": "bool",
+   "token_exchange_timeout": "int",
    "token_url": "string",
    "use_pkce": "bool",
    "use_refresh_token": "bool",
@@ -154,6 +166,7 @@
    "tls_client_cert": "string",
    "tls_client_key": "string",
    "tls_skip_verify_insecure": "bool",
+   "token_exchange_timeout": "int",
    "token_url": "string",
    "use_pkce": "bool",
    "use_refresh_token": "bool",
@@ -183,6 +196,7 @@
    "tls_client_cert": "string",
    "tls_client_key": "string",
    "tls_skip_verify_insecure": "bool",
+   "token_exchange_timeout": "int",
    "token_url": "string",
    "use_refresh_token": "bool"
   },
@@ -210,6 +224,7 @@
    "tls_client_cert": "string",
    "tls_client_key": "string",
    "tls_skip_verify_insecure": "bool",
+   "token_exchange_timeout": "int",
    "token_url": "string",
    "use_pkce": "bool",
    "use_refresh_token": "bool",
@@ -240,6 +255,7 @@
    "tls_client_cert": "string",
    "tls_client_key": "string",
    "tls_skip_verify_insecure": "bool",
+   "token_exchange_timeout": "int",
    "token_url": "string",
    "use_pkce": "bool",
    "use_refresh_token": "bool",
@@ -274,7 +290,6 @@
    "cache_ttl": "string",
    "email_attribute_path": "string",
    "email_claim": "string",
-   "enable_login_token": "bool",
    "enabled": "bool",
    "expect_claims": "string",
    "groups_attribute_path": "string",
@@ -282,8 +297,10 @@
    "jwk_set_bearer_token_file": "string",
    "jwk_set_file": "string",
    "jwk_set_url": "string",
+   "jwk_set_value": "string",
    "key_file": "string",
    "key_id": "string",
+   "key_value": "string",
    "org_attribute_path": "string",
    "org_mapping": "string",
    "role_attribute_path": "string",
@@ -328,6 +345,7 @@
    "tls_client_cert": "string",
    "tls_client_key": "string",
    "tls_skip_verify_insecure": "bool",
+   "token_exchange_timeout": "int",
    "token_url": "string",
    "use_pkce": "bool",
    "use_refresh_token": "bool",
@@ -392,9 +410,14 @@
    "start_snapshot_timeout": "string",
    "validate_key_timeout": "string"
   },
+  "dashboard_cleanup": {
+   "batch_size": "int",
+   "interval": "string"
+  },
   "dashboards": {
    "dashboard_performance_metrics": "string",
    "default_home_dashboard_path": "string",
+   "default_preload": "bool",
    "min_refresh_interval": "string",
    "panel_series_limit": "string",
    "versions_to_keep": "int"
@@ -422,7 +445,6 @@
    "path": "string",
    "query_retries": "int",
    "server_cert_name": "string",
-   "skip_dashboard_uid_migration_on_startup": "bool",
    "skip_migrations": "bool",
    "ssl_mode": "string",
    "ssl_sni": "string",
@@ -435,6 +457,7 @@
   "dataproxy": {
    "dialTimeout": "int",
    "expect_continue_timeout_seconds": "int",
+   "forward_user_agent": "bool",
    "idle_conn_timeout_seconds": "int",
    "keep_alive_seconds": "int",
    "logging": "bool",
@@ -481,7 +504,8 @@
    "hide_logs_download": "bool"
   },
   "expressions": {
-   "enabled": "bool"
+   "enabled": "bool",
+   "math_expression_memory_limit": "int"
   },
   "external_image_storage": {
    "provider": "string"
@@ -503,9 +527,11 @@
    "access_key": "string",
    "bucket": "string",
    "bucket_url": "string",
+   "enable_presigned_urls": "bool",
    "endpoint": "string",
    "path": "string",
    "path_style_access": "string",
+   "presigned_url_expiration": "string",
    "region": "string",
    "secret_key": "string"
   },
@@ -520,12 +546,15 @@
   },
   "feature_toggles.openfeature": {
    "cache_ttl": "string",
-   "enable_api": "bool",
    "provider": "string",
    "url": "string"
   },
+  "folder": {
+   "deleted_resource_cleanup_interval": "string"
+  },
   "frontend_dev": {
-   "fail_tests_on_console": "bool"
+   "fail_tests_on_console": "bool",
+   "server_url": "string"
   },
   "geomap": {
    "default_baselayer_config": "string",
@@ -533,6 +562,7 @@
   },
   "grafana_com": {
    "api_url": "string",
+   "proxy_token": "string",
    "sso_api_token": "string",
    "url": "string"
   },
@@ -598,7 +628,8 @@
    "instrumentations_tracing_enabled": "bool",
    "internal_logger_level": "int",
    "log_endpoint_burst_limit": "int",
-   "log_endpoint_requests_per_second_limit": "int"
+   "log_endpoint_requests_per_second_limit": "int",
+   "track_resources": "string"
   },
   "log.syslog": {
    "address": "string",
@@ -621,6 +652,33 @@
    "address": "string",
    "prefix": "string"
   },
+  "nats": {
+   "advertise_address": "string",
+   "auth_mode": "string",
+   "client_port": "int",
+   "client_urls": "string",
+   "cluster_port": "int",
+   "credentials_file": "string",
+   "discovery_enabled": "bool",
+   "discovery_interval": "string",
+   "discovery_ttl": "string",
+   "enabled": "bool",
+   "listen_address": "string",
+   "mode": "string",
+   "notifier": "bool",
+   "notifier_shadow": "bool",
+   "notifier_watch_max_age": "int",
+   "publisher_credentials_file": "string",
+   "subscriber_credentials_file": "string",
+   "tls_ca_cert_path": "string",
+   "tls_cert_path": "string",
+   "tls_enabled": "bool",
+   "tls_insecure_skip_verify": "bool",
+   "tls_key_path": "string",
+   "tls_server_name": "string",
+   "token": "string",
+   "token_exchange_audiences": "string"
+  },
   "news": {
    "news_feed_enabled": "bool"
   },
@@ -636,6 +694,9 @@
    "plugins": "string",
    "provisioning": "string",
    "temp_data_lifetime": "string"
+  },
+  "plugin.canvas": {
+   "as_external": "bool"
   },
   "plugin.grafana-image-renderer": {
    "grpc_host": "string",
@@ -663,7 +724,9 @@
    "app_tls_skip_verify_insecure": "bool",
    "disable_plugins": "string",
    "enable_alpha": "bool",
+   "enable_local_plugin_auth": "bool",
    "forward_host_env_vars": "string",
+   "local_api_url": "string",
    "log_backend_requests": "bool",
    "plugin_admin_enabled": "bool",
    "plugin_admin_external_manage_enabled": "bool",
@@ -678,20 +741,31 @@
    "update_strategy": "string"
   },
   "plugins.restricted_apis_allowlist": {
-   "dashboardMutationAPI": "string"
+   "dashboardMutationAPI": "string",
+   "extensionSidebar": "string"
+  },
+  "plugins_marketplace": {
+   "license_directory": "string"
   },
   "profile": {
    "enabled": "bool"
   },
   "provisioning": {
    "allow_image_rendering": "bool",
+   "allow_insecure": "bool",
+   "allowed_git_urls": "string",
    "allowed_targets": "string",
-   "folders_api_version": "string",
+   "connection_types": "string",
+   "enabled": "bool",
+   "max_file_size": "int",
+   "max_incremental_changes": "int",
    "max_repositories": "int",
    "max_resources_per_repository": "int",
    "min_sync_interval": "string",
    "public_root_url": "string",
    "repository_types": "string",
+   "resources": "string",
+   "sync_resource_timeout": "string",
    "webhook_rate_limit_rps": "int",
    "webhook_trusted_ip_header": "string"
   },
@@ -724,16 +798,26 @@
    "user_org": "int"
   },
   "rbac": {
+   "global_role_seeding_enabled": "bool",
    "permission_cache": "bool",
    "permission_validation_enabled": "bool",
+   "plugins_cleanup": "string",
    "reset_basic_roles": "bool"
   },
   "rbac.iam_client": {
    "enabled": "bool"
   },
+  "rbac.leader_election": {
+   "enabled": "bool",
+   "identity": "string",
+   "lease_duration": "string",
+   "retry_period": "string"
+  },
   "recording_rules": {
    "default_datasource_uid": "string",
    "enabled": "bool",
+   "max_write_batch_size": "int",
+   "max_write_concurrency": "int",
    "timeout": "string"
   },
   "remote.alertmanager": {
@@ -766,6 +850,12 @@
    "index_update_interval": "string"
   },
   "secrets_manager": {
+   "data_keys_cache_cleanup_interval": "string",
+   "data_keys_cache_encryption_key": "string",
+   "data_keys_cache_ttl": "string",
+   "data_keys_cache_use_redis": "bool",
+   "data_keys_redis_prefix": "string",
+   "data_keys_redis_url": "string",
    "encryption_provider": "string",
    "register_api_server": "bool",
    "run_data_key_migration": "bool",
@@ -797,6 +887,7 @@
    "admin_password": "string",
    "admin_user": "string",
    "allow_embedding": "bool",
+   "asset_sri_checks_enabled": "bool",
    "available_encryption_providers": "string",
    "brute_force_login_protection_max_attempts": "int",
    "content_security_policy": "bool",
@@ -815,6 +906,7 @@
    "enable_frontend_sandbox_for_plugins": "string",
    "encryption_provider": "string",
    "form_action_additional_hosts": "string",
+   "gravatar_url": "string",
    "secret_key": "string",
    "strict_transport_security": "bool",
    "strict_transport_security_max_age_seconds": "int",
@@ -874,6 +966,7 @@
    "enabled": "bool",
    "external_enabled": "bool",
    "external_snapshot_name": "string",
+   "external_snapshot_token": "string",
    "external_snapshot_url": "string",
    "public_mode": "bool"
   },
@@ -908,9 +1001,15 @@
   },
   "tracing.opentelemetry": {
    "custom_attributes": "string",
+   "filter_operational_endpoints": "bool",
    "sampler_param": "string",
    "sampler_type": "string",
    "sampling_server_url": "string"
+  },
+  "tracing.opentelemetry.file": {
+   "capture_duration": "string",
+   "max_file_size_bytes": "string",
+   "path": "string"
   },
   "tracing.opentelemetry.jaeger": {
    "address": "string",
@@ -927,6 +1026,7 @@
    "alertmanager_max_silence_size_bytes": "string",
    "alertmanager_max_silences_count": "string",
    "alertmanager_max_template_output_bytes": "string",
+   "allowed_integrations": "string",
    "deleted_rule_retention": "string",
    "disable_jitter": "bool",
    "disabled_orgs": "string",
@@ -965,6 +1065,7 @@
    "ha_single_node_evaluation": "bool",
    "initial_retry_delay": "string",
    "initialization_timeout": "string",
+   "limit_email_to_org_members": "bool",
    "max_attempts": "int",
    "max_retry_delay": "string",
    "max_state_save_concurrency": "int",
@@ -986,6 +1087,7 @@
   },
   "unified_alerting.prometheus_conversion": {
    "default_datasource_uid": "string",
+   "max_request_body_bytes": "int",
    "rule_query_offset": "string"
   },
   "unified_alerting.reserved_labels": {
@@ -994,6 +1096,7 @@
   "unified_alerting.screenshots": {
    "capture": "bool",
    "capture_timeout": "string",
+   "include_alert_history": "bool",
    "max_concurrent_screenshots": "int",
    "upload_external_image_storage": "bool"
   },
@@ -1019,7 +1122,10 @@
    "max_annotations_to_keep": "string"
   },
   "unified_storage": {
-   "index_path": "string"
+   "blob_garbage_collection_dry_run": "bool",
+   "blob_garbage_collection_enabled": "bool",
+   "index_path": "string",
+   "migration_locking": "bool"
   },
   "users": {
    "allow_org_create": "bool",
@@ -1046,5 +1152,6 @@
  },
  "made_by": "scripts/app-settings-keys",
  "package": "grafana",
- "version": "13.0.7"
+ "release": "26.11",
+ "version": "13.3.3"
 }

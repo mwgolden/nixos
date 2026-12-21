@@ -2,13 +2,17 @@
 # The second half of scripts/check-eval.sh, run where Nix is (this machine
 # or the nixos-lab:nix image):
 #
-#   evaluate.sh <folder of rendered hosts> <rev> <narHash> <eval.nix>
+#   evaluate.sh <folder of rendered hosts> <rev> <narHash> <eval.nix> [<catalogue>...]
 #
 # Fetches nixpkgs at rev, checked against narHash as a deploy does, then
 # evaluates each host folder's system derivation with it. Exits 1 if the
-# fetch or any host fails.
+# fetch or any host fails. Each catalogue of application settings given
+# (the template's release's) is compared with its package's version in
+# this nixpkgs: a warning, not a failure, since a stale one only misses
+# keys added since.
 set -u
 out=$1 rev=$2 narhash=$3 evalnix=$4
+shift 4
 export NIX_CONFIG="experimental-features = nix-command"
 
 src=$(nix-instantiate --eval --read-write-mode --json --expr \
@@ -35,6 +39,15 @@ for dir in "$out"/*/; do
     echo "FAILED  $type"
     grep -v '^warning: ' "$out.$type.log" | tail -25 | sed 's/^/        /'
     failed=1
+  fi
+done
+
+for keys in "$@"; do
+  read -r package made < <(sed -n 's/^ "\(package\|version\)": "\(.*\)",*$/\2/p' "$keys" | paste -sd ' ')
+  pinned=$(nix-instantiate --eval --json --expr "(import $src { system = \"x86_64-linux\"; }).$package.version" \
+             2>/dev/null | tr -d '"')
+  if [ "$pinned" != "$made" ]; then
+    echo "warning: $(basename "$(dirname "$keys")")'s $(basename "$keys") is for $package $made, but this nixpkgs has ${pinned:-no $package}. Run scripts/app-settings-keys --template <this template> $(basename "$(dirname "$keys")")."
   fi
 done
 exit $failed

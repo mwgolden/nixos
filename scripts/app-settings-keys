@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
-# Makes roles/<type>/app-settings-keys.json, the catalogue of known keys
-# that validation warns against (docs/plans/completed/APP-SETTINGS.md, decision 11),
-# from the application's own reference in the nixpkgs flake.nix pins.
+# Makes roles/<type>/app-settings-keys.<release>.json, the catalogue of
+# known keys that validation warns against
+# (docs/plans/completed/APP-SETTINGS.md, decision 11), from the
+# application's own reference in a template's pinned nixpkgs. Each release
+# has its own catalogue: a host is checked against its template's release's,
+# or the newest one until its release has one (docs/plans/NIXOS-TEMPLATES.md, 3.9).
 #
-#   scripts/app-settings-keys gitea
+#   scripts/app-settings-keys [--template <name>] gitea
 #   scripts/app-settings-keys monitoring     # Grafana
 #   scripts/app-settings-keys postgres       # the role's default major version
 #
-# Run it again after updating flake.lock: scripts/check-flake.sh says when
-# a catalogue's version differs from the pinned one. Uses Nix when it's
+# --template: a template in site/templates.yaml (default: the site's
+# default). Run it again after a template's pin changes. Uses Nix when it's
 # installed, else the nixos-lab:nix container that bootstrap.sh builds.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+template=""
+if [ "${1:-}" = "--template" ]; then
+  [ $# -ge 2 ] || { echo "usage: scripts/app-settings-keys [--template <name>] <type>" >&2; exit 2; }
+  template=$2
+  shift 2
+fi
 kind="${1:-}"
 # What the reference is: a file in the package's source, or a command's output.
 case "$kind" in
@@ -20,33 +29,47 @@ case "$kind" in
   postgres)
     version=$(sed -n 's/^  version: \([0-9]*\).*/\1/p' roles/postgres/defaults/main.yml | head -n 1)
     package="postgresql_$version"; format=pg-describe; how="run bin/postgres --describe-config" ;;
-  *) echo "usage: scripts/app-settings-keys <type>; known types: gitea, monitoring, postgres" >&2; exit 2 ;;
+  *) echo "usage: scripts/app-settings-keys [--template <name>] <type>; known types: gitea, monitoring, postgres" >&2; exit 2 ;;
 esac
+
+# The template's release and pin, from the settings the playbooks read.
+python=python3
+for candidate in .venv/bin/python ../venv/bin/python; do
+  if [ -x "$candidate" ]; then python=$candidate; break; fi
+done
+eval "$("$python" plugins/filter/nixos_templates.py template-env ${template:+"$template"})"
+echo "==> $kind: $package from template $NIXLAB_TEMPLATE_NAME (release $NIXLAB_TEMPLATE_RELEASE, nixpkgs ${NIXLAB_TEMPLATE_REV:0:7})" >&2
 
 # Prints the package's version, then the reference.
 find_reference='
 set -e
-nix() { command nix --extra-experimental-features "nix-command flakes" "$@"; }
-pkgs="(builtins.getFlake \"path:$PWD\").inputs.nixpkgs.legacyPackages.x86_64-linux"
+nix() { command nix --extra-experimental-features "nix-command" "$@"; }
+pkgs="(import (builtins.fetchTarball { url = \"https://github.com/NixOS/nixpkgs/archive/$4.tar.gz\"; sha256 = \"$5\"; }) { system = \"x86_64-linux\"; })"
 nix eval --raw --impure --expr "$pkgs.$1.version"; echo
 case "$2" in
   src) src=$(nix build --no-link --print-out-paths --impure --expr "$pkgs.$1.src" | tail -n 1); cat "$src/$3" ;;
-  run) out=$(nix build --no-link --print-out-paths --impure --expr "$pkgs.$1" | tail -n 1); shift 2; "$out/$@" ;;
+  run) out=$(nix build --no-link --print-out-paths --impure --expr "$pkgs.$1" | tail -n 1); "$out/$3" "${@:6}" ;;
 esac
 '
+# find_reference's arguments: package, src|run, path, rev, narHash, then the
+# command's own arguments.
+read -r what path rest <<< "$how"
+args=("$package" "$what" "$path" "$NIXLAB_TEMPLATE_REV" "$NIXLAB_TEMPLATE_NARHASH")
+# shellcheck disable=SC2206 # the command's words
+[ -n "${rest:-}" ] && args+=($rest)
 
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-# shellcheck disable=SC2086 # $how is the words find_reference takes
 if command -v nix >/dev/null; then
-  sh -c "$find_reference" sh "$package" $how > "$tmp/found"
+  bash -c "$find_reference" bash "${args[@]}" > "$tmp/found"
 else
   image_id="$(docker image inspect -f '{{.Id}}' nixos-lab:nix 2>/dev/null | cut -d: -f2 | cut -c1-12)" || true
   if [ -z "$image_id" ]; then
     echo "error: neither Nix nor the nixos-lab:nix image (./bootstrap.sh builds it) is here." >&2
     exit 1
   fi
-  docker run --rm -v "$PWD:/workspace:ro" -v "nixos-lab-nix-$image_id:/nix" -w /workspace nixos-lab:nix \
-    sh -c "$find_reference" sh "$package" $how > "$tmp/found"
+  docker run --rm -v "nixos-lab-nix-$image_id:/nix" nixos-lab:nix \
+    bash -c "$find_reference" bash "${args[@]}" > "$tmp/found"
 fi
 sed -n '2,$p' "$tmp/found" > "$tmp/reference"
-python3 scripts/app_settings_keys.py "$kind" "$format" "$tmp/reference" "$package" "$(sed -n 1p "$tmp/found")"
+"$python" scripts/app_settings_keys.py "$kind" "$format" "$tmp/reference" "$package" "$(sed -n 1p "$tmp/found")" \
+  "$NIXLAB_TEMPLATE_RELEASE"

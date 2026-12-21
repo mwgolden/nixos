@@ -1,9 +1,11 @@
-"""Makes roles/<type>/app-settings-keys.json, the catalogue of an
-application's settings that validation warns against (docs/plans/
-APP-SETTINGS.md, decision 11). Run through scripts/app-settings-keys,
-which finds the application's reference file in the nixpkgs flake.nix pins.
+"""Makes roles/<type>/app-settings-keys.<release>.json, the catalogue of
+an application's settings that validation warns against, for one NixOS
+release (docs/plans/completed/APP-SETTINGS.md, decision 11;
+docs/plans/NIXOS-TEMPLATES.md, 3.9). Run through scripts/app-settings-keys,
+which finds the application's reference file in a template's pinned
+nixpkgs.
 
-    python3 scripts/app_settings_keys.py <type> <format> <reference file> <package> <version>
+    python3 scripts/app_settings_keys.py <type> <format> <reference file> <package> <version> <release>
 
 Formats:
   ini-example  an example app.ini whose settings are commented out, as
@@ -73,13 +75,13 @@ DEPTH = {"pg-describe": 1}
 
 
 def main(argv):
-    if len(argv) != 6 or argv[2] not in FORMATS:
+    if len(argv) != 7 or argv[2] not in FORMATS or not re.match(r"^[0-9]{2}\.(05|11)$", argv[6]):
         sys.exit(__doc__)
-    kind, fmt, reference, package, version = argv[1:]
+    kind, fmt, reference, package, version, release = argv[1:]
     keys = FORMATS[fmt](pathlib.Path(reference).read_text())
-    out = pathlib.Path(__file__).resolve().parents[1] / "roles" / kind / "app-settings-keys.json"
+    out = pathlib.Path(__file__).resolve().parents[1] / "roles" / kind / f"app-settings-keys.{release}.json"
     depth = DEPTH.get(fmt, 2)
-    data = {"application": package, "package": package, "version": version, "depth": depth,
+    data = {"application": package, "package": package, "version": version, "release": release, "depth": depth,
             "made_by": "scripts/app-settings-keys", "keys": keys}
     out.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
     count = len(keys) if depth == 1 else f"{sum(len(k) for k in keys.values())} keys in {len(keys)} sections"

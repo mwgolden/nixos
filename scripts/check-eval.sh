@@ -80,7 +80,7 @@ fi
 
 # Renders and evaluates every stub host for one template; 1 if any fails.
 check_template() {
-  local name=$1 out=$work/$1 pin rev narhash
+  local name=$1 out=$work/$1 pin rev narhash release catalogues=()
   mkdir -p "$out"
   local args=(-e "eval_dir=$out" -e "network_config_dir=$work/net" -e "template=$name")
   [ ${#types[@]} -gt 0 ] && args+=(-e "types=$(IFS=,; echo "${types[*]}")")
@@ -93,8 +93,18 @@ check_template() {
   # Every host has the same nixpkgs.json: the template's pin.
   pin=$(ls "$out"/*/nixpkgs.json | head -1)
   read -r rev narhash < <("$python" -c 'import json, sys; d = json.load(open(sys.argv[1])); print(d["rev"], d["narHash"])' "$pin")
-  echo "==> $name: evaluating against nixpkgs ${rev:0:7}"
-  if nix_run "$work/evaluate.sh" "$out" "$rev" "$narhash" "$work/eval.nix"; then
+  # The application settings catalogues for its release, to compare their
+  # versions with this pin's.
+  release=$(sed -n 's/.*system.stateVersion = "\([0-9.]*\)".*/\1/p' "$(ls "$out"/*/state-version.nix | head -1)")
+  mkdir -p "$out.catalogues"
+  for keys in roles/*/app-settings-keys."$release".json; do
+    [ -e "$keys" ] || continue
+    mkdir -p "$out.catalogues/$(basename "$(dirname "$keys")")"
+    cp "$keys" "$out.catalogues/$(basename "$(dirname "$keys")")/"
+    catalogues+=("$out.catalogues/$(basename "$(dirname "$keys")")/$(basename "$keys")")
+  done
+  echo "==> $name: evaluating against nixpkgs ${rev:0:7} (release $release)"
+  if nix_run "$work/evaluate.sh" "$out" "$rev" "$narhash" "$work/eval.nix" "${catalogues[@]}"; then
     echo "==> $name: every stub host evaluates against its nixpkgs (${rev:0:7})."
   else
     echo "==> $name: some stub hosts don't evaluate against its nixpkgs (${rev:0:7}): see above." >&2

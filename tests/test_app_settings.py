@@ -16,7 +16,7 @@ import unittest
 import yaml
 
 from test_network_config import FIXTURES, TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
-from site_fixture import write_site
+from site_fixture import TEMPLATES, write_site
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -66,14 +66,18 @@ class Parse(unittest.TestCase):
 
 
 class Validation(unittest.TestCase):
+    # The site's templates, so each host's release, and so its catalogue,
+    # is known: the fixture's hosts are all on nixos-2605 (26.05).
+    templates = TEMPLATES
+
     def setUp(self):
         self.files = load_networks()
 
     def errors(self, settings):
-        return nc.network_config_errors(self.files, TEMPLATE_VM_ID, TEMPLATE_IP, settings)
+        return nc.network_config_errors(self.files, self.templates, TEMPLATE_IP, settings)
 
     def warnings(self, settings):
-        return nc.network_config_warnings(self.files, TEMPLATE_VM_ID, TEMPLATE_IP, settings)
+        return nc.network_config_warnings(self.files, self.templates, TEMPLATE_IP, settings)
 
     def assertError(self, settings, fragment):
         found = self.errors(settings)
@@ -214,8 +218,9 @@ RUN_MODE = prod
         })
 
     def test_gitea_catalogue(self):
-        data = json.loads((ROOT / "roles" / "gitea" / "app-settings-keys.json").read_text())
+        data = json.loads((ROOT / "roles" / "gitea" / "app-settings-keys.26.05.json").read_text())
         self.assertEqual(data["package"], "gitea")
+        self.assertEqual(data["release"], "26.05")
         self.assertEqual(data["keys"]["migrations"]["ALLOW_LOCALNETWORKS"], "bool")
         self.assertNotIn("APP_NAME", json.dumps(data["keys"]))
 
@@ -838,6 +843,63 @@ class NixMoreTypes(unittest.TestCase):
                 else:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("no_such_setting", result.stderr)
+
+
+class CataloguePerRelease(unittest.TestCase):
+    """F13.4: a host's application settings are checked against its
+    template's release's catalogue, else the newest one, with a note."""
+
+    def setUp(self):
+        self.files = load_networks()
+        self.settings = gitea({"migrations": {"ALLOWED_DOMAINS": "git.lab.home.arpa"}})
+
+    def templates(self, release):
+        templates = json.loads(json.dumps(TEMPLATES))
+        templates["templates"]["nixos-2605"]["release"] = release
+        return templates
+
+    def warnings(self, release):
+        return nc.network_config_warnings(self.files, self.templates(release), TEMPLATE_IP, self.settings)
+
+    def test_catalogues_by_release(self):
+        found = nc.app_settings_catalogues("gitea")
+        self.assertIn("26.05", found)
+        self.assertTrue(all(c["release"] == r for r, c in found.items()))
+        self.assertEqual(nc.app_settings_catalogues("ldap"), {})
+        self.assertEqual(nc.app_settings_catalogue("ldap", "26.05"), (None, None, True))
+
+    def test_the_hosts_own_release(self):
+        self.assertEqual(self.warnings("26.05"), [])
+        catalogue, release, exact = nc.app_settings_catalogue("gitea", "26.05")
+        self.assertEqual((catalogue["release"], release, exact), ("26.05", "26.05", True))
+
+    def test_another_release_another_catalogue(self):
+        # Upstream renamed it; the key gitea on 26.11 knows is ALLOWED_HOST_LIST.
+        if "26.11" not in nc.app_settings_catalogues("gitea"):
+            self.skipTest("no 26.11 catalogue")
+        found = self.warnings("26.11")
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("ALLOWED_DOMAINS isn't a setting gitea", found[0])
+
+    def test_a_release_without_one_falls_back_to_the_newest(self):
+        newest = max(nc.app_settings_catalogues("gitea"), key=nc._release_key)
+        catalogue, release, exact = nc.app_settings_catalogue("gitea", "35.05")
+        self.assertEqual((release, exact), (newest, False))
+        found = [w for w in self.warnings("35.05") if "no catalogue" in w]
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("there's no catalogue of gitea's settings for release 35.05 yet, so they were checked "
+                      f"against release {newest}'s", found[0])
+        self.assertIn("scripts/app-settings-keys --template <a 35.05 template> gitea", found[0])
+
+    def test_unknown_release_takes_the_newest_without_a_note(self):
+        catalogue, release, exact = nc.app_settings_catalogue("gitea")
+        self.assertEqual(release, max(nc.app_settings_catalogues("gitea"), key=nc._release_key))
+        self.assertTrue(exact)
+
+    def test_the_spec_carries_the_newest(self):
+        spec = nc.app_settings_spec("gitea")
+        self.assertEqual(spec["catalogue_release"], max(nc.app_settings_catalogues("gitea"), key=nc._release_key))
+
 
 if __name__ == "__main__":
     unittest.main()
