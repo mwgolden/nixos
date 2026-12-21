@@ -44,6 +44,21 @@ class Filters(unittest.TestCase):
                 self.assertIn("Nothing was changed", stop["message"])
 
 
+class Verify(unittest.TestCase):
+    """F7.5: verify reports a stateVersion newer than the release."""
+
+    def test_problems(self):
+        file = nt.state_version_nix("26.05")
+        self.assertEqual(nt.state_version_problem(file, "26.05.20260918.cf9d2fb (Yarara)"), "")
+        self.assertEqual(nt.state_version_problem(file, "26.11.20261201.abcdef0 (Z)"), "")  # moved forward
+        newer = nt.state_version_problem(nt.state_version_nix("26.11"), "26.05.20260918.cf9d2fb (Yarara)")
+        self.assertIn("stateVersion 26.11 is newer than the release it runs, 26.05", newer)
+        self.assertIn("missing", nt.state_version_problem(None, "26.05.x"))
+        self.assertIn("doesn't set", nt.state_version_problem("{ }", "26.05.x"))
+        self.assertIn("isn't a NixOS release", nt.state_version_problem('{ system.stateVersion = "26.06"; }',
+                                                                         "26.05.x"))
+
+
 @unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
 class Task(unittest.TestCase):
     """roles/nixos_base/tasks/state-version.yml in a play on localhost,
@@ -114,6 +129,13 @@ class Wiring(unittest.TestCase):
         order = names(tasks)
         self.assertLess(order.index("Make sure the machine records its stateVersion"),
                         order.index("Install the shared NixOS configuration"))
+
+    def test_common_nix_imports_it_and_sets_nothing_itself(self):
+        # F7.4: the value is the machine's, in state-version.nix.
+        text = (ROOT / "modules" / "common.nix").read_text()
+        code = "\n".join(line.split("#")[0] for line in text.splitlines())
+        self.assertIn("./state-version.nix", code)
+        self.assertNotIn("stateVersion", code)
 
     def test_install_nix_writes_the_templates_release_before_installing(self):
         plays = yaml.safe_load((ROOT / "proxmox" / "scripts" / "install-nix.yaml").read_text())

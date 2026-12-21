@@ -8,7 +8,10 @@
   # trusts (pki-trust.nix). All written by roles/nixos_base from the
   # network's settings. app-settings.nix holds the host's application
   # settings, written for every host ({ } when its type takes none).
-  imports = [ ./ssh-trust.nix ./openbao-client.nix ./pki-trust.nix ./app-settings.nix ];
+  # state-version.nix holds system.stateVersion: the release the machine
+  # was first installed with, written once by the template's install or the
+  # first deploy (roles/nixos_base/tasks/state-version.yml) and never changed.
+  imports = [ ./ssh-trust.nix ./openbao-client.nix ./pki-trust.nix ./app-settings.nix ./state-version.nix ];
 
   environment.systemPackages = with pkgs; [
               python3
@@ -35,8 +38,4 @@
   };
 
   security.sudo.wheelNeedsPassword = false;
-
-  # Release this machine was first installed with. Leave it unchanged on
-  # upgrades: it decides data formats such as the PostgreSQL major version.
-  system.stateVersion = "26.05";
 }

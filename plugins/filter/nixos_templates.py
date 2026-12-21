@@ -194,6 +194,30 @@ def state_version_action(exists, nixos_version=""):
                        "then deploy again. Nothing was changed."}
 
 
+STATE_VERSION_RE = re.compile(r'system\.stateVersion\s*=\s*"([^"]*)"')
+
+
+def state_version_problem(text, nixos_version):
+    """What verify says about a VM's state-version.nix (its text, or None
+    when missing) and nixos-version, or "" when nothing is wrong. Its
+    stateVersion can't be newer than the release it runs: that can only
+    mean the file was edited (docs/plans/NIXOS-TEMPLATES.md, 3.4)."""
+    if text is None:
+        return "/etc/nixos/state-version.nix is missing; the next deploy writes it."
+    match = STATE_VERSION_RE.search(text)
+    if not match:
+        return "/etc/nixos/state-version.nix doesn't set system.stateVersion."
+    value, runs = match.group(1), _release_of(nixos_version)
+    try:
+        newer = release_key(value) > release_key(runs)
+    except ValueError:
+        return f"stateVersion '{value}' or the release '{runs}' isn't a NixOS release."
+    if newer:
+        return (f"stateVersion {value} is newer than the release it runs, {runs}: state-version.nix was edited. "
+                "Put back the release the machine was first installed with; never raise it.")
+    return ""
+
+
 def _release_of(nixos_version):
     """"26.05" from nixos-version's "26.05.20260918.cf9d2fb (Yarara)"."""
     return ".".join(str(nixos_version or "").split(".")[:2])
@@ -314,6 +338,7 @@ class FilterModule:
                 "scratch_errors": scratch_errors,
                 "state_version_nix": state_version_nix, "state_version_action": state_version_action,
                 "template_deploy_action": template_deploy_action,
+                "state_version_problem": state_version_problem,
                 "release_steps": release_steps, "release_eol": release_eol}
 
 
