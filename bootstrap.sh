@@ -131,6 +131,9 @@ template_env="$("$settings_python" plugins/filter/nixos_templates.py template-en
   || die "no such template (above)"
 eval "$template_env"
 echo "Template: $NIXLAB_TEMPLATE_NAME (NixOS $NIXLAB_TEMPLATE_RELEASE, VM $NIXLAB_TEMPLATE_VM_ID, nixpkgs ${NIXLAB_TEMPLATE_REV:0:7})"
+# Recorded in the ISO's .json file (scripts/build-iso).
+NIXLAB_CODE_COMMIT="$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)"
+export NIXLAB_CODE_COMMIT
 if $native_nix; then
   step "Building the installer ISO"
   iso_name="$(NIXOS_INSTALLER_AUTHORIZED_KEY="$installer_key" scripts/build-iso | tail -n 1)"
@@ -157,6 +160,7 @@ else
       -e NIXOS_INSTALLER_ADDRESS -e NIXOS_INSTALLER_PREFIX_LENGTH \
       -e NIXOS_INSTALLER_GATEWAY -e NIXOS_INSTALLER_NAMESERVER \
       -e NIXLAB_TEMPLATE_REV -e NIXLAB_TEMPLATE_NARHASH \
+      -e NIXLAB_TEMPLATE_NAME -e NIXLAB_TEMPLATE_RELEASE -e NIXLAB_CODE_COMMIT -e NIXLAB_UI_RUN \
       nixos-lab:nix \
       scripts/build-iso | tail -n 1
   )"

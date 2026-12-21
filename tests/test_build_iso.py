@@ -57,6 +57,26 @@ class BuildIso(unittest.TestCase):
         self.assertIn(f"--override-input nixpkgs github:NixOS/nixpkgs/{REV}"
                       f"?narHash=sha256-cFTsMQz8Hzn8MT49oaeLSHg62tE86NykugCWkeM2ypk%3D --no-write-lock-file", args)
 
+    def test_named_after_its_template_with_a_record(self):
+        # F11.1: nixos-installer-<template>-<store hash>.iso and its .json.
+        got = self.run_build(NIXLAB_TEMPLATE_REV=REV, NIXLAB_TEMPLATE_NARHASH=HASH, NIXLAB_TEMPLATE_NAME="nixos-2605",
+                             NIXLAB_TEMPLATE_RELEASE="26.05", NIXLAB_CODE_COMMIT="c0ffee", NIXLAB_UI_RUN="run-1")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        name = got.stdout.strip().splitlines()[-1]
+        self.assertEqual(name, "nixos-installer-nixos-2605-abcdefghijkl.iso")
+        import json
+        record = json.loads((self.work / "build" / f"{name}.json").read_text())
+        self.assertEqual({k: record[k] for k in ("template", "release", "rev", "narHash", "code_commit", "run", "size")},
+                         {"template": "nixos-2605", "release": "26.05", "rev": REV, "narHash": HASH,
+                          "code_commit": "c0ffee", "run": "run-1", "size": 3})
+        self.assertRegex(record["built"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(sorted(p.name for p in (self.work / "build").iterdir()), [name, f"{name}.json"])
+
+    def test_no_record_without_a_template(self):
+        got = self.run_build()
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual([p.name for p in (self.work / "build").iterdir()], ["nixos-installer-abcdefghijkl.iso"])
+
     def test_a_rev_needs_its_hash(self):
         got = self.run_build(NIXLAB_TEMPLATE_REV=REV)
         self.assertEqual(got.returncode, 1)
