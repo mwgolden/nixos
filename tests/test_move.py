@@ -760,9 +760,11 @@ class UIMachine(unittest.TestCase):
                 self.assertIs(t.get("changed_when"), False, t["name"])
 
     def test_the_venv_follows_the_systems_python(self):
+        # Made by python3.13 from /run/current-system/sw/bin, so a move
+        # changes its Python with the system's (F14.12, live).
         text = (ROOT / "playbooks" / "tasks" / "ui-host-install.yml").read_text()
-        self.assertIn('[ "$(readlink -f {{ ui_host_venv }}/bin/python)" = "$(readlink -f "$(command -v python3.13)")" ]',
-                      text)
+        self.assertIn('"PATH=/run/current-system/sw/bin"', text)
+        self.assertIn("python3.13 -m venv", text)
 
 
 if __name__ == "__main__":

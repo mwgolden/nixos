@@ -35,9 +35,9 @@
 # preflight, a build without switching, a snapshot of both its disks with
 # the UI stopped, the switch and a reboot, the UI's own checks
 # (tasks/ui-host-verify.yml), and the automatic rollback to its generation
-# before the move if anything fails. Then the install step as usual, which
-# remakes the virtualenv if the machine's Python changed. The UI is down
-# from the switch until its checks pass.
+# before the move if anything fails. Then the install step as usual (the
+# virtualenv's Python is the system's, so it follows the move). The UI is
+# down from the switch until its checks pass.
 #
 # It holds the template lock throughout, so the template isn't rebuilt
 # under it.
@@ -455,7 +455,6 @@
     - name: Record
       ansible.builtin.include_tasks: tasks/move-finish.yml
 
-    # As after any setup: the code is the same, but the virtualenv is made
-    # again if the machine's Python changed.
+    # As after any setup.
     - name: Install what the UI runs from
       ansible.builtin.import_tasks: tasks/ui-host-install.yml
