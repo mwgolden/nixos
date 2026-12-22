@@ -62,6 +62,65 @@ def release_eol_days(release, today, override=None):
     return (end - today).days
 
 
+# Freshness (docs/plans/NIXOS-TEMPLATES.md, 3.10, decision 11): a pin
+# behind its branch for more than this many days, and a release within
+# this many days of its end of life, need attention.
+FRESH_BEHIND_DAYS = 14
+EOL_WARN_DAYS = 60
+
+
+def _date(value):
+    try:
+        return datetime.date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def template_freshness(template, today, compare=None, hosts=(), newer=None):
+    """How current a template is, and why it needs attention, if it does.
+
+    template: resolve()'s result. today: a date. compare: what GitHub's
+    comparison of the pin with its branch gave ({ahead_by, behind_since,
+    url, checked, error}), or None when not known. hosts: the hosts on it,
+    [{name, rev}], rev from each VM's notes. newer: the name of a template
+    of a newer release, for the end of life message.
+
+    Returns {pin_date, pin_age_days, ahead_by, days_behind, compare_url,
+    checked, error, eol, eol_days, hosts_behind, attention, reasons}."""
+    pin = template.get("nixpkgs") or {}
+    branch = pin.get("branch") or f"nixos-{template.get('release')}"
+    pin_date = _date(pin.get("date"))
+    out = {"pin_date": pin.get("date"), "pin_age_days": (today - pin_date).days if pin_date else None,
+           "ahead_by": None, "days_behind": None, "compare_url": None, "checked": None, "error": None,
+           "eol": None, "eol_days": None, "hosts_behind": [], "reasons": []}
+    compare = compare or {}
+    out.update({k: compare.get(k) for k in ("checked", "error")})
+    out["compare_url"] = compare.get("url")
+    if compare.get("ahead_by") is not None:
+        out["ahead_by"] = int(compare["ahead_by"])
+        if out["ahead_by"] > 0:
+            since = _date(compare.get("behind_since")) or pin_date
+            out["days_behind"] = (today - since).days if since else None
+            if out["days_behind"] is not None and out["days_behind"] > FRESH_BEHIND_DAYS:
+                out["reasons"].append(f"{out['ahead_by']} commit{'s' if out['ahead_by'] != 1 else ''} on {branch} "
+                                      f"since its pin, for {out['days_behind']} days: update its pin.")
+    try:
+        out["eol"] = release_eol(template.get("release"), template.get("eol"))
+        out["eol_days"] = release_eol_days(template.get("release"), today, template.get("eol"))
+    except ValueError:
+        pass
+    if out["eol_days"] is not None and out["eol_days"] <= EOL_WARN_DAYS:
+        when = (f"ended {-out['eol_days']} days ago, on {out['eol']}" if out["eol_days"] < 0 else
+                f"is expected to end on {out['eol']}, in {out['eol_days']} days")
+        then = f"; move its hosts to {newer}" if newer else "; declare a template for the next release"
+        out["reasons"].append(f"NixOS {template.get('release')}'s support {when}{then}.")
+    out["hosts_behind"] = sorted(h["name"] for h in hosts or [] if h.get("rev") != pin.get("rev"))
+    if out["hosts_behind"]:
+        out["reasons"].append(f"Not on its pin: {', '.join(out['hosts_behind'])}.")
+    out["attention"] = bool(out["reasons"])
+    return out
+
+
 def resolve(templates, values, name=None):
     """The template called name (the default when None), with every layer
     merged in: {name, release, nixpkgs, vm_id, vm_name, eol, cores,
@@ -782,7 +841,7 @@ class FilterModule:
         return {
             "move_snapshots": move_snapshots, "move_snapshot_listings": move_snapshot_listings,
             "move_snapshot_hosts": move_snapshot_hosts,
-            "template_build_drift": template_build_drift, "template_release_errors": template_release_errors,
+            "template_build_drift": template_build_drift, "template_freshness": template_freshness, "template_release_errors": template_release_errors,
             "nixlab_template": nixlab_template, "template_errors": template_errors,
                 "scratch_errors": scratch_errors,
                 "state_version_nix": state_version_nix, "state_version_action": state_version_action,

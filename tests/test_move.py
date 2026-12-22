@@ -901,5 +901,54 @@ class TemplateEdits(unittest.TestCase):
         self.assertTrue(any("release can't change" in e for e in errors), errors)
 
 
+class FreshnessRules(unittest.TestCase):
+    """F15.9: section 3.10's attention rules for given dates and comparison results."""
+
+    import datetime as _dt
+    TODAY = _dt.date(2026, 9, 1)
+    T = {"name": "nixos-2605", "release": "26.05",
+         "nixpkgs": {"branch": "nixos-26.05", "rev": "a" * 40, "date": "2026-08-01"}}
+
+    def fresh(self, compare=None, hosts=(), today=None, newer=None, **over):
+        return nt.template_freshness(dict(self.T, **over), today or self.TODAY, compare, hosts, newer)
+
+    def test_pin_age(self):
+        got = self.fresh()
+        self.assertEqual((got["pin_age_days"], got["attention"], got["ahead_by"]), (31, False, None))
+        self.assertEqual((got["eol"], got["eol_days"]), ("2026-12-31", 121))
+
+    def test_behind_for_more_than_14_days(self):
+        self.assertFalse(self.fresh({"ahead_by": 0})["attention"])
+        self.assertFalse(self.fresh({"ahead_by": 40, "behind_since": "2026-08-18"})["attention"])  # 14 days
+        got = self.fresh({"ahead_by": 40, "behind_since": "2026-08-17", "url": "u"})
+        self.assertTrue(got["attention"])
+        self.assertEqual((got["days_behind"], got["compare_url"]), (15, "u"))
+        self.assertIn("40 commits on nixos-26.05", got["reasons"][0])
+        # Without the oldest commit's date, from the pin's.
+        self.assertEqual(self.fresh({"ahead_by": 1})["days_behind"], 31)
+
+    def test_end_of_life(self):
+        got = self.fresh(today=self._dt.date(2026, 11, 1), newer="nixos-2611")
+        self.assertTrue(got["attention"])
+        self.assertIn("expected to end on 2026-12-31, in 60 days; move its hosts to nixos-2611", got["reasons"][0])
+        self.assertFalse(self.fresh(today=self._dt.date(2026, 10, 31))["attention"])  # 61 days
+        past = self.fresh(today=self._dt.date(2027, 1, 5))
+        self.assertIn("ended 5 days ago", past["reasons"][0])
+        self.assertIn("declare a template for the next release", past["reasons"][0])
+        self.assertEqual(self.fresh(eol="2026-09-30")["eol_days"], 29)  # an eol: override
+
+    def test_hosts_not_on_the_pin(self):
+        hosts = [{"name": "lab.web", "rev": "a" * 40}, {"name": "lab.db", "rev": "b" * 40},
+                 {"name": "home.nats", "rev": "channel:" + "a" * 40}, {"name": "home.x", "rev": None}]
+        got = self.fresh(hosts=hosts)
+        self.assertEqual(got["hosts_behind"], ["home.nats", "home.x", "lab.db"])
+        self.assertTrue(got["attention"])
+
+    def test_github_error_is_kept(self):
+        got = self.fresh({"ahead_by": 3, "behind_since": "2026-08-02", "error": "GitHub couldn't be read: down"})
+        self.assertEqual(got["error"], "GitHub couldn't be read: down")
+        self.assertTrue(got["attention"])  # from the last result
+
+
 if __name__ == "__main__":
     unittest.main()

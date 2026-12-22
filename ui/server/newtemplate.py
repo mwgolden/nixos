@@ -59,8 +59,19 @@ def _branch_key(branch):
     return (int(m.group(1)), m.group(2)) if m else (0, "")
 
 
+def _pin(branch):
+    import sys
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent.parent / "scripts"))
+    import template_pin
+    try:
+        return template_pin.pin(branch)
+    except template_pin.PinError as err:
+        raise TemplateFormError(str(err), 502)
+
+
 class NewTemplates:
-    def __init__(self, root, networks, proxmox, branches=list_branches, max_age=3600, clock=time.monotonic):
+    def __init__(self, root, networks, proxmox, branches=list_branches, max_age=3600, clock=time.monotonic,
+                 pin=_pin):
         self.root = pathlib.Path(root)
         self.networks = networks  # the branch's files, as the editor has them
         self.proxmox = proxmox
@@ -70,6 +81,8 @@ class NewTemplates:
         self.mutex = threading.Lock()
         self.cached = None
         self.tpl = load_filter(self.root, "nixos_templates")
+        self.pin = pin
+        self.pending_pins = {}  # template -> the nixpkgs block Update pin... made, until saved
 
     # The form
 
@@ -268,6 +281,40 @@ class NewTemplates:
         except editor.EditError as err:
             raise TemplateFormError(f"site/templates.yaml can't be changed: {err}", 409)
         return path, old, new
+
+    # Update pin... (F15.9)
+
+    def new_pin(self, name):
+        """Pins the head of the template's branch: {old, new, compare_url,
+        unchanged}. Kept until saved. Raises TemplateFormError."""
+        entry = (self._templates().get("templates") or {}).get(name)
+        if not isinstance(entry, dict):
+            raise TemplateFormError(f"There is no template '{name}' in the branch's site/templates.yaml.", 404)
+        old = dict(entry.get("nixpkgs") or {})
+        branch = old.get("branch") or f"nixos-{entry.get('release')}"
+        block = self.pin(branch)
+        if block.get("branch") != branch:
+            raise TemplateFormError(f"The pin is for {block.get('branch')}, not {branch}.", 502)
+        self.pending_pins[name] = block
+        return {"old": old, "new": block, "unchanged": block.get("rev") == old.get("rev"),
+                "compare_url": f"https://github.com/NixOS/nixpkgs/compare/{old.get('rev')}...{block.get('rev')}"
+                if old.get("rev") else None}
+
+    def pin_text(self, name):
+        """(path, old, new text of site/templates.yaml, block) with the pin
+        new_pin made. Raises TemplateFormError."""
+        block = self.pending_pins.get(name)
+        if block is None:
+            raise TemplateFormError(f"There's no new pin for {name}: pin it again.", 409)
+        entry = (self._templates().get("templates") or {}).get(name)
+        if not isinstance(entry, dict):
+            raise TemplateFormError(f"There is no template '{name}' in the branch's site/templates.yaml.", 404)
+        if (entry.get("nixpkgs") or {}).get("rev") == block["rev"]:
+            raise TemplateFormError(f"{name} is pinned to {block['rev'][:12]} already.", 409)
+        path = self.networks.dir / "site" / "templates.yaml"
+        old = path.read_text()
+        new = editor.apply(old, [{"op": "set", "path": ["templates", name, "nixpkgs"], "value": block}])
+        return path, old, new, block
 
     def check_saved(self, new):
         """The problems every network file would have with new as site/templates.yaml."""

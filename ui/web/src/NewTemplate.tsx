@@ -313,3 +313,73 @@ export function EditTemplateDialog({ t, onClose, onSaved }: {
     </div>
   );
 }
+
+/** Update pin… on a template's card: the head of its branch, pinned, shown beside the pin it has, then saved. */
+export function UpdatePinDialog({ t, onClose, onSaved }: {
+  t: import("./api").TemplateCard;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+}) {
+  const [got, setGot] = useState<Awaited<ReturnType<typeof api.pinTemplate>> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [details, setDetails] = useState<string[]>([]);
+  const [busy, setBusy] = useState(true);
+  const branch = t.nixpkgs.branch ?? `nixos-${t.release}`;
+
+  useEffect(() => {
+    api.pinTemplate(t.name).then(setGot).catch((e) => setError(e.message)).finally(() => setBusy(false));
+  }, [t.name]);
+
+  const save = async () => {
+    setBusy(true); setError(null); setDetails([]);
+    try {
+      const r = await api.savePin(t.name);
+      onSaved(`${t.name} is pinned to ${r.pin.rev.slice(0, 12)} (${r.pin.date})${r.commit ? `, committed as ${r.commit.slice(0, 12)}` : ""}${
+        r.commit_error ? `. ${r.commit_error}` : ""}${r.push_error ? `. Not pushed: ${r.push_error}` : ""}. ` +
+        "Its hosts are unchanged: make and select a release, then update them with Update hosts on " + t.name + "…. " +
+        "Rebuilding the template is optional: new hosts take the new pin on their first deploy.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setDetails(e instanceof ApiError ? e.details : []);
+    } finally { setBusy(false); }
+  };
+
+  const row = (label: string, b: Partial<import("./api").PinBlock> | undefined) => (
+    <><dt>{label}</dt><dd>{b?.rev ? <code title={b.rev}>{b.rev.slice(0, 12)}</code> : "none"}{b?.date && <span className="muted"> · {b.date}</span>}</dd></>
+  );
+
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="update-pin-title"
+         onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
+      <div className="dialog-box">
+        <h2 id="update-pin-title">Update {t.name}'s pin</h2>
+        <p className="muted small">
+          Pins the head of <code>{branch}</code> and checks its hash, then saves it in the branch's{" "}
+          <code>site/templates.yaml</code>. No host changes: each is updated afterwards, with its own snapshot.
+        </p>
+        {busy && !got && !error && <p className="muted">Pinning the head of {branch}… this takes a minute or two.</p>}
+        {got && (
+          <>
+            <dl className="facts">
+              {row("Now", got.old)}
+              {row("New", got.new)}
+            </dl>
+            {got.unchanged ? <div className="notice ok-notice">{t.name} is on the head of {branch} already.</div>
+              : got.compare_url && <p><a href={got.compare_url} target="_blank" rel="noreferrer">What changed on GitHub</a></p>}
+          </>
+        )}
+        {error && (
+          <div className="notice error" role="alert">
+            {error}
+            {details.length > 0 && <ul>{details.map((m, i) => <li key={i}>{m}</li>)}</ul>}
+          </div>
+        )}
+        <div className="actions">
+          <button onClick={onClose}>Close</button>
+          <span className="spacer" />
+          <button className="primary" onClick={save} disabled={busy || !got || got.unchanged}>Save pin</button>
+        </div>
+      </div>
+    </div>
+  );
+}

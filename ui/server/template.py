@@ -32,7 +32,7 @@ def _tagged(vm, prefix):
 
 class Template:
     def __init__(self, root, settings, proxmox, locks, check_max_age=30, clock=time.monotonic,
-                 network_configs=None):
+                 network_configs=None, freshness=None, today=None):
         self.root = pathlib.Path(root)
         self.settings = settings
         self.proxmox = proxmox
@@ -45,6 +45,9 @@ class Template:
         self.checked = None
         self.checked_at = None
         self.tpl = load_filter(self.root, "nixos_templates")
+        # The GitHub comparison (freshness.Freshness), or None to skip it.
+        self.freshness = freshness
+        self.today = today or datetime.date.today
         self.nc = load_filter(self.root, "network_config")
 
     # The declared templates
@@ -121,6 +124,43 @@ class Template:
             out.setdefault(name, []).append({"id": host, "vm_id": vm_ids.get(host)})
         return out
 
+    def _host_revs(self, vms):
+        """[{name, rev}] for host VMs, from each one's notes: the pin a
+        pinned host runs, channel:<rev> for one on its channel, None when
+        the notes don't say or can't be read."""
+        out = []
+        for vm in vms:
+            try:
+                ran = self.nc.recorded_nixpkgs((self.proxmox.config(vm["vmid"]) or {}).get("description"))
+            except Exception:  # noqa: BLE001 - not known, so counted as not on the pin
+                ran = {}
+            rev = ran.get("rev") if ran.get("pinned") else (f"channel:{ran['rev']}" if ran.get("rev") else None)
+            name = f"{_tagged(vm, 'net-')}.{vm['name']}" if _tagged(vm, "net-") else vm["name"]
+            out.append({"name": name, "rev": rev})
+        return out
+
+    def _fresh(self, name, t, templates, on_vms):
+        """template_freshness for one template, with the cached comparison."""
+        pin = t.get("nixpkgs") or {}
+        compare = self.freshness.compare(pin.get("branch"), pin.get("rev")) if self.freshness else None
+        newer = next((n for n, o in sorted(templates.items(), key=lambda kv: self._order(kv[1]), reverse=True)
+                      if self._order(o) > self._order(t)), None)
+        return self.tpl.template_freshness(t, self.today(), compare, self._host_revs(on_vms), newer)
+
+    def attention(self):
+        """The templates that need attention, for the navigation's badge:
+        {count, templates: [{name, reasons}]}."""
+        _, templates = self.declared()
+        state = self.proxmox.vms()
+        vms = state["vms"] if state["available"] else []
+        hosts = [v for v in vms if "nixlab" in _tags(v) and not v.get("template") and not set(_tags(v)) & NOT_HOSTS]
+        out = []
+        for name, t in sorted(templates.items()):
+            fresh = self._fresh(name, t, templates, [v for v in hosts if _tagged(v, "tpl-") == name])
+            if fresh["attention"]:
+                out.append({"name": name, "reasons": fresh["reasons"]})
+        return {"count": len(out), "templates": out}
+
     def _order(self, template):
         try:
             return self.tpl.release_key(template.get("release"))
@@ -153,6 +193,8 @@ class Template:
                           for k in self.tpl.BUILD_KEYS},
                 # Settings the file has now that its VM wasn't built with: rebuild to apply.
                 "drift": [],
+                # How current it is (3.10); without Proxmox, without its hosts.
+                "freshness": None,
             }
             if state["available"]:
                 config = {}
@@ -166,8 +208,11 @@ class Template:
                     card["drift"] = self.tpl.template_build_drift(t, config)
                 on = [v for v in hosts if _tagged(v, "tpl-") == name]
                 card["state"] = self.tpl.template_state(t, found, bool(on or asking.get(name)))
+                card["freshness"] = self._fresh(name, t, templates, on)
                 card["hosts_on"] = [{"vmid": v["vmid"], "name": v["name"], "network": _tagged(v, "net-"),
                                      "asks": files_ask.get(f"{_tagged(v, 'net-')}.{v['name']}")} for v in on]
+            if card["freshness"] is None:
+                card["freshness"] = self._fresh(name, t, templates, [])
             for host in asking.get(name, []):
                 vm_found = by_id.get(host["vm_id"]) if host["vm_id"] is not None else None
                 card["hosts_asking"].append({**host, "deployed": vm_found is not None,

@@ -27,6 +27,7 @@ from .runs import RunError, Runs
 from .sshcert import CertError, Certificates
 from .newtemplate import NewTemplates, TemplateFormError
 from .site import SiteError, SiteSettings
+from .freshness import Freshness
 from .template import Template
 from . import totp
 from .users import ROLES, AccountError, Accounts
@@ -188,7 +189,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     locks = Locks(root)
     if template is None:
         template = Template(root, settings, proxmox, locks,
-                            network_configs=lambda: Networks(root, directory=selected_dir(root))._configs())
+                            network_configs=lambda: Networks(root, directory=selected_dir(root))._configs(),
+                            freshness=Freshness(root))
     if runs is None:
         runs = Runs(root, networks, locks, templates=template.declared)
     new_templates = NewTemplates(root, networks, proxmox)
@@ -1026,6 +1028,33 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 result["push_error"] = repo.push()
         return result
 
+    @api.post("/api/templates/{name}/pin")
+    def pin_template(name: str):
+        """Update pin...: pins the head of the template's branch, to show
+        before it's saved. Needs Nix; it can take a minute."""
+        try:
+            return new_templates.new_pin(name)
+        except TemplateFormError as err:
+            return form_error(err)
+
+    @api.put("/api/templates/{name}/pin")
+    def save_pin(name: str, raw: Request):
+        """Saves the pin Update pin... made: site/templates.yaml, checked
+        with every network file, committed. Hosts are unchanged."""
+        busy = locks.busy("template")
+        if busy:
+            return JSONResponse({"detail": f"Not saved while the template lock is held. {busy}"}, status_code=409)
+        try:
+            path, old, new, block = new_templates.pin_text(name)
+        except TemplateFormError as err:
+            return form_error(err)
+        result = save_site_templates(path, new, f"site: pin template {name} to {block['rev'][:12]} ({block['date']})",
+                                     raw)
+        if isinstance(result, dict):
+            new_templates.pending_pins.pop(name, None)
+            result.update(name=name, pin=block)
+        return result
+
     @api.put("/api/templates/{name}/settings")
     def edit_template(name: str, request: dict, raw: Request):
         """Changes a declared template's build settings in the branch's
@@ -1110,6 +1139,11 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             return template.update_plan(runs.files_for("template-update"), name)
         except RunError as err:
             return run_error(err)
+
+    @api.get("/api/templates-attention")
+    def templates_attention():
+        """The templates that need attention, for the navigation's badge."""
+        return template.attention()
 
     @api.get("/api/snapshots")
     def move_snapshots():

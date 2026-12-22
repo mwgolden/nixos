@@ -8,7 +8,7 @@ import { api, type RunRequest, type TemplateCard, type TemplatesStatus, type Upd
 import { DESTROY_OFF_TITLE, DestroyArmed } from "./Destroy";
 import { useCan } from "./Role";
 import { ConfirmDialog, useStartRun } from "./Runs";
-import { EditTemplateDialog, NewTemplateDialog } from "./NewTemplate";
+import { EditTemplateDialog, NewTemplateDialog, UpdatePinDialog } from "./NewTemplate";
 import { SnapshotsSection } from "./Snapshots";
 
 const STATE_LABELS: Record<string, [string, string]> = {
@@ -39,6 +39,7 @@ export function TemplatesPage() {
   const [updating, setUpdating] = useState<TemplateCard | null>(null);
   const [declaring, setDeclaring] = useState<{ resume?: string } | null>(null);
   const [editing, setEditing] = useState<TemplateCard | null>(null);
+  const [pinning, setPinning] = useState<TemplateCard | null>(null);
   const [declared, setDeclared] = useState<string | null>(null);
   const isAdmin = useCan("admin");
   const { start, error: startError, starting } = useStartRun();
@@ -66,6 +67,10 @@ export function TemplatesPage() {
       </p>
       {error && <div className="notice error" role="alert">{error.message}</div>}
       {declared && <div className="notice ok-notice">{declared}</div>}
+      {pinning && (
+        <UpdatePinDialog t={pinning} onClose={() => setPinning(null)}
+                         onSaved={(m) => { setPinning(null); setDeclared(m); load(); }} />
+      )}
       {editing && (
         <EditTemplateDialog t={editing} onClose={() => setEditing(null)}
                             onSaved={(m) => { setEditing(null); setDeclared(m); load(); }} />
@@ -89,7 +94,8 @@ export function TemplatesPage() {
               {data.templates.map((t) => (
                 <TemplateCardView key={t.name} t={t} data={data} starting={starting}
                                   start={start} onRebuild={() => setRebuilding(t)} onUpdate={() => setUpdating(t)}
-                                  onEdit={() => { setDeclared(null); setEditing(t); }} />
+                                  onEdit={() => { setDeclared(null); setEditing(t); }}
+                                  onPin={() => { setDeclared(null); setPinning(t); }} />
               ))}
             </div>
           )}
@@ -231,7 +237,7 @@ function UpdateDialog({ t, onClose, onConfirm }: {
   );
 }
 
-function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdit }: {
+function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdit, onPin }: {
   t: TemplateCard;
   data: TemplatesStatus;
   starting: boolean;
@@ -239,7 +245,9 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
   onRebuild: () => void;
   onUpdate: () => void;
   onEdit: () => void;
+  onPin: () => void;
 }) {
+  const f = t.freshness;
   const { armed } = useContext(DestroyArmed);
   const isAdmin = useCan("admin");
   const state = t.state?.state;
@@ -262,11 +270,27 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
       </div>
       <dl className="facts">
         <dt>Release</dt>
-        <dd>NixOS {t.release}{t.eol && <span className="muted"> · end of life expected {t.eol}</span>}</dd>
+        <dd>NixOS {t.release}</dd>
+        <dt>Support</dt>
+        <dd>
+          {f?.eol ? <>expected to end {f.eol}{f.eol_days !== null && (
+            <span className={f.eol_days <= 60 ? "" : "muted"}> · {f.eol_days < 0 ? `${-f.eol_days} days ago` : `in ${f.eol_days} days`}</span>
+          )}</> : t.eol ?? "unknown"}
+        </dd>
         <dt>Pin</dt>
         <dd>
           {t.nixpkgs.rev ? <code title={t.nixpkgs.rev}>{t.nixpkgs.rev.slice(0, 12)}</code> : "none"}
-          {t.nixpkgs.date && <span className="muted"> · {t.nixpkgs.date}</span>}
+          {t.nixpkgs.date && <span className="muted"> · {t.nixpkgs.date}{f?.pin_age_days != null && `, ${f.pin_age_days} days old`}</span>}
+        </dd>
+        <dt>Branch</dt>
+        <dd>
+          {!f || f.ahead_by === null ? <span className="muted">{f?.error ?? "not compared yet"}</span>
+            : f.ahead_by === 0 ? <>the pin is its head</>
+            : <><a href={f.compare_url ?? undefined} target="_blank" rel="noreferrer">
+                {f.ahead_by.toLocaleString()} commit{f.ahead_by === 1 ? "" : "s"} since the pin
+              </a>{f.days_behind != null && <span className="muted"> · for {f.days_behind} days</span>}</>}
+          {f?.checked && <span className="muted small"> · GitHub read {new Date(f.checked).toLocaleDateString()}</span>}
+          {f?.error && f.ahead_by !== null && <div className="muted small">{f.error}: this is what it last knew.</div>}
         </dd>
         <dt>VM</dt>
         <dd>
@@ -279,6 +303,11 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
       </dl>
       {t.state && state !== "checked" && <p className="muted small">{t.state.message}</p>}
       {t.error && <p className="card-note">{t.error}</p>}
+      {f && f.reasons.length > 0 && (
+        <div className="notice warn small" role="status">
+          <ul className="flush">{f.reasons.map((m, i) => <li key={i}>{m}</li>)}</ul>
+        </div>
+      )}
       {t.drift.length > 0 && (
         <div className="notice warn small">
           Rebuild to apply: {t.drift.map((d, i) => (
@@ -341,6 +370,7 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
             </button>
           )}
           <button onClick={onEdit} disabled={starting}>Edit settings…</button>
+          <button onClick={onPin} disabled={starting}>Update pin…</button>
           {exists && (
             <button className="danger" disabled={buildBlocked || starting || !armed}
                     title={!armed ? DESTROY_OFF_TITLE : buildTitle} onClick={onRebuild}>

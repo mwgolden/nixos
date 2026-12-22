@@ -331,7 +331,26 @@ export interface TemplateCard {
   build: Record<string, { value: string | number | null; own: boolean; inherited: string | number | null; from: string }>;
   // Settings the file has now that its VM wasn't built with: they apply at its next build.
   drift: { key: string; file: string | number; vm: string | number }[];
+  freshness: TemplateFreshness | null;
 }
+
+/** How current a template is (docs/plans/NIXOS-TEMPLATES.md, 3.10). */
+export interface TemplateFreshness {
+  pin_date: string | null;
+  pin_age_days: number | null;
+  ahead_by: number | null; // commits on the branch since the pin; null when GitHub was never read
+  days_behind: number | null;
+  compare_url: string | null;
+  checked: string | null; // when GitHub was last read
+  error: string | null; // GitHub couldn't be read: the rest is what it last knew
+  eol: string | null;
+  eol_days: number | null;
+  hosts_behind: string[];
+  attention: boolean;
+  reasons: string[];
+}
+
+export interface PinBlock { branch: string; rev: string; narHash: string; date: string }
 
 export interface MoveSnapshot {
   vmid: number;
@@ -747,6 +766,13 @@ export const api = {
     }),
   templates: (refresh = false) => call<TemplatesStatus>(`/api/templates${refresh ? "?refresh=true" : ""}`),
   snapshots: () => call<MoveSnapshots>("/api/snapshots"),
+  templatesAttention: () => call<{ count: number; templates: { name: string; reasons: string[] }[] }>("/api/templates-attention"),
+  pinTemplate: (name: string) =>
+    call<{ old: Partial<PinBlock>; new: PinBlock; unchanged: boolean; compare_url: string | null }>(
+      `/api/templates/${encodeURIComponent(name)}/pin`, { method: "POST" }),
+  savePin: (name: string) =>
+    call<{ name: string; pin: PinBlock; commit: string | null; commit_error: string | null; push_error: string | null }>(
+      `/api/templates/${encodeURIComponent(name)}/pin`, { method: "PUT" }),
   site: () => call<SiteState>("/api/site"),
   sitePreview: (body: SiteRequest) => call<SitePreview>("/api/site/preview", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),

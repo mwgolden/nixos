@@ -67,7 +67,9 @@ export function App() {
         <nav>
           <a href="#/" aria-current={route.length === 0 || route[0] === "networks" ? "page" : undefined}>Networks</a>
           <a href="#/releases" aria-current={route[0] === "releases" ? "page" : undefined}>Releases</a>
-          <a href="#/templates" aria-current={route[0] === "templates" || route[0] === "template" ? "page" : undefined}>Templates</a>
+          <a href="#/templates" aria-current={route[0] === "templates" || route[0] === "template" ? "page" : undefined}>
+            Templates<TemplatesBadge />
+          </a>
           <a href="#/runs" aria-current={route[0] === "runs" ? "page" : undefined}>Runs</a>
           <a href="#/ssh" aria-current={route[0] === "ssh" ? "page" : undefined}>SSH certificates</a>
           <a href="#/admin" aria-current={["admin", "secrets", "accounts", "remote"].includes(route[0]) ? "page" : undefined}>Admin</a>
@@ -665,3 +667,20 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
     </>
   );
 }
+
+/** Beside Templates in the navigation: how many templates need attention
+ * (an old pin, an end of life near, hosts not on the pin), read every ten minutes. */
+function TemplatesBadge() {
+  const [found, setFound] = useState<{ count: number; templates: { name: string; reasons: string[] }[] } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => api.templatesAttention().then((d) => alive && setFound(d)).catch(() => {});
+    load();
+    const timer = window.setInterval(load, 600_000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
+  if (!found || found.count === 0) return null;
+  const title = found.templates.map((t) => `${t.name}: ${t.reasons.join(" ")}`).join("\n");
+  return <> <span className="badge warn" title={title} aria-label={`${found.count} need attention`}>{found.count}</span></>;
+}
+
