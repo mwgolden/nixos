@@ -518,11 +518,20 @@ function applies(prop: SchemaProp, settings: Json, props: Record<string, SchemaP
 }
 
 /** A host's own fields and its type's settings. Changes go to onChange as edits at paths in the file. */
-export function HostFields({ index, host, schemas, netType, onChange, problems = [], hosts = [] }: {
+/** A template: field's choices: each declared template, labelled with its release. */
+export function templateSpec(schemas: Schemas, fallback: string | null | undefined, help: string, current?: Json): FieldSpec {
+  const names = (schemas.templates ?? []).map((t) => t.name);
+  // A name the file has that isn't declared stays choosable, so the field shows it (the checks flag it).
+  if (typeof current === "string" && current && !names.includes(current)) names.push(current);
+  return { label: "template", kind: "select", options: names, placeholder: fallback || "none declared", help };
+}
+
+export function HostFields({ index, host, schemas, netType, netTemplate, onChange, problems = [], hosts = [] }: {
   index: number;
   host: Json;
   schemas: Schemas;
   netType: string;
+  netTemplate?: string; // the network's template:, which the host takes when it has none
   onChange: (changes: Change[]) => void;
   problems?: string[]; // the checks' messages about this host, shown at their fields
   hosts?: Json[]; // the network's hosts, for settings that name one
@@ -538,7 +547,11 @@ export function HostFields({ index, host, schemas, netType, onChange, problems =
   const ctx: Ctx = { settings, hosts, problems, onChange };
   const entries = Object.entries(props).filter(([, p]) => supported(p));
   const shown = entries.filter(([k, p]) => isSet(settings[k]) || (applies(p, settings, props) && (advanced || !p["x-advanced"])));
-  const hiddenAdvanced = entries.filter(([k, p]) => p["x-advanced"] && !isSet(settings[k]) && applies(p, settings, props)).length;
+  // The host's own advanced field: template (docs/plans/NIXOS-TEMPLATES.md, 3.3).
+  const templateHidden = !isSet(host?.template) && !advanced;
+  const hiddenAdvanced = entries.filter(([k, p]) => p["x-advanced"] && !isSet(settings[k]) && applies(p, settings, props)).length
+    + (!isSet(host?.template) ? 1 : 0);
+  const fallback = netTemplate ? `${netTemplate}, the network's` : schemas.default_template;
   const complex = Object.entries(props).filter(([k, p]) => !supported(p) && isSet(settings[k]));
   const extra = Object.keys(settings).filter((k) => !props[k]);
   const hostProblem = (key: string) => {
@@ -577,6 +590,13 @@ export function HostFields({ index, host, schemas, netType, onChange, problems =
                  : [v === undefined ? del([...path, "data_disk", "size_gb"]) : set([...path, "data_disk", "size_gb"], v)])} />
         <Field spec={{ label: "data_disk.storage", kind: "text", placeholder: "local-lvm", help: "The Proxmox storage the data disk goes on." }}
                value={host?.data_disk?.storage} onCommit={setAt(["data_disk", "storage"])} />
+        {!templateHidden && (
+          <Field spec={templateSpec(schemas, fallback,
+                   "The NixOS template it's cloned from, or, once its VM exists, the one it should run. Changing it on a host that exists needs a move.",
+                   host?.template)}
+                 value={host?.template ?? ""} onCommit={(v) => setAt(["template"])(v === "" ? undefined : v)}
+                 problem={hostProblem("template")} />
+        )}
       </div>
       {schema && entries.length > 0 && (
         <>
@@ -587,12 +607,12 @@ export function HostFields({ index, host, schemas, netType, onChange, problems =
               <Setting key={key} name={key} prop={prop} value={settings[key]} path={[...path, "settings", key]} ctx={ctx} />
             ))}
           </div>
-          {(hiddenAdvanced > 0 || advanced) && (
-            <button type="button" className="link-button" onClick={() => setAdvanced(!advanced)} aria-expanded={advanced}>
-              {advanced ? "Hide advanced settings" : `Show advanced settings (${hiddenAdvanced})`}
-            </button>
-          )}
         </>
+      )}
+      {(hiddenAdvanced > 0 || advanced) && (
+        <button type="button" className="link-button" onClick={() => setAdvanced(!advanced)} aria-expanded={advanced}>
+          {advanced ? "Hide advanced settings" : `Show advanced settings (${hiddenAdvanced})`}
+        </button>
       )}
       {complex.length > 0 && (
         <p className="muted small">

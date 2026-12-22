@@ -400,6 +400,26 @@ class NetworksApi(UiTestCase):
         moved = [w for w in result["warnings"] if "its template changes from nixos-2605 to nixos-2611" in w]
         self.assertTrue(moved, result["warnings"])
         self.assertTrue(all(w.startswith("host lab.") for w in moved))
+        # F15.2: the same, as data for the review; the review hides the
+        # warnings that start "host <id>: its template changes".
+        changes = result["template_changes"]
+        self.assertEqual(len(changes), len(moved))
+        self.assertTrue(all(c["old"] == "nixos-2605" and c["new"] == "nixos-2611" for c in changes))
+        self.assertTrue(all(any(w.startswith(f"host {c['host']}: its template changes") for w in moved)
+                            for c in changes))
+        # A host naming its own template keeps it, so it isn't listed.
+        kept = text.replace("  - name: router\n", "  - name: router\n    template: nixos-2605\n", 1)
+        self.assertIn("template: nixos-2605", kept)
+        again = self.client.post("/api/validate", json={"name": "lab", "text": kept}, headers=ORIGIN).json()
+        self.assertEqual([c["host"] for c in again["template_changes"]],
+                         [c["host"] for c in changes if c["host"] != "lab.router"])
+        self.assertEqual(self.client.get("/api/schema").json()["templates"],
+                         [{"name": "nixos-2605", "release": "26.05"}, {"name": "nixos-2611", "release": "26.11"}])
+
+    def test_unchanged_file_has_no_template_changes(self):
+        text = (self.repo / "networks" / "lab.yaml").read_text()
+        result = self.client.post("/api/validate", json={"name": "lab", "text": text}, headers=ORIGIN).json()
+        self.assertEqual(result["template_changes"], [])
 
     def test_validate_new_file(self):
         data = self.client.post("/api/validate", json={"name": "fresh", "text": "network:\n  name: fresh\n"},

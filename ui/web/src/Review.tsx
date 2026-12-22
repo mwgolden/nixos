@@ -101,6 +101,9 @@ function ReviewStage({ draft, network, focus, canDeploy, releases, deployBlocked
   const removed = hosts.remove ?? [];
   const changed = hosts.change ?? [];
   const problems = [...state.errors, ...state.other_errors];
+  const moves = state.template_changes ?? [];
+  // Shown as the list below rather than again as warnings.
+  const warnings = state.warnings.filter((m) => !moves.some((c) => m.startsWith(`host ${c.host}: its template changes`)));
   const apps = Object.entries(state.app_settings ?? {}).filter(([, f]) => f.changed);
   const appHosts = state.changes?.app_settings ?? [];
   const touched = [...new Set([...added, ...changed, ...appHosts])];
@@ -134,12 +137,26 @@ function ReviewStage({ draft, network, focus, canDeploy, releases, deployBlocked
               <div className="muted small">They apply when each host is next deployed.</div></dd></>}
           </dl>
         )}
+        {moves.length > 0 && (
+          <section className="messages warn">
+            <h3>Template changes</h3>
+            <ul>
+              {moves.map((c) => (
+                <li key={c.host}><code>{c.host}</code>: <code>{c.old ?? "none"}</code> → <code>{c.new ?? "none"}</code></li>
+              ))}
+            </ul>
+            <p className="flush small">
+              Each of these hosts needs a move to its new template. Until then a deploy stops at it, before changing
+              anything. Hosts whose VMs don't exist yet are cloned from the new template.
+            </p>
+          </section>
+        )}
         {stranded.map((h) => <Stranded key={h} host={h} added={added} draft={draft} />)}
         {problems.length > 0 && (
           <section className="messages error"><h3>Problems, fix them to save</h3><ul>{problems.map((m, i) => <li key={i}>{m}</li>)}</ul></section>
         )}
-        {state.warnings.length > 0 && (
-          <section className="messages warn"><h3>Warnings</h3><ul>{state.warnings.map((m, i) => <li key={i}>{m}</li>)}</ul></section>
+        {warnings.length > 0 && (
+          <section className="messages warn"><h3>Warnings</h3><ul>{warnings.map((m, i) => <li key={i}>{m}</li>)}</ul></section>
         )}
         {draft.saveError && (
           <div className="notice error" role="alert">

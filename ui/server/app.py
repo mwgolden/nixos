@@ -542,7 +542,9 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 # catalogue of known keys; types without them are left out.
                 "app_settings": {kind: spec for kind in networks.nc.HOST_TYPES
                                  if (spec := networks.nc.app_settings_spec(kind)) is not None},
-                "next_vm_id": networks.next_vm_id()}
+                "next_vm_id": networks.next_vm_id(),
+                # The branch's declared templates, for the template: fields.
+                **networks.template_choices()}
 
     @api.post("/api/networks/{name}/preview")
     def preview(name: str, request: PreviewRequest):

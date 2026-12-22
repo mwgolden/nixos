@@ -121,7 +121,7 @@ hosts:
 A host uses its own `template:`, else its network's, else the site's `default`. The name must be declared in `site/templates.yaml`.
 
 - **A new VM** is cloned from its template's VM, which must exist, be a Proxmox template and have a cloud-init drive. It gets the template's CPU type unless it sets `cpu:`, and starts with the cores and memory the template was built with unless it sets its own.
-- **An existing VM is never recloned.** For it, `template:` is the release it should run. Changing it, or changing the site's `default` for hosts that don't set their own, asks for a move to the other template (section 4 of the plan). The web UI's checks list every host a change moves before you save.
+- **An existing VM is never recloned.** For it, `template:` is the release it should run. Changing it, or changing the site's `default` for hosts that don't set their own, asks for a move to the other template (section 4 of the plan). The web UI's checks list every host a change moves before you save, and its review lists them again with their old and new templates. In the editor's form, `template` is a list of the declared templates on the network and, under "Show advanced settings", on each host; empty means the network's, else the default.
 
 Checked against what each VM runs (the `nixpkgs:` line a deploy writes in its Proxmox notes):
 

@@ -240,14 +240,66 @@ def apply(text, changes):
                 nested = [i for i, k in enumerate(parent) if isinstance(parent[k], (dict, list))]
                 if nested:
                     parent.insert(nested[0], key, value)
+                    _move_trailing_comment(parent, nested[0], key)
                     continue
             parent[key] = value
         elif parent is not None:
             if isinstance(parent, list) and isinstance(key, int) and -len(parent) <= key < len(parent):
                 del parent[key]
             elif isinstance(parent, dict) and key in parent:
+                _keep_comment_lines(parent, key)
                 del parent[key]
     return dump(doc, text)
+
+
+def _move_trailing_comment(parent, index, key):
+    """After inserting key at index: the comment lines that came before the
+    key it was put in front of are kept by ruamel at the end of the key
+    before it, so they'd now sit above the new key. Moves them (not that
+    key's own end-of-line comment) to the new key, so they stay with the
+    key they describe."""
+    if index == 0:
+        return
+    keys = list(parent)
+    before = keys[index - 1]
+    entry = parent.ca.items.get(before)
+    token = entry[2] if entry and len(entry) > 2 else None
+    if token is None:
+        return
+    inline, sep, rest = token.value.partition("\n")
+    if not sep or not rest.strip():
+        return
+    from ruamel.yaml.tokens import CommentToken
+    if inline.strip():
+        token.value = inline + "\n"
+    else:
+        entry[2] = None
+        if not any(entry):
+            del parent.ca.items[before]
+    parent.ca.items[key] = [None, None, CommentToken("\n" + rest, token.start_mark, None), None]
+
+
+def _keep_comment_lines(parent, key):
+    """Before deleting key: the comment lines ruamel keeps at its end
+    belong to the key after it, so they go to the end of the key before it
+    (_move_trailing_comment's reverse). Its own end-of-line comment goes
+    with it."""
+    keys = list(parent)
+    index = keys.index(key)
+    entry = parent.ca.items.get(key)
+    token = entry[2] if entry and len(entry) > 2 else None
+    if token is None or index == 0:
+        return
+    _, sep, rest = token.value.partition("\n")
+    if not sep or not rest.strip():
+        return
+    from ruamel.yaml.tokens import CommentToken
+    before = keys[index - 1]
+    prev = parent.ca.items.setdefault(before, [None, None, None, None])
+    if prev[2] is None:
+        prev[2] = CommentToken("\n" + rest, token.start_mark, None)
+    else:
+        prev[2].value = prev[2].value.rstrip("\n") + "\n" + rest
 
 
 def data(text):

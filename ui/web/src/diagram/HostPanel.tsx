@@ -188,6 +188,7 @@ function Settings({ tab, name, draft, canEdit, model, hostId, network, appPendin
       {!canEdit && <p className="muted small">Changing settings needs the operator role.</p>}
       <fieldset className="plain" disabled={!canEdit}>
         <HostFields index={index} host={hosts[index]} schemas={schemas} netType={String(state.data?.network?.type ?? "")}
+                    netTemplate={typeof state.data?.network?.template === "string" ? state.data.network.template : undefined}
                     onChange={draft.change} problems={[...problems, ...warnings]} hosts={hosts} />
       </fieldset>
       <h3>Traffic</h3>

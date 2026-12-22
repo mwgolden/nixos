@@ -453,26 +453,40 @@ class Networks:
         others = sorted(m for n in names if n != name for m in errors_by[n] + (
             [parse_errors[n]] if n in parse_errors else []))
         valid = not file_errors and not others and not errors_by[None]
+        moved_warnings, moved = self._template_changes(name, text) if valid else ([], [])
         return {
             "name": name,
             "valid": valid,
             "errors": file_errors,
-            "warnings": warnings_by[name] + (self._template_changes(name, text) if valid else []),
+            "warnings": warnings_by[name] + moved_warnings,
+            # The hosts whose template this text changes; each needs a move.
+            "template_changes": moved,
             "other_errors": others + errors_by[None],
         }
 
     def _template_changes(self, name, text):
-        """Warnings for the hosts whose template the unsaved text changes
-        from the file on disk: each needs a move (docs/plans/NIXOS-TEMPLATES.md, 3.3)."""
+        """(warnings, [{host, old, new}]) for the hosts whose template the
+        unsaved text changes from the file on disk: each needs a move
+        (docs/plans/NIXOS-TEMPLATES.md, 3.3)."""
         path = self.dir / f"{name}.yaml"
         if not path.is_file():
-            return []
+            return [], []
         try:
             old, new = yaml.safe_load(path.read_text()), yaml.safe_load(text)
         except yaml.YAMLError:
-            return []
+            return [], []
         templates = self.vars.loaded.get("templates")
-        return self.nc.template_change_warnings({name: old}, {name: new}, templates, templates)
+        return (self.nc.template_change_warnings({name: old}, {name: new}, templates, templates),
+                self.nc.template_changes({name: old}, {name: new}, templates, templates))
+
+    def template_choices(self):
+        """{"templates": [{name, release}], "default_template": name}: what
+        the editor's template: fields offer, from the branch's site files."""
+        loaded = self.vars.loaded.get("templates") or {}
+        declared = loaded.get("templates") if isinstance(loaded.get("templates"), dict) else {}
+        return {"templates": [{"name": n, "release": str((t or {}).get("release") or "")}
+                              for n, t in sorted(declared.items())],
+                "default_template": loaded.get("default")}
 
     def inventory(self, drafts=None):
         """The playbooks' inventory of every network file

@@ -35,6 +35,8 @@ export interface Validation {
   errors: string[];
   warnings: string[];
   other_errors: string[];
+  // The hosts whose template the text changes from the file on disk; each needs a move.
+  template_changes?: { host: string; old: string | null; new: string | null }[];
 }
 
 export interface NetworkFile extends Validation {
@@ -117,6 +119,8 @@ export interface Schemas {
   settings: Record<string, { description: string; properties: Record<string, SchemaProp> }>;
   app_settings?: Record<string, AppSettingsSpec>; // the types that take application settings
   next_vm_id: number;
+  templates?: { name: string; release: string }[]; // the branch's site/templates.yaml
+  default_template?: string | null;
 }
 
 export interface FileCommit {
