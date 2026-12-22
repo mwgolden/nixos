@@ -147,6 +147,7 @@ class RunRequest(BaseModel):
     network: str | None = None
     host: str | None = None
     confirm: str | None = None
+    template: str | None = None  # template-build and template-check
     options: dict[str, bool | int] = {}
     code: str = ""  # a fresh TOTP code, for actions that ask again
 
@@ -169,9 +170,10 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         proxmox = Proxmox(root, settings)
     locks = Locks(root)
     if template is None:
-        template = Template(root, settings, proxmox, locks)
+        template = Template(root, settings, proxmox, locks,
+                            network_configs=lambda: Networks(root, directory=selected_dir(root))._configs())
     if runs is None:
-        runs = Runs(root, networks, locks, template_name=template.name)
+        runs = Runs(root, networks, locks, templates=template.declared)
     certificates = Certificates(root, networks, session=bao_session)
     openbao = OpenBaoHealth(pathlib.Path(root), networks, session=bao_session)
     host_secrets = HostSecrets(pathlib.Path(root), networks, session=bao_session)
@@ -898,18 +900,21 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             if refused:
                 return refused
         try:
-            if request.action == "template-build":
+            if request.action in ("template-build", "template-check"):
                 # Arguments first, so a wrong name doesn't read Proxmox.
-                runs.check(request.action, request.network, request.host, request.confirm, request.options)
-                problem = template.guard(bool(request.options.get("force")))
+                runs.check(request.action, request.network, request.host, request.confirm, request.options,
+                           template=request.template)
+                problem = template.check_guard(request.template) if request.action == "template-check" else \
+                    template.guard(request.template, bool(request.options.get("force")),
+                                   bool(request.options.get("rebuild")))
                 if problem:
                     raise RunError(problem, 409)
             return runs.start(request.action, request.network, request.host, request.confirm, request.options,
-                              user=session["user"])
+                              user=session["user"], template=request.template)
         except RunError as err:
             return run_error(err)
 
-    @api.get("/api/template")
+    @api.get("/api/templates")
     def template_status(refresh: bool = False):
         return template.status(refresh)
 

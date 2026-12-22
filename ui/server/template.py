@@ -1,46 +1,71 @@
-"""The template page: VM 110's state, what was cloned from it, the
-installer ISOs on hand, and bootstrap.sh's prerequisite checks.
+"""The Templates page (docs/plans/NIXOS-TEMPLATES.md, 3.8): one card per
+declared template, with its state, pin, Proxmox VM, the hosts that run it
+and the hosts whose files ask for it; the installer ISOs on hand; and
+bootstrap.sh's prerequisite checks. Also the guards that a build, rebuild
+or check run passes before it starts.
 
-The ISO that built VM 110 isn't recorded anywhere in Proxmox, so the page
-lists the ISOs in build/ instead, newest first."""
+The templates come from the selected release's site/templates.yaml (the
+settings given), and the hosts asking for each from that release's
+network files (network_configs), so the page shows what a run would use."""
 
 import datetime
 import os
 import pathlib
+import re
 import subprocess
 import threading
 import time
 
+from .networks import load_filter
+
+# Not hosts: template builds and the check's linked clone (3.11).
+NOT_HOSTS = {"nixlab-template", "nixlab-template-check"}
+
+
+def _tags(vm):
+    return [t for t in re.split(r"[;, ]+", str(vm.get("tags") or "")) if t]
+
+
+def _tagged(vm, prefix):
+    return next((t[len(prefix):] for t in _tags(vm) if t.startswith(prefix)), None)
+
 
 class Template:
-    def __init__(self, root, settings, proxmox, locks, check_max_age=30, clock=time.monotonic):
+    def __init__(self, root, settings, proxmox, locks, check_max_age=30, clock=time.monotonic,
+                 network_configs=None):
         self.root = pathlib.Path(root)
         self.settings = settings
         self.proxmox = proxmox
         self.locks = locks
         self.check_max_age = check_max_age
         self.clock = clock
+        # () -> {network: parsed file}: the files the hosts asking come from.
+        self.network_configs = network_configs or (lambda: {})
         self.mutex = threading.Lock()
         self.checked = None
         self.checked_at = None
+        self.tpl = load_filter(self.root, "nixos_templates")
+        self.nc = load_filter(self.root, "network_config")
 
-    @property
-    def vm_id(self):
-        """The default template's VM ID (docs/plans/NIXOS-TEMPLATES.md, 3.1)."""
-        default = self.settings.default_template()
-        return int(default["vm_id"]) if default else None
+    # The declared templates
 
-    @property
-    def template_name(self):
-        """The default template's name, as its tpl- tag has it."""
-        default = self.settings.default_template()
-        return str(default["name"]) if default else ""
+    def declared(self):
+        """(default name, {name: resolved template}) from the settings; the
+        runs check a template's name against it."""
+        loaded = getattr(self.settings, "loaded", None)
+        if loaded is None:
+            default = self.settings.default_template()
+            return (default["name"], {default["name"]: default}) if default else (None, {})
+        names, default = self.tpl.template_names(loaded)
+        out = {}
+        for name in names:
+            try:
+                out[name] = self.tpl.nixlab_template(loaded, name)
+            except self.tpl.TemplateError:
+                continue
+        return default, out
 
-    @property
-    def name(self):
-        """The default template's VM name."""
-        default = self.settings.default_template()
-        return str(default["vm_name"]) if default else ""
+    # Prerequisites and ISOs
 
     def prerequisites(self, refresh=False):
         """bootstrap.sh --check, as [{"ok", "text"}] and whether all passed."""
@@ -66,62 +91,150 @@ class Template:
             items.append({"ok": False, "text": (result.stderr.strip() or "bootstrap.sh --check failed")[-500:]})
         return {"ok": result.returncode == 0, "items": items}
 
-    def isos(self):
+    def isos(self, names=()):
+        """build/'s installer ISOs, newest first, each with the template its
+        name gives (nixos-installer-<template>-<hash>.iso), or "" for an
+        older name without one."""
         build = self.root / "build"
         files = sorted(build.glob("nixos-installer-*.iso"), key=lambda p: p.stat().st_mtime, reverse=True) \
             if build.is_dir() else []
+        longest_first = sorted(names, key=len, reverse=True)
         return [{"name": p.name, "size_mb": round(p.stat().st_size / 2**20),
+                 "template": next((n for n in longest_first if p.name.startswith(f"nixos-installer-{n}-")), ""),
                  "built": datetime.datetime.fromtimestamp(p.stat().st_mtime).astimezone().isoformat(timespec="seconds")}
                 for p in files]
 
-    def vm(self):
-        state = self.proxmox.vms()
-        if not state["available"]:
-            return None, state
-        vm = next((v for v in state["vms"] if v["vmid"] == self.vm_id), None)
-        return vm, state
+    # The page
+
+    def _hosts_asking(self, templates):
+        """{template: [{"id", "vm_id"}]}, from the network files."""
+        configs = self.network_configs() or {}
+        loaded = getattr(self.settings, "loaded", None) or {}
+        resolved = self.nc.resolved_templates(configs, loaded.get("templates"))
+        vm_ids = {}
+        for network, config in configs.items():
+            for host in (config.get("hosts") or []) if isinstance(config, dict) else []:
+                if isinstance(host, dict) and isinstance(host.get("name"), str):
+                    vm_ids[self.nc.host_id(network, host["name"])] = host.get("vm_id")
+        out = {name: [] for name in templates}
+        for host, name in sorted(resolved.items()):
+            out.setdefault(name, []).append({"id": host, "vm_id": vm_ids.get(host)})
+        return out
+
+    def _order(self, template):
+        try:
+            return self.tpl.release_key(template.get("release"))
+        except ValueError:
+            return 0
 
     def status(self, refresh=False):
-        vm, state = self.vm()
-        clones = self.proxmox.linked_clones(self.vm_id, self.template_name) if vm else \
-            {"known": state["available"], "error": state["error"], "storage_type": "", "clones": []}
+        default, templates = self.declared()
+        state = self.proxmox.vms(refresh)
+        vms = state["vms"] if state["available"] else []
+        by_id = {v["vmid"]: v for v in vms}
+        asking = self._hosts_asking(templates)
+        files_ask = {h["id"]: name for name, hosts in asking.items() for h in hosts}
+        hosts = [v for v in vms if "nixlab" in _tags(v) and not v["template"] and not set(_tags(v)) & NOT_HOSTS]
+        cards = []
+        for name, t in sorted(templates.items(), key=lambda kv: (self._order(kv[1]), kv[0])):
+            vm = by_id.get(t.get("vm_id"))
+            card = {
+                "name": name, "default": name == default, "release": t.get("release"), "eol": t.get("eol"),
+                "vm_id": t.get("vm_id"), "vm_name": t.get("vm_name"), "nixpkgs": t.get("nixpkgs") or {},
+                "vm": vm, "state": None,
+                "hosts_on": [], "hosts_asking": [],
+            }
+            if state["available"]:
+                config = {}
+                if vm is not None:
+                    try:
+                        config = self.proxmox.config(vm["vmid"])
+                    except Exception as err:  # noqa: BLE001 - shown on the card
+                        card["error"] = f"Couldn't read VM {vm['vmid']}'s notes: {err}"
+                found = [{**vm, "config": config}] if vm is not None else []
+                on = [v for v in hosts if _tagged(v, "tpl-") == name]
+                card["state"] = self.tpl.template_state(t, found, bool(on or asking.get(name)))
+                card["hosts_on"] = [{"vmid": v["vmid"], "name": v["name"], "network": _tagged(v, "net-"),
+                                     "asks": files_ask.get(f"{_tagged(v, 'net-')}.{v['name']}")} for v in on]
+            for host in asking.get(name, []):
+                vm_found = by_id.get(host["vm_id"]) if host["vm_id"] is not None else None
+                card["hosts_asking"].append({**host, "deployed": vm_found is not None,
+                                             "runs": _tagged(vm_found, "tpl-") if vm_found else None})
+            cards.append(card)
+        not_adopted = [{"vmid": v["vmid"], "name": v["name"], "network": _tagged(v, "net-")}
+                       for v in hosts if _tagged(v, "tpl-") is None]
+        undeclared = sorted({_tagged(v, "tpl-") for v in hosts} - set(templates) - {None})
         return {
-            "vm_id": self.vm_id,
-            "name": self.name,
             "proxmox": {k: state[k] for k in ("available", "error")},
-            "vm": vm,
-            "state": None if not state["available"] else ("missing" if vm is None else
-                                                          "template" if vm["template"] else "vm"),
-            "clones": clones,
-            "isos": self.isos(),
+            "default": default,
+            "templates": cards,
+            "not_adopted": not_adopted,
+            # Templates hosts run that site/templates.yaml no longer declares.
+            "undeclared": [{"name": n, "hosts": [{"vmid": v["vmid"], "name": v["name"]} for v in hosts
+                                                 if _tagged(v, "tpl-") == n]} for n in undeclared],
+            "isos": self.isos(templates),
             "prerequisites": self.prerequisites(refresh),
             "busy": self.locks.busy("template"),
         }
 
-    def guard(self, force):
-        """Why a build can't start now, or None. Read fresh from Proxmox."""
+    # Guards
+
+    def _find(self, name):
+        default, templates = self.declared()
+        name = name or default
+        if name not in templates:
+            return None, f"There is no template '{name or ''}' in site/templates.yaml."
+        return templates[name], None
+
+    def guard(self, name=None, force=False, rebuild=False):
+        """Why a build or rebuild of the template can't start now, or None.
+        Read fresh from Proxmox."""
+        template, problem = self._find(name)
+        if problem:
+            return problem
+        vm_id, name = int(template["vm_id"]), template["name"]
         state = self.proxmox.vms(refresh=True)
         if not state["available"]:
-            return f"Can't check VM {self.vm_id} first: {state['error']}"
-        vm = next((v for v in state["vms"] if v["vmid"] == self.vm_id), None)
+            return f"Can't check VM {vm_id} first: {state['error']}"
+        vm = next((v for v in state["vms"] if v["vmid"] == vm_id), None)
         if vm is None:
-            return None
-        if not force:
-            return f"VM {self.vm_id} ({vm['name']}) already exists. Rebuilding it replaces it."
+            return f"VM {vm_id} doesn't exist, so there is nothing to rebuild: build it instead." if rebuild else None
+        tags = _tags(vm)
+        if not vm["template"] and "nixlab-template" not in tags:
+            return (f"VM {vm_id} ({vm['name']}) isn't a template or a template build. It might be someone else's VM, "
+                    "so it is never touched: give the template another vm_id.")
+        if not vm["template"] and not rebuild:
+            return None  # a build that stopped partway: building again replaces it
+        if not force and not rebuild:
+            return f"VM {vm_id} ({vm['name']}) already exists. Rebuilding it replaces it."
         # Per storage (docs/plans/NIXOS-TEMPLATES.md, 3.11): on LVM-thin a
         # linked clone stands on its own once made, so a rebuild is allowed
         # (the run asks for the template's name to be typed); on storage
         # that records a parent, Proxmox won't delete a template whose base
         # disk a VM uses.
-        clones = self.proxmox.linked_clones(self.vm_id, self.template_name)
+        clones = self.proxmox.linked_clones(vm_id, name)
         if not clones["known"]:
-            return f"Can't check what was cloned from VM {self.vm_id}: {clones['error']}"
+            return f"Can't check what was cloned from VM {vm_id}: {clones['error']}"
         if clones.get("storage_type") == "lvmthin":
             return None
         blocking = [c for c in clones["clones"] if c.get("base_disk")]
         if blocking:
             names = ", ".join(f"{c['name']} ({c['vmid']})" for c in blocking)
-            return (f"VM {self.vm_id} can't be rebuilt while VMs use its base disk, since Proxmox won't delete a "
+            return (f"VM {vm_id} can't be rebuilt while VMs use its base disk, since Proxmox won't delete a "
                     f"template under its linked clones on {clones.get('storage_type') or 'this'} storage: {names}. "
                     f"Destroy or full-clone them first.")
+        return None
+
+    def check_guard(self, name):
+        """Why check-template.yaml can't run on the template now, or None."""
+        template, problem = self._find(name)
+        if problem:
+            return problem
+        vm_id = int(template["vm_id"])
+        state = self.proxmox.vms(refresh=True)
+        if not state["available"]:
+            return f"Can't check VM {vm_id} first: {state['error']}"
+        vm = next((v for v in state["vms"] if v["vmid"] == vm_id), None)
+        if vm is None or not vm["template"]:
+            return f"VM {vm_id} isn't a template yet: build {template['name']} first."
         return None

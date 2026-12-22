@@ -12,7 +12,7 @@ It:
   - **New network…** (operators) asks for a name and a type and suggests the rest: a free bridge, a subnet in an unused `10.N.0.0/16`, the DHCP range, and for an isolated network its router's VM ID and a free WAN address on the upstream network. It's checked as you type, then written (with the router) and committed. Nothing is deployed.
   - **Delete…** (admins, with **Allow destroy** on, the typed name and a fresh code) destroys the network's VMs first, with the `destroy-network` run in the console, and deletes its file and layout once that succeeds, committing that. With no VMs it deletes the file at once. It's refused for a network with core hosts, one another network uses as upstream, while a run uses it, or when Proxmox can't be read. `secrets/<network>/` stays.
 - gets SSH certificates from an OpenBao SSH user CA, as downloads (see [SSH certificates](#ssh-certificates)).
-- shows the template (VM 110), what may have been cloned from it, the installer ISOs and `bootstrap.sh --check`'s results, and builds or rebuilds it by running `./bootstrap.sh`. A rebuild is refused while any VM this project deployed exists: on LVM-thin storage Proxmox doesn't say which are linked clones, and it won't delete a template they use.
+- shows every NixOS template the selected release's `site/templates.yaml` declares, on the **Templates** page: each one's state (not built, not checked, checked, older pin, and so on), pin, VM, the hosts that run it (their `tpl-` tags) and the hosts whose files ask for it, with any move pending; plus hosts not adopted yet, the installer ISOs and `bootstrap.sh --check`'s results. It builds a template (`./bootstrap.sh --template <name>`), checks one (`check-template.yaml`, with `adopt` for a template that has no build record), and rebuilds one (`--rebuild`: built and checked at the scratch ID before it replaces the template, so a failure leaves the old one). On storage that records a linked clone's parent (not LVM-thin), a rebuild is refused while VMs use the template's base disk.
 
 ## Topology
 
@@ -67,9 +67,9 @@ Each account has a role, checked by the server on every request:
 |---|---|
 | viewer | read every page; check and preview edits in the editor; get SSH certificates (OpenBao decides which) |
 | operator | also save network files, sync, make and select releases, run the validate and verify playbooks, deploy, redraw diagrams, cancel runs |
-| admin | also destroy hosts and networks, build the template, unseal OpenBao, see and change hosts' secrets, and manage accounts |
+| admin | also destroy hosts and networks, build, check and rebuild templates, unseal OpenBao, see and change hosts' secrets, and manage accounts |
 
-The page doesn't offer what a role can't do, and the server refuses it anyway. Destroying a host or a network, and rebuilding the template (not its first build), also ask for a fresh code from the authenticator app, as well as the typed name and the **Allow destroy** switch, so a session left open in a browser can't do them alone. A code given there is good for five minutes of such actions. Every run records the account that started it, commits from the editor are authored by it (`<name> <name@nixlab-ui>`), and releases and selections say who made them.
+The page doesn't offer what a role can't do, and the server refuses it anyway. Destroying a host or a network, and rebuilding a template (not its first build), also ask for a fresh code from the authenticator app, as well as the typed name and the **Allow destroy** switch, so a session left open in a browser can't do them alone. A code given there is good for five minutes of such actions. Every run records the account that started it, commits from the editor are authored by it (`<name> <name@nixlab-ui>`), and releases and selections say who made them.
 
 Admins also have an **Accounts** tab on the Admin page: change roles, delete accounts, end sessions, and add accounts, whose authenticator app is enrolled there (a code from it is checked before the account is saved). Each change asks for a fresh code of the admin's own. The last admin can't be deleted or demoted, and an account's sessions end when it's deleted or its role changes. Resetting a password or a lost app stays a job for `./ui.sh user reset` on the machine.
 
@@ -85,7 +85,7 @@ When the network folder is a git repository of its own, deploys use a **release*
 
 "Release and select" does both in one go.
 
-Runs started here then read the selected release's own checkout, so selecting another release during a run doesn't change the files it reads, and they're refused while nothing is selected. Building the template reads no network files and isn't affected. Each run records the release, its commit and the code's commit, and warns when the code has changed since the release was made. A network folder that isn't a repository of its own (`networks/` on a workstation, today) is read directly, as before.
+Runs started here then read the selected release's own checkout, so selecting another release during a run doesn't change the files it reads, and they're refused while nothing is selected. Building a template reads no network files and isn't affected. Each run records the release, its commit and the code's commit, and warns when the code has changed since the release was made. A network folder that isn't a repository of its own (`networks/` on a workstation, today) is read directly, as before.
 
 On the UI machine, `nixlab-ui release list`, `nixlab-ui release make [--code-name <name>] [--notes <text>] [--select] [--by <account>]` and `nixlab-ui release select <tag>` do the same from a terminal, as the service's user. `./install-home-core.sh` makes the first release this way.
 
@@ -175,7 +175,7 @@ The server runs playbooks with the Proxmox token, so it only accepts:
 
 | Path | What |
 |---|---|
-| `server/` | Python: the FastAPI app (`app.py`), sessions, roles and the access rules (`access.py`), accounts and `./ui.sh user` (`users.py`, `totp.py`), the network files and their diagrams (`networks.py`, which imports `plugins/filter/network_config.py` and `network_diagram.py`), the network repository and its releases (`repo.py`, `releases.py`), reading Proxmox (`proxmox.py`), OpenBao's state and unsealing (`openbao.py`), SSH certificates (`sshcert.py`), the UI machine's own TLS certificate (`tlscert.py`), runs (`runs.py`), lock status (`locks.py`), the template page (`template.py`) and editing files (`editor.py`) |
+| `server/` | Python: the FastAPI app (`app.py`), sessions, roles and the access rules (`access.py`), accounts and `./ui.sh user` (`users.py`, `totp.py`), the network files and their diagrams (`networks.py`, which imports `plugins/filter/network_config.py` and `network_diagram.py`), the network repository and its releases (`repo.py`, `releases.py`), reading Proxmox (`proxmox.py`), OpenBao's state and unsealing (`openbao.py`), SSH certificates (`sshcert.py`), the UI machine's own TLS certificate (`tlscert.py`), runs (`runs.py`), lock status (`locks.py`), the Templates page (`template.py`) and editing files (`editor.py`) |
 | `web/` | React and TypeScript, built with Vite into `web/dist/`. The topology is drawn as SVG from `network_diagram_model` in `src/diagram/` (d3 for zoom and pan), with the host panel, the palette and drag and drop; forms are `src/forms.tsx`, drafts `src/draft.tsx`, the review drawer `src/Review.tsx` and the run console `src/RunConsole.tsx` |
 | `../ui.sh` | Builds the front end if needed and starts the server |
 | `../tests/test_ui_*.py`, `../tests/test_run_lock.py` | The server's and the locks' tests, run with the others: `.venv/bin/python -m unittest discover -s tests`. Runs are tested with throwaway playbooks on localhost |

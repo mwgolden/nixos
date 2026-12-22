@@ -109,6 +109,19 @@ class Proxmox:
                 "template": bool(r.get("template")), "tags": r.get("tags") or ""} for r in rows]
         return {"available": True, "vms": sorted(vms, key=lambda v: v["vmid"]), "error": None}
 
+    def config(self, vmid):
+        """One VM's configuration (GET /nodes/<node>/qemu/<vmid>/config), read
+        fresh, with its notes as description. Raises if Proxmox can't be
+        read; the message never has the token in it."""
+        secret = token_secret(self.root)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                api = self.client(self.settings, secret)
+                return api.nodes(self.settings["proxmox_node"]).qemu(int(vmid)).config.get() or {}
+        except Exception as err:  # noqa: BLE001
+            raise RuntimeError(str(err).replace(secret, "…") if secret else str(err)) from None
+
     def linked_clones(self, template_id, template_name=None):
         """{"known": bool, "error": str or None, "storage_type": str,
         "clones": [{"vmid", "name", "why", "base_disk"}]}: the VMs that are,

@@ -14,6 +14,7 @@ export const ACTION_LABELS: Record<string, string> = {
   "destroy-host": "Destroy host",
   "destroy-network": "Destroy network",
   "template-build": "Build template",
+  "template-check": "Check template",
   "test-unit": "Unit tests",
   "test-flake": "Nix flake check",
   "test-eval": "Host types on each template",
@@ -21,9 +22,9 @@ export const ACTION_LABELS: Record<string, string> = {
 
 const DESTRUCTIVE = new Set(["destroy-host", "destroy-network", "template-build"]);
 
-export function runTitle(r: Pick<Run, "action" | "network" | "host">) {
+export function runTitle(r: Pick<Run, "action" | "network" | "host" | "template">) {
   const what = ACTION_LABELS[r.action] ?? r.action;
-  const target = [r.network, r.host].filter(Boolean).join(" / ");
+  const target = [r.network, r.host, r.template].filter(Boolean).join(" / ");
   return target ? `${what} · ${target}` : what;
 }
 
@@ -217,7 +218,8 @@ export function RunPage({ id }: { id: string }) {
     }
   };
   const again = () =>
-    start({ action: run.action, network: run.network ?? undefined, host: run.host ?? undefined, options: run.options });
+    start({ action: run.action, network: run.network ?? undefined, host: run.host ?? undefined,
+            template: run.template ?? undefined, options: run.options });
 
   return (
     <>

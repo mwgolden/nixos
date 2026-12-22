@@ -126,12 +126,17 @@ class LiveSettingsTest(unittest.TestCase):
         from ui.server.template import Template
         live = LiveSettings(self.root, lambda: selected_dir(self.root))
         template = Template(self.root, live, proxmox=None, locks=None)
-        self.assertEqual((template.vm_id, template.name), (110, "nixos-template"))  # the fixture's site files
+
+        def default():
+            name, known = template.declared()
+            return known[name]["vm_id"], known[name]["vm_name"]
+
+        self.assertEqual(default(), (110, "nixos-template"))  # the fixture's site files
         self.site(self.root / "networks", "pve.example")
         tpl = yaml.safe_load((self.root / "networks" / "site" / "templates.yaml").read_text())
         tpl["templates"]["t"]["vm_id"] = 9000
         (self.root / "networks" / "site" / "templates.yaml").write_text(yaml.safe_dump(tpl))
-        self.assertEqual((template.vm_id, template.name), (9000, "t"))
+        self.assertEqual(default(), (9000, "t"))
 
     def test_follows_a_saved_site_file(self):
         from ui.server.networks import Networks

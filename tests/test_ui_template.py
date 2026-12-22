@@ -96,8 +96,8 @@ class FakeApi:
         return Node()
 
 
-def make_proxmox(repo, vms, storage_type="lvmthin"):
-    api = FakeApi(vms, CONFIGS, storage_type)
+def make_proxmox(repo, vms, storage_type="lvmthin", configs=None):
+    api = FakeApi(vms, configs or CONFIGS, storage_type)
     (repo / "proxmox").mkdir(exist_ok=True)
     (repo / "proxmox" / ".env").write_text("export PROXMOX_TOKEN_SECRET=s\n")
     return Proxmox(repo, SETTINGS, client=lambda settings, secret: api), api
@@ -200,8 +200,9 @@ class Status(TemplateTestCase):
         (self.repo / "build").mkdir()
         (self.repo / "build" / "nixos-installer-abc.iso").write_bytes(b"x" * 10)
         status = self.template(ALL).status()
-        self.assertEqual(status["state"], "template")
-        self.assertEqual([c["vmid"] for c in status["clones"]["clones"]], [301])
+        [card] = status["templates"]
+        self.assertEqual((card["name"], card["vm"]["vmid"]), ("nixos-2605", 110))
+        self.assertEqual(card["state"]["state"], "unrecorded")  # a template with no build record
         self.assertEqual([i["name"] for i in status["isos"]], ["nixos-installer-abc.iso"])
         self.assertEqual(status["prerequisites"],
                          {"ok": False, "items": [{"ok": True, "text": "docker"}, {"ok": False, "text": "nix thing"}]})
@@ -209,9 +210,140 @@ class Status(TemplateTestCase):
 
     def test_missing_vm(self):
         status = self.template([{"vmid": 302, "name": "web"}]).status()
-        self.assertEqual(status["state"], "missing")
-        self.assertEqual(status["clones"]["clones"], [])
+        self.assertEqual(status["templates"][0]["state"]["state"], "declared")
+        self.assertIsNone(status["templates"][0]["vm"])
         self.assertFalse(status["prerequisites"]["ok"])  # no bootstrap.sh here
+
+
+TWO = {"templates": {"default": "nixos-2605", "templates": {
+    "nixos-2611": {"release": "26.11", "vm_id": 9011, "nixpkgs": {"rev": "b" * 40, "date": "2026-12-20"}},
+    "nixos-2605": {"release": "26.05", "vm_id": 110, "vm_name": "nixos-template",
+                   "nixpkgs": {"rev": "a" * 40, "date": "2026-12-01"}}}},
+    "values": {}}
+
+
+class TwoTemplates(Settings):
+    """Settings whose loaded templates are nixos-2605 (VM 110) and
+    nixos-2611 (VM 9011), as LiveSettings.loaded gives them."""
+    loaded = TWO
+
+
+TWO_SETTINGS = TwoTemplates(SETTINGS)
+BUILT = "nixlab-template: {} release={} rev={} built=2026-12-21T10:00 run=terminal iso=x.iso"
+CHECKED = "nixlab-template-checked: 2026-12-21T11:00 run=terminal"
+NETWORK_FILES = {
+    "lab": {"network": {"name": "lab"}, "hosts": [{"name": "ws", "vm_id": 304}, {"name": "web", "vm_id": 302},
+                                                 {"name": "db", "vm_id": 305, "template": "nixos-2611"},
+                                                 {"name": "new", "vm_id": 306, "template": "nixos-2611"}]},
+}
+
+
+class Cards(TemplateTestCase):
+    """F15.1: one card per declared template."""
+
+    def template(self, vms, configs=None):
+        proxmox, self.api = make_proxmox(self.repo, vms, configs={**CONFIGS, **(configs or {})})
+        return Template(self.repo, TWO_SETTINGS, proxmox, Locks(self.repo), network_configs=lambda: NETWORK_FILES)
+
+    def status(self, vms, configs=None):
+        with unittest.mock.patch.object(Template, "prerequisites", return_value={"ok": True, "items": []}):
+            return self.template(vms, configs).status()
+
+    def test_one_card_per_template_by_release(self):
+        status = self.status(TAGGED, {110: {**CONFIGS[110], "description": BUILT.format("nixos-2605", "26.05", "a" * 40)
+                                           + "\n" + CHECKED}})
+        self.assertEqual([c["name"] for c in status["templates"]], ["nixos-2605", "nixos-2611"])
+        self.assertEqual(status["default"], "nixos-2605")
+        old, new = status["templates"]
+        self.assertTrue(old["default"])
+        self.assertEqual((old["vm_id"], old["vm_name"], old["release"]), (110, "nixos-template", "26.05"))
+        self.assertEqual(old["state"]["state"], "checked")
+        self.assertTrue(old["state"]["usable"])
+        self.assertEqual(new["state"]["state"], "declared")  # no VM 9011
+        self.assertIsNone(new["vm"])
+        self.assertEqual(new["nixpkgs"]["date"], "2026-12-20")
+        self.assertEqual(new["vm_name"], "nixos-2611")
+
+    def test_hosts_on_and_asking(self):
+        old, new = self.status(TAGGED)["templates"]
+        # From the tpl- tags.
+        self.assertEqual(old["hosts_on"], [{"vmid": 304, "name": "ws", "network": "lab", "asks": "nixos-2605"}])
+        self.assertEqual(new["hosts_on"], [{"vmid": 305, "name": "db", "network": "lab", "asks": "nixos-2611"}])
+        # From the files: the default, and a host's own template:.
+        self.assertEqual([(h["id"], h["deployed"], h["runs"]) for h in old["hosts_asking"]],
+                         [("lab.web", True, None), ("lab.ws", True, "nixos-2605")])
+        self.assertEqual([(h["id"], h["deployed"], h["runs"]) for h in new["hosts_asking"]],
+                         [("lab.db", True, "nixos-2611"), ("lab.new", False, None)])
+
+    def test_move_pending_shows_as_asking_for_another(self):
+        vms = [dict(v, tags=v["tags"].replace("tpl-nixos-2611", "tpl-nixos-2605")) if v["vmid"] == 305 else v
+               for v in TAGGED]
+        old, new = self.status(vms)["templates"]
+        self.assertIn({"vmid": 305, "name": "db", "network": "lab", "asks": "nixos-2611"}, old["hosts_on"])
+        self.assertIn({"id": "lab.db", "vm_id": 305, "deployed": True, "runs": "nixos-2605"}, new["hosts_asking"])
+
+    def test_not_adopted_and_undeclared(self):
+        vms = TAGGED + [{"vmid": 307, "name": "old", "tags": "nixlab;net-home;type-webserver"},
+                        {"vmid": 308, "name": "gone", "tags": "nixlab;net-home;tpl-nixos-2511"},
+                        {"vmid": 999, "name": "check", "tags": "nixlab;nixlab-template-check;tpl-nixos-2605"},
+                        {"vmid": 400, "name": "theirs", "tags": "other"}]
+        status = self.status(vms)
+        self.assertEqual(status["not_adopted"], [{"vmid": 307, "name": "old", "network": "home"}])
+        self.assertEqual(status["undeclared"], [{"name": "nixos-2511", "hosts": [{"vmid": 308, "name": "gone"}]}])
+        self.assertNotIn(999, [h["vmid"] for c in status["templates"] for h in c["hosts_on"]])
+
+    def test_template_vm_states(self):
+        vms = ALL + [{"vmid": 9011, "name": "nixos-2611", "tags": "nixlab-template;tpl-nixos-2611"}]
+        status = self.status(vms, {9011: {"scsi0": "local-lvm:vm-9011-disk-0"},
+                                   110: {**CONFIGS[110], "description": BUILT.format("nixos-2605", "26.05", "c" * 40)}})
+        old, new = status["templates"]
+        self.assertEqual(old["state"]["state"], "built")  # an older pin, not checked
+        self.assertEqual(new["state"]["state"], "failed")  # tagged, not a template
+
+    def test_proxmox_unreadable(self):
+        (self.repo / "proxmox").mkdir(exist_ok=True)
+        template = self.template(ALL)
+        (self.repo / "proxmox" / ".env").unlink()
+        with unittest.mock.patch.dict("os.environ", {}, clear=True), \
+                unittest.mock.patch.object(Template, "prerequisites", return_value={"ok": True, "items": []}):
+            status = template.status()
+        self.assertFalse(status["proxmox"]["available"])
+        self.assertEqual([c["state"] for c in status["templates"]], [None, None])
+        # The files still say who asks.
+        self.assertEqual(len(status["templates"][1]["hosts_asking"]), 2)
+
+    def test_isos_by_template(self):
+        build = self.repo / "build"
+        build.mkdir()
+        for name in ("nixos-installer-nixos-2611-abc.iso", "nixos-installer-nixos-2605-def.iso",
+                     "nixos-installer-xyz.iso"):
+            (build / name).write_bytes(b"x")
+        isos = {i["name"]: i["template"] for i in self.status(ALL)["isos"]}
+        self.assertEqual(isos, {"nixos-installer-nixos-2611-abc.iso": "nixos-2611",
+                                "nixos-installer-nixos-2605-def.iso": "nixos-2605", "nixos-installer-xyz.iso": ""})
+
+    def test_guards_by_name(self):
+        vms = ALL + [{"vmid": 9011, "name": "nixos-2611", "tags": "nixlab-template;tpl-nixos-2611"}]
+        template = self.template(vms)
+        self.assertIn("no template 'nope'", template.guard("nope"))
+        self.assertIsNone(template.guard("nixos-2611"))  # a failed build: building again replaces it
+        self.assertIn("nothing to rebuild", self.template(ALL).guard("nixos-2611", rebuild=True))
+        self.assertIn("already exists", template.guard("nixos-2605"))
+        self.assertIsNone(template.guard("nixos-2605", rebuild=True))  # LVM-thin
+        foreign = self.template(ALL + [{"vmid": 9011, "name": "someones"}])
+        self.assertIn("never touched", foreign.guard("nixos-2611"))
+        self.assertIn("never touched", foreign.guard("nixos-2611", rebuild=True))
+
+    def test_check_guard(self):
+        template = self.template(ALL + [{"vmid": 9011, "name": "nixos-2611", "tags": "nixlab-template"}])
+        self.assertIsNone(template.check_guard("nixos-2605"))
+        self.assertIn("isn't a template yet", template.check_guard("nixos-2611"))
+        self.assertIn("no template 'nope'", template.check_guard("nope"))
+
+    def test_declared(self):
+        default, known = self.template(ALL).declared()
+        self.assertEqual((default, sorted(known)), ("nixos-2605", ["nixos-2605", "nixos-2611"]))
+        self.assertEqual(known["nixos-2611"]["vm_name"], "nixos-2611")
 
 
 class BuildArguments(unittest.TestCase):
@@ -231,14 +363,67 @@ class BuildArguments(unittest.TestCase):
         self.assertEqual(self.runs.check("template-build"), ("bootstrap.sh", {}, []))
 
 
+class TemplateArguments(unittest.TestCase):
+    """F15.1: runs for a named template."""
+
+    def setUp(self):
+        self.repo = make_repo()
+        self.addCleanup(shutil.rmtree, self.repo)
+        known = {"nixos-2605": {"name": "nixos-2605", "vm_name": "nixos-template"},
+                 "nixos-2611": {"name": "nixos-2611", "vm_name": "nixos-2611"}}
+        self.runs = Runs(self.repo, Networks(self.repo), Locks(self.repo), templates=lambda: ("nixos-2605", known))
+
+    def test_build_a_named_template(self):
+        self.assertEqual(self.runs.check("template-build", template="nixos-2611"),
+                         ("bootstrap.sh", {}, ["--template", "nixos-2611"]))
+        self.assertEqual(self.runs.check("template-build"), ("bootstrap.sh", {}, []))
+
+    def test_unknown_template(self):
+        with self.assertRaises(RunError) as caught:
+            self.runs.check("template-build", template="nixos-9905")
+        self.assertIn("no template 'nixos-9905'", str(caught.exception))
+        self.assertIn("Declared: nixos-2605, nixos-2611", str(caught.exception))
+
+    def test_rebuild_types_the_template_name(self):
+        with self.assertRaises(RunError) as caught:
+            self.runs.check("template-build", template="nixos-2611", options={"rebuild": True}, confirm="nixos-2605")
+        self.assertIn("Type 'nixos-2611'", str(caught.exception))
+        self.assertEqual(self.runs.check("template-build", template="nixos-2611", options={"rebuild": True},
+                                         confirm="nixos-2611"),
+                         ("bootstrap.sh", {}, ["--template", "nixos-2611", "--rebuild"]))
+        # The default, unnamed: its name.
+        with self.assertRaises(RunError):
+            self.runs.check("template-build", options={"force": True}, confirm="nixos-template")
+        self.runs.check("template-build", options={"force": True}, confirm="nixos-2605")
+
+    def test_force_and_rebuild_dont_go_together(self):
+        with self.assertRaises(RunError) as caught:
+            self.runs.check("template-build", template="nixos-2611", options={"force": True, "rebuild": True},
+                            confirm="nixos-2611")
+        self.assertIn("not both", str(caught.exception))
+
+    def test_check_needs_a_template(self):
+        with self.assertRaises(RunError):
+            self.runs.check("template-check")
+        self.assertEqual(self.runs.check("template-check", template="nixos-2611"),
+                         ("playbooks/check-template.yaml", {"template": "nixos-2611"}, []))
+        self.assertEqual(self.runs.check("template-check", template="nixos-2605", options={"adopt": True}),
+                         ("playbooks/check-template.yaml", {"template": "nixos-2605", "adopt": "true"}, []))
+
+    def test_other_runs_take_no_template(self):
+        with self.assertRaises(RunError) as caught:
+            self.runs.check("validate", template="nixos-2611")
+        self.assertIn("isn't for a template", str(caught.exception))
+
+
 class BuildApi(unittest.TestCase):
     def setUp(self):
         self.repo = make_repo()
         self.addCleanup(shutil.rmtree, self.repo)
         proxmox, _ = make_proxmox(self.repo, ALL, "zfspool")
         locks = Locks(self.repo)
-        self.runs = Runs(self.repo, Networks(self.repo), locks, template_name="nixos-template")
         template = Template(self.repo, SETTINGS, proxmox, locks)
+        self.runs = Runs(self.repo, Networks(self.repo), locks, templates=template.declared)
         web = self.repo / "web"
         web.mkdir()
         (web / "index.html").write_text("<!doctype html>")
@@ -253,7 +438,7 @@ class BuildApi(unittest.TestCase):
         return self.client.post("/api/runs", json={"action": "template-build", "code": code, **body}, headers=ORIGIN)
 
     def test_refused_while_clones_exist(self):
-        response = self.post(options={"force": True}, confirm="nixos-template")
+        response = self.post(options={"force": True}, confirm="nixos-2605")
         self.assertEqual(response.status_code, 409)
         self.assertIn("use its base disk", response.json()["detail"])
         self.assertEqual(self.runs.list(), [])
@@ -266,6 +451,30 @@ class BuildApi(unittest.TestCase):
     def test_wrong_name(self):
         response = self.post(options={"force": True}, confirm="nope")
         self.assertEqual(response.status_code, 400)
+
+    def test_rebuild_asks_for_a_code(self):
+        response = self.client.post("/api/runs", json={"action": "template-build", "options": {"rebuild": True},
+                                                       "confirm": "nixos-2605"}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 403)
+
+    def test_check_names_a_declared_template(self):
+        response = self.client.post("/api/runs", json={"action": "template-check", "template": "nixos-9905"},
+                                    headers=ORIGIN)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("no template 'nixos-9905'", response.json()["detail"])
+
+    def test_check_refused_by_its_guard(self):
+        with unittest.mock.patch.object(Template, "check_guard", return_value="VM 110 isn't a template yet"):
+            response = self.client.post("/api/runs", json={"action": "template-check", "template": "nixos-2605"},
+                                        headers=ORIGIN)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.runs.list(), [])
+
+    def test_templates_page(self):
+        with unittest.mock.patch.object(Template, "prerequisites", return_value={"ok": True, "items": []}):
+            response = self.client.get("/api/templates")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([c["name"] for c in response.json()["templates"]], ["nixos-2605"])
 
 
 if __name__ == "__main__":

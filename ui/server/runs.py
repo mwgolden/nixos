@@ -51,8 +51,9 @@ def _flag(value):
 
 # action -> (playbook or script, what it needs, options, lock kind)
 #   needs:   "network", "host", "confirm" (the network's or host's name,
-#            typed), "confirm-force" (the template's name, typed, when the
-#            force option is set)
+#            typed), "template" (a declared template's name), "template?"
+#            (one, or the default when none is given), "confirm-force" (the
+#            template's name, typed, when the force or rebuild option is set)
 #   options: name -> extra var (for a playbook) or flag (for a script), for
 #            booleans the UI may set; or name -> (extra var, lowest,
 #            highest) for a whole number
@@ -70,8 +71,13 @@ ACTIONS = {
     "destroy-network": ("playbooks/destroy-network.yaml", ("network", "confirm"),
                         {"remove_bridge": "remove_bridge"}, "network"),
     # Builds the ISO, then runs proxmox/bootstrap.yaml, which takes the
-    # template lock itself.
-    "template-build": ("bootstrap.sh", ("confirm-force",), {"force": "--force"}, "template"),
+    # template lock itself. rebuild builds and checks into the scratch ID
+    # before the template is replaced (3.11); force destroys it first.
+    "template-build": ("bootstrap.sh", ("template?", "confirm-force"), {"force": "--force", "rebuild": "--rebuild"},
+                       "template"),
+    # A linked clone at the check ID, checked, then removed; adopt records
+    # a template built before builds recorded themselves.
+    "template-check": ("playbooks/check-template.yaml", ("template",), {"adopt": "adopt"}, "template"),
     # The Tests tab: the unit tests, an evaluation of flake.nix, and one of
     # every host type against each template's nixpkgs.
     "test-unit": ("scripts/run-tests.sh", (), {}, None),
@@ -156,7 +162,7 @@ def failure_hint(output):
 class Runs:
     def __init__(self, root, networks, locks, ansible_playbook=None, actions=None, keep=KEEP_RUNS,
                  env_file="proxmox/.env", grace=(GRACE_INT, GRACE_TERM), template_name="nixos-template",
-                 source=run_source):
+                 source=run_source, templates=None):
         self.root = pathlib.Path(root)
         self.dir = self.root / RUNS_DIR
         self.networks = networks
@@ -166,6 +172,10 @@ class Runs:
         self.env_file = self.root / env_file
         self.grace = grace
         self.template_name = template_name
+        # () -> (default name, {name: template}): the declared templates
+        # (Template.declared). Without it, only the default can be built,
+        # confirmed by typing template_name.
+        self.templates = templates
         self.source = source
         self.then = {}
         self.mutex = threading.Lock()
@@ -227,7 +237,21 @@ class Runs:
             return None
         return self.source(self.root, self.networks)
 
-    def check(self, action, network=None, host=None, confirm=None, options=None, files=None):
+    def _template(self, needs, template):
+        """The template a run is for: (its name, or None for the default
+        when none was given; what must be typed to force or rebuild it)."""
+        if template is None and "template?" in needs:
+            if self.templates is None:
+                return None, self.template_name
+            default, _ = self.templates()
+            return None, default or self.template_name
+        known = self.templates()[1] if self.templates else {}
+        if not isinstance(template, str) or template not in known:
+            raise RunError(f"There is no template '{template or ''}' in site/templates.yaml."
+                           + (f" Declared: {', '.join(sorted(known))}." if known else ""))
+        return template, template
+
+    def check(self, action, network=None, host=None, confirm=None, options=None, files=None, template=None):
         """The extra vars for a run, after checking its arguments against
         the files it will read (files_for)."""
         if action not in self.actions:
@@ -258,6 +282,17 @@ class Runs:
                 raise RunError(f"Type '{target}' to confirm.")
             extra["confirm_destroy"] = target
         flags = []
+        typed_name = self.template_name
+        if "template" in needs or "template?" in needs:
+            chosen, typed_name = self._template(needs, template)
+            if chosen and playbook.endswith(".sh"):
+                flags += ["--template", chosen]
+            elif chosen:
+                extra["template"] = chosen
+        elif template is not None:
+            raise RunError(f"{action} isn't for a template.")
+        if (options or {}).get("force") and (options or {}).get("rebuild"):
+            raise RunError("Choose force or rebuild, not both: a rebuild never destroys the template first.")
         for name, value in (options or {}).items():
             if name not in allowed:
                 raise RunError(f"'{name}' isn't an option of {action}.")
@@ -273,11 +308,13 @@ class Runs:
                 flags.append(allowed[name])
             elif value:
                 extra[allowed[name]] = _flag(value)
-        if "confirm-force" in needs and (options or {}).get("force") and confirm != self.template_name:
-            raise RunError(f"Type '{self.template_name}' to confirm.")
+        if "confirm-force" in needs and ((options or {}).get("force") or (options or {}).get("rebuild")) \
+                and confirm != typed_name:
+            raise RunError(f"Type '{typed_name}' to confirm.")
         return playbook, extra, flags
 
-    def start(self, action, network=None, host=None, confirm=None, options=None, user=None, then=None):
+    def start(self, action, network=None, host=None, confirm=None, options=None, user=None, then=None,
+              template=None):
         """then: (what, fn) to do once the run succeeds, such as deleting the
         network file after a destroy. what is recorded on the run; fn's
         result (a message) or its error is added when it's done. Lost if
@@ -285,7 +322,7 @@ class Runs:
         if action not in self.actions:
             raise RunError(f"Unknown action '{action}'.")
         files = self.files_for(action)
-        playbook, extra, flags = self.check(action, network, host, confirm, options, files)
+        playbook, extra, flags = self.check(action, network, host, confirm, options, files, template)
         if files and "release" in (files.get("record") or {}):
             # Pinned explicitly: it wins over releases/selected, which may change during the run.
             extra["network_config_dir"] = str(files["dir"])
@@ -307,6 +344,7 @@ class Runs:
                 shown = ["ansible-playbook"] + command[1:]
             run = {
                 "id": run_id, "action": action, "playbook": playbook, "network": network, "host": host,
+                **({"template": template} if template else {}),
                 "user": user,
                 "options": {k: v for k, v in (options or {}).items() if v},
                 "command": shown,

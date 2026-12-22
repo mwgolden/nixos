@@ -357,7 +357,15 @@ dialog.confirm input:not([type="checkbox"]) {
 .cell.running { color: var(--accent); }
 pre.output { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 0.82em; }
 
-/* Template */
+/* Templates */
+.template-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); }
+.template-card:hover { border-color: var(--border); }
+.template-card h2 { margin: 0; font-size: 1.05rem; }
+.template-card h3 { margin: 14px 0 4px; }
+.template-card .actions { margin-top: 14px; }
+.template-hosts { margin: 0; padding-left: 18px; }
+.template-hosts li { padding: 1px 0; }
+.badge.plain { background: var(--code-bg); color: var(--muted); }
 .facts.wide { grid-template-columns: max-content 1fr; font-size: 1em; gap: 6px 18px; }
 .checks { list-style: none; padding: 0; margin: 0; columns: 2 300px; }
 .checks li { padding: 2px 0; break-inside: avoid; }

@@ -225,6 +225,7 @@ export interface Run {
   playbook: string;
   network: string | null;
   host: string | null;
+  template?: string | null;
   options: Record<string, boolean | number>;
   command: string[];
   started: string;
@@ -287,18 +288,44 @@ export interface RunRequest {
   network?: string;
   host?: string;
   confirm?: string;
+  template?: string; // template-build and template-check
   options?: Record<string, boolean | number>; // on/off options, and deploy-network's parallel (1 to 8)
   code?: string; // a fresh code from the authenticator app, for destroys and rebuilds
 }
 
-export interface TemplateStatus {
-  vm_id: number;
+export type TemplateStateName = "declared" | "failed" | "foreign" | "unrecorded" | "built" | "checked" | "stale";
+
+export interface TemplateCard {
   name: string;
+  default: boolean;
+  release: string;
+  eol: string | null;
+  vm_id: number;
+  vm_name: string;
+  nixpkgs: { rev?: string; date?: string; branch?: string };
+  vm: { vmid: number; name: string; status: string; template: boolean; tags: string } | null;
+  // null when Proxmox can't be read.
+  state: {
+    state: TemplateStateName;
+    usable: boolean;
+    in_use: boolean;
+    message: string;
+    record: { built: string; checked: string; rev: string; iso: string; run: string };
+  } | null;
+  error?: string;
+  // Hosts whose VMs carry tpl-<name>, and what their files ask for.
+  hosts_on: { vmid: number; name: string; network: string | null; asks: string | null }[];
+  // Hosts whose files resolve to this template, and what their VMs run.
+  hosts_asking: { id: string; vm_id: number | null; deployed: boolean; runs: string | null }[];
+}
+
+export interface TemplatesStatus {
   proxmox: { available: boolean; error: string | null };
-  vm: { vmid: number; name: string; status: string; template: boolean } | null;
-  state: "missing" | "vm" | "template" | null;
-  clones: { known: boolean; error: string | null; clones: { vmid: number; name: string; why: string }[] };
-  isos: { name: string; size_mb: number; built: string }[];
+  default: string | null;
+  templates: TemplateCard[];
+  not_adopted: { vmid: number; name: string; network: string | null }[];
+  undeclared: { name: string; hosts: { vmid: number; name: string }[] }[];
+  isos: { name: string; size_mb: number; built: string; template: string }[];
   prerequisites: { ok: boolean; items: { ok: boolean; text: string }[] };
   busy: string | null;
 }
@@ -613,7 +640,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ base_hash: baseHash, text, app_settings: appSettings }),
     }),
-  template: (refresh = false) => call<TemplateStatus>(`/api/template${refresh ? "?refresh=true" : ""}`),
+  templates: (refresh = false) => call<TemplatesStatus>(`/api/templates${refresh ? "?refresh=true" : ""}`),
   locks: () => call<LockStatus>("/api/locks"),
   runs: (network?: string) =>
     call<{ runs: Run[] }>(`/api/runs${network ? `?network=${encodeURIComponent(network)}` : ""}`),
