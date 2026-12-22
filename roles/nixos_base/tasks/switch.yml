@@ -11,6 +11,12 @@
 # Afterwards it records the VM's address in its Proxmox notes, which is
 # where placement.yml looks for it next time, and what it now runs
 # (template-record.yml).
+#
+# A template move (playbooks/move-template.yaml) runs the deploy twice:
+# first with nixos_base_build_only, which builds, keeps the result and ends
+# the host's play before anything switches; then, after its snapshot, with
+# nixos_base_switch_result, which switches to that result without building
+# again. See defaults/main.yml.
 
 # A pinned VM (/etc/nixos/nixpkgs.json) builds against its template's
 # nixpkgs, fetched here once and checked against the pin's hash: the fetch
@@ -48,6 +54,17 @@
       {{ ['-I', 'nixpkgs=' ~ (nixos_base_pin_fetch.stdout | from_json)]
          if nixos_base_switch_pin.content is defined else [] }}
 
+# A move switches to the system its build-only run made, on the same
+# address (docs/plans/NIXOS-TEMPLATES.md, 4.3).
+- name: Require a move to keep {{ vm.name }}'s address
+  ansible.builtin.assert:
+    that: connect.ip == final.ip
+    fail_msg: >-
+      {{ vm.name }} would move from {{ connect.ip }} to {{ final.ip }} during a template move.
+      A move and a change of address are separate runs. Nothing was switched.
+    quiet: true
+  when: nixos_base_switch_result | length > 0
+
 # Building first downloads everything and shows any errors here, so the
 # switch below is quick and unlikely to fail.
 - name: Build NixOS configuration
@@ -55,16 +72,86 @@
     argv: "{{ ['nixos-rebuild', 'build'] + nixos_base_nixpkgs_args }}"
     chdir: /tmp
   changed_when: false
+  when: nixos_base_switch_result | length == 0
+
+- name: Keep the built system for the move
+  when: nixos_base_build_only | bool
+  block:
+    - name: Read the built system's store path
+      ansible.builtin.command:
+        argv: [readlink, -f, /tmp/result]
+      register: nixos_base_build_readlink
+      changed_when: false
+
+    - name: Note the built system
+      ansible.builtin.set_fact:
+        nixos_base_build_result: "{{ nixos_base_build_readlink.stdout | trim }}"
+
+    # Holds the system until the move switches to it, or gives up.
+    - name: Keep the built system from garbage collection
+      ansible.builtin.file:
+        src: "{{ nixos_base_build_result }}"
+        dest: /nix/var/nix/gcroots/nixlab-move
+        state: link
+        force: true
 
 - name: Remove build result link
   ansible.builtin.file:
     path: /tmp/result
     state: absent
 
+- name: Say what was built for {{ vm.name }}
+  ansible.builtin.debug:
+    msg: "{{ vm.name }}: built {{ nixos_base_build_result }}. Nothing was switched."
+  when: nixos_base_build_only | bool
+
+# The rest of the deploy (the switch, the role's steps after it, its
+# checks) is for the move's later run.
+- name: Stop after the build
+  ansible.builtin.meta: end_host
+  when: nixos_base_build_only | bool
+
 - name: Switch to NixOS configuration
   ansible.builtin.command:
     argv: "{{ ['nixos-rebuild', 'switch'] + nixos_base_nixpkgs_args }}"
-  when: connect.ip == final.ip
+  when:
+    - connect.ip == final.ip
+    - nixos_base_switch_result | length == 0
+
+- name: Switch to the system the move built
+  when: nixos_base_switch_result | length > 0
+  block:
+    - name: Check the system the move built
+      ansible.builtin.stat:
+        path: "{{ nixos_base_switch_result }}/bin/switch-to-configuration"
+      register: nixos_base_switch_result_stat
+
+    - name: Require the system the move built
+      ansible.builtin.assert:
+        that:
+          - nixos_base_switch_result is match('^/nix/store/[a-z0-9]{32}-nixos-system-[^/]+$')
+          - nixos_base_switch_result_stat.stat.exists
+        fail_msg: >-
+          {{ nixos_base_switch_result }} isn't a NixOS system on {{ vm.name }}. Nothing was switched.
+        quiet: true
+
+    # A new generation only if the profile doesn't already point at it.
+    - name: Make the system the move built the system profile
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          if [ "$(readlink -f /nix/var/nix/profiles/system)" != "$RESULT" ]; then
+            nix-env -p /nix/var/nix/profiles/system --set "$RESULT"
+            echo changed
+          fi
+      environment:
+        RESULT: "{{ nixos_base_switch_result }}"
+      register: nixos_base_switch_profile
+      changed_when: "'changed' in nixos_base_switch_profile.stdout"
+
+    - name: Switch to the system the move built
+      ansible.builtin.command:
+        argv: ["{{ nixos_base_switch_result }}/bin/switch-to-configuration", switch]
 
 # A service that fails its health check with new application settings is
 # rolled back (app-settings-health.yml). Not when the VM moved address:
