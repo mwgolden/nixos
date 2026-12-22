@@ -356,7 +356,115 @@ class Switch(unittest.TestCase):
 
     def test_its_own_play_after_the_snapshot(self):
         plays = yaml.safe_load((ROOT / "playbooks" / "move-template.yaml").read_text())
-        self.assertEqual(plays[3]["tasks"][-1]["ansible.builtin.include_tasks"], "tasks/move-switch.yml")
+        includes = [t.get("ansible.builtin.include_tasks") for t in plays[3]["tasks"]]
+        self.assertEqual(includes[-2:], ["tasks/move-switch.yml", "tasks/move-finish.yml"])
+
+
+ANSIBLE_PLAYBOOK = ROOT / ".venv" / "bin" / "ansible-playbook"
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class Verify(unittest.TestCase):
+    """F14.7: step 5's list of problems, from what the VM reported. Runs
+    move-verify.yml's own set_fact in a small play."""
+
+    REV = "1fbe61b5b2777efca71359c92e61e1a638760997"
+    GOOD = {
+        "move_running": {"rc": 0, "stdout": "running"},
+        "move_failed_units": {"stdout": "", "stdout_lines": []},
+        "move_version": {"stdout_lines": ["26.11.20261220.1fbe61b (Zokor)", REV]},
+        "move_state_version": {"results": [{"content": "eyBzeXN0ZW0uc3RhdGVWZXJzaW9uID0gIjI2LjA1IjsgfQo="},
+                                           {"content": "eyBzeXN0ZW0uc3RhdGVWZXJzaW9uID0gIjI2LjA1IjsgfQo="}]},
+        "move_listening": {"stdout": "LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:80 0.0.0.0:*"},
+        "verify_expected_ports": [80],
+        "move_role_problem": "",
+        "move_verify_release": "26.11",
+        "move_verify_rev": REV,
+    }
+
+    def problems(self, **changes):
+        import json
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+        tasks = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-verify.yml").read_text())
+        note = next(t for t in tasks if t.get("name") == "Note what failed on {{ vm.name }}")
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        facts = dict(self.GOOD, vm={"name": "test-web", "type": "webserver"}, **changes)
+        (tmp / "play.yaml").write_text(yaml.safe_dump([{
+            "hosts": "localhost", "gather_facts": False,
+            "tasks": [{"ansible.builtin.set_fact": facts}, note,
+                      {"ansible.builtin.copy": {"dest": str(tmp / "out.json"),
+                                                "content": "{{ move_problems | to_json }}"}}]}]))
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_"))}
+        env.update(ANSIBLE_NOCOLOR="1", ANSIBLE_CONFIG=str(ROOT / "ansible.cfg"))
+        got = subprocess.run([str(ANSIBLE_PLAYBOOK), str(tmp / "play.yaml")], cwd=ROOT, env=env,
+                             capture_output=True, text=True, timeout=300)
+        self.assertEqual(got.returncode, 0, got.stdout[-3000:])
+        return json.loads((tmp / "out.json").read_text())
+
+    def test_all_good(self):
+        self.assertEqual(self.problems(), [])
+
+    def test_each_problem(self):
+        import base64
+        other = base64.b64encode(b'{ system.stateVersion = "26.11"; }\n').decode()
+        got = self.problems(
+            move_running={"rc": 1, "stdout": "degraded"},
+            move_failed_units={"stdout": "nginx.service loaded failed failed x",
+                               "stdout_lines": ["nginx.service loaded failed failed x"]},
+            move_version={"stdout_lines": ["26.05.20260918.cf9d2fb (Yarara)", "c" * 40]},
+            move_state_version={"results": [{"content": other}, self.GOOD["move_state_version"]["results"][1]]},
+            move_listening={"stdout": "LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:8080 0.0.0.0:*"},
+            move_role_problem="webserver's checks failed")
+        text = " | ".join(got)
+        self.assertEqual(len(got), 6, got)
+        for part in ("failed units: nginx.service.", "not 26.11.", "not 1fbe61b.",
+                     'stateVersion changed: "26.05" before, "26.11" now.', "listening on 0.0.0.0:8080",
+                     "webserver's checks failed"):
+            self.assertIn(part, text)
+
+    def test_a_system_still_starting(self):
+        got = self.problems(move_running={"rc": 1, "stdout": "starting"})
+        self.assertEqual(got, ["the system is starting after 5 minutes."])
+
+    def test_no_copy_before_the_move_means_no_state_version_check(self):
+        got = self.problems(move_state_version={"results": [self.GOOD["move_state_version"]["results"][0], {}]})
+        self.assertEqual(got, [])
+
+
+class Finish(unittest.TestCase):
+    """F14.7: step 6 records the move only after the checks pass."""
+
+    def test_the_order(self):
+        tasks = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-finish.yml").read_text())
+        names = [t["name"] for t in tasks]
+        self.assertEqual(names[:3], ["Check {{ vm.name }} after the move",
+                                     "Stop if {{ vm.name }} doesn't pass its checks",
+                                     "Record what {{ vm.name }} runs"])
+        self.assertEqual(tasks[0]["vars"]["move_verify_rev"], "{{ move_template.nixpkgs.rev }}")
+        clear = tasks[names.index("Clear the move's way back on {{ vm.name }}")]
+        self.assertEqual(clear["loop"], ["/etc/nixos.pre-move", "/nix/var/nix/gcroots/nixlab-move"])
+        say = tasks[-1]["ansible.builtin.debug"]["msg"]
+        self.assertIn("qm delsnapshot", say)
+        # Nothing removes the snapshot.
+        self.assertNotIn("proxmox_snap", yaml.safe_dump(tasks))
+
+    def test_record_move(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("nc_move", ROOT / "plugins" / "filter" / "network_config.py")
+        nc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(nc)
+        notes = nc.record_move("nixlab-address: 10.9.0.11 on vmbr2", "nixos-2605", "nixos-2611", "2026-12-22", "s1")
+        self.assertEqual(notes.splitlines()[-1],
+                         "nixlab-moved: from=nixos-2605 to=nixos-2611 date=2026-12-22 snapshot=s1")
+        again = nc.record_move(notes, "", "nixos-2611", "2026-12-23", "s2")
+        self.assertEqual(again.count("nixlab-moved:"), 1)
+        self.assertEqual(nc.recorded_move(again), {"from": "channel", "to": "nixos-2611", "date": "2026-12-23",
+                                                   "snapshot": "s2"})
+        self.assertTrue(again.startswith("nixlab-address: 10.9.0.11 on vmbr2\n"))
 
 
 if __name__ == "__main__":

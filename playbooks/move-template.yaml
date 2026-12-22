@@ -26,6 +26,10 @@
 # Step 4 (tasks/move-switch.yml) switches to what step 2 built (the host's
 # deploy again, with nixos_base_switch_result), reboots, and runs the
 # role's tasks/after-reboot.yml if it has one.
+#
+# Steps 5 and 6 (tasks/move-finish.yml) check the VM (tasks/move-verify.yml),
+# then record what it runs and the move in its tag and notes. The snapshot
+# is kept; the run says how to remove it.
 
 - name: Load the network files
   hosts: localhost
@@ -114,3 +118,6 @@
 
     - name: Switch
       ansible.builtin.include_tasks: tasks/move-switch.yml
+
+    - name: Check and record
+      ansible.builtin.include_tasks: tasks/move-finish.yml

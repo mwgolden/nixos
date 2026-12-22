@@ -1,0 +1,70 @@
+# A template move's steps 5 and 6 (docs/plans/NIXOS-TEMPLATES.md, 4.3):
+# check the VM after its reboot (move-verify.yml); then record what it
+# runs (the tpl- tag and the notes' nixpkgs: line), and the move itself
+# (a nixlab-moved: line naming its snapshot), and clear what the move kept
+# for its way back on the VM. The snapshot is kept: removing it is never
+# automatic (decision 8). Runs on the VM, after move-switch.yml.
+
+- name: Check {{ vm.name }} after the move
+  ansible.builtin.include_tasks: move-verify.yml
+  vars:
+    move_verify_release: "{{ move.to_release }}"
+    move_verify_rev: "{{ move_template.nixpkgs.rev }}"
+
+- name: Stop if {{ vm.name }} doesn't pass its checks
+  ansible.builtin.fail:
+    msg: "{{ [vm.name ~ ' moved to ' ~ move.to_template ~ ' but fails its checks:'] + move_problems }}"
+  when: move_problems | length > 0
+
+- name: Record what {{ vm.name }} runs
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: template-record
+  vars:
+    nixos_base_template: "{{ move_template }}"
+
+- name: Read {{ vm.name }}'s notes
+  community.proxmox.proxmox_vm_info:
+    node: "{{ proxmox_node }}"
+    vmid: "{{ vm.vm_id }}"
+    config: current
+  register: move_vm_after
+  delegate_to: localhost
+  become: false
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+
+- name: Record the move in {{ vm.name }}'s notes
+  ansible.builtin.include_role:
+    name: proxmox_vm
+    tasks_from: api-set
+  vars:
+    proxmox_vm_api_vmid: "{{ vm.vm_id }}"
+    proxmox_vm_api_config:
+      description: >-
+        {{ (move_vm_after.proxmox_vms | first).config.description | default('')
+           | record_move(move.from_template, move.to_template, now(utc=true).strftime('%Y-%m-%d'), move_snapshot) }}
+
+# The system profile holds the new system now, and the generation before
+# the move stays in it.
+- name: Clear the move's way back on {{ vm.name }}
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: [/etc/nixos.pre-move, /nix/var/nix/gcroots/nixlab-move]
+  become: true
+
+- name: Say {{ vm.name }} moved
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }} (VM {{ vm.vm_id }}) now runs {{ move.to_template }} ({{ move.to_release }},
+      {{ move_template.nixpkgs.rev[:7] }}), and passed its checks. Generation {{ move_generation }}
+      is the system from before the move. The snapshot {{ move_snapshot }} is kept: once you're
+      sure, remove it on the Proxmox node with
+      qm delsnapshot {{ vm.vm_id }} {{ move_snapshot }}.
+      It costs space on its storage as the VM writes.

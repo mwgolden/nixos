@@ -2703,6 +2703,27 @@ def record_nixpkgs(description, template, release, rev, pinned=True):
     return _set_line(description or "", NIXPKGS_RE, f"nixpkgs: template={template} release={release} rev={shown}")
 
 
+# A host's last template move (docs/plans/NIXOS-TEMPLATES.md, 4.3, step 6).
+MOVED_RE = re.compile(r"^nixlab-moved: from=(\S+) to=(\S+) date=(\S+) snapshot=(\S+)$", re.M)
+
+
+def record_move(description, from_template, to_template, date, snapshot):
+    """Proxmox notes with the host's last move as one line, replacing any
+    earlier one: where from (a template, or channel), where to, when, and
+    the snapshot it kept. Other lines are kept."""
+    line = (f"nixlab-moved: from={from_template or 'channel'} to={to_template} date={date} "
+            f"snapshot={snapshot}")
+    return _set_line(description or "", MOVED_RE, line)
+
+
+def recorded_move(description):
+    """The host's last move from its notes: {from, to, date, snapshot}, or {}."""
+    match = MOVED_RE.search(description or "")
+    if not match:
+        return {}
+    return dict(zip(("from", "to", "date", "snapshot"), match.groups()))
+
+
 def record_address(description, ip, bridge, dns_name=""):
     """The VM's notes with its recorded address set to ip on bridge, and its
     DNS name set to dns_name (or removed, when dns_name is empty).
@@ -3761,6 +3782,8 @@ class FilterModule:
             "recorded_dns_name": recorded_dns_name,
             "recorded_nixpkgs": recorded_nixpkgs,
             "record_nixpkgs": record_nixpkgs,
+            "record_move": record_move,
+            "recorded_move": recorded_move,
             "template_tag": template_tag,
             "network_config_deploy_order": network_config_deploy_order,
             "network_config_deploy_batches": network_config_deploy_batches,
