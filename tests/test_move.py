@@ -767,5 +767,25 @@ class UIMachine(unittest.TestCase):
         self.assertIn("python3.13 -m venv", text)
 
 
+class PostgresAfterReboot(unittest.TestCase):
+    """F14.13: postgres reindexes databases made with another glibc's
+    collation after a move's reboot."""
+
+    def test_finds_then_reindexes_and_refreshes(self):
+        tasks = yaml.safe_load((ROOT / "roles" / "postgres" / "tasks" / "after-reboot.yml").read_text())
+        names = [t["name"] for t in tasks]
+        self.assertEqual(names[:3], ["Wait for PostgreSQL", "Find databases made with another collation version",
+                                     "Reindex them and record the system's collation version"])
+        find = " ".join(tasks[1]["ansible.builtin.command"]["argv"])
+        self.assertIn("datcollversion IS DISTINCT FROM pg_database_collation_actual_version(oid)", find)
+        self.assertIn("datallowconn", find)
+        fix = tasks[2]["ansible.builtin.command"]["argv"]
+        self.assertIn('REINDEX DATABASE "{{ item }}"', fix)
+        self.assertIn('ALTER DATABASE "{{ item }}" REFRESH COLLATION VERSION', fix)
+        self.assertLess(fix.index('REINDEX DATABASE "{{ item }}"'),
+                        fix.index('ALTER DATABASE "{{ item }}" REFRESH COLLATION VERSION'))
+        self.assertIn("ON_ERROR_STOP=1", fix)
+
+
 if __name__ == "__main__":
     unittest.main()

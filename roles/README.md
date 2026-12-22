@@ -66,6 +66,13 @@ roles/<type>/
 
 Between `prepare` and `configure`, the shared roles create or update the VM and find it, so `configure` always starts on a running VM that's been checked to be the right one.
 
+### For template moves
+
+A template move (`playbooks/move-template.yaml`, [docs/plans/NIXOS-TEMPLATES.md](../docs/plans/NIXOS-TEMPLATES.md), 4.3) runs the four files as a deploy does, around a snapshot and a reboot. Two things are optional:
+
+- `<type>_move_quiesce` in `defaults/main.yml`: the systemd services stopped while the snapshot is taken, so it holds their data as they left it on disk, such as `postgres_move_quiesce: [postgresql]`. Only where stopping is safe; without it the snapshot is crash-consistent.
+- `tasks/after-reboot.yml`: runs on the VM, as root, after the move's reboot and after a rollback's, for what a reboot undoes or a new release needs. OpenBao unseals; postgres reindexes databases made with another glibc's collation.
+
 ### configure.yml
 
 Every `configure.yml` follows the same outline:

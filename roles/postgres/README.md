@@ -106,6 +106,10 @@ The database files are on their own disk, separate from the operating system.
 
 If the disk is missing at boot, the VM still starts and you can SSH in, but PostgreSQL won't start. That stops it writing a new, empty database onto the system disk.
 
+## Moving to another NixOS release
+
+A template move (`playbooks/move-template.yaml`) stops PostgreSQL while it takes its snapshot (`postgres_move_quiesce`). A new release brings another glibc, whose collation can sort text differently, so after the move's reboot `tasks/after-reboot.yml` reindexes each database made with another collation version and records the system's (`REINDEX DATABASE`, then `ALTER DATABASE ... REFRESH COLLATION VERSION`). The major version doesn't change with a move: that is `settings.version`.
+
 ## AdventureWorks sample database
 
 Set `settings.adventureworks.enabled: true` and redeploy. The deploy downloads the repo on the VM at the commit in `settings.adventureworks.version`, creates the database owned by the admin user, and runs `install.sql`. It takes a few minutes, and the download is deleted afterwards.
