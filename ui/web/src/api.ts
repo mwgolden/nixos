@@ -176,6 +176,10 @@ export interface HostState {
   deployed: boolean | null;
   status: string | null;
   core?: boolean; // core: true, on the home network: never deleted with its network
+  template?: string | null; // what its file asks for: its own, its network's or the default
+  release?: string | null;
+  runs?: string | null; // what its VM's tpl- tag says it runs; null if not deployed, adopted or known
+  runs_release?: string | null;
 }
 
 export interface ProxmoxState {

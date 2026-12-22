@@ -902,6 +902,11 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             if refused:
                 return refused
         try:
+            if request.action == "template-move":
+                runs.check(request.action, request.network, request.host, request.confirm, request.options)
+                problem = template.move_guard(runs.files_for(request.action), request.network, request.host)
+                if problem:
+                    raise RunError(problem, 409)
             if request.action in ("template-build", "template-check"):
                 # Arguments first, so a wrong name doesn't read Proxmox.
                 runs.check(request.action, request.network, request.host, request.confirm, request.options,

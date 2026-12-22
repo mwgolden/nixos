@@ -160,7 +160,7 @@ class FakeProxmox:
             return {"available": False, "error": "Couldn't read Proxmox: down", "age": 0, "vms": []}
         return {"available": True, "error": None, "age": 0, "vms": [
             {"vmid": 111, "name": "webserver", "status": "running"},
-            {"vmid": 113, "name": "router", "status": "stopped"},
+            {"vmid": 113, "name": "router", "status": "stopped", "tags": "nixlab;net-lab;tpl-nixos-2605;type-router"},
             {"vmid": 112, "name": "someone-else", "status": "running"},  # ID matches, name doesn't
         ]}
 
@@ -447,6 +447,16 @@ class DiagramApi(UiTestCase):
         self.assertEqual(hosts["postgres"]["deployed"], False)
         self.assertIsNone(hosts["postgres"]["status"])
 
+    def test_hosts_with_their_templates(self):
+        # F15.3: what the file asks for, and what the VM's tpl- tag says it runs.
+        hosts = {h["name"]: h for h in self.client.get("/api/networks/lab/diagram").json()["hosts"]}
+        self.assertEqual({k: hosts["router"][k] for k in ("template", "release", "runs", "runs_release")},
+                         {"template": "nixos-2605", "release": "26.05", "runs": "nixos-2605", "runs_release": "26.05"})
+        self.assertEqual((hosts["postgres"]["template"], hosts["postgres"]["runs"]), ("nixos-2605", None))
+        self.proxmox.available = False
+        hosts = {h["name"]: h for h in self.client.get("/api/networks/lab/diagram").json()["hosts"]}
+        self.assertIsNone(hosts["router"]["runs"])
+
     def test_model(self):
         model = self.client.get("/api/networks/lab/diagram").json()["model"]
         self.assertEqual(model["type"], "isolated")
@@ -650,6 +660,62 @@ class SplitMessages(unittest.TestCase):
         self.assertEqual(by["lab"], messages[:3])
         self.assertEqual(by["home"], [messages[3]])
         self.assertEqual(by[None], [messages[4]])
+
+
+class MoveApi(UiTestCase):
+    """F15.3: the template-move run kind."""
+
+    def setUp(self):
+        super().setUp()
+        self.sign_in()
+        site = self.repo / "networks" / "site" / "templates.yaml"
+        data = yaml.safe_load(site.read_text())
+        data["templates"]["nixos-2611"] = dict(data["templates"]["nixos-2605"], release="26.11", vm_id=9011,
+                                               vm_name="nixos-2611",
+                                               nixpkgs=dict(data["templates"]["nixos-2605"]["nixpkgs"],
+                                                            branch="nixos-26.11"))
+        site.write_text(yaml.safe_dump(data))
+
+    def post(self, host="router", confirm="router", step=1):
+        code = totp.code_at(SECRET, totp.step_at() + step)
+        return self.client.post("/api/runs", json={"action": "template-move", "network": "lab", "host": host,
+                                                   "confirm": confirm, "code": code}, headers=ORIGIN)
+
+    def test_needs_the_typed_name(self):
+        response = self.post(confirm="lab")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Type 'router'", response.json()["detail"])
+
+    def test_needs_a_fresh_code(self):
+        response = self.client.post("/api/runs", json={"action": "template-move", "network": "lab", "host": "router",
+                                                       "confirm": "router"}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 403)
+
+    def test_refused_when_it_runs_its_template_already(self):
+        response = self.post()
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("which it runs already", response.json()["detail"])
+
+    def test_refused_for_a_host_not_deployed(self):
+        response = self.post(host="postgres", confirm="postgres")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("isn't deployed", response.json()["detail"])
+
+    def test_starts_when_the_files_ask_for_another(self):
+        path = self.repo / "networks" / "lab.yaml"
+        path.write_text(path.read_text().replace("network:\n", "network:\n  template: nixos-2611\n", 1))
+        with unittest.mock.patch("ui.server.runs.Runs.start", return_value={"id": "x"}) as start:
+            response = self.post()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(start.call_args.args[:4], ("template-move", "lab", "router", "router"))
+
+    def test_the_command(self):
+        from ui.server.locks import Locks
+        from ui.server.networks import Networks
+        from ui.server.runs import Runs
+        runs = Runs(self.repo, Networks(self.repo), Locks(self.repo))
+        self.assertEqual(runs.check("template-move", "lab", "router", "router"),
+                         ("playbooks/move-template.yaml", {"network": "lab", "host": "router"}, []))
 
 
 if __name__ == "__main__":

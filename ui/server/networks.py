@@ -526,6 +526,14 @@ class Networks:
         deployed = self.nd.network_diagram_deployed(inventory, vms if known else None)
         model = self.nd.network_diagram_model(inventory, name, deployed)
         status = {(v["vmid"], v.get("name")): v.get("status") for v in vms or []}
+        runs = {(v["vmid"], v.get("name")): next((t[len("tpl-"):] for t in re.split(r"[;, ]+", str(v.get("tags") or ""))
+                                                  if t.startswith("tpl-")), None) for v in vms or []}
+        loaded = self.vars.loaded.get("templates") or {}
+        declared = loaded.get("templates") if isinstance(loaded.get("templates"), dict) else {}
+
+        def release(template):
+            return str((declared.get(template) or {}).get("release") or "") or None
+
         hosts = []
         for host in inventory["hosts"].values():
             if host["network"]["name"] != name:
@@ -536,6 +544,13 @@ class Networks:
                 "core": host.get("core", False),
                 "deployed": (host["id"] in deployed) if known else None,
                 "status": status.get((host["vm_id"], host["name"])) if known else None,
+                # The template its file asks for (its own, its network's or the
+                # site's default) and the one its VM's tpl- tag says it runs:
+                # None when it isn't adopted, deployed or known.
+                "template": (wanted := host.get("template") or loaded.get("default")),
+                "release": release(wanted),
+                "runs": runs.get((host["vm_id"], host["name"])) if known else None,
+                "runs_release": release(runs.get((host["vm_id"], host["name"]))) if known else None,
             })
         mine = {h["id"] for h in hosts}
         relations = self.nc.host_relations(inventory)

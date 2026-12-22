@@ -51,7 +51,7 @@ def _flag(value):
 
 # action -> (playbook or script, what it needs, options, lock kind)
 #   needs:   "network", "host", "confirm" (the network's or host's name,
-#            typed), "template" (a declared template's name), "template?"
+#            typed, for a destroy), "confirm-host" (the host's name, typed), "template" (a declared template's name), "template?"
 #            (one, or the default when none is given), "confirm-force" (the
 #            template's name, typed, when the force or rebuild option is set)
 #   options: name -> extra var (for a playbook) or flag (for a script), for
@@ -70,6 +70,9 @@ ACTIONS = {
     "destroy-host": ("playbooks/destroy-host.yaml", ("network", "host", "confirm"), {}, "network"),
     "destroy-network": ("playbooks/destroy-network.yaml", ("network", "confirm"),
                         {"remove_bridge": "remove_bridge"}, "network"),
+    # Moves a host to the template its file names (docs/plans/NIXOS-TEMPLATES.md,
+    # 4.3): build, snapshot, switch, reboot, check, and back on failure.
+    "template-move": ("playbooks/move-template.yaml", ("network", "host", "confirm-host"), {}, "network"),
     # Builds the ISO, then runs proxmox/bootstrap.yaml, which takes the
     # template lock itself. rebuild builds and checks into the scratch ID
     # before the template is replaced (3.11); force destroys it first.
@@ -268,6 +271,8 @@ class Runs:
             if host not in hosts:
                 raise RunError(f"There is no host '{host or ''}' in {nets.label(network)}.")
             extra["host"] = host
+        if "confirm-host" in needs and confirm != host:
+            raise RunError(f"Type '{host}' to confirm.")
         core = nets.core_hosts(network) if network else []
         if action == "destroy-network" and core:
             raise RunError(f"{network} has core hosts ({', '.join(core)}), which destroy-network never deletes.", 409)

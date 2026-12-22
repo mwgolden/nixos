@@ -15,12 +15,14 @@ export const ACTION_LABELS: Record<string, string> = {
   "destroy-network": "Destroy network",
   "template-build": "Build template",
   "template-check": "Check template",
+  "template-move": "Move to template",
   "test-unit": "Unit tests",
   "test-flake": "Nix flake check",
   "test-eval": "Host types on each template",
 };
 
-const DESTRUCTIVE = new Set(["destroy-host", "destroy-network", "template-build"]);
+// Started again only from where they were started, which asks for the typed name and a code again.
+const DESTRUCTIVE = new Set(["destroy-host", "destroy-network", "template-build", "template-move"]);
 
 export function runTitle(r: Pick<Run, "action" | "network" | "host" | "template">) {
   const what = ACTION_LABELS[r.action] ?? r.action;

@@ -225,6 +225,37 @@ class Template:
                     f"Destroy or full-clone them first.")
         return None
 
+    def move_guard(self, files, network, host):
+        """Why a move of network.host can't start now, or None. files: the
+        run's files (Runs.files_for): the move reads the selected release,
+        so that release must ask for a template the VM doesn't run yet."""
+        nets = files["networks"]
+        try:
+            inventory = nets.inventory()
+        except Exception as err:  # noqa: BLE001 - InvalidNetworks, shown as the reason
+            return f"The run's network files have problems: {'; '.join(getattr(err, 'errors', [str(err)]))}"
+        entry = inventory["hosts"].get(f"{network}.{host}")
+        if entry is None:
+            return f"There is no host {network}.{host} in the run's network files."
+        site = (nets.vars.loaded.get("templates") or {})
+        wanted = entry.get("template") or site.get("default")
+        tag = ((files.get("record") or {}).get("release") or {}).get("tag")
+        where = f"The selected release ({tag})" if tag else "The network files"
+        state = self.proxmox.vms(refresh=True)
+        if not state["available"]:
+            return f"Can't check {host}'s VM first: {state['error']}"
+        vm = next((v for v in state["vms"] if v["vmid"] == entry["vm_id"] and v["name"] == host), None)
+        if vm is None:
+            return f"{host} isn't deployed, so there's nothing to move: its first deploy clones {wanted}."
+        runs = _tagged(vm, "tpl-")
+        if runs is None:
+            return (f"It isn't recorded which template {host} runs. Deploy it first: that records it "
+                    "(adopting it) without changing its NixOS.")
+        if runs == wanted:
+            return (f"{where} has {host} on {wanted}, which it runs already. To move it, change its template:, "
+                    "save, then make and select a release.")
+        return None
+
     def check_guard(self, name):
         """Why check-template.yaml can't run on the template now, or None."""
         template, problem = self._find(name)

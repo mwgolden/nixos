@@ -10,6 +10,8 @@ import { useEffect, useRef, useState } from "react";
 import { api, type DiagramModel, type FileCommit, type HostState, type Relation, type Run, type Suggestion } from "../api";
 import type { Draft } from "../draft";
 import { HostFields, type Json } from "../forms";
+import { useCan } from "../Role";
+import { ConfirmDialog, useStartRun } from "../Runs";
 import { AppSettings } from "./AppSettings";
 import { edgeLabel } from "./layout";
 import { STATE_LABEL, stateOf } from "./state";
@@ -56,6 +58,11 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
   // What the Dependencies tab asks you to look at.
   const attention = relations.filter((e) => e.from === hostId && e.source === "uses" && e.opened === "").length
     + suggestions.filter((s) => s.from === hostId && !s.ignored).length;
+  const isAdmin = useCan("admin");
+  const { start, error: moveError, starting } = useStartRun();
+  const [moving, setMoving] = useState(false);
+  // A move is pending when the saved file asks for another template than the VM runs.
+  const movePending = !!(host?.deployed && host.runs && host.template && host.runs !== host.template);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [hostId]);
 
@@ -106,9 +113,53 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
             {host ? <>{host.type} · VM {host.vm_id} · <code>{host.ip}</code> · {host.zone}</> : "Not in the saved file yet"}
             {STATE_LABEL[state] && <> · {STATE_LABEL[state]}</>}
           </div>
+          {host?.template && (
+            <div className="muted small">
+              {host.deployed === true && host.runs ? <>Runs NixOS {host.runs_release ?? "?"} (<code>{host.runs}</code>)</>
+                : host.deployed === true ? <>Its template isn't recorded yet: its next deploy records it</>
+                : host.deployed === false ? <>NixOS {host.release ?? "?"} (<code>{host.template}</code>) once it's deployed</>
+                : <>Its file asks for NixOS {host.release ?? "?"} (<code>{host.template}</code>)</>}
+            </div>
+          )}
         </div>
         <button className="small-button" onClick={onClose} aria-label="Close the panel" title="Close (Esc)">×</button>
       </div>
+      {movePending && host && (
+        <div className="notice warn panel-blocked">
+          <p className="flush">
+            Move pending: <code>{host.runs}</code> → <code>{host.template}</code>. Its file asks for NixOS {host.release},
+            and its VM runs {host.runs_release}. A deploy stops for {name} until it's moved.
+          </p>
+          {isAdmin ? (
+            <div className="actions">
+              <button onClick={() => setMoving(true)} disabled={starting || draft.dirty}
+                      title={draft.dirty ? "Review and save the changes first" : undefined}>
+                Move to {host.template}…
+              </button>
+            </div>
+          ) : <p className="flush small">Moving a host needs the admin role.</p>}
+          {moveError && <p className="flush" role="alert">{moveError}</p>}
+        </div>
+      )}
+      {moving && host && (
+        <ConfirmDialog
+          title={`Move ${name} to ${host.template}?`}
+          name={name}
+          action={`Move ${name}`}
+          onClose={() => setMoving(false)}
+          onConfirm={(typed, code) => {
+            setMoving(false);
+            start({ action: "template-move", network, host: name, confirm: typed, code });
+          }}
+        >
+          <p>
+            This moves {name} from NixOS {host.runs_release} to {host.release} in place, with the selected release's
+            files: it builds the new system, snapshots the VM's disks, switches, reboots and checks it. If a step after
+            the switch fails, it goes back to the generation it ran and checks it again. The snapshot is kept either way,
+            and the run says how to remove it.
+          </p>
+        </ConfirmDialog>
+      )}
       {blocked.length > 0 && (
         <div className="notice warn panel-blocked">
           Deploying {name} stops before changing anything until these are fixed in the network files:

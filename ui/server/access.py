@@ -44,7 +44,7 @@ VIEWER_CHANGES = [re.compile(p) for p in (r"^/api/logout$", r"^/api/validate$", 
 ADMIN_PATHS = [re.compile(p) for p in (r"^/api/accounts(/.*)?$", r"^/api/openbao/[^/]+/unseal$",
                                        r"^/api/secrets(/.*)?$", r"^/api/remote$",
                                        r"^/api/networks/[^/]+/delete$")]
-ADMIN_ACTIONS = {"destroy-host", "destroy-network", "template-build", "template-check"}
+ADMIN_ACTIONS = {"destroy-host", "destroy-network", "template-build", "template-check", "template-move"}
 
 
 # Asking again: a fresh code from the authenticator app before a destroy, a
@@ -53,7 +53,7 @@ STEP_UP_WINDOW = 300
 
 
 def step_up_needed(action, options):
-    return action in ("destroy-host", "destroy-network") or \
+    return action in ("destroy-host", "destroy-network", "template-move") or \
         (action == "template-build" and bool(options.get("force") or options.get("rebuild")))
 
 
