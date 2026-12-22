@@ -1,0 +1,35 @@
+# Waits for OpenBao's API, unseals it with the keys in openbao_init if it
+# is sealed, and waits for it to be active. Used after a restart
+# (restart.yml) and after a reboot (after-reboot.yml), which both seal it.
+# No token is sent. Runs on the VM.
+
+- name: Wait for OpenBao's API
+  ansible.builtin.uri:
+    url: "{{ openbao_local_url }}/v1/sys/seal-status"
+    ca_path: "{{ openbao_uri_ca or omit }}"
+  register: openbao_seal
+  retries: 20
+  delay: 3
+  until: openbao_seal is succeeded
+
+- name: Unseal OpenBao
+  ansible.builtin.uri:
+    url: "{{ openbao_local_url }}/v1/sys/unseal"
+    ca_path: "{{ openbao_uri_ca or omit }}"
+    method: POST
+    body_format: json
+    body:
+      key: "{{ item }}"
+  loop: "{{ openbao_init.unseal_keys_b64[: openbao_init.unseal_threshold | int] }}"
+  when: openbao_seal.json.sealed
+  changed_when: true
+  no_log: true
+
+- name: Wait for OpenBao to be active
+  ansible.builtin.uri:
+    url: "{{ openbao_local_url }}/v1/sys/health"
+    ca_path: "{{ openbao_uri_ca or omit }}"
+  register: openbao_health
+  retries: 20
+  delay: 3
+  until: openbao_health is succeeded
