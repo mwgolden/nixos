@@ -3220,22 +3220,28 @@ def network_config_move_order(inventory, network, relations=None):
     return list(reversed(network_config_deploy_order(inventory, network, relations)))
 
 
-def move_update_plan(inventory, network, vms, settings_loaded):
+def move_update_plan(inventory, network, vms, settings_loaded, only_template=None):
     """Which of a network's hosts -e hosts=all -e nixos_update=true updates,
     in order (network_config_move_order), from what each VM's notes say it
     runs. Each host's own preflight then judges from the VM itself.
+    only_template: only the hosts whose file asks for that template (-e
+    update_template=, the UI's Update all hosts on <template>); the others
+    are listed in others and don't refuse the run.
 
-    Returns {hosts, current, skipped, refused}: hosts to update, in order;
-    hosts already on their template's pin; hosts left out, with why; and
+    Returns {hosts, current, skipped, refused, others}: hosts to update, in
+    order; hosts already on their template's pin; hosts left out, with why;
     hosts whose file asks for another release (a move, never done for a
-    whole network), which refuse the run."""
+    whole network), which refuse the run; and hosts on other templates."""
     nt = _templates_module()
     by_id = {int(vm["vmid"]): vm for vm in vms or []}
-    plan = {"hosts": [], "current": [], "skipped": [], "refused": []}
+    plan = {"hosts": [], "current": [], "skipped": [], "refused": [], "others": []}
     for hid in network_config_move_order(inventory, network):
         host = inventory["hosts"][hid]
         name = host.get("name", hid)
         template = nt.nixlab_template(settings_loaded, host.get("template"))
+        if only_template and template["name"] != only_template:
+            plan["others"].append(name)
+            continue
         vm = by_id.get(int(host["vm_id"]))
         if vm is None:
             plan["skipped"].append(f"{name}: VM {host['vm_id']} doesn't exist yet; deploy it.")

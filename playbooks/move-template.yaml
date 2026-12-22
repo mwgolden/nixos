@@ -43,6 +43,9 @@
 # at the first failure. Never for a release move. (-e hosts=all works too,
 # with a warning from Ansible, which reserves that name.)
 #
+# With -e update_template=<name>, only the hosts whose file asks for that
+# template.
+#
 # -e rollback_snapshot=<name> rolls the host back to a move's snapshot
 # instead (tasks/move-snapshot-rollback.yml), throwing away what it wrote
 # since, then puts its /etc/nixos and record right and checks it.

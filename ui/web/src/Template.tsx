@@ -4,7 +4,7 @@
 // checking and rebuilding each; bootstrap.sh's prerequisites; the ISOs.
 
 import { useContext, useEffect, useState } from "react";
-import { api, type RunRequest, type TemplateCard, type TemplatesStatus } from "./api";
+import { api, type RunRequest, type TemplateCard, type TemplatesStatus, type UpdatePlan } from "./api";
 import { DESTROY_OFF_TITLE, DestroyArmed } from "./Destroy";
 import { useCan } from "./Role";
 import { ConfirmDialog, useStartRun } from "./Runs";
@@ -35,6 +35,7 @@ export function TemplatesPage() {
   const [error, setError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(true);
   const [rebuilding, setRebuilding] = useState<TemplateCard | null>(null);
+  const [updating, setUpdating] = useState<TemplateCard | null>(null);
   const { start, error: startError, starting } = useStartRun();
   const { setArmed } = useContext(DestroyArmed);
 
@@ -70,7 +71,7 @@ export function TemplatesPage() {
             <div className="cards template-cards">
               {data.templates.map((t) => (
                 <TemplateCardView key={t.name} t={t} data={data} starting={starting}
-                                  start={start} onRebuild={() => setRebuilding(t)} />
+                                  start={start} onRebuild={() => setRebuilding(t)} onUpdate={() => setUpdating(t)} />
               ))}
             </div>
           )}
@@ -133,6 +134,15 @@ export function TemplatesPage() {
         </>
       )}
 
+      {updating && (
+        <UpdateDialog t={updating} onClose={() => setUpdating(null)} onConfirm={async (networks, typed, code) => {
+          const t = updating;
+          setUpdating(null);
+          for (const network of networks) {
+            await start({ action: "template-update", network, template: t.name, confirm: typed, code });
+          }
+        }} />
+      )}
       {rebuilding && (
         <ConfirmDialog
           title={`Rebuild ${rebuilding.name}?`}
@@ -157,12 +167,59 @@ export function TemplatesPage() {
   );
 }
 
-function TemplateCardView({ t, data, starting, start, onRebuild }: {
+/** Update all hosts on a template: the plan first, network by network, then one run per network. */
+function UpdateDialog({ t, onClose, onConfirm }: {
+  t: TemplateCard;
+  onClose: () => void;
+  onConfirm: (networks: string[], typed: string, code: string) => void;
+}) {
+  const [plan, setPlan] = useState<UpdatePlan | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  useEffect(() => { api.updatePlan(t.name).then(setPlan).catch(setError); }, [t.name]);
+  const runnable = (plan?.networks ?? []).filter((n) => n.hosts.length > 0 && n.refused.length === 0);
+  const count = runnable.reduce((sum, n) => sum + n.hosts.length, 0);
+  return (
+    <ConfirmDialog title={`Update the hosts on ${t.name}?`} name={t.name} keep="Not now"
+                   action={count ? `Update ${count} host${count === 1 ? "" : "s"}` : "Nothing to update"}
+                   blocked={!plan || !!plan.error || count === 0} onClose={onClose}
+                   onConfirm={(typed, code) => onConfirm(runnable.map((n) => n.network), typed, code)}>
+      <p>
+        Each host still behind {t.name}'s pin (<code>{t.nixpkgs.rev?.slice(0, 12)}</code>) is updated to it in place,
+        one at a time, each with its own snapshot, checks and rollback. A network's run stops at its first failure.
+      </p>
+      {error && <div className="notice error" role="alert">{error.message}</div>}
+      {!plan && !error && <p className="muted">Working out the order…</p>}
+      {plan?.error && <div className="notice error" role="alert">{plan.error}</div>}
+      {plan && !plan.error && (plan.networks.length === 0 ? <p>No host's file asks for {t.name}.</p> : (
+        <>
+          {plan.release && <p className="muted small">From the selected release, {plan.release}.</p>}
+          {plan.networks.map((n) => (
+            <div key={n.network} className="update-network">
+              <h3>{n.network}</h3>
+              {n.refused.length > 0 ? (
+                <div className="notice warn">Not updated: its run would refuse, since these are asked to move to another
+                  release, which is one host at a time: <ul>{n.refused.map((m, i) => <li key={i}>{m}</li>)}</ul></div>
+              ) : n.hosts.length > 0 ? (
+                <ol>{n.hosts.map((h) => <li key={h}><code>{h}</code></li>)}</ol>
+              ) : <p className="muted small">Nothing to update.</p>}
+              {n.current.length > 0 && <p className="muted small">On the pin already: {n.current.join(", ")}.</p>}
+              {n.skipped.map((m, i) => <p key={i} className="muted small">Left out: {m}</p>)}
+            </div>
+          ))}
+          {runnable.length > 1 && <p className="muted small">One run per network: {runnable.map((n) => n.network).join(", ")}.</p>}
+        </>
+      ))}
+    </ConfirmDialog>
+  );
+}
+
+function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate }: {
   t: TemplateCard;
   data: TemplatesStatus;
   starting: boolean;
   start: (r: RunRequest) => void;
   onRebuild: () => void;
+  onUpdate: () => void;
 }) {
   const { armed } = useContext(DestroyArmed);
   const isAdmin = useCan("admin");
@@ -250,6 +307,11 @@ function TemplateCardView({ t, data, starting, start, onRebuild }: {
                     onClick={() => start({ action: "template-check", template: t.name,
                                            options: state === "unrecorded" ? { adopt: true } : {} })}>
               {state === "unrecorded" ? "Check and adopt" : "Check template"}
+            </button>
+          )}
+          {state && t.state?.usable && t.hosts_on.length > 0 && (
+            <button disabled={!!busyTitle || starting} title={busyTitle} onClick={onUpdate}>
+              Update hosts on {t.name}…
             </button>
           )}
           {exists && (

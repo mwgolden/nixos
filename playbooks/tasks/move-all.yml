@@ -19,11 +19,21 @@
       (-e nixos_update=true). A move to another release is one host at a time.
     quiet: true
 
+# -e update_template=<name>: only the hosts whose file asks for that
+# template (the web UI's Update all hosts on <template>).
+- name: Require a declared template
+  ansible.builtin.assert:
+    that: update_template in (nixlab_settings_loaded.templates.templates | default({}))
+    fail_msg: "There is no template '{{ update_template }}' in site/templates.yaml. Nothing was changed."
+    quiet: true
+  when: update_template is defined
+
 - name: Work out which hosts on {{ network }} to update
   ansible.builtin.set_fact:
     move_all: >-
       {{ network_configs | network_config_inventory
-         | move_update_plan(network, network_config_vms.proxmox_vms | default([]), nixlab_settings_loaded) }}
+         | move_update_plan(network, network_config_vms.proxmox_vms | default([]), nixlab_settings_loaded,
+                            update_template | default(none)) }}
 
 - name: Refuse a release move for a whole network
   ansible.builtin.assert:
@@ -37,6 +47,7 @@
       {{ ('Updating, in this order: ' ~ (move_all.hosts | join(', ')) ~ '.') if move_all.hosts else 'Nothing to update.' }}
       {{ ('Already on their pins: ' ~ (move_all.current | join(', ')) ~ '.') if move_all.current else '' }}
       {{ move_all.skipped | join(' ') }}
+      {{ ('On other templates, left alone: ' ~ (move_all.others | join(', ')) ~ '.') if move_all.others else '' }}
 
 - name: Update each host
   ansible.builtin.include_tasks: move-all-host.yml

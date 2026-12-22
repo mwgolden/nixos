@@ -917,6 +917,12 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             if refused:
                 return refused
         try:
+            if request.action == "template-update":
+                runs.check(request.action, request.network, request.host, request.confirm, request.options,
+                           template=request.template)
+                problem = template.update_guard(runs.files_for(request.action), request.network, request.template)
+                if problem:
+                    raise RunError(problem, 409)
             if request.action in ("template-move", "snapshot-rollback"):
                 runs.check(request.action, request.network, request.host, request.confirm, request.options,
                            snapshot=request.snapshot)
@@ -943,6 +949,14 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     @api.get("/api/templates")
     def template_status(refresh: bool = False):
         return template.status(refresh)
+
+    @api.get("/api/templates/{name}/update-plan")
+    def update_plan(name: str):
+        """What Update all hosts on <name> would do, network by network."""
+        try:
+            return template.update_plan(runs.files_for("template-update"), name)
+        except RunError as err:
+            return run_error(err)
 
     @api.get("/api/snapshots")
     def move_snapshots():

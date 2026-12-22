@@ -16,6 +16,7 @@ export const ACTION_LABELS: Record<string, string> = {
   "template-build": "Build template",
   "template-check": "Check template",
   "template-move": "Move to template",
+  "template-update": "Update hosts on template",
   "snapshot-remove": "Remove snapshot",
   "snapshot-remove-old": "Remove old snapshots",
   "snapshot-rollback": "Roll back to snapshot",
@@ -25,7 +26,7 @@ export const ACTION_LABELS: Record<string, string> = {
 };
 
 // Started again only from where they were started, which asks for the typed name and a code again.
-const DESTRUCTIVE = new Set(["destroy-host", "destroy-network", "template-build", "template-move",
+const DESTRUCTIVE = new Set(["destroy-host", "destroy-network", "template-build", "template-move", "template-update",
                                     "snapshot-remove", "snapshot-remove-old", "snapshot-rollback"]);
 
 export function runTitle(r: Pick<Run, "action" | "network" | "host" | "template" | "snapshot">) {
@@ -75,17 +76,21 @@ export function ConfirmDialog({
   action,
   onConfirm,
   onClose,
+  blocked = false,
+  keep = "Keep it",
 }: {
   title: string;
   name: string;
   children?: ReactNode;
   action: string;
+  blocked?: boolean; // nothing to do yet, such as a plan still loading
+  keep?: string;
   onConfirm: (typed: string, code: string) => void;
   onClose: () => void;
 }) {
   const [typed, setTyped] = useState("");
   const [code, setCode] = useState("");
-  const ready = typed === name && code.trim().length >= 6;
+  const ready = !blocked && typed === name && code.trim().length >= 6;
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     ref.current?.showModal();
@@ -111,7 +116,7 @@ export function ConfirmDialog({
                  autoComplete="one-time-code" />
         </label>
         <div className="dialog-buttons">
-          <button type="button" onClick={onClose}>Keep it</button>
+          <button type="button" onClick={onClose}>{keep}</button>
           <button type="submit" className="danger" disabled={!ready}>{action}</button>
         </div>
       </form>

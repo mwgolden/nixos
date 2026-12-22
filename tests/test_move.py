@@ -675,6 +675,20 @@ class UpdateAll(unittest.TestCase):
         self.assertEqual(len(plan["refused"]), 1)
         self.assertIn("router runs 26.11", plan["refused"][0])
 
+    def test_only_one_templates_hosts(self):
+        # F15.5: -e update_template=: a host on another template is left
+        # alone, and its release move doesn't refuse this template's run.
+        import copy
+        inventory = copy.deepcopy(self.inventory)
+        inventory["hosts"]["lab.router"]["template"] = "nixos-2611"
+        vms = [self.vm(113), self.vm(112)]
+        plan = self.nc.move_update_plan(inventory, "lab", vms, self.settings, "nixos-2605")
+        self.assertEqual((plan["hosts"], plan["others"], plan["refused"]), (["postgres"], ["router"], []))
+        plan = self.nc.move_update_plan(inventory, "lab", vms, self.settings)
+        self.assertEqual(len(plan["refused"]), 1)
+        plan = self.nc.move_update_plan(inventory, "lab", vms, self.settings, "nixos-2611")
+        self.assertEqual((plan["hosts"], plan["others"], len(plan["refused"])), ([], ["postgres"], 1))
+
     def test_missing_and_unrecorded_vms_are_left_out(self):
         plan = self.nc.move_update_plan(self.inventory, "lab", [self.vm(112, template=None)], self.settings)
         self.assertEqual(plan["hosts"], [])

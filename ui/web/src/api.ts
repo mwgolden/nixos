@@ -348,6 +348,20 @@ export interface MoveSnapshots {
   old_days: number;
 }
 
+export interface UpdatePlan {
+  template: string;
+  release: string | null; // the selected release the runs read
+  error: string | null;
+  networks: {
+    network: string;
+    hosts: string[]; // to update, in this order
+    current: string[]; // on the pin already
+    skipped: string[]; // left out, with why
+    refused: string[]; // asked to move to another release: the network's run would refuse
+    others: string[]; // on other templates, left alone
+  }[];
+}
+
 export interface TemplatesStatus {
   proxmox: { available: boolean; error: string | null };
   default: string | null;
@@ -671,6 +685,7 @@ export const api = {
     }),
   templates: (refresh = false) => call<TemplatesStatus>(`/api/templates${refresh ? "?refresh=true" : ""}`),
   snapshots: () => call<MoveSnapshots>("/api/snapshots"),
+  updatePlan: (name: string) => call<UpdatePlan>(`/api/templates/${encodeURIComponent(name)}/update-plan`),
   locks: () => call<LockStatus>("/api/locks"),
   runs: (network?: string) =>
     call<{ runs: Run[] }>(`/api/runs${network ? `?network=${encodeURIComponent(network)}` : ""}`),

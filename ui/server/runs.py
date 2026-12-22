@@ -80,6 +80,10 @@ ACTIONS = {
     "template-move": ("playbooks/move-template.yaml", ("network", "host", "confirm-host"), {}, "network"),
     # A move's snapshot: removed (decision 8), and rolled back to, which
     # throws away what the VM wrote since (move-template.yaml, 4.3 step 7).
+    # Every host on a network whose file asks for the template, updated to
+    # its pin one at a time (4.4): -e host=all -e nixos_update=true
+    # -e update_template=<template>. Typed: the template's name.
+    "template-update": ("playbooks/move-template.yaml", ("network", "update-template"), {}, "network"),
     "snapshot-remove": ("playbooks/remove-snapshots.yaml", ("network", "host", "snapshot"), {}, "network"),
     "snapshot-remove-old": ("playbooks/remove-snapshots.yaml", ("network", "older_than_days"),
                             {"older_than_days": ("older_than_days", 1, 3650)}, "network"),
@@ -309,7 +313,12 @@ class Runs:
             extra["confirm_destroy"] = target
         flags = []
         typed_name = self.template_name
-        if "template" in needs or "template?" in needs:
+        if "update-template" in needs:
+            chosen, _ = self._template(("template",), template)
+            if confirm != chosen:
+                raise RunError(f"Type '{chosen}' to confirm.")
+            extra.update(host="all", nixos_update="true", update_template=chosen)
+        elif "template" in needs or "template?" in needs:
             chosen, typed_name = self._template(needs, template)
             if chosen and playbook.endswith(".sh"):
                 flags += ["--template", chosen]

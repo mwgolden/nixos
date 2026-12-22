@@ -312,6 +312,61 @@ class Template:
             return f"{host} has no snapshot named {snapshot}."
         return None
 
+    def update_plan(self, files, name):
+        """What Update all hosts on <name> does, network by network: each
+        network with a host whose file asks for it, with move_update_plan's
+        {hosts (in order), current, skipped, refused, others}, as -e
+        host=all -e nixos_update=true -e update_template=<name> would. From
+        the run's files (the selected release) and each VM's notes, read
+        fresh."""
+        nets = files["networks"]
+        tag = ((files.get("record") or {}).get("release") or {}).get("tag")
+        out = {"template": name, "release": tag, "networks": [], "error": None}
+        loaded = nets.vars.loaded
+        if name not in ((loaded.get("templates") or {}).get("templates") or {}):
+            out["error"] = f"There is no template '{name}' in the selected release's site/templates.yaml."
+            return out
+        try:
+            inventory = nets.inventory()
+        except Exception as err:  # noqa: BLE001
+            out["error"] = f"The network files have problems: {'; '.join(getattr(err, 'errors', [str(err)]))}"
+            return out
+        state = self.proxmox.vms(refresh=True)
+        if not state["available"]:
+            out["error"] = f"Proxmox can't be read: {state['error']}"
+            return out
+        default = (loaded.get("templates") or {}).get("default")
+        wanted = {hid: (h.get("template") or default) for hid, h in inventory["hosts"].items()}
+        networks = sorted({inventory["hosts"][hid]["network"]["name"] for hid, t in wanted.items() if t == name})
+        existing = {(v["vmid"], v["name"]) for v in state["vms"]}
+        for network in networks:
+            vms = []
+            for hid, host in inventory["hosts"].items():
+                if host["network"]["name"] != network or (host["vm_id"], host["name"]) not in existing:
+                    continue
+                try:
+                    vms.append({"vmid": host["vm_id"], "config": self.proxmox.config(host["vm_id"])})
+                except Exception as err:  # noqa: BLE001
+                    out["error"] = f"Couldn't read {hid}'s notes: {err}"
+                    return out
+            plan = self.nc.move_update_plan(inventory, network, vms, loaded, name)
+            out["networks"].append({"network": network, **plan})
+        return out
+
+    def update_guard(self, files, network, name):
+        """Why Update all hosts on <name> can't start for network now, or None."""
+        plan = self.update_plan(files, name)
+        if plan["error"]:
+            return plan["error"]
+        found = next((n for n in plan["networks"] if n["network"] == network), None)
+        if found is None:
+            return f"No host on {network} asks for {name}."
+        if found["refused"]:
+            return " ".join(["Nothing was started:"] + found["refused"])
+        if not found["hosts"]:
+            return f"Every host on {network} that asks for {name} is on its pin already, or left out."
+        return None
+
     def check_guard(self, name):
         """Why check-template.yaml can't run on the template now, or None."""
         template, problem = self._find(name)

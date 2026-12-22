@@ -400,6 +400,44 @@ class Snapshots(TemplateTestCase):
         self.assertIn("no host lab.db", template.rollback_guard(files, "lab", "db", "nixlab-pre-nope"))
 
 
+class UpdatePlan(unittest.TestCase):
+    """F15.5: Update all hosts on <template>, network by network, from the
+    run's files and each VM's notes."""
+
+    PIN = "cf9d2fb3e50fa1cd5114c47505ea9177f7ff5f49"  # the fixture's nixos-2605
+
+    def setUp(self):
+        self.repo = make_repo()
+        self.addCleanup(shutil.rmtree, self.repo)
+
+    def plan(self, notes, vms=None, name="nixos-2605"):
+        vms = vms or [{"vmid": 113, "name": "router"}, {"vmid": 112, "name": "postgres"}]
+        configs = {vmid: {"description": f"nixpkgs: template=nixos-2605 release=26.05 rev={rev}"}
+                   for vmid, rev in notes.items()}
+        proxmox, _ = make_proxmox(self.repo, vms, configs=configs)
+        template = Template(self.repo, SETTINGS, proxmox, Locks(self.repo))
+        files = {"networks": Networks(self.repo), "record": {"release": {"tag": "r1"}}}
+        return template, files, template.update_plan(files, name)
+
+    def test_order_and_what_is_current(self):
+        _, _, plan = self.plan({113: "a" * 40, 112: self.PIN})
+        lab = next(n for n in plan["networks"] if n["network"] == "lab")
+        self.assertEqual((lab["hosts"], lab["current"]), (["router"], ["postgres"]))
+        self.assertEqual(plan["release"], "r1")
+
+    def test_both_behind_dependents_first(self):
+        _, _, plan = self.plan({113: "a" * 40, 112: "channel:" + "b" * 40})
+        lab = next(n for n in plan["networks"] if n["network"] == "lab")
+        self.assertEqual(lab["hosts"], ["postgres", "router"])  # the router last
+
+    def test_guard(self):
+        template, files, _ = self.plan({113: self.PIN, 112: self.PIN})
+        self.assertIn("on its pin already", template.update_guard(files, "lab", "nixos-2605"))
+        template, files, _ = self.plan({113: "a" * 40, 112: self.PIN})
+        self.assertIsNone(template.update_guard(files, "lab", "nixos-2605"))
+        self.assertIn("no template 'nixos-9905'", template.update_guard(files, "lab", "nixos-9905"))
+
+
 class SnapshotArguments(unittest.TestCase):
     def setUp(self):
         self.repo = make_repo()
@@ -431,13 +469,25 @@ class SnapshotArguments(unittest.TestCase):
                          ("playbooks/move-template.yaml",
                           {"network": "lab", "host": "router", "rollback_snapshot": "nixlab-pre-a-202612010000"}, []))
 
+    def test_update_all_on_a_template(self):
+        runs = Runs(self.repo, Networks(self.repo), Locks(self.repo),
+                    templates=lambda: ("nixos-2605", {"nixos-2605": {"name": "nixos-2605"}}))
+        self.assertEqual(runs.check("template-update", "lab", confirm="nixos-2605", template="nixos-2605"),
+                         ("playbooks/move-template.yaml", {"network": "lab", "host": "all", "nixos_update": "true",
+                                                           "update_template": "nixos-2605"}, []))
+        with self.assertRaises(RunError):
+            runs.check("template-update", "lab", confirm="lab", template="nixos-2605")
+        with self.assertRaises(RunError):
+            runs.check("template-update", "lab", confirm="nixos-2611", template="nixos-2611")
+
     def test_other_runs_take_no_snapshot(self):
         with self.assertRaises(RunError):
             self.runs.check("deploy-host", "lab", "router", snapshot="nixlab-pre-a-202612010000")
 
     def test_admin_and_codes(self):
         from ui.server.access import ADMIN_ACTIONS, step_up_needed
-        self.assertTrue({"snapshot-remove", "snapshot-remove-old", "snapshot-rollback"} <= ADMIN_ACTIONS)
+        self.assertTrue({"snapshot-remove", "snapshot-remove-old", "snapshot-rollback", "template-update"} <= ADMIN_ACTIONS)
+        self.assertTrue(step_up_needed("template-update", {}))
         self.assertTrue(step_up_needed("snapshot-rollback", {}))
         self.assertFalse(step_up_needed("snapshot-remove", {}))
 
