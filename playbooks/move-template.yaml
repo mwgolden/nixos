@@ -13,6 +13,11 @@
 # exists, stays at its address, is the VM its MAC address says, the move
 # goes forward within the release-skip rule, the host's type evaluates on
 # the target, and every disk is on storage that can snapshot, with room.
+#
+# Step 2 (tasks/move-build.yml) builds exactly what will be switched to,
+# without switching: /etc/nixos is copied aside, the target's nixpkgs.json
+# written, and the host's normal deploy runs up to its build. On failure
+# /etc/nixos is put back; the running system is untouched.
 
 - name: Load the network files
   hosts: localhost
@@ -65,7 +70,8 @@
                       + nixlab.hosts[network ~ '.' ~ host].deploy_blocked }}"
         quiet: true
 
-- name: Check {{ host }} can move
+# Ends for the host after the build (nixos_base_build_only).
+- name: Check {{ host }} can move, and build what it will run
   hosts: nixlab_deploy
   serial: 1
   gather_facts: false
@@ -75,3 +81,6 @@
 
     - name: Preflight
       ansible.builtin.include_tasks: tasks/move-preflight.yml
+
+    - name: Build
+      ansible.builtin.include_tasks: tasks/move-build.yml

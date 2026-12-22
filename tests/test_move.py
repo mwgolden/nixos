@@ -182,5 +182,80 @@ class Preflight(unittest.TestCase):
         self.assertEqual(names[0], "Make sure this is VM {{ vm_id }}")
 
 
+class Build(unittest.TestCase):
+    """F14.3: step 2 builds what will be switched to, and puts /etc/nixos
+    back when that fails."""
+
+    def setUp(self):
+        self.tasks = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-build.yml").read_text())
+        self.names = [t.get("name") for t in self.tasks]
+        self.block = self.tasks[self.names.index("Build what {{ vm.name }} will run, without switching")]
+        self.steps = {t["name"]: t for t in self.block["block"]}
+
+    def test_an_unfinished_move_stops_the_preflight_before_the_record_is_read(self):
+        # That move may have written the target's nixpkgs.json already.
+        tasks = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-preflight.yml").read_text())
+        names = [t.get("name") for t in tasks]
+        guard = tasks[names.index("Require no unfinished move on {{ vm.name }}")]
+        self.assertIn("Nothing was changed", guard["ansible.builtin.assert"]["fail_msg"])
+        self.assertLess(names.index("Require no unfinished move on {{ vm.name }}"),
+                        names.index("Read what {{ vm.name }} records it runs"))
+        self.assertGreater(names.index("Read whether a move of {{ vm.name }} stopped partway"),
+                           names.index("Make sure this is VM {{ vm.vm_id }}"))
+
+    def test_the_order_inside(self):
+        names = [t["name"] for t in self.block["block"]]
+        self.assertEqual(names, ["Copy /etc/nixos aside", "Pin /etc/nixos to {{ move_template.name }}",
+                                 "Deploy {{ vm.name }} up to the build"])
+        copy = self.steps["Copy /etc/nixos aside"]["ansible.builtin.command"]
+        self.assertEqual((copy["argv"], copy["creates"]),
+                         (["cp", "-a", "/etc/nixos", "/etc/nixos.pre-move"], "/etc/nixos.pre-move"))
+        pin = self.steps["Pin /etc/nixos to {{ move_template.name }}"]["ansible.builtin.copy"]
+        self.assertEqual(pin["dest"], "/etc/nixos/nixpkgs.json")
+        self.assertIn("move_template | nixpkgs_record", pin["content"])
+
+    def test_the_deploy_only_builds(self):
+        deploy = self.steps["Deploy {{ vm.name }} up to the build"]
+        self.assertEqual(deploy["ansible.builtin.include_role"]["name"], "host_deploy")
+        self.assertIs(deploy["vars"]["nixos_base_build_only"], True)
+        self.assertEqual(deploy["vars"]["nixos_base_template_wanted"], "{{ move_template }}")
+
+    def test_a_failure_puts_etc_nixos_back(self):
+        rescue = self.block["rescue"]
+        restore = rescue[0]["ansible.builtin.shell"]["cmd"]
+        self.assertIn("mv /etc/nixos.pre-move /etc/nixos", restore)
+        self.assertIn("rm -f /nix/var/nix/gcroots/nixlab-move", restore)
+        self.assertIn("ansible.builtin.fail", rescue[-1])
+        self.assertIn("not touched", rescue[-1]["ansible.builtin.fail"]["msg"])
+
+    def run_generation(self, link):
+        import subprocess
+        import tempfile
+        cmd = self.tasks[self.names.index("Record the generation {{ vm.name }} runs")]["ansible.builtin.shell"]["cmd"]
+        with tempfile.TemporaryDirectory() as tmp:
+            profiles = pathlib.Path(tmp) / "profiles"
+            profiles.mkdir()
+            (profiles / "system").symlink_to(link)
+            (pathlib.Path(tmp) / "current").symlink_to(tmp)
+            cmd = cmd.replace("/nix/var/nix/profiles/system", str(profiles / "system"))
+            cmd = cmd.replace("/run/current-system", str(pathlib.Path(tmp) / "current"))
+            got = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True)
+            return got.returncode, got.stdout.split(), tmp
+
+    def test_the_generation_number(self):
+        rc, out, tmp = self.run_generation("system-11-link")
+        self.assertEqual((rc, out[0]), (0, "11"))
+        self.assertTrue(out[1].endswith(pathlib.Path(tmp).name))
+
+    def test_a_profile_that_isnt_a_generation_is_refused(self):
+        rc, _, _ = self.run_generation("/nix/store/" + "a" * 32 + "-nixos-system-x")
+        self.assertEqual(rc, 1)
+
+    def test_the_playbook_runs_it_after_the_preflight(self):
+        plays = yaml.safe_load((ROOT / "playbooks" / "move-template.yaml").read_text())
+        includes = [t.get("ansible.builtin.include_tasks") for t in plays[1]["tasks"]]
+        self.assertEqual(includes[-2:], ["tasks/move-preflight.yml", "tasks/move-build.yml"])
+
+
 if __name__ == "__main__":
     unittest.main()

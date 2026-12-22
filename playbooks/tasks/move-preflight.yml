@@ -118,6 +118,25 @@
     name: nixos_base
     tasks_from: mac-check
 
+# Left by a move that stopped partway, which still needs it: it's the
+# only copy of the configuration before that move. Checked before the
+# record is read, since that move may have written the target's
+# nixpkgs.json already.
+- name: Read whether a move of {{ vm.name }} stopped partway
+  ansible.builtin.stat:
+    path: /etc/nixos.pre-move
+  register: move_pre_move
+  become: true
+
+- name: Require no unfinished move on {{ vm.name }}
+  ansible.builtin.assert:
+    that: not move_pre_move.stat.exists
+    fail_msg: >-
+      {{ vm.name }}: /etc/nixos.pre-move exists, so a move stopped partway. It holds the configuration from
+      before that move. Look at what the VM runs (nixos-version, /etc/nixos/nixpkgs.json) and put it back
+      by hand (or remove it, if the VM runs what /etc/nixos says) before moving again. Nothing was changed.
+    quiet: true
+
 - name: Read what {{ vm.name }} records it runs
   ansible.builtin.slurp:
     src: /etc/nixos/nixpkgs.json
