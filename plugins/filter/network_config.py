@@ -3210,6 +3210,51 @@ def network_config_deploy_order(inventory, network, relations=None):
     return first + order
 
 
+def network_config_move_order(inventory, network, relations=None):
+    """IDs of a network's hosts in the order to move or update them
+    (docs/plans/NIXOS-TEMPLATES.md, 4.4): the deploy order reversed, so
+    hosts nothing on the network depends on come first, then the hosts
+    they depend on, the network's openbao host late and its router last.
+    While the router reboots the whole network is cut off, the deploy's own
+    path to every other host included."""
+    return list(reversed(network_config_deploy_order(inventory, network, relations)))
+
+
+def move_update_plan(inventory, network, vms, settings_loaded):
+    """Which of a network's hosts -e hosts=all -e nixos_update=true updates,
+    in order (network_config_move_order), from what each VM's notes say it
+    runs. Each host's own preflight then judges from the VM itself.
+
+    Returns {hosts, current, skipped, refused}: hosts to update, in order;
+    hosts already on their template's pin; hosts left out, with why; and
+    hosts whose file asks for another release (a move, never done for a
+    whole network), which refuse the run."""
+    nt = _templates_module()
+    by_id = {int(vm["vmid"]): vm for vm in vms or []}
+    plan = {"hosts": [], "current": [], "skipped": [], "refused": []}
+    for hid in network_config_move_order(inventory, network):
+        host = inventory["hosts"][hid]
+        name = host.get("name", hid)
+        template = nt.nixlab_template(settings_loaded, host.get("template"))
+        vm = by_id.get(int(host["vm_id"]))
+        if vm is None:
+            plan["skipped"].append(f"{name}: VM {host['vm_id']} doesn't exist yet; deploy it.")
+            continue
+        runs = recorded_nixpkgs(((vm.get("config") or {}).get("description")) or "")
+        if not runs:
+            plan["skipped"].append(f"{name}: its notes don't say what it runs; deploy it first.")
+            continue
+        if str(runs["release"]) != str(template["release"]):
+            plan["refused"].append(f"{name} runs {runs['release']} and its file asks for {template['name']} "
+                                   f"({template['release']}): that's a move, one host at a time.")
+            continue
+        if runs["pinned"] and runs["rev"] == (template.get("nixpkgs") or {}).get("rev"):
+            plan["current"].append(name)
+            continue
+        plan["hosts"].append(name)
+    return plan
+
+
 def _resolve_security(network, sec, own_openbao):
     """A network's security: block with its strategy's preset filled in
     (docs/plans/completed/NETWORK-SECURITY.md, section 2.3). own_openbao is the name of
@@ -3794,6 +3839,8 @@ class FilterModule:
             "record_move": record_move,
             "recorded_move": recorded_move,
             "clear_move": clear_move,
+            "network_config_move_order": network_config_move_order,
+            "move_update_plan": move_update_plan,
             "template_tag": template_tag,
             "network_config_deploy_order": network_config_deploy_order,
             "network_config_deploy_batches": network_config_deploy_batches,

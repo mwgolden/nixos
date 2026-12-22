@@ -37,6 +37,12 @@
 # fails either way, naming the snapshot if the checks still fail. Rolling
 # back to the snapshot is its own run: -e rollback_snapshot=<name>.
 #
+# -e host=all -e nixos_update=true updates every host on the network still
+# behind its template's pin (tasks/move-all.yml): the single-host run for
+# each, one after another, dependents first and the router last, stopping
+# at the first failure. Never for a release move. (-e hosts=all works too,
+# with a warning from Ansible, which reserves that name.)
+#
 # -e rollback_snapshot=<name> rolls the host back to a move's snapshot
 # instead (tasks/move-snapshot-rollback.yml), throwing away what it wrote
 # since, then puts its /etc/nixos and record right and checks it.
@@ -57,12 +63,17 @@
     # The settings: proxmox/defaults.yaml and the site files (site/).
     - ansible.builtin.import_tasks: tasks/settings.yml
 
+    - name: Note a run for every host
+      ansible.builtin.set_fact:
+        host: all
+      when: hosts | default('') == 'all'
+
     - name: Check the arguments
       ansible.builtin.assert:
         that:
           - network | default('') | length > 0
           - host | default('') | length > 0
-        fail_msg: "Run with -e network=<file in networks/> -e host=<host name>."
+        fail_msg: "Run with -e network=<file in networks/> -e host=<host name> (or -e host=all -e nixos_update=true)."
         quiet: true
 
     - name: Load and check the network files
@@ -70,6 +81,12 @@
         name: network_config
       vars:
         network_config_name: "{{ network }}"
+
+    # -e host=all: the single-host run below, once per host
+    # (tasks/move-all.yml); nothing else in this playbook runs.
+    - name: Update every host on the network
+      ansible.builtin.include_tasks: tasks/move-all.yml
+      when: host == 'all'
 
     - name: Require the host in that network
       ansible.builtin.assert:
@@ -87,7 +104,7 @@
       vars:
         network_config_deploy: ["{{ network }}.{{ host }}"]
 
-    - name: Require nothing to block deploying {{ host }}
+    - name: Require nothing to block deploying {{ host | default('every host') }}
       ansible.builtin.assert:
         that:
           - nixlab.hosts[network ~ '.' ~ host].deploy_blocked | length == 0
@@ -96,7 +113,7 @@
         quiet: true
 
 # Ends for the host after the build (nixos_base_build_only).
-- name: Check {{ host }} can move, and build what it will run
+- name: Check {{ host | default('every host') }} can move, and build what it will run
   hosts: nixlab_deploy
   serial: 1
   gather_facts: false
@@ -114,7 +131,7 @@
     - name: Build
       ansible.builtin.include_tasks: tasks/move-build.yml
 
-- name: Snapshot {{ host }}
+- name: Snapshot {{ host | default('every host') }}
   hosts: nixlab_deploy
   serial: 1
   gather_facts: false
@@ -129,7 +146,7 @@
     - name: Snapshot
       ansible.builtin.include_tasks: tasks/move-snapshot.yml
 
-- name: Switch {{ host }} and reboot it
+- name: Switch {{ host | default('every host') }} and reboot it
   hosts: nixlab_deploy
   serial: 1
   gather_facts: false
@@ -162,7 +179,7 @@
             move_verify_release: "{{ move.to_release }}"
             move_verify_rev: "{{ move_template.nixpkgs.rev }}"
 
-        - name: Stop if {{ host }} doesn't pass its checks
+        - name: Stop if {{ vm.name }} doesn't pass its checks
           ansible.builtin.fail:
             msg: "{{ [vm.name ~ ' moved to ' ~ move.to_template ~ ' but fails its checks:'] + move_problems }}"
           when: move_problems | length > 0
@@ -174,7 +191,7 @@
     - name: Record
       ansible.builtin.include_tasks: tasks/move-finish.yml
 
-- name: Roll {{ host }} back to {{ rollback_snapshot | default('a snapshot') }}
+- name: Roll {{ host | default('every host') }} back to {{ rollback_snapshot | default('a snapshot') }}
   hosts: nixlab_deploy
   serial: 1
   gather_facts: false

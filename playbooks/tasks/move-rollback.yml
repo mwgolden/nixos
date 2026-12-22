@@ -88,7 +88,8 @@
 - name: Fail {{ vm.name }}'s move
   ansible.builtin.fail:
     msg: >-
-      {{ vm.name }}: the move to {{ move.to_template }} failed: {{ move_failure }}
+      {{ vm.name }}: the {{ 'update of' if move.kind in ['update', 'pin'] else 'move to' }} {{ move.to_template }}
+      failed: {{ move_failure }}
       {% if move_problems | length == 0 -%}
       It is back on generation {{ move_generation }} ({{ move.from_template or 'its channel' }},
       {{ move.from_release }}){{ ', rebooted,' if move_rebooted_back is not skipped else '' }} and passes its checks.

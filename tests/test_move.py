@@ -480,7 +480,7 @@ class Rollback(unittest.TestCase):
         names = [t["name"] for t in block["block"]]
         self.assertEqual(names, ["Fail before the switch, for testing", "Switch",
                                  "Fail after the switch, for testing", "Check",
-                                 "Stop if {{ host }} doesn't pass its checks"])
+                                 "Stop if {{ vm.name }} doesn't pass its checks"])
         self.assertEqual(tasks[-1]["ansible.builtin.include_tasks"], "tasks/move-finish.yml")
         self.assertLess(tasks.index(block), len(tasks) - 1)
 
@@ -622,6 +622,76 @@ class SnapshotRollback(unittest.TestCase):
         self.assertEqual(nc.clear_move(notes, "s1"), "nixlab-address: x on vmbr2")
         self.assertEqual(nc.clear_move(notes, "s0"), notes)
         self.assertEqual(nc.clear_move("", "s1"), "")
+
+
+class UpdateAll(unittest.TestCase):
+    """F14.11: -e host=all -e nixos_update=true: which hosts, in what
+    order, and the run stopping at the first failure."""
+
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("nc_all", ROOT / "plugins" / "filter" / "network_config.py")
+        self.nc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.nc)
+        fixtures = ROOT / "tests" / "fixtures" / "networks"
+        self.inventory = self.nc.network_config_inventory(
+            {p.stem: yaml.safe_load(p.read_text()) for p in fixtures.glob("*.yaml")})
+        self.settings = {"templates": {"default": "nixos-2605",
+                                       "templates": {"nixos-2605": dict(T2605_NEW, name=None),
+                                                     "nixos-2611": dict(T2611, name=None)}},
+                         "values": {}}
+        for t in self.settings["templates"]["templates"].values():
+            t.pop("name")
+
+    def vm(self, vmid, template="nixos-2605", release="26.05", rev="c" * 40):
+        line = f"nixpkgs: template={template} release={release} rev={rev}" if template else ""
+        return {"vmid": vmid, "config": {"description": "nixlab-address: x on vmbr0\n" + line}}
+
+    def test_the_order_is_the_deploy_order_reversed(self):
+        self.assertEqual(self.nc.network_config_move_order(self.inventory, "lab"), ["lab.postgres", "lab.router"])
+        self.assertEqual(self.nc.network_config_move_order(self.inventory, "home"),
+                         list(reversed(self.nc.network_config_deploy_order(self.inventory, "home"))))
+
+    def test_only_hosts_behind_their_pin(self):
+        vms = [self.vm(113), self.vm(112, rev="d" * 40)]  # postgres already on the new pin
+        plan = self.nc.move_update_plan(self.inventory, "lab", vms, self.settings)
+        self.assertEqual((plan["hosts"], plan["current"], plan["refused"]), (["router"], ["postgres"], []))
+
+    def test_a_host_on_its_channel_is_pinned(self):
+        vms = [self.vm(113, rev="channel:" + "c" * 40), self.vm(112, rev="d" * 40)]
+        plan = self.nc.move_update_plan(self.inventory, "lab", vms, self.settings)
+        self.assertEqual(plan["hosts"], ["router"])
+
+    def test_a_release_move_refuses_the_run(self):
+        vms = [self.vm(113, template="nixos-2611", release="26.11", rev="e" * 40), self.vm(112)]
+        plan = self.nc.move_update_plan(self.inventory, "lab", vms, self.settings)
+        self.assertEqual(len(plan["refused"]), 1)
+        self.assertIn("router runs 26.11", plan["refused"][0])
+
+    def test_missing_and_unrecorded_vms_are_left_out(self):
+        plan = self.nc.move_update_plan(self.inventory, "lab", [self.vm(112, template=None)], self.settings)
+        self.assertEqual(plan["hosts"], [])
+        self.assertEqual(len(plan["skipped"]), 2)
+        self.assertIn("doesn't exist yet", " ".join(plan["skipped"]))
+        self.assertIn("don't say what it runs", " ".join(plan["skipped"]))
+
+    def test_the_playbook(self):
+        all_tasks = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-all.yml").read_text())
+        names = [t["name"] for t in all_tasks]
+        self.assertEqual(names[0], "Require -e nixos_update=true with -e host=all")
+        self.assertLess(names.index("Refuse a release move for a whole network"), names.index("Update each host"))
+        self.assertEqual(all_tasks[-1]["ansible.builtin.meta"], "end_play")
+        host = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-all-host.yml").read_text())[0]
+        # Once a host fails, the rest aren't tried.
+        self.assertEqual(host["when"], "move_all_failed is not defined")
+        argv = host["block"][0]["ansible.builtin.command"]["argv"]
+        for part in ("'host=' ~ move_all_host", "'nixos_update=true'", "'nixlab_lock=false'"):
+            self.assertIn(part, argv)
+        first = yaml.safe_load((ROOT / "playbooks" / "move-template.yaml").read_text())[0]["tasks"]
+        include = next(t for t in first if t.get("ansible.builtin.include_tasks") == "tasks/move-all.yml")
+        self.assertEqual(include["when"], "host == 'all'")
+        names = [t.get("name") for t in first]
+        self.assertLess(names.index("Update every host on the network"), names.index("Add the host to the inventory"))
 
 
 if __name__ == "__main__":

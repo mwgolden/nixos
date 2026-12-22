@@ -1,0 +1,36 @@
+# One host of move-all.yml: move-template.yaml for it, unless an earlier
+# host failed. Its last lines that say how it went are shown here.
+
+- name: Update {{ move_all_host }}
+  when: move_all_failed is not defined
+  block:
+    - name: Run move-template.yaml for {{ move_all_host }}
+      ansible.builtin.command:
+        argv: >-
+          {{ [ansible_playbook_python | dirname ~ '/ansible-playbook', 'playbooks/move-template.yaml',
+              '-e', 'network=' ~ network, '-e', 'host=' ~ move_all_host,
+              '-e', 'nixos_update=true', '-e', 'nixlab_lock=false']
+             + (['-e', 'network_config_dir=' ~ network_config_dir] if network_config_dir is defined else [])
+             + (['-e', 'move_check_eval=' ~ move_check_eval] if move_check_eval is defined else [])
+             + (['-e', 'template_unchecked=' ~ template_unchecked] if template_unchecked is defined else [])
+             + (['-e', 'move_force_failure=' ~ move_force_failure] if move_force_failure is defined else []) }}
+        chdir: "{{ playbook_dir }}/.."
+      register: move_all_run
+      changed_when: move_all_run.rc == 0
+      failed_when: false
+
+    - name: Show how {{ move_all_host }}'s update ended
+      ansible.builtin.debug:
+        msg: >-
+          {{ move_all_host }}: {{ 'updated' if move_all_run.rc == 0 else 'FAILED' }}.
+          {{ (move_all_run.stdout_lines | select('search', 'now runs|failed:|Task failed|Nothing was changed') | list)[-3:] | join(' ') }}
+
+    - name: Note {{ move_all_host }} updated
+      ansible.builtin.set_fact:
+        move_all_done: "{{ move_all_done | default([]) + [move_all_host] }}"
+      when: move_all_run.rc == 0
+
+    - name: Note {{ move_all_host }} failed
+      ansible.builtin.set_fact:
+        move_all_failed: "{{ move_all_host }}"
+      when: move_all_run.rc != 0
