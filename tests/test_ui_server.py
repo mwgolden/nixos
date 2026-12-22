@@ -662,6 +662,18 @@ class SplitMessages(unittest.TestCase):
         self.assertEqual(by[None], [messages[4]])
 
 
+class WebCaching(UiTestCase):
+    """The page revalidates on every load, so a redeploy's new bundle is
+    picked up; the hashed assets are kept."""
+
+    def test_page_and_assets(self):
+        (self.web / "assets").mkdir()
+        (self.web / "assets" / "index-abc.js").write_text("x")
+        for path in ("/", "/index.html"):
+            self.assertEqual(self.client.get(path).headers["cache-control"], "no-cache", path)
+        self.assertIn("immutable", self.client.get("/assets/index-abc.js").headers["cache-control"])
+
+
 class MoveApi(UiTestCase):
     """F15.3: the template-move run kind."""
 

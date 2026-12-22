@@ -152,6 +152,20 @@ class RunRequest(BaseModel):
     code: str = ""  # a fresh TOTP code, for actions that ask again
 
 
+class WebFiles(StaticFiles):
+    """The built front end. The page is checked with the server on every
+    load (no-cache), so a browser picks up a new build after a redeploy
+    rather than its cached copy, which would load the old bundle and call
+    endpoints the new server may not have. Vite names each asset after its
+    contents, so those never change and are kept."""
+
+    def file_response(self, full_path, *args, **kwargs):
+        response = super().file_response(full_path, *args, **kwargs)
+        assets = pathlib.PurePath(full_path).parent.name == "assets"
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if assets else "no-cache"
+        return response
+
+
 def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None, template=None,
                bao_session=None, secure=False, sessions=None, logins=None, plain_hosts=(), gitea_session=None,
                home=None):
@@ -1000,7 +1014,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         raise HTTPException(404, "No such API endpoint.")
 
     if (web_dist / "index.html").is_file():
-        api.mount("/", StaticFiles(directory=web_dist, html=True), name="web")
+        api.mount("/", WebFiles(directory=web_dist, html=True), name="web")
     else:
         @api.get("/")
         def no_front_end():
