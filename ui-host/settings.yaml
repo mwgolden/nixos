@@ -19,7 +19,7 @@ storage: local-lvm        # for its disk, a full copy of the template's
 # The NixOS template it is cloned from and should run: a name from
 # site/templates.yaml. Unset, the site's default (docs/plans/NIXOS-TEMPLATES.md,
 # 3.13). Changing it on an existing machine asks for a move, never a reclone.
-# template: nixos-2605
+template: nixos-2611
 
 # Public keys for admin SSH logins (setup, updates, terminal deploys,
 # account resets). Plain keys, so getting in never depends on OpenBao.
