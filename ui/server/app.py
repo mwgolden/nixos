@@ -26,6 +26,7 @@ from .repo import GitError, Repo
 from .runs import RunError, Runs
 from .sshcert import CertError, Certificates
 from .newtemplate import NewTemplates, TemplateFormError
+from .site import SiteError, SiteSettings
 from .template import Template
 from . import totp
 from .users import ROLES, AccountError, Accounts
@@ -191,6 +192,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     if runs is None:
         runs = Runs(root, networks, locks, templates=template.declared)
     new_templates = NewTemplates(root, networks, proxmox)
+    site_settings = SiteSettings(root, networks)
     certificates = Certificates(root, networks, session=bao_session)
     openbao = OpenBaoHealth(pathlib.Path(root), networks, session=bao_session)
     host_secrets = HostSecrets(pathlib.Path(root), networks, session=bao_session)
@@ -1041,6 +1043,64 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         result = save_site_templates(path, new, f"site: change template {name}'s {keys}", raw)
         if isinstance(result, dict):
             result["name"] = name
+        return result
+
+    # The Site settings page (ui/server/site.py). Admin only, even to read.
+
+    def site_error(err):
+        return JSONResponse({"detail": str(err), "errors": err.errors}, status_code=err.status)
+
+    @api.get("/api/site")
+    def site_state():
+        return site_settings.state()
+
+    @api.post("/api/site/preview")
+    def site_preview(request: dict):
+        try:
+            return site_settings.preview(request)
+        except SiteError as err:
+            return site_error(err)
+
+    @api.put("/api/site")
+    def site_save(request: dict, raw: Request):
+        """Saves the site settings (and, for Pin current hosts, the network
+        files it pins) in one commit, after checking every network file."""
+        texts = site_settings.texts()
+        for name, digest in (request.get("hashes") or {}).items():
+            if name in texts and editor.text_hash(texts[name]) != digest:
+                return JSONResponse({"detail": f"site/{name} changed since you opened it. Reload it, then make your "
+                                               "changes again."}, status_code=409)
+        try:
+            preview = site_settings.preview(request)
+            got = site_settings.changed(request)
+        except SiteError as err:
+            return site_error(err)
+        if preview["errors"]:
+            return JSONResponse({"detail": "Not saved: the network files would have problems with these settings.",
+                                 "errors": preview["errors"]}, status_code=422)
+        if not preview["changed"]:
+            return {"commit": None, "commit_error": None, "push_error": None, "unchanged": True}
+        for name in got["networks"]:
+            busy = locks.busy("network", name)
+            if busy:
+                return JSONResponse({"detail": f"Not saved while a run uses {name}. {busy}"}, status_code=409)
+        site_dir = networks.dir / "site"
+        site_dir.mkdir(exist_ok=True)
+        for file, text in got["texts"].items():
+            (site_dir / file).write_text(text)
+        for name, text in got["networks"].items():
+            networks.write_text(name, text)
+        result = {"commit": None, "commit_error": None, "push_error": None, "pinned": sorted(got["networks"])}
+        repo = Repo(networks.dir)
+        if repo.why_not() is None:
+            try:
+                result["commit"] = repo.commit_files(
+                    [f"site/{f}" for f in sorted(got["texts"])] + [f"{n}.yaml" for n in sorted(got["networks"])],
+                    site_settings.message(request, got), author=who(raw)[1])
+            except GitError as err:
+                result["commit_error"] = f"Saved, but not committed: {err}"
+            if result["commit"]:
+                result["push_error"] = repo.push()
         return result
 
     @api.get("/api/templates/{name}/update-plan")

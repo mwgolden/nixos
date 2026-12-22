@@ -1,6 +1,6 @@
 // The Admin page (#/admin/<tab>): Tests for operators, the network
 // repository for everyone (changing its remote is for admins), and
-// Secrets and Accounts for admins. Each tab is the page it replaces; the old
+// Site settings, Secrets and Accounts for admins. Each tab is the page it replaces; the old
 // addresses (#/secrets, #/accounts, #/remote) open their tab.
 
 import { useEffect, useState } from "react";
@@ -11,8 +11,9 @@ import { RepoStatus } from "./Repo";
 import { useCan } from "./Role";
 import { RunTable, useStartRun } from "./Runs";
 import { SecretsPage } from "./Secrets";
+import { SiteSettingsTab } from "./SiteSettings";
 
-type Tab = "tests" | "repository" | "secrets" | "accounts";
+type Tab = "tests" | "repository" | "site" | "secrets" | "accounts";
 
 export function AdminPage({ tab }: { tab: string | undefined }) {
   const isAdmin = useCan("admin");
@@ -20,6 +21,7 @@ export function AdminPage({ tab }: { tab: string | undefined }) {
   const tabs: { id: Tab; label: string; show: boolean }[] = [
     { id: "tests", label: "Tests", show: canOperate },
     { id: "repository", label: "Repository", show: true },
+    { id: "site", label: "Site settings", show: isAdmin },
     { id: "secrets", label: "Secrets", show: isAdmin },
     { id: "accounts", label: "Accounts", show: isAdmin },
   ];
@@ -36,6 +38,7 @@ export function AdminPage({ tab }: { tab: string | undefined }) {
       <div className="admin-tab">
         {current.id === "tests" && <TestsTab />}
         {current.id === "repository" && <RepositoryTab admin={isAdmin} />}
+        {current.id === "site" && <SiteSettingsTab />}
         {current.id === "secrets" && <SecretsPage />}
         {current.id === "accounts" && <AccountsPage />}
       </div>

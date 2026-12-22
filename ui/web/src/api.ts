@@ -384,6 +384,46 @@ export interface NewTemplateForm {
   drafts: TemplateDraft[];
 }
 
+export interface SiteField {
+  key: string; // dotted for nested settings: template_build.address
+  type: string;
+  description: string;
+  enum?: string[];
+  minimum?: number;
+  maximum?: number;
+  value: unknown; // what deploys get
+  site: unknown; // set in site/proxmox.yaml, or null
+  default: unknown; // proxmox/defaults.yaml's, or null
+  from: string; // "site", "default" or "unset"
+}
+
+export interface SiteState {
+  fields: SiteField[];
+  default_template: string | null;
+  templates: { name: string; release: string }[];
+  errors: string[];
+  hashes: Record<string, string>;
+  folder: string;
+}
+
+export interface SiteRequest {
+  values?: Record<string, unknown>;
+  default_template?: string;
+  pin_hosts?: boolean;
+  hashes?: Record<string, string>;
+}
+
+export interface SitePreview {
+  diffs: Record<string, string>;
+  errors: string[];
+  warnings: string[];
+  template_changes: { host: string; old: string | null; new: string | null }[];
+  pinned: string[]; // network files Pin current hosts sets template: in
+  old_default: string | null;
+  new_default: string | null;
+  changed: boolean;
+}
+
 export interface TemplatesStatus {
   proxmox: { available: boolean; error: string | null };
   default: string | null;
@@ -707,6 +747,13 @@ export const api = {
     }),
   templates: (refresh = false) => call<TemplatesStatus>(`/api/templates${refresh ? "?refresh=true" : ""}`),
   snapshots: () => call<MoveSnapshots>("/api/snapshots"),
+  site: () => call<SiteState>("/api/site"),
+  sitePreview: (body: SiteRequest) => call<SitePreview>("/api/site/preview", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }),
+  siteSave: (body: SiteRequest) =>
+    call<{ commit: string | null; commit_error: string | null; push_error: string | null; pinned?: string[]; unchanged?: boolean }>(
+      "/api/site", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   newTemplateForm: () => call<NewTemplateForm>("/api/templates/new"),
   newTemplateCheck: (body: Record<string, unknown>) =>
     call<{ name: string; run: Run }>("/api/templates/new", {

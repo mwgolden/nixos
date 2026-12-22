@@ -366,6 +366,8 @@ pre.output { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break
 .template-hosts { margin: 0; padding-left: 18px; }
 .template-hosts li { padding: 1px 0; }
 .badge.plain { background: var(--code-bg); color: var(--muted); }
+.pin-hosts { display: block; margin-top: 10px; max-width: 760px; }
+.pin-hosts input { margin: 0 6px 0 0; vertical-align: middle; }
 .update-network h3 { margin: 12px 0 4px; }
 .update-network ol { margin: 0; padding-left: 22px; }
 .snapshot-actions { display: flex; gap: 6px; justify-content: flex-end; white-space: nowrap; }
