@@ -1,0 +1,244 @@
+// New template… on the Templates page (ui/server/newtemplate.py): pick a
+// NixOS release branch, a name, a VM ID and any build settings of its own;
+// Pin and check runs scripts/template-declare.sh, which pins the branch's
+// head and evaluates every host type against it with a draft of site/;
+// then Save template writes it into the branch's site/templates.yaml and
+// commits it. The template is then declared, not built: make and select a
+// release, then Build it from its card.
+
+import { useEffect, useState } from "react";
+import { api, ApiError, type NewTemplateForm, type TemplateDraft } from "./api";
+import { useRunConsole } from "./RunConsole";
+
+const BUILD_LABELS: Record<string, string> = {
+  cores: "CPU cores", memory_mb: "Memory in MB", disk_size_gb: "Root disk in GB", disk_storage: "Root disk's storage",
+  cloudinit_storage: "Cloud-init drive's storage", cpu_type: "CPU type",
+};
+const NUMBERS = new Set(["cores", "memory_mb", "disk_size_gb"]);
+
+const suggestName = (branch: string) => {
+  const m = /^nixos-(\d\d)\.(05|11)$/.exec(branch);
+  return m ? `nixos-${m[1]}${m[2]}` : "";
+};
+
+export function NewTemplateDialog({ onClose, onSaved, resume }: {
+  onClose: () => void;
+  onSaved: (message: string) => void;
+  resume?: string; // a draft's name, to carry on with it
+}) {
+  const [form, setForm] = useState<NewTemplateForm | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [details, setDetails] = useState<string[]>([]);
+  const [branch, setBranch] = useState("");
+  const [name, setName] = useState("");
+  const [named, setNamed] = useState(false); // the name was typed, so a new release doesn't replace it
+  const [vmId, setVmId] = useState("");
+  const [vmName, setVmName] = useState("");
+  const [build, setBuild] = useState<Record<string, string>>({});
+  const [draft, setDraft] = useState<TemplateDraft | null>(null);
+  const [busy, setBusy] = useState(false);
+  const runConsole = useRunConsole();
+  const finished = runConsole?.finished ?? 0;
+
+  useEffect(() => {
+    api.newTemplateForm().then((f) => {
+      setForm(f);
+      // The newest release: the one a new template is usually for.
+      const first = f.branches[0];
+      if (first && !resume) { setBranch(first.branch); setName(suggestName(first.branch)); }
+      if (f.vm_id !== null && !resume) setVmId(String(f.vm_id));
+      if (resume) {
+        const d = f.drafts.find((x) => x.name === resume);
+        if (d) show(d);
+      }
+    }).catch((e) => setError(e.message));
+  }, [resume]);
+
+  const show = (d: TemplateDraft) => {
+    setDraft(d);
+    const f = d.request.form as Record<string, any>;
+    setBranch(String(f.branch ?? "")); setName(String(f.name ?? "")); setNamed(true);
+    setVmId(String(f.vm_id ?? "")); setVmName(String(f.vm_name ?? ""));
+    setBuild(Object.fromEntries(Object.entries(f.build ?? {}).map(([k, v]) => [k, String(v ?? "")])));
+  };
+
+  // The check run writes its result into the draft: read it again as runs finish.
+  useEffect(() => {
+    if (!draft || draft.result) return;
+    api.newTemplateDraft(draft.name).then(setDraft).catch(() => {});
+  }, [finished]);
+
+  const fail = (e: unknown) => {
+    setError(e instanceof Error ? e.message : String(e));
+    setDetails(e instanceof ApiError ? e.details : []);
+  };
+
+  const check = async () => {
+    setBusy(true); setError(null); setDetails([]);
+    const body = {
+      name, branch, vm_id: Number(vmId), vm_name: vmName || null,
+      build: Object.fromEntries(Object.entries(build).filter(([, v]) => v !== "")
+        .map(([k, v]) => [k, NUMBERS.has(k) && /^\d+$/.test(v) ? Number(v) : v])),
+    };
+    try {
+      const got = await api.newTemplateCheck(body);
+      runConsole?.open(got.run.id);
+      setDraft(await api.newTemplateDraft(got.name));
+    } catch (e) { fail(e); } finally { setBusy(false); }
+  };
+
+  const save = async () => {
+    if (!draft) return;
+    setBusy(true); setError(null); setDetails([]);
+    try {
+      const got = await api.newTemplateSave(draft.name);
+      onSaved(`${draft.name} is declared${got.commit ? `, committed as ${got.commit.slice(0, 12)}` : ""}${
+        got.commit_error ? `. ${got.commit_error}` : ""}${got.push_error ? `. Not pushed: ${got.push_error}` : ""}. ` +
+        "Make and select a release, then build it from its card.");
+    } catch (e) { fail(e); } finally { setBusy(false); }
+  };
+
+  const discard = async () => {
+    if (draft) await api.newTemplateDiscard(draft.name).catch(() => {});
+    onClose();
+  };
+
+  const chosen = form?.branches.find((b) => b.branch === branch);
+  const result = draft?.result;
+  const editable = !draft;
+
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="new-template-title"
+         onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
+      <div className="dialog-box">
+        <h2 id="new-template-title">New template</h2>
+        <p className="muted small">
+          A template is one NixOS release with its nixpkgs pinned. Declaring it writes it into the branch's{" "}
+          <code>site/templates.yaml</code> and commits it; nothing in Proxmox changes until it's built.
+        </p>
+        {!form && !error && <p className="muted">Loading…</p>}
+        {form && (
+          <>
+            {form.error && <div className="notice warn">{form.error} Type the branch instead.</div>}
+            {!draft && form.drafts.length > 0 && (
+              <div className="notice warn">
+                Not saved yet:{" "}
+                {form.drafts.map((d) => (
+                  <span key={d.name}>
+                    <code>{d.name}</code> ({d.result ? (d.result.eval_ok ? "checked" : "checked, with failures") : "not checked"}){" "}
+                    <button className="small-button" onClick={() => show(d)}>Carry on</button>{" "}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="field-grid">
+              <div className="field">
+                <label htmlFor="nt-branch">release branch</label>
+                {form.branches.length > 0 ? (
+                  <select id="nt-branch" value={branch} disabled={!editable}
+                          onChange={(e) => { setBranch(e.target.value); if (!named) setName(suggestName(e.target.value)); }}>
+                    {!form.branches.some((b) => b.branch === branch) && branch && <option value={branch}>{branch}</option>}
+                    {form.branches.map((b) => (
+                      <option key={b.branch} value={b.branch}>
+                        {b.branch}{b.checked ? ", checked by the code" : ""}{b.declared.length ? `, declared as ${b.declared.join(", ")}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input id="nt-branch" value={branch} placeholder="nixos-27.05" disabled={!editable}
+                         onChange={(e) => { setBranch(e.target.value); if (!named) setName(suggestName(e.target.value)); }} />
+                )}
+                <small className="muted">
+                  {chosen && !chosen.checked && "The code hasn't been checked on this release: the check below shows which host types evaluate. "}
+                  {chosen && chosen.declared.length > 0 && `${chosen.declared.join(", ")} is this release already. `}
+                </small>
+              </div>
+              <div className="field">
+                <label htmlFor="nt-name">name</label>
+                <input id="nt-name" value={name} disabled={!editable} spellCheck={false}
+                       onChange={(e) => { setName(e.target.value); setNamed(true); }} />
+                <small className="muted">What hosts and networks write as template:.</small>
+              </div>
+              <div className="field">
+                <label htmlFor="nt-vmid">vm_id</label>
+                <input id="nt-vmid" value={vmId} inputMode="numeric" disabled={!editable} onChange={(e) => setVmId(e.target.value)} />
+                <small className="muted">From {form.vm_id_range[0]} to {form.vm_id_range[1]}; free in Proxmox.</small>
+              </div>
+              <div className="field">
+                <label htmlFor="nt-vmname">vm_name</label>
+                <input id="nt-vmname" value={vmName} placeholder={name || "its name"} disabled={!editable} spellCheck={false}
+                       onChange={(e) => setVmName(e.target.value)} />
+                <small className="muted">The template VM's name in Proxmox. Empty: its name.</small>
+              </div>
+            </div>
+            <h3>Build settings</h3>
+            <p className="muted small">Empty: what it inherits, shown in each. New hosts start with these unless they set their own.</p>
+            <div className="field-grid">
+              {Object.entries(form.build).map(([key, b]) => (
+                <div className="field" key={key}>
+                  <label htmlFor={`nt-${key}`}>{key}</label>
+                  <input id={`nt-${key}`} value={build[key] ?? ""} disabled={!editable} spellCheck={false}
+                         placeholder={`${b.value ?? "unset"}, from ${b.from}`}
+                         onChange={(e) => setBuild({ ...build, [key]: e.target.value })} />
+                  <small className="muted">{BUILD_LABELS[key]}</small>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+
+        {draft && (
+          <section>
+            <h3>Pin and check</h3>
+            {!result ? (
+              <p className="muted">Pinning the head of <code>{draft.request.branch}</code> and evaluating every host type
+                against it. This takes a few minutes; the run console shows it.</p>
+            ) : (
+              <>
+                <dl className="facts">
+                  <dt>Pin</dt><dd><code>{result.pin.rev.slice(0, 12)}</code> · {result.pin.date}</dd>
+                  <dt>Hash</dt><dd><code>{result.pin.narHash}</code></dd>
+                  <dt>Checked</dt><dd>{new Date(result.checked).toLocaleString()}</dd>
+                  {result.types_ok && <><dt>Evaluate</dt><dd>{result.types_ok.length} host types</dd></>}
+                </dl>
+                {result.eval_ok ? (
+                  <div className="notice ok-notice">Every host type evaluates on {draft.name}.</div>
+                ) : (
+                  <div className="notice warn">
+                    {result.types_failed?.length
+                      ? <>These host types don't evaluate on {draft.name}: {result.types_failed.map((t) => <code key={t}>{t} </code>)}.</>
+                      : <>Some host types don't evaluate on {draft.name}.</>}{" "}
+                    The run's output says why. It can still be declared; those types can't use it until their roles are
+                    fixed.{result.run !== "terminal" && <> <a href={`#/runs/${result.run}`}>The run</a></>}
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        )}
+
+        {error && (
+          <div className="notice error" role="alert">
+            {error}
+            {details.length > 0 && <ul>{details.map((m, i) => <li key={i}>{m}</li>)}</ul>}
+          </div>
+        )}
+        <div className="actions">
+          <button onClick={onClose}>Close</button>
+          {draft && <button onClick={discard} disabled={busy}>Discard the draft</button>}
+          <span className="spacer" />
+          {!draft ? (
+            <button className="primary" onClick={check} disabled={busy || !form || !branch || !name || !vmId}>
+              Pin and check…
+            </button>
+          ) : (
+            <button className="primary" onClick={save} disabled={busy || !result}
+                    title={result ? undefined : "Once the check has finished"}>
+              Save template
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -362,6 +362,24 @@ export interface UpdatePlan {
   }[];
 }
 
+export interface TemplateDraft {
+  name: string;
+  request: { name: string; branch: string; entry: Record<string, string | number>; form: Record<string, unknown> };
+  // Written by the check run: the pin, and whether every host type evaluates on it. null until it finishes.
+  result: { pin: { branch: string; rev: string; narHash: string; date: string }; eval_ok: boolean; checked: string;
+            run: string; types_ok?: string[]; types_failed?: string[] } | null;
+}
+
+export interface NewTemplateForm {
+  branches: { branch: string; release: string; checked: boolean; declared: string[] }[];
+  error: string | null; // GitHub couldn't be read
+  templates: string[];
+  vm_id_range: [number, number];
+  vm_id: number | null; // suggested
+  build: Record<string, { value: string | number | null; from: string }>;
+  drafts: TemplateDraft[];
+}
+
 export interface TemplatesStatus {
   proxmox: { available: boolean; error: string | null };
   default: string | null;
@@ -685,6 +703,17 @@ export const api = {
     }),
   templates: (refresh = false) => call<TemplatesStatus>(`/api/templates${refresh ? "?refresh=true" : ""}`),
   snapshots: () => call<MoveSnapshots>("/api/snapshots"),
+  newTemplateForm: () => call<NewTemplateForm>("/api/templates/new"),
+  newTemplateCheck: (body: Record<string, unknown>) =>
+    call<{ name: string; run: Run }>("/api/templates/new", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }),
+  newTemplateDraft: (name: string) => call<TemplateDraft>(`/api/templates/new/${encodeURIComponent(name)}`),
+  newTemplateSave: (name: string) =>
+    call<{ name: string; commit: string | null; commit_error: string | null; push_error: string | null }>(
+      `/api/templates/new/${encodeURIComponent(name)}`, { method: "PUT" }),
+  newTemplateDiscard: (name: string) =>
+    call<{ discarded: string }>(`/api/templates/new/${encodeURIComponent(name)}`, { method: "DELETE" }),
   updatePlan: (name: string) => call<UpdatePlan>(`/api/templates/${encodeURIComponent(name)}/update-plan`),
   locks: () => call<LockStatus>("/api/locks"),
   runs: (network?: string) =>

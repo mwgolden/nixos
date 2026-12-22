@@ -41,11 +41,12 @@ VIEWER_CHANGES = [re.compile(p) for p in (r"^/api/logout$", r"^/api/validate$", 
                                            # With dry_run it only checks; app.py refuses a real one below operator.
                                            r"^/api/new-network$")]
 # Admin only, even to read.
-ADMIN_PATHS = [re.compile(p) for p in (r"^/api/accounts(/.*)?$", r"^/api/openbao/[^/]+/unseal$",
+ADMIN_PATHS = [re.compile(p) for p in (r"^/api/templates/new(/.*)?$", r"^/api/accounts(/.*)?$", r"^/api/openbao/[^/]+/unseal$",
                                        r"^/api/secrets(/.*)?$", r"^/api/remote$",
                                        r"^/api/networks/[^/]+/delete$")]
 ADMIN_ACTIONS = {"destroy-host", "destroy-network", "template-build", "template-check", "template-move",
-                 "snapshot-remove", "snapshot-remove-old", "snapshot-rollback", "template-update"}
+                 "snapshot-remove", "snapshot-remove-old", "snapshot-rollback", "template-update",
+                 "template-declare"}
 
 
 # Asking again: a fresh code from the authenticator app before a destroy, a

@@ -3,10 +3,12 @@
 # a role that doesn't evaluate on a release shows up before any VM changes
 # (docs/plans/NIXOS-TEMPLATES.md, 3.9). Nothing is built or deployed.
 #
-#   scripts/check-eval.sh [--template <name>] [<type>...]
+#   scripts/check-eval.sh [--template <name>] [--site <folder>] [<type>...]
 #
 # --template: a template in site/templates.yaml (default: every one it
-# declares). Types: the roles to check (default: all of them).
+# declares). --site: a folder with the site/ files to use instead of the
+# network files' (the web UI's New template..., before the template is
+# saved). Types: the roles to check (default: all of them).
 #
 # For each template:
 # 1. playbooks/check-eval.yaml renders each stub host of
@@ -23,12 +25,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-usage() { echo "Usage: scripts/check-eval.sh [--template <name>] [<type>...]" >&2; exit 2; }
+usage() { echo "Usage: scripts/check-eval.sh [--template <name>] [--site <folder>] [<type>...]" >&2; exit 2; }
 template=""
+site=""
 types=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --template) [ $# -ge 2 ] || usage; template=$2; shift ;;
+    --site) [ $# -ge 2 ] || usage; site=$2; shift ;;
     -*) usage ;;
     *) types+=("$1") ;;
   esac
@@ -53,7 +57,7 @@ for candidate in .venv/bin/python ../venv/bin/python; do
 done
 ansible_playbook=ansible-playbook
 [ -x "$(dirname "$python")/ansible-playbook" ] && ansible_playbook=$(dirname "$python")/ansible-playbook
-site=$("$python" -c 'import os, sys; sys.path.insert(0, "plugins/filter"); import nixlab_settings as s; print(s.site_dir(os.getcwd()))')
+[ -n "$site" ] || site=$("$python" -c 'import os, sys; sys.path.insert(0, "plugins/filter"); import nixlab_settings as s; print(s.site_dir(os.getcwd()))')
 if [ ! -d "$site/site" ]; then
   echo "error: $site/site is missing: there are no site settings to check against." >&2
   exit 1

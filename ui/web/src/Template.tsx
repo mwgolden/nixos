@@ -8,6 +8,7 @@ import { api, type RunRequest, type TemplateCard, type TemplatesStatus, type Upd
 import { DESTROY_OFF_TITLE, DestroyArmed } from "./Destroy";
 import { useCan } from "./Role";
 import { ConfirmDialog, useStartRun } from "./Runs";
+import { NewTemplateDialog } from "./NewTemplate";
 import { SnapshotsSection } from "./Snapshots";
 
 const STATE_LABELS: Record<string, [string, string]> = {
@@ -36,6 +37,9 @@ export function TemplatesPage() {
   const [loading, setLoading] = useState(true);
   const [rebuilding, setRebuilding] = useState<TemplateCard | null>(null);
   const [updating, setUpdating] = useState<TemplateCard | null>(null);
+  const [declaring, setDeclaring] = useState<{ resume?: string } | null>(null);
+  const [declared, setDeclared] = useState<string | null>(null);
+  const isAdmin = useCan("admin");
   const { start, error: startError, starting } = useStartRun();
   const { setArmed } = useContext(DestroyArmed);
 
@@ -49,7 +53,10 @@ export function TemplatesPage() {
     <>
       <div className="page-head">
         <h1>Templates</h1>
-        <button onClick={() => load(true)} disabled={loading}>{loading ? "Checking…" : "Check again"}</button>
+        <div className="actions">
+          {isAdmin && <button onClick={() => { setDeclared(null); setDeclaring({}); }}>New template…</button>}
+          <button onClick={() => load(true)} disabled={loading}>{loading ? "Checking…" : "Check again"}</button>
+        </div>
       </div>
       <p className="lede">
         Every VM is a clone of a NixOS template, one per release, declared in the selected release's{" "}
@@ -57,6 +64,11 @@ export function TemplatesPage() {
         into a template and checks it: <code>./bootstrap.sh --template &lt;name&gt;</code>, as from a terminal.
       </p>
       {error && <div className="notice error" role="alert">{error.message}</div>}
+      {declared && <div className="notice ok-notice">{declared}</div>}
+      {declaring && (
+        <NewTemplateDialog resume={declaring.resume} onClose={() => setDeclaring(null)}
+                           onSaved={(m) => { setDeclaring(null); setDeclared(m); load(); }} />
+      )}
       {startError && <div className="notice error" role="alert">{startError}</div>}
       {!data && !error && <p className="muted">Loading…</p>}
       {data && (

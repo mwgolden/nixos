@@ -25,6 +25,7 @@ from .releases import ReleaseError, Releases, Selection
 from .repo import GitError, Repo
 from .runs import RunError, Runs
 from .sshcert import CertError, Certificates
+from .newtemplate import NewTemplates, TemplateFormError
 from .template import Template
 from . import totp
 from .users import ROLES, AccountError, Accounts
@@ -189,6 +190,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                             network_configs=lambda: Networks(root, directory=selected_dir(root))._configs())
     if runs is None:
         runs = Runs(root, networks, locks, templates=template.declared)
+    new_templates = NewTemplates(root, networks, proxmox)
     certificates = Certificates(root, networks, session=bao_session)
     openbao = OpenBaoHealth(pathlib.Path(root), networks, session=bao_session)
     host_secrets = HostSecrets(pathlib.Path(root), networks, session=bao_session)
@@ -949,6 +951,72 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     @api.get("/api/templates")
     def template_status(refresh: bool = False):
         return template.status(refresh)
+
+    # New template... (ui/server/newtemplate.py). Admin only, even to read.
+
+    def form_error(err):
+        return JSONResponse({"detail": str(err), "errors": err.errors}, status_code=err.status)
+
+    @api.get("/api/templates/new")
+    def new_template_form():
+        return new_templates.form()
+
+    @api.post("/api/templates/new")
+    def new_template_check(request: dict, raw: Request):
+        """Checks the form, writes its draft, and starts the run that pins
+        the branch and runs the evaluation check against the draft."""
+        try:
+            name = new_templates.prepare(request)
+            run = runs.start("template-declare", template=name, user=raw.scope["state"]["session"]["user"])
+        except TemplateFormError as err:
+            return form_error(err)
+        except RunError as err:
+            return run_error(err)
+        return {"name": name, "run": run}
+
+    @api.get("/api/templates/new/{name}")
+    def new_template_draft(name: str):
+        found = new_templates.draft(name)
+        if found is None:
+            raise HTTPException(404, f"There's no draft of {name}.")
+        return found
+
+    @api.delete("/api/templates/new/{name}")
+    def new_template_discard(name: str):
+        new_templates.discard(name)
+        return {"discarded": name}
+
+    @api.put("/api/templates/new/{name}")
+    def new_template_save(name: str, raw: Request):
+        """Declares the drafted template: site/templates.yaml with it, checked
+        with every network file, written and committed."""
+        busy = locks.busy("template")
+        if busy:
+            return JSONResponse({"detail": f"Not saved while the template lock is held. {busy}"}, status_code=409)
+        try:
+            path, old, new = new_templates.saved_text(name)
+        except TemplateFormError as err:
+            return form_error(err)
+        problems = new_templates.check_saved(new)
+        if problems:
+            return JSONResponse({"detail": "Not saved: the network files would have problems with it.",
+                                 "errors": problems}, status_code=422)
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(new)
+        release = new_templates.draft(name)["request"]["entry"]["release"]
+        result = {"name": name, "commit": None, "commit_error": None, "push_error": None}
+        repo = Repo(networks.dir)
+        if repo.why_not() is None:
+            try:
+                result["commit"] = repo.commit_files(["site/templates.yaml"],
+                                                     f"site: declare template {name} (NixOS {release})",
+                                                     author=who(raw)[1])
+            except GitError as err:
+                result["commit_error"] = f"Saved, but not committed: {err}"
+            if result["commit"]:
+                result["push_error"] = repo.push()
+        new_templates.discard(name)
+        return result
 
     @api.get("/api/templates/{name}/update-plan")
     def update_plan(name: str):

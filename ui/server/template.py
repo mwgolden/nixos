@@ -134,7 +134,7 @@ class Template:
         by_id = {v["vmid"]: v for v in vms}
         asking = self._hosts_asking(templates)
         files_ask = {h["id"]: name for name, hosts in asking.items() for h in hosts}
-        hosts = [v for v in vms if "nixlab" in _tags(v) and not v["template"] and not set(_tags(v)) & NOT_HOSTS]
+        hosts = [v for v in vms if "nixlab" in _tags(v) and not v.get("template") and not set(_tags(v)) & NOT_HOSTS]
         cards = []
         for name, t in sorted(templates.items(), key=lambda kv: (self._order(kv[1]), kv[0])):
             vm = by_id.get(t.get("vm_id"))
@@ -200,10 +200,10 @@ class Template:
         if vm is None:
             return f"VM {vm_id} doesn't exist, so there is nothing to rebuild: build it instead." if rebuild else None
         tags = _tags(vm)
-        if not vm["template"] and "nixlab-template" not in tags:
+        if not vm.get("template") and "nixlab-template" not in tags:
             return (f"VM {vm_id} ({vm['name']}) isn't a template or a template build. It might be someone else's VM, "
                     "so it is never touched: give the template another vm_id.")
-        if not vm["template"] and not rebuild:
+        if not vm.get("template") and not rebuild:
             return None  # a build that stopped partway: building again replaces it
         if not force and not rebuild:
             return f"VM {vm_id} ({vm['name']}) already exists. Rebuilding it replaces it."
@@ -271,7 +271,7 @@ class Template:
             for host in (config.get("hosts") or []) if isinstance(config, dict) else []:
                 if isinstance(host, dict) and isinstance(host.get("name"), str):
                     declared[(host.get("vm_id"), host["name"])] = network
-        vms = [v for v in state["vms"] if not v["template"] and not set(_tags(v)) & NOT_HOSTS
+        vms = [v for v in state["vms"] if not v.get("template") and not set(_tags(v)) & NOT_HOSTS
                and ("nixlab" in _tags(v) or _tagged(v, "tpl-") is not None)]
         listings = []
         for vm in vms:
@@ -377,6 +377,6 @@ class Template:
         if not state["available"]:
             return f"Can't check VM {vm_id} first: {state['error']}"
         vm = next((v for v in state["vms"] if v["vmid"] == vm_id), None)
-        if vm is None or not vm["template"]:
+        if vm is None or not vm.get("template"):
             return f"VM {vm_id} isn't a template yet: build {template['name']} first."
         return None

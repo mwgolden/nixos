@@ -102,6 +102,9 @@ ACTIONS = {
     "test-unit": ("scripts/run-tests.sh", (), {}, None),
     "test-flake": ("scripts/check-flake.sh", (), {}, None),
     "test-eval": ("scripts/check-eval.sh", (), {}, None),
+    # New template...: pins the branch and runs the evaluation check against
+    # a draft of site/ (ui/server/newtemplate.py). Touches no VM.
+    "template-declare": ("scripts/template-declare.sh", ("template-draft",), {}, None),
 }
 
 
@@ -313,7 +316,12 @@ class Runs:
             extra["confirm_destroy"] = target
         flags = []
         typed_name = self.template_name
-        if "update-template" in needs:
+        if "template-draft" in needs:
+            if not isinstance(template, str) or not re.match(r"^[a-z][a-z0-9-]{0,30}$", template) or \
+                    not (self.root / "ui-state" / "template-drafts" / template / "request.json").is_file():
+                raise RunError(f"There's no draft of a template called '{template or ''}'.")
+            flags += ["--draft", template]
+        elif "update-template" in needs:
             chosen, _ = self._template(("template",), template)
             if confirm != chosen:
                 raise RunError(f"Type '{chosen}' to confirm.")
