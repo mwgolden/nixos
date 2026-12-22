@@ -35,8 +35,11 @@ in
   # boot.loader.grub.efiSupport = true;
   # boot.loader.grub.efiInstallAsRemovable = true;
   # boot.loader.efi.efiSysMountPoint = "/boot/efi";
-  # Define on which hard drive you want to install Grub.
-  boot.loader.grub.device = "/dev/sda"; # or "nodev" for efi only
+  # The root disk by name: Proxmox's scsi0, with its default serial. A VM
+  # with a data disk may find either disk as /dev/sda on a given boot, and
+  # a switch that updates GRUB (a new pin can) installs it on this device.
+  # On /dev/sda that could be the data disk.
+  boot.loader.grub.device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0";
 
   services.openssh.enable = true;
 
