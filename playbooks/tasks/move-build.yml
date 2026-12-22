@@ -63,16 +63,7 @@
 
   rescue:
     - name: Put {{ vm.name }}'s /etc/nixos back
-      ansible.builtin.shell:
-        cmd: |
-          set -eu
-          if [ -d /etc/nixos.pre-move ]; then
-            rm -rf /etc/nixos
-            mv /etc/nixos.pre-move /etc/nixos
-          fi
-          rm -f /nix/var/nix/gcroots/nixlab-move
-      changed_when: true
-      become: true
+      ansible.builtin.include_tasks: move-restore-etc.yml
 
     - name: Stop {{ vm.name }}'s move
       ansible.builtin.fail:

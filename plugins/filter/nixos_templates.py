@@ -373,6 +373,26 @@ def move_plan(recorded, wanted, nixos_version="", update=False, skip_release_che
     return out
 
 
+# Proxmox's snapshot names: a letter, then letters, digits, - and _, up
+# to 40 characters in all.
+SNAPSHOT_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,39}$")
+MOVE_SNAPSHOT_PREFIX = "nixlab-pre-"
+
+
+def move_snapshot_name(template_name, stamp):
+    """The snapshot a move takes first: nixlab-pre-<template>-<stamp>, stamp
+    being the UTC time as YYYYMMDDHHMM. The template's name is shortened to
+    fit Proxmox's 40 characters."""
+    stamp = str(stamp)
+    if not re.match(r"^[0-9]{12}$", stamp):
+        raise TemplateError(f"'{stamp}' isn't a time as YYYYMMDDHHMM.")
+    room = 40 - len(MOVE_SNAPSHOT_PREFIX) - 1 - len(stamp)
+    name = f"{MOVE_SNAPSHOT_PREFIX}{str(template_name)[:room].rstrip('-')}-{stamp}"
+    if not SNAPSHOT_NAME_RE.match(name):
+        raise TemplateError(f"'{name}' isn't a name Proxmox takes for a snapshot.")
+    return name
+
+
 # Proxmox storage types whose disks can be snapshotted in place
 # (decision 5). Directory storage can't, for raw disks: a move then stops.
 SNAPSHOT_STORAGE_TYPES = {"lvmthin", "zfspool", "rbd"}
@@ -657,7 +677,8 @@ class FilterModule:
                 "iso_clean_plan": iso_clean_plan,
                 "nixlab_template_of": nixlab_template_of,
                 "release_steps": release_steps, "release_eol": release_eol,
-                "move_plan": move_plan, "move_disk_problems": move_disk_problems, "vm_disks": vm_disks}
+                "move_plan": move_plan, "move_disk_problems": move_disk_problems, "vm_disks": vm_disks,
+                "move_snapshot_name": move_snapshot_name}
 
 
 if __name__ == "__main__":

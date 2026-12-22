@@ -18,6 +18,10 @@
 # without switching: /etc/nixos is copied aside, the target's nixpkgs.json
 # written, and the host's normal deploy runs up to its build. On failure
 # /etc/nixos is put back; the running system is untouched.
+#
+# Step 3 (tasks/move-snapshot.yml) takes a disk-only snapshot,
+# nixlab-pre-<template>-<time>, with the role's services in
+# <type>_move_quiesce stopped for it. It is kept after the move.
 
 - name: Load the network files
   hosts: localhost
@@ -84,3 +88,14 @@
 
     - name: Build
       ansible.builtin.include_tasks: tasks/move-build.yml
+
+- name: Snapshot {{ host }}
+  hosts: nixlab_deploy
+  serial: 1
+  gather_facts: false
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Snapshot
+      ansible.builtin.include_tasks: tasks/move-snapshot.yml

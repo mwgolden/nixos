@@ -222,7 +222,9 @@ class Build(unittest.TestCase):
 
     def test_a_failure_puts_etc_nixos_back(self):
         rescue = self.block["rescue"]
-        restore = rescue[0]["ansible.builtin.shell"]["cmd"]
+        self.assertEqual(rescue[0]["ansible.builtin.include_tasks"], "move-restore-etc.yml")
+        restore = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-restore-etc.yml").read_text())
+        restore = restore[0]["ansible.builtin.shell"]["cmd"]
         self.assertIn("mv /etc/nixos.pre-move /etc/nixos", restore)
         self.assertIn("rm -f /nix/var/nix/gcroots/nixlab-move", restore)
         self.assertIn("ansible.builtin.fail", rescue[-1])
@@ -255,6 +257,67 @@ class Build(unittest.TestCase):
         plays = yaml.safe_load((ROOT / "playbooks" / "move-template.yaml").read_text())
         includes = [t.get("ansible.builtin.include_tasks") for t in plays[1]["tasks"]]
         self.assertEqual(includes[-2:], ["tasks/move-preflight.yml", "tasks/move-build.yml"])
+
+
+class Snapshot(unittest.TestCase):
+    """F14.4: step 3, the snapshot, with the role's services stopped for it."""
+
+    def setUp(self):
+        self.tasks = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-snapshot.yml").read_text())
+        self.names = [t.get("name") for t in self.tasks]
+        self.block = self.tasks[self.names.index("Snapshot {{ vm.name }}")]
+
+    def test_names(self):
+        self.assertEqual(nt.move_snapshot_name("nixos-2611", "202612221030"), "nixlab-pre-nixos-2611-202612221030")
+        long = nt.move_snapshot_name("nixos-2611-with-a-very-long-name", "202612221030")
+        self.assertLessEqual(len(long), 40)
+        self.assertTrue(long.startswith("nixlab-pre-nixos-2611-with") and long.endswith("-202612221030"))
+        self.assertNotIn("--", nt.move_snapshot_name("abcdefghijklmno-qrs", "202612221030"))
+        with self.assertRaises(nt.TemplateError):
+            nt.move_snapshot_name("nixos-2611", "2026-12-22")
+
+    def test_quiesce_lists(self):
+        for role, services in {"postgres": ["postgresql"], "gitea": ["gitea"], "garage": ["garage"],
+                               "nats": ["nats"]}.items():
+            defaults = yaml.safe_load((ROOT / "roles" / role / "defaults" / "main.yml").read_text())
+            self.assertEqual(defaults[f"{role}_move_quiesce"], services, role)
+        for role in ("webserver", "openbao", "router"):
+            defaults = yaml.safe_load((ROOT / "roles" / role / "defaults" / "main.yml").read_text()) or {}
+            self.assertNotIn(f"{role}_move_quiesce", defaults, role)
+
+    def test_the_build_comes_first(self):
+        self.assertEqual(self.names[0], "Require what {{ vm.name }}'s build made")
+
+    def test_stop_then_sync_then_a_disk_only_snapshot(self):
+        steps = self.block["block"]
+        self.assertEqual([t["name"] for t in steps],
+                         ["Stop {{ vm.name }}'s services for the snapshot", "Write {{ vm.name }}'s disks out",
+                          "Take the snapshot {{ move_snapshot }}"])
+        snap = steps[2]["community.proxmox.proxmox_snap"]
+        self.assertIs(snap["vmstate"], False)
+        self.assertEqual((snap["snapname"], snap["state"]), ("{{ move_snapshot }}", "present"))
+        for word in ("move.from_template", "move.to_template", "move_generation", "move_run"):
+            self.assertIn(word, snap["description"])
+
+    def test_services_start_again_either_way(self):
+        rescue = self.block["rescue"]
+        self.assertEqual(rescue[0]["ansible.builtin.systemd_service"]["state"], "started")
+        self.assertEqual(rescue[1]["ansible.builtin.include_tasks"], "move-restore-etc.yml")
+        self.assertIn("ansible.builtin.fail", rescue[2])
+        after = self.tasks[self.names.index("Snapshot {{ vm.name }}") + 1]
+        self.assertEqual(after["ansible.builtin.systemd_service"]["state"], "started")
+        self.assertEqual(after["loop"], "{{ move_quiesce }}")
+
+    def test_the_restore_is_shared(self):
+        build = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-build.yml").read_text())
+        rescue = next(t for t in build if "rescue" in t)["rescue"]
+        self.assertEqual(rescue[0]["ansible.builtin.include_tasks"], "move-restore-etc.yml")
+        restore = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-restore-etc.yml").read_text())
+        self.assertIn("mv /etc/nixos.pre-move /etc/nixos", restore[0]["ansible.builtin.shell"]["cmd"])
+
+    def test_its_own_play_after_the_build(self):
+        plays = yaml.safe_load((ROOT / "playbooks" / "move-template.yaml").read_text())
+        self.assertEqual(plays[2]["tasks"][-1]["ansible.builtin.include_tasks"], "tasks/move-snapshot.yml")
 
 
 if __name__ == "__main__":

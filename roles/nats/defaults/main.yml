@@ -35,3 +35,9 @@ nats_env_file: /etc/nats/nats.env
 data_disk_device: "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_nats-data"
 
 nats_url: "nats://{{ final.ip }}:{{ nats_port }}"
+
+# Services stopped while a template move takes its snapshot, so the
+# snapshot holds their data as they left it on disk, then started again
+# (playbooks/tasks/move-snapshot.yml; docs/plans/NIXOS-TEMPLATES.md,
+# decision 5). Read from this file by the move, not from the role.
+nats_move_quiesce: [nats]

@@ -47,3 +47,9 @@ router_ip: "{{ nixlab.networks[vm.network.name].router_wan_ip }}"
 data_disk_device: "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_postgres-data"
 adventureworks_src: /var/lib/adventureworks-src
 postgres_psql: "runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -q -p {{ postgres_port }}"
+
+# Services stopped while a template move takes its snapshot, so the
+# snapshot holds their data as they left it on disk, then started again
+# (playbooks/tasks/move-snapshot.yml; docs/plans/NIXOS-TEMPLATES.md,
+# decision 5). Read from this file by the move, not from the role.
+postgres_move_quiesce: [postgresql]
