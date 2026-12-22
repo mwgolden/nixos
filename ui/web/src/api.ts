@@ -334,6 +334,22 @@ export interface TemplateCard {
   // Settings the file has now that its VM wasn't built with: they apply at its next build.
   drift: { key: string; file: string | number; vm: string | number }[];
   freshness: TemplateFreshness | null;
+  // Its installer ISOs, in build/ or Proxmox's ISO storage.
+  isos: IsoInfo[];
+}
+
+/** An installer ISO (docs/plans/NIXOS-TEMPLATES.md, 3.11, "ISO states"). */
+export interface IsoInfo {
+  name: string;
+  template: string; // from its record or its name; "" when neither says
+  local: boolean; // in build/
+  uploaded: boolean | null; // in Proxmox's ISO storage; null when that couldn't be read
+  state: "current" | "stale" | "unknown"; // its pin against its template's; unknown: no record
+  rev: string | null;
+  built: string | null;
+  size_mb: number | null;
+  built_from: string[]; // templates whose VM was built from it
+  kept: string | null; // why a clean-up keeps it
 }
 
 /** How current a template is (docs/plans/NIXOS-TEMPLATES.md, 3.10). */
@@ -451,9 +467,12 @@ export interface TemplatesStatus {
   templates: TemplateCard[];
   not_adopted: { vmid: number; name: string; network: string | null }[];
   undeclared: { name: string; hosts: { vmid: number; name: string }[] }[];
-  isos: { name: string; size_mb: number; built: string; template: string }[];
+  isos: IsoInfo[];
+  iso_error: string | null; // Proxmox's ISO storage couldn't be read
+  space: { what: string; path: string; free_gb: number; min_gb: number; ok: boolean }[];
   prerequisites: { ok: boolean; items: { ok: boolean; text: string }[] };
   busy: string | null;
+  iso_busy: string | null; // an ISO build or clean-up is going
 }
 
 export interface SshNetwork {

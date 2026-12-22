@@ -371,6 +371,10 @@ pre.output { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break
 .update-network h3 { margin: 12px 0 4px; }
 .update-network ol { margin: 0; padding-left: 22px; }
 .snapshot-actions { display: flex; gap: 6px; justify-content: flex-end; white-space: nowrap; }
+.iso-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.iso-name code { overflow-wrap: anywhere; }
+.iso-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.iso-space { margin: 8px 0 14px; }
 .facts.wide { grid-template-columns: max-content 1fr; font-size: 1em; gap: 6px 18px; }
 .checks { list-style: none; padding: 0; margin: 0; columns: 2 300px; }
 .checks li { padding: 2px 0; break-inside: avoid; }

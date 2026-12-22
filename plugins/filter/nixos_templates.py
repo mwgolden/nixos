@@ -797,6 +797,78 @@ def iso_clean_plan(local_isos, proxmox_isos, templates, vms):
     return {"keep": keep, "remove_local": remove_local, "remove_proxmox": remove_proxmox}
 
 
+def _iso_built_from(templates, vms):
+    """{iso name: [template names whose VM's notes say it was built from it]}."""
+    out = {}
+    for template in templates or []:
+        vm = next((v for v in vms or [] if str(v.get("vmid")) == str(template.get("vm_id"))), None)
+        iso = recorded_template(((vm or {}).get("config") or {}).get("description"))["iso"]
+        if iso and iso != "unknown":
+            out.setdefault(iso, []).append(template.get("name"))
+    return out
+
+
+def iso_states(local_isos, proxmox_isos, templates, vms):
+    """Every installer ISO in build/ or Proxmox's ISO storage, with its state
+    (docs/plans/NIXOS-TEMPLATES.md, 3.11, "ISO states"), for the Templates
+    page. Arguments as iso_clean_plan's; proxmox_isos None when Proxmox
+    couldn't be read. Each: {name, template, local, uploaded (None: not
+    known), state: current (its record holds its template's pin), stale (an
+    older pin, or a template no longer declared) or unknown (no record),
+    rev, built, size, built_from: [templates], kept: why a clean-up keeps
+    it, or None}. In build/ first, newest first; then Proxmox's alone."""
+    pins = {t.get("name"): ((t.get("nixpkgs") or {}).get("rev"), (t.get("nixpkgs") or {}).get("narHash"))
+            for t in templates or []}
+    longest_first = sorted((n for n in pins if n), key=len, reverse=True)
+    local = {str(i.get("name")): i for i in local_isos or [] if ISO_NAME_RE.match(str(i.get("name", "")))}
+    uploaded = None if proxmox_isos is None else {n for n in proxmox_isos if ISO_NAME_RE.match(str(n))}
+    keep = iso_clean_plan(local_isos, proxmox_isos or [], templates, vms)["keep"]
+    built_from = _iso_built_from(templates, vms)
+    out = []
+    for name in set(local) | (uploaded or set()):
+        found = local.get(name)
+        record = (found or {}).get("record") or {}
+        template = record.get("template") or next((n for n in longest_first if name.startswith(f"nixos-installer-{n}-")), "")
+        pin = (record.get("rev"), record.get("narHash"))
+        if not record:
+            state = "unknown"
+        elif template in pins:
+            state = "current" if pins[template] == pin else "stale"
+        else:
+            matching = [n for n, p in pins.items() if p == pin]
+            template = template or (matching[0] if matching else "")
+            state = "current" if matching and template in matching else "stale"
+        out.append({"name": name, "template": template, "local": found is not None,
+                    "uploaded": None if uploaded is None else name in uploaded, "state": state,
+                    "rev": record.get("rev") or None, "built": record.get("built") or None,
+                    "size": record.get("size") or (found or {}).get("size"), "mtime": (found or {}).get("mtime"),
+                    "built_from": built_from.get(name, []), "kept": keep.get(name)})
+    out.sort(key=lambda i: (not i["local"], -(i["mtime"] or 0) if i["local"] else 0, i["name"]))
+    return out
+
+
+def iso_delete_plan(local_isos, proxmox_isos, templates, vms, name):
+    """Removing one ISO by hand, from build/ and Proxmox's ISO storage (the
+    Templates page's Delete): {remove_local, remove_proxmox, refused}. It
+    refuses a name that isn't an installer ISO's, one that is nowhere, and
+    the ISO a template VM was built from, which its notes name. Any other
+    may go, even the newest current one: building it again gives it back."""
+    plan = {"remove_local": [], "remove_proxmox": [], "refused": ""}
+    if not ISO_NAME_RE.match(str(name or "")) or "/" in str(name):
+        plan["refused"] = f"'{name or ''}' isn't an installer ISO's name (nixos-installer-....iso)."
+        return plan
+    used = _iso_built_from(templates, vms).get(name)
+    if used:
+        plan["refused"] = (f"{name} is the ISO template {', '.join(used)} was built from, as its VM's notes say, so "
+                           "it's kept. Clean up keeps it too; it can go once the template is rebuilt from another.")
+        return plan
+    plan["remove_local"] = [name] if any(str(i.get("name")) == name for i in local_isos or []) else []
+    plan["remove_proxmox"] = [name] if name in (proxmox_isos or []) else []
+    if not plan["remove_local"] and not plan["remove_proxmox"]:
+        plan["refused"] = f"There is no {name} in build/ or in Proxmox's ISO storage."
+    return plan
+
+
 def template_env(template):
     """A resolved template as shell lines exporting NIXLAB_TEMPLATE_NAME,
     _RELEASE, _VM_ID, _REV and _NARHASH (bootstrap.sh evaluates them)."""
@@ -852,6 +924,7 @@ class FilterModule:
                 "record_template_check": record_template_check, "recorded_template": recorded_template,
                 "template_state": template_state,
                 "iso_clean_plan": iso_clean_plan,
+                "iso_delete_plan": iso_delete_plan,
                 "nixlab_template_of": nixlab_template_of,
                 "release_steps": release_steps, "release_eol": release_eol,
                 "move_plan": move_plan, "move_disk_problems": move_disk_problems, "vm_disks": vm_disks,

@@ -1,8 +1,9 @@
 """Reading Proxmox, for which hosts are deployed and what was cloned from
 the template. Read-only: the calls are the node's VM list (GET
 /nodes/<node>/qemu) and, for the template page, each VM's configuration
-(GET /nodes/<node>/qemu/<vmid>/config). Nothing here changes anything in
-Proxmox.
+(GET /nodes/<node>/qemu/<vmid>/config), snapshots, and the ISO storage's
+list (GET /nodes/<node>/storage/<iso_storage>/content). Nothing here
+changes anything in Proxmox.
 
 The settings are the playbooks' (plugins/filter/nixlab_settings.py, under
 their old names): the API host, user, token ID and node, and
@@ -134,6 +135,21 @@ class Proxmox:
         except Exception as err:  # noqa: BLE001
             raise RuntimeError(str(err).replace(secret, "…") if secret else str(err)) from None
         return [r for r in rows if r.get("name") != "current"]
+
+    def isos(self):
+        """The file names in the ISO storage (iso_storage, default local),
+        read fresh (GET /nodes/<node>/storage/<storage>/content?content=iso).
+        Raises as config does."""
+        secret = token_secret(self.root)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                api = self.client(self.settings, secret)
+                rows = api.nodes(self.settings["proxmox_node"]).storage(
+                    self.settings.get("iso_storage") or "local").content.get(content="iso") or []
+        except Exception as err:  # noqa: BLE001
+            raise RuntimeError(str(err).replace(secret, "…") if secret else str(err)) from None
+        return sorted(str(r.get("volid", "")).rpartition("/")[2] for r in rows if r.get("volid"))
 
     def linked_clones(self, template_id, template_name=None):
         """{"known": bool, "error": str or None, "storage_type": str,

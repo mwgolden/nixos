@@ -4,6 +4,10 @@
 # was built from; it never touches a file that isn't nixos-installer-*.iso.
 # bootstrap.sh runs it after each ISO build and with --clean, then collects
 # the Nix store's garbage. Holds the iso lock alone, so no ISO is in use.
+#
+# -e iso_remove=<name> removes that one ISO instead, from build/ and from
+# Proxmox (the Templates page's Delete), unless a template VM was built
+# from it (iso_delete_plan). Nothing else is removed then.
 
 - name: Lock the ISOs
   hosts: localhost
@@ -67,12 +71,21 @@
       ansible.builtin.set_fact:
         clean_plan: >-
           {{ clean_local_isos | default([])
-             | iso_clean_plan(clean_proxmox.json.data | map(attribute='volid') | map('regex_replace', '^.*/', '') | list,
-                              clean_templates, clean_vms.proxmox_vms) }}
+             | iso_clean_plan(clean_proxmox_isos, clean_templates, clean_vms.proxmox_vms)
+             if iso_remove is not defined else
+             clean_local_isos | default([])
+             | iso_delete_plan(clean_proxmox_isos, clean_templates, clean_vms.proxmox_vms, iso_remove) }}
       vars:
+        clean_proxmox_isos: >-
+          {{ clean_proxmox.json.data | map(attribute='volid') | map('regex_replace', '^.*/', '') | list }}
         clean_templates: >-
           {{ (nixlab_settings_loaded.templates.templates | default({})).keys()
              | map('nixlab_template_of', nixlab_settings_loaded) | list }}
+
+    - name: Refuse what can't be removed
+      ansible.builtin.fail:
+        msg: "{{ clean_plan.refused }}"
+      when: clean_plan.refused | default('') | length > 0
 
     - name: Remove ISOs from build/
       ansible.builtin.file:
@@ -97,7 +110,7 @@
     - name: Say what was kept and removed
       ansible.builtin.debug:
         msg: >-
-          {{ ['Kept: ' ~ (clean_plan.keep.items() | map('join', ' (') | map('regex_replace', '$', ')') | join('; ')
-                          or 'nothing')]
+          {{ ([] if iso_remove is defined else ['Kept: ' ~ (clean_plan.keep.items() | map('join', ' (') | map('regex_replace', '$', ')') | join('; ')
+                          or 'nothing')])
              + ['Removed from build/: ' ~ (clean_plan.remove_local | join(', ') or 'nothing')]
              + ['Removed from Proxmox: ' ~ (clean_plan.remove_proxmox | join(', ') or 'nothing')] }}

@@ -9,9 +9,11 @@ settings given), and the hosts asking for each from that release's
 network files (network_configs), so the page shows what a run would use."""
 
 import datetime
+import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -49,6 +51,8 @@ class Template:
         self.freshness = freshness
         self.today = today or datetime.date.today
         self.nc = load_filter(self.root, "network_config")
+        # Where ISO builds keep the Nix store on this machine (3.11, "Space").
+        self.nix_store = pathlib.Path("/nix")
 
     # The declared templates
 
@@ -94,18 +98,55 @@ class Template:
             items.append({"ok": False, "text": (result.stderr.strip() or "bootstrap.sh --check failed")[-500:]})
         return {"ok": result.returncode == 0, "items": items}
 
-    def isos(self, names=()):
-        """build/'s installer ISOs, newest first, each with the template its
-        name gives (nixos-installer-<template>-<hash>.iso), or "" for an
-        older name without one."""
+    def _local_isos(self):
+        """build/'s installer ISOs: [{name, mtime, size, record}], record
+        being build/<iso>.json or None."""
         build = self.root / "build"
-        files = sorted(build.glob("nixos-installer-*.iso"), key=lambda p: p.stat().st_mtime, reverse=True) \
-            if build.is_dir() else []
-        longest_first = sorted(names, key=len, reverse=True)
-        return [{"name": p.name, "size_mb": round(p.stat().st_size / 2**20),
-                 "template": next((n for n in longest_first if p.name.startswith(f"nixos-installer-{n}-")), ""),
-                 "built": datetime.datetime.fromtimestamp(p.stat().st_mtime).astimezone().isoformat(timespec="seconds")}
-                for p in files]
+        out = []
+        for path in sorted(build.glob("nixos-installer-*.iso")) if build.is_dir() else []:
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            try:
+                record = json.loads(pathlib.Path(f"{path}.json").read_text())
+            except (OSError, ValueError):
+                record = None
+            out.append({"name": path.name, "mtime": stat.st_mtime, "size": stat.st_size,
+                        "record": record if isinstance(record, dict) else None})
+        return out
+
+    def isos(self, templates, vms=(), proxmox_isos=None):
+        """Every installer ISO in build/ or Proxmox's ISO storage, with its
+        state (nixos_templates.iso_states) and, for the page, size_mb and
+        built (its record's, else the file's time). templates: {name:
+        resolved}; vms: the template VMs, with config; proxmox_isos: the
+        storage's file names, or None when not known."""
+        out = []
+        for iso in self.tpl.iso_states(self._local_isos(), proxmox_isos, list(templates.values()), list(vms)):
+            stamp = iso["built"] or (datetime.datetime.fromtimestamp(iso["mtime"]).astimezone()
+                                     .isoformat(timespec="seconds") if iso["mtime"] else None)
+            out.append({**iso, "size_mb": round(iso["size"] / 2**20) if isinstance(iso["size"], int) else None,
+                        "built": stamp})
+        return out
+
+    def space(self):
+        """Free space where an ISO build writes, against the settings'
+        minimums (3.11, "Space"): [{what, path, free_gb, min_gb, ok}] for
+        build/ and, where this machine has one, the Nix store."""
+        values = (getattr(self.settings, "loaded", None) or {}).get("values") or {}
+        build = self.root / "build"
+        out = []
+        for what, path, shown, key, default in (
+                ("build/", build if build.is_dir() else self.root, str(build), "iso_build_min_free_gb", 10),
+                ("the Nix store", self.nix_store, str(self.nix_store), "nix_build_min_free_gb", 8)):
+            if not path.is_dir():
+                continue
+            free = shutil.disk_usage(path).free
+            need = values.get(key, default)
+            out.append({"what": what, "path": shown, "free_gb": round(free / 2**30, 1), "min_gb": need,
+                        "ok": free >= need * 2**30})
+        return out
 
     # The page
 
@@ -179,6 +220,7 @@ class Template:
         loaded = getattr(self.settings, "loaded", None) or {}
         entries = (loaded.get("templates") or {}).get("templates") or {}
         values, sources = loaded.get("values") or {}, loaded.get("sources") or {}
+        template_vms = []  # with their notes, for which ISO each was built from
         for name, t in sorted(templates.items(), key=lambda kv: (self._order(kv[1]), kv[0])):
             vm = by_id.get(t.get("vm_id"))
             own = entries.get(name) if isinstance(entries.get(name), dict) else {}
@@ -204,6 +246,7 @@ class Template:
                     except Exception as err:  # noqa: BLE001 - shown on the card
                         card["error"] = f"Couldn't read VM {vm['vmid']}'s notes: {err}"
                 found = [{**vm, "config": config}] if vm is not None else []
+                template_vms += found
                 if vm is not None and vm.get("template") and config:
                     card["drift"] = self.tpl.template_build_drift(t, config)
                 on = [v for v in hosts if _tagged(v, "tpl-") == name]
@@ -218,6 +261,17 @@ class Template:
                 card["hosts_asking"].append({**host, "deployed": vm_found is not None,
                                              "runs": _tagged(vm_found, "tpl-") if vm_found else None})
             cards.append(card)
+        proxmox_isos, iso_error = None, None
+        if state["available"]:
+            try:
+                proxmox_isos = self.proxmox.isos()
+            except Exception as err:  # noqa: BLE001 - shown on the page
+                iso_error = f"Couldn't read Proxmox's ISO storage: {err}"
+        else:
+            iso_error = "Proxmox can't be read, so which ISOs it has isn't known."
+        isos = self.isos(templates, template_vms, proxmox_isos)
+        for card in cards:
+            card["isos"] = [i for i in isos if i["template"] == card["name"]]
         not_adopted = [{"vmid": v["vmid"], "name": v["name"], "network": _tagged(v, "net-")}
                        for v in hosts if _tagged(v, "tpl-") is None]
         undeclared = sorted({_tagged(v, "tpl-") for v in hosts} - set(templates) - {None})
@@ -229,7 +283,11 @@ class Template:
             # Templates hosts run that site/templates.yaml no longer declares.
             "undeclared": [{"name": n, "hosts": [{"vmid": v["vmid"], "name": v["name"]} for v in hosts
                                                  if _tagged(v, "tpl-") == n]} for n in undeclared],
-            "isos": self.isos(templates),
+            "isos": isos,
+            "iso_error": iso_error,
+            "space": self.space(),
+            # An ISO build or clean-up holds it alone; an upload or a template build shares it.
+            "iso_busy": self.locks.busy("iso"),
             "prerequisites": self.prerequisites(refresh),
             "busy": self.locks.busy("template"),
         }

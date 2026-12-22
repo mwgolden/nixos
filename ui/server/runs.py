@@ -66,7 +66,9 @@ def _flag(value):
 #            template's name, typed, when the force or rebuild option is set),
 #            "iso" (an ISO's name in build/: --upload-only build/<iso>), "iso?"
 #            (optional: --from-iso build/<iso>, which must record the
-#            template's pin), "iso-only" (bootstrap.sh --iso-only)
+#            template's pin), "iso-only" (bootstrap.sh --iso-only),
+#            "iso-clean" (bootstrap.sh --clean), "iso-remove" (an ISO's name,
+#            in build/ or only in Proxmox: -e iso_remove)
 #   options: name -> extra var (for a playbook) or flag (for a script), for
 #            booleans the UI may set; or name -> (extra var, lowest,
 #            highest) for a whole number
@@ -109,6 +111,11 @@ ACTIONS = {
     # holds the ISO lock alone; an upload shares it.
     "iso-build": ("bootstrap.sh", ("template?", "iso-only"), {}, "iso"),
     "iso-upload": ("bootstrap.sh", ("iso",), {}, "iso-upload"),
+    # Clean up: what no template needs, from build/ and Proxmox, then the
+    # Nix store's garbage (decision 18); and one ISO by hand. Both hold the
+    # ISO lock alone, so nothing is using what they remove.
+    "iso-clean": ("bootstrap.sh", ("iso-clean",), {}, "iso"),
+    "iso-delete": ("proxmox/clean-isos.yaml", ("iso-remove",), {}, "iso"),
     # A linked clone at the check ID, checked, then removed; adopt records
     # a template built before builds recorded themselves.
     "template-check": ("playbooks/check-template.yaml", ("template",), {"adopt": "adopt"}, "template"),
@@ -368,7 +375,11 @@ class Runs:
                 extra["template"] = chosen
         elif template is not None:
             raise RunError(f"{action} isn't for a template.")
-        if "iso" in needs or ("iso?" in needs and iso is not None):
+        if "iso-remove" in needs:
+            if not isinstance(iso, str) or not ISO_RE.match(iso):
+                raise RunError(f"'{iso or ''}' isn't an installer ISO's name (nixos-installer-....iso).")
+            extra["iso_remove"] = iso
+        elif "iso" in needs or ("iso?" in needs and iso is not None):
             path = self._iso(iso)
             if "iso" in needs:
                 flags += ["--upload-only", f"build/{iso}"]
@@ -381,6 +392,8 @@ class Runs:
             raise RunError(f"{action} isn't for an ISO.")
         if "iso-only" in needs:
             flags.append("--iso-only")
+        if "iso-clean" in needs:
+            flags.append("--clean")
         if (options or {}).get("force") and (options or {}).get("rebuild"):
             raise RunError("Choose force or rebuild, not both: a rebuild never destroys the template first.")
         for name, value in (options or {}).items():

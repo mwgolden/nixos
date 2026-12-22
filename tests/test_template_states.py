@@ -172,6 +172,116 @@ class CleanPlan(unittest.TestCase):
         self.assertEqual(list(nt.iso_clean_plan(local, [], [TEMPLATE], [])["keep"]), ["nixos-installer-b.iso"])
 
 
+class IsoStates(unittest.TestCase):
+    """F17.2: each ISO's state on the Templates page."""
+
+    TPL2611 = dict(TEMPLATE, name="nixos-2611", release="26.11", vm_id=9011,
+                   nixpkgs=dict(TEMPLATE["nixpkgs"], rev="e" * 40, narHash="sha256-e"))
+
+    def iso(self, name, rev=REV, narhash="sha256-x", template="nixos-2605", mtime=0, record=True):
+        return {"name": name, "mtime": mtime, "size": 1400 * 2**20,
+                "record": {"template": template, "rev": rev, "narHash": narhash, "built": "2026-12-01T00:00:00Z",
+                           "size": 1400 * 2**20} if record else None}
+
+    def states(self, local, proxmox=(), vms=()):
+        return {i["name"]: i for i in nt.iso_states(local, None if proxmox is None else list(proxmox),
+                                                    [TEMPLATE, self.TPL2611], list(vms))}
+
+    def test_current_stale_and_unknown(self):
+        got = self.states([self.iso("nixos-installer-nixos-2605-a.iso"),
+                           self.iso("nixos-installer-nixos-2605-old.iso", rev="b" * 40),
+                           self.iso("nixos-installer-nixos-2611-a.iso", rev="e" * 40, narhash="sha256-e",
+                                    template="nixos-2611"),
+                           self.iso("nixos-installer-nixos-2611-b.iso", template="nixos-2611"),  # 2605's pin
+                           self.iso("nixos-installer-7sff6fc9glcw.iso", record=False),
+                           self.iso("nixos-installer-nixos-2511-a.iso", rev="c" * 40, template="nixos-2511"),
+                           {"name": "notes.iso", "mtime": 0, "record": None}])
+        self.assertEqual({n: (i["template"], i["state"]) for n, i in got.items()}, {
+            "nixos-installer-nixos-2605-a.iso": ("nixos-2605", "current"),
+            "nixos-installer-nixos-2605-old.iso": ("nixos-2605", "stale"),
+            "nixos-installer-nixos-2611-a.iso": ("nixos-2611", "current"),
+            "nixos-installer-nixos-2611-b.iso": ("nixos-2611", "stale"),
+            "nixos-installer-7sff6fc9glcw.iso": ("", "unknown"),
+            "nixos-installer-nixos-2511-a.iso": ("nixos-2511", "stale")})  # no longer declared
+
+    def test_a_record_without_a_template_takes_its_pins(self):
+        got = self.states([self.iso("nixos-installer-x.iso", template=None)])
+        self.assertEqual((got["nixos-installer-x.iso"]["template"], got["nixos-installer-x.iso"]["state"]),
+                         ("nixos-2605", "current"))
+
+    def test_a_name_without_a_record_still_names_its_template(self):
+        got = self.states([self.iso("nixos-installer-nixos-2611-zz.iso", record=False)])
+        self.assertEqual(got["nixos-installer-nixos-2611-zz.iso"]["template"], "nixos-2611")
+        self.assertEqual(got["nixos-installer-nixos-2611-zz.iso"]["state"], "unknown")
+
+    def test_uploaded(self):
+        local = [self.iso("nixos-installer-nixos-2605-a.iso"), self.iso("nixos-installer-nixos-2605-b.iso")]
+        got = self.states(local, ["nixos-installer-nixos-2605-a.iso", "nixos-installer-gone.iso", "debian.iso"])
+        self.assertTrue(got["nixos-installer-nixos-2605-a.iso"]["uploaded"])
+        self.assertFalse(got["nixos-installer-nixos-2605-b.iso"]["uploaded"])
+        only_there = got["nixos-installer-gone.iso"]
+        self.assertEqual((only_there["local"], only_there["uploaded"], only_there["state"]), (False, True, "unknown"))
+        self.assertNotIn("debian.iso", got)
+        # Proxmox not read: not known.
+        self.assertIsNone(self.states(local, None)["nixos-installer-nixos-2605-a.iso"]["uploaded"])
+
+    def test_built_from_and_kept(self):
+        local = [self.iso("nixos-installer-nixos-2605-old.iso", rev="b" * 40),
+                 self.iso("nixos-installer-nixos-2605-new.iso"), self.iso("nixos-installer-nixos-2605-older.iso")]
+        local[1]["record"]["built"] = "2026-12-20T00:00:00Z"
+        vms = [vm(notes=nt.record_template_build("", TEMPLATE, "2026-11-01", "r", "nixos-installer-nixos-2605-old.iso"))]
+        got = self.states(local, vms=vms)
+        self.assertEqual(got["nixos-installer-nixos-2605-old.iso"]["built_from"], ["nixos-2605"])
+        self.assertIn("built from it", got["nixos-installer-nixos-2605-old.iso"]["kept"])
+        self.assertIn("newest", got["nixos-installer-nixos-2605-new.iso"]["kept"])
+        self.assertIsNone(got["nixos-installer-nixos-2605-older.iso"]["kept"])
+
+    def test_order(self):
+        local = [self.iso("nixos-installer-a.iso", mtime=1), self.iso("nixos-installer-b.iso", mtime=5)]
+        names = [i["name"] for i in nt.iso_states(local, ["nixos-installer-0.iso"], [TEMPLATE], [])]
+        self.assertEqual(names, ["nixos-installer-b.iso", "nixos-installer-a.iso", "nixos-installer-0.iso"])
+
+
+class IsoDeletePlan(unittest.TestCase):
+    """F17.2: Delete removes one ISO, never the one a template was built from."""
+
+    LOCAL = [{"name": "nixos-installer-nixos-2605-a.iso", "mtime": 0, "record": None},
+             {"name": "nixos-installer-nixos-2605-b.iso", "mtime": 0, "record": None}]
+
+    def test_from_both_places(self):
+        plan = nt.iso_delete_plan(self.LOCAL, ["nixos-installer-nixos-2605-a.iso"], [TEMPLATE], [],
+                                  "nixos-installer-nixos-2605-a.iso")
+        self.assertEqual(plan, {"remove_local": ["nixos-installer-nixos-2605-a.iso"],
+                                "remove_proxmox": ["nixos-installer-nixos-2605-a.iso"], "refused": ""})
+
+    def test_only_in_proxmox(self):
+        plan = nt.iso_delete_plan(self.LOCAL, ["nixos-installer-gone.iso"], [TEMPLATE], [], "nixos-installer-gone.iso")
+        self.assertEqual((plan["remove_local"], plan["remove_proxmox"]), ([], ["nixos-installer-gone.iso"]))
+
+    def test_refuses_the_one_a_template_was_built_from(self):
+        vms = [vm(notes=nt.record_template_build("", TEMPLATE, "2026-11-01", "r", "nixos-installer-nixos-2605-b.iso"))]
+        plan = nt.iso_delete_plan(self.LOCAL, [], [TEMPLATE], vms, "nixos-installer-nixos-2605-b.iso")
+        self.assertIn("template nixos-2605 was built from", plan["refused"])
+        self.assertEqual((plan["remove_local"], plan["remove_proxmox"]), ([], []))
+
+    def test_refuses_what_isnt_there_or_isnt_an_installer(self):
+        self.assertIn("There is no", nt.iso_delete_plan(self.LOCAL, [], [TEMPLATE], [], "nixos-installer-z.iso")["refused"])
+        for bad in ("debian.iso", "", None, "nixos-installer-a/b.iso"):
+            with self.subTest(bad=bad):
+                plan = nt.iso_delete_plan(self.LOCAL, ["debian.iso"], [TEMPLATE], [], bad)
+                self.assertIn("isn't an installer ISO", plan["refused"])
+                self.assertEqual((plan["remove_local"], plan["remove_proxmox"]), ([], []))
+
+    def test_the_playbook_refuses_before_removing(self):
+        plays = yaml.safe_load((ROOT / "proxmox" / "clean-isos.yaml").read_text())
+        tasks = [t.get("name") for t in plays[1]["tasks"]]
+        self.assertLess(tasks.index("Refuse what can't be removed"), tasks.index("Remove ISOs from build/"))
+        plan = next(t for t in plays[1]["tasks"] if t.get("name") == "Work out what to keep")
+        self.assertIn("iso_delete_plan(clean_proxmox_isos, clean_templates, clean_vms.proxmox_vms, iso_remove)",
+                      plan["ansible.builtin.set_fact"]["clean_plan"])
+        self.assertEqual(plays[0]["vars"]["nixlab_lock"], "iso")
+
+
 class CheckTemplate(unittest.TestCase):
     """F10.3: playbooks/check-template.yaml's shape; the checks themselves
     are proven on a throwaway template."""

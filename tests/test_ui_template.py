@@ -59,6 +59,7 @@ class FakeApi:
         self.vms, self.configs, self.calls = vms, configs, []
         self.snapshots = {}
         self.storage_type = storage_type
+        self.iso_files = []  # in the node's ISO storage
 
     def storage(self, name):
         api = self
@@ -101,8 +102,25 @@ class FakeApi:
                 api.calls.append(("list",))
                 return api.vms
 
+        class Content:
+            def __init__(self, storage):
+                self.storage = storage
+
+            def get(self, content=None):
+                api.calls.append(("content", self.storage, content))
+                if isinstance(api.iso_files, Exception):
+                    raise api.iso_files
+                return [{"volid": f"{self.storage}:iso/{f}", "content": "iso"} for f in api.iso_files]
+
+        class NodeStorage:
+            def __init__(self, storage):
+                self.content = Content(storage)
+
         class Node:
             qemu = Qemu()
+
+            def storage(self, name):
+                return NodeStorage(name)
 
         return Node()
 
@@ -274,6 +292,58 @@ class Cards(TemplateTestCase):
         self.assertIsNone(new["vm"])
         self.assertEqual(new["nixpkgs"]["date"], "2026-12-20")
         self.assertEqual(new["vm_name"], "nixos-2611")
+
+    def test_isos_on_each_card(self):
+        # F17.2: build/'s ISOs and Proxmox's, with states, on their template's card.
+        build = self.repo / "build"
+        build.mkdir()
+        for name, rev in (("nixos-installer-nixos-2605-a.iso", "a" * 40), ("nixos-installer-nixos-2605-old.iso", "9" * 40),
+                          ("nixos-installer-nixos-2611-b.iso", "b" * 40)):
+            (build / name).write_bytes(b"x" * 2**20)
+            (build / f"{name}.json").write_text(json.dumps({"template": name.split("-")[2] + "-" + name.split("-")[3],
+                                                            "rev": rev, "built": "2026-12-21T10:00:00Z"}))
+        (build / "nixos-installer-7sff6fc9glcw.iso").write_bytes(b"x")
+        template = self.template(TAGGED, {110: {**CONFIGS[110], "description": BUILT.format("nixos-2605", "26.05", "a" * 40)
+                                                .replace("iso=x.iso", "iso=nixos-installer-nixos-2605-a.iso")}})
+        self.api.iso_files = ["nixos-installer-nixos-2605-a.iso", "nixos-installer-gone.iso"]
+        with unittest.mock.patch.object(Template, "prerequisites", return_value={"ok": True, "items": []}):
+            status = template.status()
+        old, new = status["templates"]
+        self.assertEqual({i["name"]: (i["state"], i["uploaded"]) for i in old["isos"]}, {
+            "nixos-installer-nixos-2605-a.iso": ("current", True),
+            "nixos-installer-nixos-2605-old.iso": ("stale", False)})
+        built_from = next(i for i in old["isos"] if i["name"] == "nixos-installer-nixos-2605-a.iso")
+        self.assertEqual((built_from["built_from"], built_from["size_mb"], built_from["built"]),
+                         (["nixos-2605"], 1, "2026-12-21T10:00:00Z"))
+        self.assertEqual([(i["name"], i["state"]) for i in new["isos"]], [("nixos-installer-nixos-2611-b.iso", "current")])
+        # Every ISO, those on no card too.
+        self.assertEqual({i["name"] for i in status["isos"]} - {i["name"] for i in old["isos"] + new["isos"]},
+                         {"nixos-installer-7sff6fc9glcw.iso", "nixos-installer-gone.iso"})
+        self.assertIsNone(status["iso_error"])
+        self.assertIn(("content", "local", "iso"), self.api.calls)
+        self.assertIsNone(status["iso_busy"])
+        self.assertEqual(status["space"][0]["what"], "build/")
+
+    def test_isos_when_proxmox_storage_cant_be_read(self):
+        template = self.template(TAGGED)
+        self.api.iso_files = RuntimeError("timed out")  # no 's': the fake's token, which messages hide
+        (self.repo / "build").mkdir()
+        (self.repo / "build" / "nixos-installer-nixos-2605-a.iso").write_bytes(b"x")
+        with unittest.mock.patch.object(Template, "prerequisites", return_value={"ok": True, "items": []}):
+            status = template.status()
+        self.assertIn("Couldn't read Proxmox's ISO storage: timed out", status["iso_error"])
+        self.assertIsNone(status["isos"][0]["uploaded"])
+
+    def test_free_space(self):
+        template = self.template(TAGGED)
+        template.nix_store = self.repo  # a folder that exists, standing in for /nix
+        usage = unittest.mock.Mock(free=9 * 2**30)
+        with unittest.mock.patch("shutil.disk_usage", return_value=usage):
+            space = template.space()
+        self.assertEqual([(s["what"], s["free_gb"], s["min_gb"], s["ok"]) for s in space],
+                         [("build/", 9.0, 10, False), ("the Nix store", 9.0, 8, True)])
+        template.nix_store = self.repo / "no-nix"
+        self.assertEqual([s["what"] for s in template.space()], ["build/"])
 
     def test_build_settings_and_rebuild_to_apply(self):
         # F15.7: cores set in the file, 2 on the VM: the card says to rebuild.
@@ -662,10 +732,25 @@ class IsoRuns(unittest.TestCase):
                 self.runs.check(action, template=template, iso=self.iso())
             self.assertIn("isn't for an ISO", str(caught.exception))
 
+    def test_clean_up(self):
+        self.assertEqual(self.runs.check("iso-clean"), ("bootstrap.sh", {}, ["--clean"]))
+        self.assertEqual(self.runs.actions["iso-clean"][3], "iso")
+
+    def test_delete_one(self):
+        # In build/ or only in Proxmox: the playbook finds it, and refuses what a template was built from.
+        self.assertEqual(self.runs.check("iso-delete", iso="nixos-installer-gone.iso"),
+                         ("proxmox/clean-isos.yaml", {"iso_remove": "nixos-installer-gone.iso"}, []))
+        self.assertEqual(self.runs.actions["iso-delete"][3], "iso")
+        for bad in (None, "debian.iso", "nixos-installer-a/../b.iso"):
+            with self.subTest(bad=bad), self.assertRaises(RunError):
+                self.runs.check("iso-delete", iso=bad)
+
     def test_roles(self):
         # Decision 16: operators build and upload ISOs; a template from one stays admin.
         self.assertNotIn("iso-build", ADMIN_ACTIONS)
         self.assertNotIn("iso-upload", ADMIN_ACTIONS)
+        self.assertNotIn("iso-clean", ADMIN_ACTIONS)
+        self.assertNotIn("iso-delete", ADMIN_ACTIONS)
         self.assertIn("template-build", ADMIN_ACTIONS)
         self.assertFalse(step_up_needed("iso-build", {}))
         self.assertFalse(step_up_needed("iso-upload", {}))

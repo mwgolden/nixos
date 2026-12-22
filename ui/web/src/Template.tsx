@@ -1,13 +1,15 @@
 // The Templates page (ui/server/template.py): one card per template in the
 // selected release's site/templates.yaml, with its state, pin, Proxmox VM,
 // the hosts that run it and the hosts whose files ask for it; building,
-// checking and rebuilding each; bootstrap.sh's prerequisites; the ISOs.
+// checking and rebuilding each; bootstrap.sh's prerequisites; the ISOs
+// (Isos.tsx), on each card and below.
 
 import { useContext, useEffect, useState } from "react";
 import { api, type RunRequest, type TemplateCard, type TemplatesStatus, type UpdatePlan } from "./api";
 import { DESTROY_OFF_TITLE, DestroyArmed } from "./Destroy";
 import { useCan } from "./Role";
 import { ConfirmDialog, useStartRun } from "./Runs";
+import { BuildIsoButton, IsoList, IsoSection } from "./Isos";
 import { EditTemplateDialog, NewTemplateDialog, UpdatePinDialog } from "./NewTemplate";
 import { SnapshotsSection } from "./Snapshots";
 
@@ -35,7 +37,8 @@ export function TemplatesPage() {
   const [data, setData] = useState<TemplatesStatus | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(true);
-  const [rebuilding, setRebuilding] = useState<TemplateCard | null>(null);
+  // A rebuild, from a new ISO or from one in build/.
+  const [rebuilding, setRebuilding] = useState<{ t: TemplateCard; iso?: string } | null>(null);
   const [updating, setUpdating] = useState<TemplateCard | null>(null);
   const [declaring, setDeclaring] = useState<{ resume?: string } | null>(null);
   const [editing, setEditing] = useState<TemplateCard | null>(null);
@@ -93,7 +96,8 @@ export function TemplatesPage() {
             <div className="cards template-cards">
               {data.templates.map((t) => (
                 <TemplateCardView key={t.name} t={t} data={data} starting={starting}
-                                  start={start} onRebuild={() => setRebuilding(t)} onUpdate={() => setUpdating(t)}
+                                  start={start} onRebuild={(iso) => setRebuilding({ t, iso })}
+                                  onUpdate={() => setUpdating(t)}
                                   onEdit={() => { setDeclared(null); setEditing(t); }}
                                   onPin={() => { setDeclared(null); setPinning(t); }} />
               ))}
@@ -135,26 +139,7 @@ export function TemplatesPage() {
             </ul>
           </section>
 
-          <section>
-            <h2>Installer ISOs</h2>
-            <p className="muted small">
-              In <code>build/</code>, newest first. A build names the ISO after its template and Nix store hash, so an
-              unchanged configuration gives the same name.
-            </p>
-            {data.isos.length === 0 ? <p>None yet. Building a template makes one.</p> : (
-              <div className="table-wrap">
-                <table>
-                  <thead><tr><th>File</th><th>Template</th><th>Size</th><th>Built</th></tr></thead>
-                  <tbody>
-                    {data.isos.map((i) => (
-                      <tr key={i.name}><td><code>{i.name}</code></td><td>{i.template ? <code>{i.template}</code> : "—"}</td>
-                        <td className="num">{i.size_mb} MB</td><td>{new Date(i.built).toLocaleString()}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+          <IsoSection data={data} start={start} starting={starting} />
         </>
       )}
 
@@ -169,22 +154,26 @@ export function TemplatesPage() {
       )}
       {rebuilding && (
         <ConfirmDialog
-          title={`Rebuild ${rebuilding.name}?`}
-          name={rebuilding.name}
+          title={`Rebuild ${rebuilding.t.name}?`}
+          name={rebuilding.t.name}
           action="Rebuild template"
           onClose={() => setRebuilding(null)}
           onConfirm={(typed, code) => {
-            const t = rebuilding;
+            const { t, iso } = rebuilding;
             setRebuilding(null);
             setArmed(false);
-            start({ action: "template-build", template: t.name, confirm: typed, code, options: { rebuild: true } });
+            start({ action: "template-build", template: t.name, confirm: typed, code, options: { rebuild: true },
+                    ...(iso ? { iso } : {}) });
           }}
         >
           <p>
-            This builds {rebuilding.name} again at the scratch ID and checks it, then replaces VM {rebuilding.vm_id}
-            with it. If the build or check fails, VM {rebuilding.vm_id} is left as it is. Hosts cloned from it keep
-            running.
+            This builds {rebuilding.t.name} again at the scratch ID and checks it, then replaces
+            VM {rebuilding.t.vm_id} with it. If the build or check fails, VM {rebuilding.t.vm_id} is left as it is.
+            Hosts cloned from it keep running.
           </p>
+          {rebuilding.iso
+            ? <p>It installs from <code>{rebuilding.iso}</code>, already built from the template's pin.</p>
+            : <p>It builds a new installer ISO first.</p>}
         </ConfirmDialog>
       )}
     </>
@@ -242,7 +231,7 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
   data: TemplatesStatus;
   starting: boolean;
   start: (r: RunRequest) => void;
-  onRebuild: () => void;
+  onRebuild: (iso?: string) => void;
   onUpdate: () => void;
   onEdit: () => void;
   onPin: () => void;
@@ -347,6 +336,14 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
         </>
       )}
 
+      <h3>Installer ISOs</h3>
+      {t.isos.length === 0 ? <p className="muted small">None. Building the template makes one, or build one alone.</p>
+        : <IsoList isos={t.isos} card={t} data={data} start={start} starting={starting}
+                   onBuildFrom={(iso) => onRebuild(iso.name)} />}
+      <div className="actions">
+        <BuildIsoButton t={t} data={data} start={start} starting={starting} />
+      </div>
+
       {!isAdmin ? (
         <p className="muted small">Building and checking templates needs the admin role.</p>
       ) : !state || state === "foreign" ? null : (
@@ -373,7 +370,7 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
           <button onClick={onPin} disabled={starting}>Update pin…</button>
           {exists && (
             <button className="danger" disabled={buildBlocked || starting || !armed}
-                    title={!armed ? DESTROY_OFF_TITLE : buildTitle} onClick={onRebuild}>
+                    title={!armed ? DESTROY_OFF_TITLE : buildTitle} onClick={() => onRebuild()}>
               Rebuild template…
             </button>
           )}
