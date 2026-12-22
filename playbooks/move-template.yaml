@@ -27,9 +27,18 @@
 # deploy again, with nixos_base_switch_result), reboots, and runs the
 # role's tasks/after-reboot.yml if it has one.
 #
-# Steps 5 and 6 (tasks/move-finish.yml) check the VM (tasks/move-verify.yml),
-# then record what it runs and the move in its tag and notes. The snapshot
-# is kept; the run says how to remove it.
+# Step 5 (tasks/move-verify.yml) checks the VM. Step 6
+# (tasks/move-finish.yml) then records what it runs and the move in its
+# tag and notes. The snapshot is kept; the run says how to remove it.
+#
+# Step 7 (tasks/move-rollback.yml): if anything in steps 4 and 5 fails, the
+# VM goes back to the generation step 2 recorded, /etc/nixos is put back,
+# it reboots if it booted the new system, and it is checked again. The run
+# fails either way, naming the snapshot if the checks still fail. Rolling
+# back to the snapshot is its own run: -e rollback_snapshot=<name>.
+#
+# For testing the rollback: -e move_force_failure=before-switch fails step
+# 4 before its switch, and =after-switch fails it after the reboot.
 
 - name: Load the network files
   hosts: localhost
@@ -116,8 +125,35 @@
   tasks:
     - ansible.builtin.import_tasks: tasks/settings.yml
 
-    - name: Switch
-      ansible.builtin.include_tasks: tasks/move-switch.yml
+    - name: Switch, reboot and check, or roll back
+      block:
+        - name: Fail before the switch, for testing
+          ansible.builtin.fail:
+            msg: "move_force_failure=before-switch: failing before the switch, for testing."
+          when: move_force_failure | default('') == 'before-switch'
 
-    - name: Check and record
+        - name: Switch
+          ansible.builtin.include_tasks: tasks/move-switch.yml
+
+        - name: Fail after the switch, for testing
+          ansible.builtin.fail:
+            msg: "move_force_failure=after-switch: failing after the switch and reboot, for testing."
+          when: move_force_failure | default('') == 'after-switch'
+
+        - name: Check
+          ansible.builtin.include_tasks: tasks/move-verify.yml
+          vars:
+            move_verify_release: "{{ move.to_release }}"
+            move_verify_rev: "{{ move_template.nixpkgs.rev }}"
+
+        - name: Stop if {{ host }} doesn't pass its checks
+          ansible.builtin.fail:
+            msg: "{{ [vm.name ~ ' moved to ' ~ move.to_template ~ ' but fails its checks:'] + move_problems }}"
+          when: move_problems | length > 0
+
+      rescue:
+        - name: Roll back
+          ansible.builtin.include_tasks: tasks/move-rollback.yml
+
+    - name: Record
       ansible.builtin.include_tasks: tasks/move-finish.yml

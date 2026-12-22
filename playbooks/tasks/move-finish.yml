@@ -1,20 +1,10 @@
-# A template move's steps 5 and 6 (docs/plans/NIXOS-TEMPLATES.md, 4.3):
-# check the VM after its reboot (move-verify.yml); then record what it
-# runs (the tpl- tag and the notes' nixpkgs: line), and the move itself
-# (a nixlab-moved: line naming its snapshot), and clear what the move kept
-# for its way back on the VM. The snapshot is kept: removing it is never
-# automatic (decision 8). Runs on the VM, after move-switch.yml.
-
-- name: Check {{ vm.name }} after the move
-  ansible.builtin.include_tasks: move-verify.yml
-  vars:
-    move_verify_release: "{{ move.to_release }}"
-    move_verify_rev: "{{ move_template.nixpkgs.rev }}"
-
-- name: Stop if {{ vm.name }} doesn't pass its checks
-  ansible.builtin.fail:
-    msg: "{{ [vm.name ~ ' moved to ' ~ move.to_template ~ ' but fails its checks:'] + move_problems }}"
-  when: move_problems | length > 0
+# A template move's step 6 (docs/plans/NIXOS-TEMPLATES.md, 4.3), once the
+# VM has passed its checks (step 5, move-verify.yml, in move-template.yaml):
+# record what it runs (the tpl- tag and the notes' nixpkgs: line), and the
+# move itself (a nixlab-moved: line naming its snapshot), and clear what
+# the move kept for its way back on the VM. The snapshot is kept: removing
+# it is never automatic (decision 8). Runs on the VM. Outside the move's
+# rollback: a failure here doesn't undo a move that passed its checks.
 
 - name: Record what {{ vm.name }} runs
   ansible.builtin.include_role:

@@ -356,8 +356,9 @@ class Switch(unittest.TestCase):
 
     def test_its_own_play_after_the_snapshot(self):
         plays = yaml.safe_load((ROOT / "playbooks" / "move-template.yaml").read_text())
-        includes = [t.get("ansible.builtin.include_tasks") for t in plays[3]["tasks"]]
-        self.assertEqual(includes[-2:], ["tasks/move-switch.yml", "tasks/move-finish.yml"])
+        block = next(t for t in plays[3]["tasks"] if "block" in t)
+        includes = [t.get("ansible.builtin.include_tasks") for t in block["block"]]
+        self.assertEqual([i for i in includes if i], ["tasks/move-switch.yml", "tasks/move-verify.yml"])
 
 
 ANSIBLE_PLAYBOOK = ROOT / ".venv" / "bin" / "ansible-playbook"
@@ -441,10 +442,7 @@ class Finish(unittest.TestCase):
     def test_the_order(self):
         tasks = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-finish.yml").read_text())
         names = [t["name"] for t in tasks]
-        self.assertEqual(names[:3], ["Check {{ vm.name }} after the move",
-                                     "Stop if {{ vm.name }} doesn't pass its checks",
-                                     "Record what {{ vm.name }} runs"])
-        self.assertEqual(tasks[0]["vars"]["move_verify_rev"], "{{ move_template.nixpkgs.rev }}")
+        self.assertEqual(names[0], "Record what {{ vm.name }} runs")
         clear = tasks[names.index("Clear the move's way back on {{ vm.name }}")]
         self.assertEqual(clear["loop"], ["/etc/nixos.pre-move", "/nix/var/nix/gcroots/nixlab-move"])
         say = tasks[-1]["ansible.builtin.debug"]["msg"]
@@ -465,6 +463,107 @@ class Finish(unittest.TestCase):
         self.assertEqual(nc.recorded_move(again), {"from": "channel", "to": "nixos-2611", "date": "2026-12-23",
                                                    "snapshot": "s2"})
         self.assertTrue(again.startswith("nixlab-address: 10.9.0.11 on vmbr2\n"))
+
+
+class Rollback(unittest.TestCase):
+    """F14.8: step 7, back to exactly the recorded generation."""
+
+    def setUp(self):
+        self.tasks = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-rollback.yml").read_text())
+        self.by_name = {t["name"]: t for t in self.tasks}
+        self.play = yaml.safe_load((ROOT / "playbooks" / "move-template.yaml").read_text())[3]
+
+    def test_the_rescue_covers_switch_and_checks_but_not_the_record(self):
+        tasks = self.play["tasks"]
+        block = next(t for t in tasks if "block" in t)
+        self.assertEqual(block["rescue"][0]["ansible.builtin.include_tasks"], "tasks/move-rollback.yml")
+        names = [t["name"] for t in block["block"]]
+        self.assertEqual(names, ["Fail before the switch, for testing", "Switch",
+                                 "Fail after the switch, for testing", "Check",
+                                 "Stop if {{ host }} doesn't pass its checks"])
+        self.assertEqual(tasks[-1]["ansible.builtin.include_tasks"], "tasks/move-finish.yml")
+        self.assertLess(tasks.index(block), len(tasks) - 1)
+
+    def test_never_rebuild_rollback(self):
+        text = (ROOT / "playbooks" / "tasks" / "move-rollback.yml").read_text()
+        code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotIn("--rollback", code)
+        self.assertNotIn("nixos-rebuild", code)
+
+    def test_switch_back_to_the_generation_recorded(self):
+        task = self.by_name["Switch {{ vm.name }} back to generation {{ move_generation }}"]
+        cmd = task["ansible.builtin.shell"]["cmd"]
+        self.assertIn('nix-env -p "$profile" --switch-generation "$GEN"', cmd)
+        self.assertIn('"$old/bin/switch-to-configuration" switch', cmd)
+        self.assertEqual(task["environment"], {"GEN": "{{ move_generation }}", "FROM": "{{ move_from_system }}"})
+        self.assertEqual(task["failed_when"], "move_switch_back.rc not in [0, 4]")
+
+    def run_switch_back(self, profile_link, generations, from_system):
+        """The switch-back script against a fake profile; nix-env and the
+        generations' switch-to-configuration write what they're asked."""
+        import os
+        import subprocess
+        import tempfile
+        cmd = self.by_name["Switch {{ vm.name }} back to generation {{ move_generation }}"]["ansible.builtin.shell"]["cmd"]
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, tmp)
+        profiles, bin_dir, log = tmp / "profiles", tmp / "bin", tmp / "log"
+        profiles.mkdir()
+        bin_dir.mkdir()
+        for n in generations:
+            system = tmp / f"system{n}"
+            (system / "bin").mkdir(parents=True)
+            (system / "bin" / "switch-to-configuration").write_text(f"#!/bin/sh\necho switch {n} $1 >> {log}\n")
+            (system / "bin" / "switch-to-configuration").chmod(0o755)
+            (profiles / f"system-{n}-link").symlink_to(system)
+        (profiles / "system").symlink_to(profile_link)
+        (bin_dir / "nix-env").write_text(f"#!/bin/sh\necho nix-env \"$@\" >> {log}\n")
+        (bin_dir / "nix-env").chmod(0o755)
+        cmd = cmd.replace("/nix/var/nix/profiles/system", str(profiles / "system"))
+        env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", GEN="2",
+                   FROM=str(tmp / f"system{from_system}"))
+        got = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, env=env)
+        lines = log.read_text().splitlines() if log.exists() else []
+        return got.returncode, [l.replace(str(profiles / "system"), "PROFILE") for l in lines]
+
+    def test_after_the_switch_the_profile_goes_back(self):
+        rc, log = self.run_switch_back("system-3-link", [2, 3], 2)
+        self.assertEqual(rc, 0)
+        self.assertEqual(log, ["nix-env -p PROFILE --switch-generation 2", "switch 2 switch"])
+
+    def test_before_the_switch_it_stays_on_the_generation(self):
+        # The profile never moved: no generation is skipped, and generation
+        # 1 is never touched.
+        rc, log = self.run_switch_back("system-2-link", [1, 2], 2)
+        self.assertEqual(rc, 0)
+        self.assertEqual(log, ["switch 2 switch"])
+
+    def test_a_generation_that_isnt_the_one_recorded_stops_it(self):
+        rc, log = self.run_switch_back("system-3-link", [2, 3], 3)
+        self.assertEqual(rc, 3)
+        self.assertEqual(log, [])
+
+    def test_reboot_only_off_the_new_system(self):
+        reboot = self.by_name["Reboot {{ vm.name }} into generation {{ move_generation }}"]
+        self.assertEqual(reboot["when"], "move_booted_back.stdout | trim != move_from_system")
+        after = self.by_name["Run {{ vm.type }}'s after-reboot steps"]
+        self.assertIn("move_rebooted_back is not skipped", after["when"])
+
+    def test_checked_against_what_it_ran_before_and_always_fails(self):
+        check = self.by_name["Check {{ vm.name }} after the rollback"]
+        self.assertEqual(check["vars"], {"move_verify_release": "{{ move.from_release }}",
+                                         "move_verify_rev": "{{ move.from_rev }}"})
+        self.assertIn("ansible.builtin.fail", self.tasks[-1])
+        msg = self.tasks[-1]["ansible.builtin.fail"]["msg"]
+        self.assertIn("rollback_snapshot={{ move_snapshot }}", msg)
+        self.assertIn("qm delsnapshot", msg)
+        names = [t["name"] for t in self.tasks]
+        self.assertLess(names.index("Put {{ vm.name }}'s /etc/nixos back"),
+                        names.index("Reboot {{ vm.name }} into generation {{ move_generation }}"))
+
+    def test_from_rev(self):
+        self.assertEqual(nt.move_plan(ON_2605, T2611, VERSION_2605)["from_rev"], "c" * 40)
+        self.assertEqual(nt.move_plan({}, T2605, VERSION_2605, update=True)["from_rev"], "")
 
 
 if __name__ == "__main__":

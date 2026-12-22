@@ -308,8 +308,8 @@ def move_plan(recorded, wanted, nixos_version="", update=False, skip_release_che
     nixos_version: nixos-version on the VM. update: -e nixos_update=true, a
     move to the same release. skip_release_check: the host's own setting.
 
-    Returns {kind, from_template, from_release, to_template, to_release,
-    errors}. kind is "move" (another release), "update" (a newer pin on
+    Returns {kind, from_template, from_release, from_rev, to_template,
+    to_release, errors}; from_rev is "" for a host on its channel. kind is "move" (another release), "update" (a newer pin on
     the same release), "pin" (an adopted host pinned to its template's
     revision, section 5), or "" when errors say why the run refuses.
     """
@@ -319,7 +319,7 @@ def move_plan(recorded, wanted, nixos_version="", update=False, skip_release_che
     recorded = recorded or {}
     out = {"kind": "", "from_template": recorded.get("template") or "", "to_template": name,
            "from_release": str(recorded.get("release") or _release_of(nixos_version)), "to_release": release,
-           "errors": []}
+           "from_rev": str(recorded.get("rev") or ""), "errors": []}
     runs = out["from_release"]
 
     def refuse(message):
