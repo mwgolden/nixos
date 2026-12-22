@@ -22,6 +22,10 @@
 # Step 3 (tasks/move-snapshot.yml) takes a disk-only snapshot,
 # nixlab-pre-<template>-<time>, with the role's services in
 # <type>_move_quiesce stopped for it. It is kept after the move.
+#
+# Step 4 (tasks/move-switch.yml) switches to what step 2 built (the host's
+# deploy again, with nixos_base_switch_result), reboots, and runs the
+# role's tasks/after-reboot.yml if it has one.
 
 - name: Load the network files
   hosts: localhost
@@ -99,3 +103,14 @@
 
     - name: Snapshot
       ansible.builtin.include_tasks: tasks/move-snapshot.yml
+
+- name: Switch {{ host }} and reboot it
+  hosts: nixlab_deploy
+  serial: 1
+  gather_facts: false
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Switch
+      ansible.builtin.include_tasks: tasks/move-switch.yml

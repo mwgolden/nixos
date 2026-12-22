@@ -320,5 +320,44 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(plays[2]["tasks"][-1]["ansible.builtin.include_tasks"], "tasks/move-snapshot.yml")
 
 
+class Switch(unittest.TestCase):
+    """F14.5: step 4 switches to the build, without the deploy's own
+    health rollback or record, then reboots and runs after-reboot.yml."""
+
+    def setUp(self):
+        self.tasks = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-switch.yml").read_text())
+        self.names = [t.get("name") for t in self.tasks]
+        self.switch = {t.get("name"): t for t in yaml.safe_load(
+            (ROOT / "roles" / "nixos_base" / "tasks" / "switch.yml").read_text())}
+
+    def test_the_deploy_switches_to_the_build(self):
+        deploy = self.tasks[0]
+        self.assertEqual(deploy["ansible.builtin.include_role"]["name"], "host_deploy")
+        self.assertEqual(deploy["vars"]["nixos_base_switch_result"], "{{ nixos_base_build_result }}")
+
+    def test_no_health_rollback_and_no_record_during_a_move(self):
+        health = self.switch["Check the service with its new application settings"]["when"]
+        self.assertIn("nixos_base_switch_result | length == 0", health)
+        record = self.switch["Record what the VM runs"]["when"]
+        self.assertIn("nixos_base_switch_result | length == 0", record)
+
+    def test_reboot_then_check_then_after_reboot(self):
+        self.assertEqual(self.names, [
+            "Switch {{ vm.name }} to what was built", "Reboot {{ vm.name }}", "Read what {{ vm.name }} booted",
+            "Require {{ vm.name }} to run what was built", "Look for {{ vm.type }}'s after-reboot steps",
+            "Run {{ vm.type }}'s after-reboot steps"])
+        reboot = self.tasks[1]["ansible.builtin.reboot"]
+        self.assertIn("/run/current-system/sw/bin", reboot["search_paths"])
+        need = self.tasks[3]["ansible.builtin.assert"]["that"]
+        self.assertIn("[nixos_base_build_result, nixos_base_build_result]", need)
+        after = self.tasks[5]
+        self.assertEqual(after["ansible.builtin.include_role"]["tasks_from"], "after-reboot")
+        self.assertEqual(after["when"], "move_after_reboot.stat.exists")
+
+    def test_its_own_play_after_the_snapshot(self):
+        plays = yaml.safe_load((ROOT / "playbooks" / "move-template.yaml").read_text())
+        self.assertEqual(plays[3]["tasks"][-1]["ansible.builtin.include_tasks"], "tasks/move-switch.yml")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,59 @@
+# A template move's step 4 (docs/plans/NIXOS-TEMPLATES.md, 4.3): switch to
+# the system the build made, reboot, and run the role's after-reboot
+# steps. Runs on the VM, after move-snapshot.yml in an earlier play.
+#
+# The switch is the host's normal deploy again, with
+# nixos_base_switch_result: it renders the same files, then sets the built
+# system as the profile and runs its switch-to-configuration instead of
+# building, so the role's own steps after a switch run as usual (OpenBao's
+# restart and unseal, for example). Its app settings health check and its
+# record wait for the move's own checks (move-finish.yml).
+#
+# The release changes the kernel, so the VM then reboots (decision 7),
+# and the move ends on the kernel it will boot with next time. A reboot
+# seals OpenBao, so the role's tasks/after-reboot.yml runs afterwards, if
+# it has one.
+
+- name: Switch {{ vm.name }} to what was built
+  ansible.builtin.include_role:
+    name: host_deploy
+  vars:
+    nixos_base_switch_result: "{{ nixos_base_build_result }}"
+    nixos_base_template_wanted: "{{ move_template }}"
+
+- name: Reboot {{ vm.name }}
+  ansible.builtin.reboot:
+    msg: "nixlab: {{ vm.name }} moves to {{ move.to_template }}"
+    reboot_timeout: 900
+    # NixOS has no /sbin/shutdown.
+    search_paths: [/run/current-system/sw/bin]
+  become: true
+
+- name: Read what {{ vm.name }} booted
+  ansible.builtin.command:
+    argv: [readlink, -f, /run/booted-system, /run/current-system]
+  register: move_booted
+  changed_when: false
+
+- name: Require {{ vm.name }} to run what was built
+  ansible.builtin.assert:
+    that: move_booted.stdout_lines == [nixos_base_build_result, nixos_base_build_result]
+    fail_msg: >-
+      {{ vm.name }} booted {{ move_booted.stdout_lines | first }}, not the system the move built
+      ({{ nixos_base_build_result }}).
+    quiet: true
+
+- name: Look for {{ vm.type }}'s after-reboot steps
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../roles/{{ vm.type }}/tasks/after-reboot.yml"
+  register: move_after_reboot
+  delegate_to: localhost
+  become: false
+
+- name: Run {{ vm.type }}'s after-reboot steps
+  ansible.builtin.include_role:
+    name: "{{ vm.type }}"
+    tasks_from: after-reboot
+    apply:
+      become: true
+  when: move_after_reboot.stat.exists

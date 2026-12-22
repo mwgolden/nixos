@@ -232,7 +232,10 @@
         ansible_user: admin
         ansible_ssh_private_key_file: "{{ lookup('env', 'NIXOS_DEPLOYMENT_PRIVATE_KEY') }}"
         ansible_ssh_common_args: "{{ ui_host_place.final.ssh_args }}"
-        ansible_python_interpreter: auto_silent
+        # The unversioned name (common.nix installs python3): discovery
+        # would find python3.13, which a move to another release takes
+        # away mid-run.
+        ansible_python_interpreter: /run/current-system/sw/bin/python3
         vm: "{{ ui_host_place.vm }}"
         vm_id: "{{ ui_host.vm_id }}"
         # A new clone's state is only what its first switch made.

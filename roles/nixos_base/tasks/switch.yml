@@ -155,11 +155,14 @@
 
 # A service that fails its health check with new application settings is
 # rolled back (app-settings-health.yml). Not when the VM moved address:
-# rolling back would move it back.
+# rolling back would move it back. Not in a template move either: its own
+# checks come after the reboot, and its rollback returns to the generation
+# it recorded, so a move never rolls back twice.
 - name: Check the service with its new application settings
   ansible.builtin.include_tasks: app-settings-health.yml
   when:
     - connect.ip == final.ip
+    - nixos_base_switch_result | length == 0
     - not ansible_check_mode
     - nixos_base_app_settings_health | length > 0
     - (nixos_base_app_settings_change | default({})).changed | default(false)
@@ -257,6 +260,9 @@
 # What it runs now: the nixpkgs: line in the notes and the tpl- tag
 # (docs/plans/NIXOS-TEMPLATES.md, 3.4). After the address, which writes the
 # notes as they were at the start of the run.
+# A template move records it after its checks pass (move-finish.yml).
 - name: Record what the VM runs
   ansible.builtin.include_tasks: template-record.yml
-  when: nixos_base_template is defined and not ansible_check_mode
+  when:
+    - nixos_base_template is defined and not ansible_check_mode
+    - nixos_base_switch_result | length == 0
