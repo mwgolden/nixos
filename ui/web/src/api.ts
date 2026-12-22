@@ -235,6 +235,7 @@ export interface Run {
   host: string | null;
   template?: string | null;
   snapshot?: string | null;
+  iso?: string | null;
   options: Record<string, boolean | number>;
   command: string[];
   started: string;
@@ -299,6 +300,7 @@ export interface RunRequest {
   confirm?: string;
   template?: string; // template-build and template-check
   snapshot?: string; // snapshot-remove and snapshot-rollback
+  iso?: string; // iso-upload, and template-build from an ISO in build/
   options?: Record<string, boolean | number>; // on/off options, and deploy-network's parallel (1 to 8)
   code?: string; // a fresh code from the authenticator app, for destroys and rebuilds
 }

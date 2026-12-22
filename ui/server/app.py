@@ -152,6 +152,7 @@ class RunRequest(BaseModel):
     confirm: str | None = None
     template: str | None = None  # template-build and template-check
     snapshot: str | None = None  # snapshot-remove and snapshot-rollback
+    iso: str | None = None  # iso-upload, and template-build from an ISO in build/
     options: dict[str, bool | int] = {}
     code: str = ""  # a fresh TOTP code, for actions that ask again
 
@@ -941,14 +942,15 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             if request.action in ("template-build", "template-check"):
                 # Arguments first, so a wrong name doesn't read Proxmox.
                 runs.check(request.action, request.network, request.host, request.confirm, request.options,
-                           template=request.template)
+                           template=request.template, iso=request.iso)
                 problem = template.check_guard(request.template) if request.action == "template-check" else \
                     template.guard(request.template, bool(request.options.get("force")),
                                    bool(request.options.get("rebuild")))
                 if problem:
                     raise RunError(problem, 409)
             return runs.start(request.action, request.network, request.host, request.confirm, request.options,
-                              user=session["user"], template=request.template, snapshot=request.snapshot)
+                              user=session["user"], template=request.template, snapshot=request.snapshot,
+                              iso=request.iso)
         except RunError as err:
             return run_error(err)
 

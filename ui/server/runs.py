@@ -18,6 +18,7 @@ checks them first to say what's busy.
 """
 
 import datetime
+import importlib.util
 import json
 import os
 import pathlib
@@ -35,6 +36,10 @@ from .networks import NAME_RE
 RUNS_DIR = "ui-runs"
 # A move's snapshot (nixos_templates.move_snapshot_name).
 SNAPSHOT_RE = re.compile(r"^nixlab-pre-[A-Za-z0-9-]{1,40}$")
+# An installer ISO in build/ (nixos_templates.ISO_NAME_RE), by name alone.
+ISO_RE = re.compile(r"^nixos-installer-[A-Za-z0-9_-][A-Za-z0-9._-]*\.iso$")
+# bootstrap.sh's check of an ISO's pin, from this code's own checkout.
+ISO_TOOL = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "iso_tool.py"
 KEEP_RUNS = 100
 # Cancel: SIGINT (as Ctrl-C), then SIGTERM, then SIGKILL.
 GRACE_INT = 20
@@ -58,7 +63,10 @@ def _flag(value):
 #            snapshot" (the same, as -e rollback_snapshot), "older_than_days"
 #            (that option given), "template" (a declared template's name), "template?"
 #            (one, or the default when none is given), "confirm-force" (the
-#            template's name, typed, when the force or rebuild option is set)
+#            template's name, typed, when the force or rebuild option is set),
+#            "iso" (an ISO's name in build/: --upload-only build/<iso>), "iso?"
+#            (optional: --from-iso build/<iso>, which must record the
+#            template's pin), "iso-only" (bootstrap.sh --iso-only)
 #   options: name -> extra var (for a playbook) or flag (for a script), for
 #            booleans the UI may set; or name -> (extra var, lowest,
 #            highest) for a whole number
@@ -92,8 +100,15 @@ ACTIONS = {
     # Builds the ISO, then runs proxmox/bootstrap.yaml, which takes the
     # template lock itself. rebuild builds and checks into the scratch ID
     # before the template is replaced (3.11); force destroys it first.
-    "template-build": ("bootstrap.sh", ("template?", "confirm-force"), {"force": "--force", "rebuild": "--rebuild"},
-                       "template"),
+    # With an ISO from build/, the template is built from it (--from-iso)
+    # instead of building one.
+    "template-build": ("bootstrap.sh", ("template?", "confirm-force", "iso?"),
+                       {"force": "--force", "rebuild": "--rebuild"}, "template"),
+    # The ISO stages on their own (3.11, "Building the ISO"). Neither touches
+    # a VM or a template, so operators may run them (decision 16). A build
+    # holds the ISO lock alone; an upload shares it.
+    "iso-build": ("bootstrap.sh", ("template?", "iso-only"), {}, "iso"),
+    "iso-upload": ("bootstrap.sh", ("iso",), {}, "iso-upload"),
     # A linked clone at the check ID, checked, then removed; adopt records
     # a template built before builds recorded themselves.
     "template-check": ("playbooks/check-template.yaml", ("template",), {"adopt": "adopt"}, "template"),
@@ -273,8 +288,27 @@ class Runs:
                            + (f" Declared: {', '.join(sorted(known))}." if known else ""))
         return template, template
 
+    def _iso(self, iso):
+        """build/<iso>, after checking the name and that it's there."""
+        if not isinstance(iso, str) or not ISO_RE.match(iso):
+            raise RunError(f"'{iso or ''}' isn't an installer ISO's name (nixos-installer-....iso).")
+        path = self.root / "build" / iso
+        if not path.is_file():
+            raise RunError(f"There is no {iso} in build/.", 404)
+        return path
+
+    def _iso_pin_problem(self, path, name):
+        """Why template name can't be built from the ISO at path, by
+        iso_tool.py's own rule (its record must hold the pin), or ""."""
+        known = self.templates()[1] if self.templates else {}
+        pin = (known.get(name) or {}).get("nixpkgs") or {}
+        spec = importlib.util.spec_from_file_location("iso_tool", ISO_TOOL)
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        return tool.from_iso_problem(str(path), {"name": name, "rev": pin.get("rev"), "narHash": pin.get("narHash")})
+
     def check(self, action, network=None, host=None, confirm=None, options=None, files=None, template=None,
-              snapshot=None):
+              snapshot=None, iso=None):
         """The extra vars for a run, after checking its arguments against
         the files it will read (files_for)."""
         if action not in self.actions:
@@ -334,6 +368,19 @@ class Runs:
                 extra["template"] = chosen
         elif template is not None:
             raise RunError(f"{action} isn't for a template.")
+        if "iso" in needs or ("iso?" in needs and iso is not None):
+            path = self._iso(iso)
+            if "iso" in needs:
+                flags += ["--upload-only", f"build/{iso}"]
+            else:
+                problem = self._iso_pin_problem(path, typed_name)
+                if problem:
+                    raise RunError(problem, 409)
+                flags += ["--from-iso", f"build/{iso}"]
+        elif iso is not None:
+            raise RunError(f"{action} isn't for an ISO.")
+        if "iso-only" in needs:
+            flags.append("--iso-only")
         if (options or {}).get("force") and (options or {}).get("rebuild"):
             raise RunError("Choose force or rebuild, not both: a rebuild never destroys the template first.")
         for name, value in (options or {}).items():
@@ -357,7 +404,7 @@ class Runs:
         return playbook, extra, flags
 
     def start(self, action, network=None, host=None, confirm=None, options=None, user=None, then=None,
-              template=None, snapshot=None):
+              template=None, snapshot=None, iso=None):
         """then: (what, fn) to do once the run succeeds, such as deleting the
         network file after a destroy. what is recorded on the run; fn's
         result (a message) or its error is added when it's done. Lost if
@@ -365,7 +412,7 @@ class Runs:
         if action not in self.actions:
             raise RunError(f"Unknown action '{action}'.")
         files = self.files_for(action)
-        playbook, extra, flags = self.check(action, network, host, confirm, options, files, template, snapshot)
+        playbook, extra, flags = self.check(action, network, host, confirm, options, files, template, snapshot, iso)
         if files and "release" in (files.get("record") or {}):
             # Pinned explicitly: it wins over releases/selected, which may change during the run.
             extra["network_config_dir"] = str(files["dir"])
@@ -389,6 +436,7 @@ class Runs:
                 "id": run_id, "action": action, "playbook": playbook, "network": network, "host": host,
                 **({"template": template} if template else {}),
                 **({"snapshot": snapshot} if snapshot else {}),
+                **({"iso": iso} if iso else {}),
                 "user": user,
                 "options": {k: v for k, v in (options or {}).items() if v},
                 "command": shown,

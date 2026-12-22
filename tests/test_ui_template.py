@@ -7,6 +7,7 @@ Proxmox is faked, and nothing here runs the real bootstrap.sh: the
 temporary repositories have a fake one that only prints check lines.
 """
 
+import json
 import pathlib
 import shutil
 import sys
@@ -22,7 +23,7 @@ try:
     from fastapi.testclient import TestClient
     from test_ui_server import BASE, ORIGIN, PORT, SECRET, log_in, make_accounts, make_repo
     from ui.server import totp
-    from ui.server.access import local_hosts
+    from ui.server.access import ADMIN_ACTIONS, local_hosts, step_up_needed
     from ui.server.app import create_app
     from ui.server.locks import Locks
     from ui.server.networks import Networks
@@ -578,6 +579,125 @@ class TemplateArguments(unittest.TestCase):
         with self.assertRaises(RunError) as caught:
             self.runs.check("validate", template="nixos-2611")
         self.assertIn("isn't for a template", str(caught.exception))
+
+
+class IsoRuns(unittest.TestCase):
+    """F17.1: the ISO stages as runs, and a template built from an ISO."""
+
+    PIN = {"rev": "1fbe61b5b2777efca71359c92e61e1a638760997", "narHash": "sha256-new="}
+    ISO = "nixos-installer-nixos-2611-abc123.iso"
+
+    def setUp(self):
+        self.repo = make_repo()
+        self.addCleanup(shutil.rmtree, self.repo)
+        known = {"nixos-2605": {"name": "nixos-2605", "nixpkgs": {"rev": "cf9d2fb", "narHash": "sha256-old="}},
+                 "nixos-2611": {"name": "nixos-2611", "nixpkgs": self.PIN}}
+        self.runs = Runs(self.repo, Networks(self.repo), Locks(self.repo), templates=lambda: ("nixos-2605", known))
+        (self.repo / "build").mkdir()
+
+    def iso(self, name=None, record=None):
+        path = self.repo / "build" / (name or self.ISO)
+        path.write_bytes(b"iso")
+        if record is not None:
+            pathlib.Path(f"{path}.json").write_text(json.dumps(record))
+        return path.name
+
+    def test_build_an_iso(self):
+        self.assertEqual(self.runs.check("iso-build", template="nixos-2611"),
+                         ("bootstrap.sh", {}, ["--template", "nixos-2611", "--iso-only"]))
+        self.assertEqual(self.runs.check("iso-build"), ("bootstrap.sh", {}, ["--iso-only"]))
+        with self.assertRaises(RunError):
+            self.runs.check("iso-build", template="nixos-9905")
+        self.assertEqual(self.runs.actions["iso-build"][3], "iso")
+
+    def test_upload_an_iso(self):
+        name = self.iso()
+        self.assertEqual(self.runs.check("iso-upload", iso=name), ("bootstrap.sh", {}, ["--upload-only", f"build/{name}"]))
+        self.assertEqual(self.runs.actions["iso-upload"][3], "iso-upload")
+
+    def test_upload_names_an_iso_in_build(self):
+        for bad in (None, "", "other.iso", "../x.iso", "nixos-installer-a/b.iso", "nixos-installer-..iso",
+                    "nixos-installer-x.img"):
+            with self.subTest(bad=bad), self.assertRaises(RunError) as caught:
+                self.runs.check("iso-upload", iso=bad)
+            self.assertIn("isn't an installer ISO", str(caught.exception))
+        with self.assertRaises(RunError) as caught:
+            self.runs.check("iso-upload", iso="nixos-installer-nixos-2611-missing.iso")
+        self.assertEqual(caught.exception.status, 404)
+        self.assertIn("no nixos-installer-nixos-2611-missing.iso in build/", str(caught.exception))
+
+    def test_upload_takes_no_template(self):
+        with self.assertRaises(RunError) as caught:
+            self.runs.check("iso-upload", iso=self.iso(), template="nixos-2611")
+        self.assertIn("isn't for a template", str(caught.exception))
+
+    def test_template_from_an_iso_with_its_pin(self):
+        name = self.iso(record={"template": "nixos-2611", **self.PIN})
+        self.assertEqual(self.runs.check("template-build", template="nixos-2611", iso=name),
+                         ("bootstrap.sh", {}, ["--template", "nixos-2611", "--from-iso", f"build/{name}"]))
+
+    def test_template_from_an_iso_of_another_pin(self):
+        name = self.iso(record={"template": "nixos-2611", **self.PIN})
+        with self.assertRaises(RunError) as caught:
+            self.runs.check("template-build", iso=name)  # the default, nixos-2605
+        self.assertEqual(caught.exception.status, 409)
+        self.assertIn("built from 1fbe61b (nixos-2611), but template nixos-2605 is pinned to cf9d2fb",
+                      str(caught.exception))
+
+    def test_template_from_an_iso_without_a_record(self):
+        # --allow-unknown stays a terminal's (3.11).
+        with self.assertRaises(RunError) as caught:
+            self.runs.check("template-build", template="nixos-2611", iso=self.iso())
+        self.assertIn("has no record", str(caught.exception))
+
+    def test_template_from_an_iso_and_rebuild(self):
+        name = self.iso(record=self.PIN)
+        self.assertEqual(self.runs.check("template-build", template="nixos-2611", iso=name, options={"rebuild": True},
+                                         confirm="nixos-2611")[2],
+                         ["--template", "nixos-2611", "--from-iso", f"build/{name}", "--rebuild"])
+
+    def test_other_runs_take_no_iso(self):
+        for action, template in (("validate", None), ("iso-build", "nixos-2611"), ("template-check", "nixos-2611")):
+            with self.subTest(action=action), self.assertRaises(RunError) as caught:
+                self.runs.check(action, template=template, iso=self.iso())
+            self.assertIn("isn't for an ISO", str(caught.exception))
+
+    def test_roles(self):
+        # Decision 16: operators build and upload ISOs; a template from one stays admin.
+        self.assertNotIn("iso-build", ADMIN_ACTIONS)
+        self.assertNotIn("iso-upload", ADMIN_ACTIONS)
+        self.assertIn("template-build", ADMIN_ACTIONS)
+        self.assertFalse(step_up_needed("iso-build", {}))
+        self.assertFalse(step_up_needed("iso-upload", {}))
+
+    def client(self, role):
+        web = self.repo / "web"
+        web.mkdir(exist_ok=True)
+        (web / "index.html").write_text("<!doctype html>")
+        accounts = make_accounts(self.repo)
+        if role != "admin":
+            accounts.add(role, "a long password here", role, SECRET)
+        client = TestClient(create_app(accounts, local_hosts(PORT), root=self.repo, web_dist=web, runs=self.runs),
+                            base_url=BASE)
+        log_in(client, accounts, **({} if role == "admin" else {"name": role, "password": "a long password here"}))
+        return client
+
+    def test_through_the_api(self):
+        name = self.iso(record=self.PIN)
+        started = []
+        with unittest.mock.patch.object(Runs, "start", lambda _self, action, *a, **kw: started.append((action, kw))
+                                        or {"id": "x"}):
+            operator = self.client("operator")
+            self.assertEqual(operator.post("/api/runs", json={"action": "iso-build", "template": "nixos-2611"},
+                                           headers=ORIGIN).status_code, 200)
+            self.assertEqual(operator.post("/api/runs", json={"action": "iso-upload", "iso": name},
+                                           headers=ORIGIN).status_code, 200)
+            self.assertEqual(operator.post("/api/runs", json={"action": "template-build", "template": "nixos-2611",
+                                                              "iso": name}, headers=ORIGIN).status_code, 403)
+            viewer = self.client("viewer")
+            self.assertEqual(viewer.post("/api/runs", json={"action": "iso-build"}, headers=ORIGIN).status_code, 403)
+        self.assertEqual([(a, kw.get("iso"), kw.get("template")) for a, kw in started],
+                         [("iso-build", None, "nixos-2611"), ("iso-upload", name, None)])
 
 
 class BuildApi(unittest.TestCase):

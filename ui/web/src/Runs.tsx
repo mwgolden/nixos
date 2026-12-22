@@ -15,6 +15,8 @@ export const ACTION_LABELS: Record<string, string> = {
   "destroy-network": "Destroy network",
   "template-build": "Build template",
   "template-check": "Check template",
+  "iso-build": "Build ISO",
+  "iso-upload": "Upload ISO",
   "template-move": "Move to template",
   "template-update": "Update hosts on template",
   "snapshot-remove": "Remove snapshot",
@@ -29,9 +31,9 @@ export const ACTION_LABELS: Record<string, string> = {
 const DESTRUCTIVE = new Set(["destroy-host", "destroy-network", "template-build", "template-move", "template-update",
                                     "snapshot-remove", "snapshot-remove-old", "snapshot-rollback"]);
 
-export function runTitle(r: Pick<Run, "action" | "network" | "host" | "template" | "snapshot">) {
+export function runTitle(r: Pick<Run, "action" | "network" | "host" | "template" | "snapshot" | "iso">) {
   const what = ACTION_LABELS[r.action] ?? r.action;
-  const target = [r.network, r.host, r.template, r.snapshot].filter(Boolean).join(" / ");
+  const target = [r.network, r.host, r.template, r.snapshot, r.iso].filter(Boolean).join(" / ");
   return target ? `${what} · ${target}` : what;
 }
 
@@ -230,7 +232,7 @@ export function RunPage({ id }: { id: string }) {
   };
   const again = () =>
     start({ action: run.action, network: run.network ?? undefined, host: run.host ?? undefined,
-            template: run.template ?? undefined, options: run.options });
+            template: run.template ?? undefined, iso: run.iso ?? undefined, options: run.options });
 
   return (
     <>
