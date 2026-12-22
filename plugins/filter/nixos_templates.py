@@ -298,6 +298,139 @@ def template_deploy_action(recorded, wanted, nixos_version="", new_clone=False):
                          "deploy with -e nixos_update=true.")
 
 
+def move_plan(recorded, wanted, nixos_version="", update=False, skip_release_check=False):
+    """What a move-template.yaml run does to a host (docs/plans/NIXOS-
+    TEMPLATES.md, 4.3, preflight), from what its VM records it runs and the
+    template its file now resolves to. Decides from the VM, not its notes.
+
+    recorded: /etc/nixos/nixpkgs.json on the VM, or {} when it has none
+    (an adopted host on its channel). wanted: the resolved template.
+    nixos_version: nixos-version on the VM. update: -e nixos_update=true, a
+    move to the same release. skip_release_check: the host's own setting.
+
+    Returns {kind, from_template, from_release, to_template, to_release,
+    errors}. kind is "move" (another release), "update" (a newer pin on
+    the same release), "pin" (an adopted host pinned to its template's
+    revision, section 5), or "" when errors say why the run refuses.
+    """
+    name = wanted.get("name")
+    release = str(wanted.get("release") or "")
+    pin = wanted.get("nixpkgs") or {}
+    recorded = recorded or {}
+    out = {"kind": "", "from_template": recorded.get("template") or "", "to_template": name,
+           "from_release": str(recorded.get("release") or _release_of(nixos_version)), "to_release": release,
+           "errors": []}
+    runs = out["from_release"]
+
+    def refuse(message):
+        out["errors"].append(message)
+        return out
+
+    if not runs or not RELEASE_RE.match(runs):
+        return refuse(f"The VM's NixOS release can't be read ('{nixos_version}'), so a move can't be judged.")
+    try:
+        steps = release_steps(runs, release)
+    except ValueError as err:
+        return refuse(str(err))
+
+    if not recorded.get("release"):
+        # An adopted host: pinned on its own release first (section 5).
+        if steps != 0:
+            return refuse(f"The VM runs NixOS {runs} on its channel, with no record of a template. Pin it on a "
+                          f"{runs} template first (-e nixos_update=true with template: set to one), then move it "
+                          f"to {name}.")
+        if not update:
+            return refuse(f"The VM runs NixOS {runs} on its channel and its file asks for {name} ({release}): "
+                          "nothing to move. Pinning it to the template's revision is -e nixos_update=true.")
+        out["kind"] = "pin"
+        return out
+
+    if steps == 0:
+        if not update:
+            return refuse(f"The VM already runs {release} ({recorded.get('template')}), the release of {name}: "
+                          "that isn't a move. For a newer pin on the same release, run with -e nixos_update=true; "
+                          "to move, set template: to a template on a later release first.")
+        if recorded.get("rev") == pin.get("rev"):
+            return refuse(f"The VM already runs {name}'s pin ({str(pin.get('rev', ''))[:7]}): nothing to update.")
+        have, want = str(recorded.get("date") or ""), str(pin.get("date") or "")
+        if have and want and have > want:
+            return refuse(f"The VM runs {str(recorded.get('rev'))[:7]} ({have}), newer than {name}'s pin "
+                          f"({str(pin.get('rev', ''))[:7]}, {want}). A revision never moves back.")
+        out["kind"] = "update"
+        return out
+
+    if update:
+        return refuse(f"The VM runs {runs} and its file asks for {name} ({release}): that is a move to another "
+                      "release, not an update. Run without -e nixos_update=true.")
+    if steps < 0:
+        return refuse(f"The VM runs {runs}, newer than {name} ({release}). Releases only go forward: NixOS "
+                      "doesn't support going back once services have moved their data.")
+    if steps > 1 and not skip_release_check:
+        return refuse(f"Moving from {runs} to {release} skips a release. NixOS keeps renamed options for about one "
+                      "release, and services only promise migrations from the previous one: move through each "
+                      "release in turn, or set skip_release_check: true on the host.")
+    out["kind"] = "move"
+    return out
+
+
+# Proxmox storage types whose disks can be snapshotted in place
+# (decision 5). Directory storage can't, for raw disks: a move then stops.
+SNAPSHOT_STORAGE_TYPES = {"lvmthin", "zfspool", "rbd"}
+DISK_KEY_RE = re.compile(r"^(scsi|virtio|sata|ide)\d+$|^(efidisk|tpmstate)0$")
+SIZE_RE = re.compile(r"(?:^|,)size=(\d+(?:\.\d+)?)([KMGT]?)(?:,|$)")
+
+
+def vm_disks(config):
+    """A VM's disks from its Proxmox configuration: [{key, storage, volume,
+    size_gb}], leaving out CD-ROMs and cloud-init drives."""
+    disks = []
+    for key, value in sorted((config or {}).items()):
+        if not DISK_KEY_RE.match(key) or not isinstance(value, str):
+            continue
+        if "media=cdrom" in value or "cloudinit" in value or value.startswith("none"):
+            continue
+        volume = value.split(",")[0]
+        if ":" not in volume:
+            continue
+        size = SIZE_RE.search(value)
+        gb = 0.0
+        if size:
+            factor = {"K": 1 / 2 ** 20, "M": 1 / 2 ** 10, "G": 1, "T": 2 ** 10, "": 1 / 2 ** 30}[size.group(2)]
+            gb = float(size.group(1)) * factor
+        disks.append({"key": key, "storage": volume.split(":")[0], "volume": volume, "size_gb": gb})
+    return disks
+
+
+def move_disk_problems(config, storages):
+    """Why a VM's disks can't be snapshotted for a move, or []. storages:
+    Proxmox's GET /nodes/<node>/storage list ({storage, type, avail}).
+    Every disk must be on storage that can snapshot, and each such storage
+    must have room for a full copy of the VM's disks on it: a snapshot
+    grows as the VM rewrites its disks, and a release move rewrites much
+    of /nix, so the pool can never fill because of it."""
+    by_name = {s.get("storage"): s for s in storages or []}
+    problems, need = [], {}
+    for disk in vm_disks(config):
+        storage = by_name.get(disk["storage"])
+        if storage is None:
+            problems.append(f"{disk['key']} is on storage {disk['storage']}, which Proxmox doesn't list on this node.")
+            continue
+        if storage.get("type") not in SNAPSHOT_STORAGE_TYPES:
+            problems.append(f"{disk['key']} ({disk['volume']}) is on {storage.get('type')} storage "
+                            f"{disk['storage']}, which can't snapshot it. A move needs LVM-thin, ZFS or Ceph; "
+                            "back the VM up (vzdump) and move it by hand instead.")
+            continue
+        need[disk["storage"]] = need.get(disk["storage"], 0) + disk["size_gb"]
+    for name, gb in sorted(need.items()):
+        avail = (by_name[name].get("avail") or 0) / 2 ** 30
+        if avail < gb:
+            problems.append(f"Storage {name} has {avail:.1f} GiB free; the snapshot needs room for the VM's "
+                            f"{gb:.0f} GiB of disks there. Free some space first.")
+    if not vm_disks(config):
+        problems.append("The VM has no disks Proxmox can snapshot.")
+    return problems
+
+
 def nixpkgs_record(template):
     """/etc/nixos/nixpkgs.json for a VM pinned to template: {template,
     release, rev, narHash, date} (docs/plans/NIXOS-TEMPLATES.md, 3.4).
@@ -523,7 +656,8 @@ class FilterModule:
                 "template_state": template_state,
                 "iso_clean_plan": iso_clean_plan,
                 "nixlab_template_of": nixlab_template_of,
-                "release_steps": release_steps, "release_eol": release_eol}
+                "release_steps": release_steps, "release_eol": release_eol,
+                "move_plan": move_plan, "move_disk_problems": move_disk_problems, "vm_disks": vm_disks}
 
 
 if __name__ == "__main__":

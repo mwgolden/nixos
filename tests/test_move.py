@@ -1,0 +1,186 @@
+"""A template move (docs/plans/NIXOS-TEMPLATES.md, section 4; feature F14):
+the preflight's decisions and that it changes nothing.
+
+    .venv/bin/python -m unittest discover -s tests -p test_move.py
+"""
+
+import pathlib
+import sys
+import unittest
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "plugins" / "filter"))
+import nixos_templates as nt  # noqa: E402
+
+PIN_2605 = {"branch": "nixos-26.05", "rev": "c" * 40, "narHash": "sha256-a=", "date": "2026-09-18"}
+PIN_2605_NEW = {"branch": "nixos-26.05", "rev": "d" * 40, "narHash": "sha256-b=", "date": "2026-11-30"}
+PIN_2611 = {"branch": "nixos-26.11", "rev": "e" * 40, "narHash": "sha256-c=", "date": "2026-12-20"}
+T2605 = {"name": "nixos-2605", "release": "26.05", "vm_id": 110, "nixpkgs": PIN_2605}
+T2605_NEW = dict(T2605, nixpkgs=PIN_2605_NEW)
+T2611 = {"name": "nixos-2611", "release": "26.11", "vm_id": 9011, "nixpkgs": PIN_2611}
+T2705 = {"name": "nixos-2705", "release": "27.05", "vm_id": 9012,
+         "nixpkgs": dict(PIN_2611, branch="nixos-27.05", rev="f" * 40)}
+ON_2605 = nt.nixpkgs_record(T2605)
+ON_2611 = nt.nixpkgs_record(T2611)
+VERSION_2605 = "26.05.20260918.ccccccc (Yarara)"
+
+
+class MovePlan(unittest.TestCase):
+    """F14.2: what a run does, judged from what the VM records."""
+
+    def plan(self, recorded, wanted, version=VERSION_2605, **kw):
+        return nt.move_plan(recorded, wanted, version, **kw)
+
+    def test_a_move_to_the_next_release(self):
+        plan = self.plan(ON_2605, T2611)
+        self.assertEqual(plan["errors"], [])
+        self.assertEqual((plan["kind"], plan["from_template"], plan["from_release"], plan["to_template"],
+                          plan["to_release"]), ("move", "nixos-2605", "26.05", "nixos-2611", "26.11"))
+
+    def test_backwards_is_refused(self):
+        plan = self.plan(ON_2611, T2605)
+        self.assertEqual(plan["kind"], "")
+        self.assertIn("Releases only go forward", plan["errors"][0])
+
+    def test_a_skipped_release_is_refused_unless_the_host_allows_it(self):
+        plan = self.plan(ON_2605, T2705)
+        self.assertEqual(plan["kind"], "")
+        self.assertIn("skips a release", plan["errors"][0])
+        self.assertIn("skip_release_check: true", plan["errors"][0])
+        self.assertEqual(self.plan(ON_2605, T2705, skip_release_check=True)["kind"], "move")
+
+    def test_the_same_release_isnt_a_move(self):
+        plan = self.plan(ON_2605, T2605_NEW)
+        self.assertEqual(plan["kind"], "")
+        self.assertIn("-e nixos_update=true", plan["errors"][0])
+
+    def test_an_update_to_a_newer_pin(self):
+        plan = self.plan(ON_2605, T2605_NEW, update=True)
+        self.assertEqual((plan["kind"], plan["errors"]), ("update", []))
+
+    def test_an_update_to_the_same_pin_has_nothing_to_do(self):
+        plan = self.plan(ON_2605, T2605, update=True)
+        self.assertIn("nothing to update", plan["errors"][0])
+
+    def test_an_update_never_goes_back(self):
+        plan = self.plan(nt.nixpkgs_record(T2605_NEW), T2605, update=True)
+        self.assertIn("never moves back", plan["errors"][0])
+
+    def test_an_update_to_another_release_is_a_move(self):
+        plan = self.plan(ON_2605, T2611, update=True)
+        self.assertIn("not an update", plan["errors"][0])
+
+    def test_an_adopted_host_is_pinned_on_its_release(self):
+        plan = self.plan({}, T2605, update=True)
+        self.assertEqual((plan["kind"], plan["from_template"], plan["from_release"]), ("pin", "", "26.05"))
+
+    def test_an_adopted_host_isnt_moved_before_it_is_pinned(self):
+        plan = self.plan({}, T2611)
+        self.assertIn("Pin it on a 26.05 template first", plan["errors"][0])
+        self.assertIn("Pin it on a 26.05 template first", self.plan({}, T2611, update=True)["errors"][0])
+
+    def test_an_adopted_host_needs_nixos_update_to_be_pinned(self):
+        self.assertIn("-e nixos_update=true", self.plan({}, T2605)["errors"][0])
+
+    def test_an_unreadable_release_is_refused(self):
+        self.assertIn("can't be read", self.plan({}, T2611, version="")["errors"][0])
+
+
+STORAGE = [{"storage": "local-lvm", "type": "lvmthin", "avail": 100 * 2 ** 30},
+           {"storage": "local", "type": "dir", "avail": 50 * 2 ** 30},
+           {"storage": "tank", "type": "zfspool", "avail": 30 * 2 ** 30}]
+CONFIG = {"scsi0": "local-lvm:vm-118-disk-0,size=20G",
+          "scsi1": "local-lvm:vm-118-disk-1,serial=nats-data,size=20G",
+          "ide0": "local-lvm:vm-118-cloudinit,media=cdrom,size=4M",
+          "ide2": "none,media=cdrom", "net0": "virtio=BC:24:11:00:00:01,bridge=vmbr0", "scsihw": "virtio-scsi-single"}
+
+
+class Disks(unittest.TestCase):
+    """F14.2: every disk can be snapshotted, with room for it."""
+
+    def test_disks_leave_out_cdroms_and_cloud_init(self):
+        disks = nt.vm_disks(CONFIG)
+        self.assertEqual([(d["key"], d["storage"], d["size_gb"]) for d in disks],
+                         [("scsi0", "local-lvm", 20.0), ("scsi1", "local-lvm", 20.0)])
+
+    def test_sizes_in_other_units(self):
+        disks = nt.vm_disks({"virtio0": "tank:vm-1-disk-0,size=512M", "sata0": "tank:vm-1-disk-1,size=1T",
+                             "efidisk0": "tank:vm-1-disk-2,size=4M"})
+        self.assertEqual({d["key"]: d["size_gb"] for d in disks},
+                         {"virtio0": 0.5, "sata0": 1024.0, "efidisk0": 4 / 1024})
+
+    def test_lvm_thin_with_room_passes(self):
+        self.assertEqual(nt.move_disk_problems(CONFIG, STORAGE), [])
+
+    def test_directory_storage_is_refused(self):
+        config = dict(CONFIG, scsi1="local:118/vm-118-disk-1.raw,size=20G")
+        problems = nt.move_disk_problems(config, STORAGE)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("scsi1", problems[0])
+        self.assertIn("can't snapshot", problems[0])
+        self.assertIn("vzdump", problems[0])
+
+    def test_too_little_room_is_refused(self):
+        config = {"scsi0": "tank:vm-1-disk-0,size=20G", "scsi1": "tank:vm-1-disk-1,size=20G"}
+        problems = nt.move_disk_problems(config, STORAGE)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("tank has 30.0 GiB free", problems[0])
+        self.assertIn("40 GiB", problems[0])
+
+    def test_unknown_storage_is_refused(self):
+        problems = nt.move_disk_problems({"scsi0": "gone:vm-1-disk-0,size=20G"}, STORAGE)
+        self.assertIn("doesn't list", problems[0])
+
+    def test_a_vm_without_disks_is_refused(self):
+        self.assertIn("no disks", nt.move_disk_problems({"ide2": "none,media=cdrom"}, STORAGE)[0])
+
+
+class Preflight(unittest.TestCase):
+    """F14.2: the preflight reads and refuses; it never writes."""
+
+    WRITES = {"ansible.builtin.copy", "ansible.builtin.template", "ansible.builtin.file",
+              "ansible.builtin.shell", "ansible.builtin.lineinfile", "ansible.builtin.systemd_service",
+              "community.proxmox.proxmox_kvm", "community.proxmox.proxmox_snap", "community.proxmox.proxmox_nic"}
+
+    def tasks(self, path):
+        def walk(tasks):
+            for task in tasks:
+                yield task
+                yield from walk(task.get("block", []))
+        return list(walk(yaml.safe_load((ROOT / path).read_text())))
+
+    def test_nothing_writes(self):
+        for task in self.tasks("playbooks/tasks/move-preflight.yml"):
+            with self.subTest(task=task.get("name")):
+                self.assertFalse(self.WRITES & set(task), task.get("name"))
+                if "ansible.builtin.command" in task:
+                    self.assertEqual(task.get("changed_when"), False)
+                if "ansible.builtin.uri" in task:
+                    self.assertEqual(task["ansible.builtin.uri"].get("method", "GET"), "GET")
+
+    def test_mac_check_has_nothing_that_writes(self):
+        for task in self.tasks("roles/nixos_base/tasks/mac-check.yml"):
+            self.assertFalse(self.WRITES & set(task), task.get("name"))
+
+    def test_every_refusal_says_nothing_changed(self):
+        for task in self.tasks("playbooks/tasks/move-preflight.yml"):
+            if "ansible.builtin.assert" in task:
+                with self.subTest(task=task["name"]):
+                    self.assertIn("Nothing was changed", str(task["ansible.builtin.assert"]["fail_msg"]))
+
+    def test_the_order(self):
+        names = [t.get("name") for t in self.tasks("playbooks/tasks/move-preflight.yml")]
+        mac = names.index("Make sure this is VM {{ vm.vm_id }}")
+        # Nothing is read on the VM before it is known to be the right one.
+        self.assertLess(mac, names.index("Read what {{ vm.name }} records it runs"))
+        self.assertLess(names.index("Require the {{ vm.name }} VM"), names.index("Find the {{ vm.name }} VM"))
+
+    def test_identity_still_checks_the_mac_first(self):
+        names = [t.get("name") for t in self.tasks("roles/nixos_base/tasks/identity.yml")]
+        self.assertEqual(names[0], "Make sure this is VM {{ vm_id }}")
+
+
+if __name__ == "__main__":
+    unittest.main()

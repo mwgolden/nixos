@@ -1,0 +1,28 @@
+# Checks that the VM placement.yml connected to is VM vm_id, by the MAC
+# address of net0 (vm_mac), before anything on it is read or changed. Runs
+# on the VM, from identity.yml and the move's preflight
+# (playbooks/tasks/move-preflight.yml).
+
+- name: Wait for login
+  ansible.builtin.wait_for_connection:
+    timeout: 120
+
+# Every clone has the template's SSH host key, so the key can't tell VMs
+# apart. The MAC address of net0 can: stop if this isn't the VM Proxmox
+# says it should be, for example because another VM took over the address.
+- name: Read the MAC address of ens18
+  ansible.builtin.command:
+    cmd: cat /sys/class/net/ens18/address
+  register: nixos_base_mac
+  changed_when: false
+
+- name: Make sure this is VM {{ vm_id }}
+  ansible.builtin.assert:
+    that:
+      - nixos_base_mac.stdout | trim | lower == vm_mac
+    fail_msg: >-
+      The VM at {{ ansible_host }} has MAC address {{ nixos_base_mac.stdout | trim }},
+      but VM {{ vm_id }}'s net0 is {{ vm_mac }}. It is a different machine,
+      already using the address in the network file (an old VM, or another
+      device). Nothing was changed on it.
+    quiet: true

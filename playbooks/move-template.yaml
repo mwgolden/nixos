@@ -1,0 +1,77 @@
+# Moves one host to the template its file now asks for, in place
+# (docs/plans/NIXOS-TEMPLATES.md, section 4):
+#
+#   source proxmox/.env
+#   ansible-playbook playbooks/move-template.yaml -e network=lab -e host=postgres
+#   ansible-playbook playbooks/move-template.yaml -e network=lab -e host=postgres -e nixos_update=true
+#
+# Set template: on the host or its network first, and commit; then this
+# run makes the VM match. -e nixos_update=true is a newer pin on the VM's
+# own release, or pinning an adopted host (section 5).
+#
+# Step 1, the preflight (tasks/move-preflight.yml), changes nothing: the VM
+# exists, stays at its address, is the VM its MAC address says, the move
+# goes forward within the release-skip rule, the host's type evaluates on
+# the target, and every disk is on storage that can snapshot, with room.
+
+- name: Load the network files
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab_lock: network
+
+  tasks:
+    # One run at a time per network: see tasks/lock.yml.
+    - ansible.builtin.import_tasks: tasks/lock.yml
+
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Check the arguments
+      ansible.builtin.assert:
+        that:
+          - network | default('') | length > 0
+          - host | default('') | length > 0
+        fail_msg: "Run with -e network=<file in networks/> -e host=<host name>."
+        quiet: true
+
+    - name: Load and check the network files
+      ansible.builtin.include_role:
+        name: network_config
+      vars:
+        network_config_name: "{{ network }}"
+
+    - name: Require the host in that network
+      ansible.builtin.assert:
+        that:
+          - host in (network_config.hosts | default([]) | map(attribute='name'))
+        fail_msg: >-
+          networks/{{ network }}.yaml has no host named '{{ host }}'. Its hosts:
+          {{ network_config.hosts | default([]) | map(attribute='name') | join(', ') }}.
+        quiet: true
+
+    - name: Add the host to the inventory
+      ansible.builtin.include_role:
+        name: network_config
+        tasks_from: inventory
+      vars:
+        network_config_deploy: ["{{ network }}.{{ host }}"]
+
+    - name: Require nothing to block deploying {{ host }}
+      ansible.builtin.assert:
+        that:
+          - nixlab.hosts[network ~ '.' ~ host].deploy_blocked | length == 0
+        fail_msg: "{{ ['Nothing was changed. Fix these in the network files first:']
+                      + nixlab.hosts[network ~ '.' ~ host].deploy_blocked }}"
+        quiet: true
+
+- name: Check {{ host }} can move
+  hosts: nixlab_deploy
+  serial: 1
+  gather_facts: false
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Preflight
+      ansible.builtin.include_tasks: tasks/move-preflight.yml
