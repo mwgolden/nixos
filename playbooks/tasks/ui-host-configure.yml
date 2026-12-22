@@ -1,0 +1,80 @@
+# The UI machine's configuration, through its switch: the MAC check and
+# its own SSH host keys (nixos_base's identity.yml), where its state is,
+# its stateVersion, its NixOS files, and nixos_base's switch. Included by
+# ui-host.yaml's configure play; and twice by a move or update of the UI
+# machine (move-build.yml and move-switch.yml, as move_deploy_tasks):
+# first with nixos_base_build_only, then with nixos_base_switch_result.
+# Runs on the UI machine, with become: true.
+
+- name: Check it is VM {{ vm_id }}
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: identity
+
+# Where /var/lib/nixlab is decides whether the configuration mounts the
+# data disk there (ui_host_state_on_data_disk).
+- name: Find where the UI's state is
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/ui-host-state.yml"
+
+# Before common.nix, which imports it: written once, with 26.05 on a
+# machine from before the file (docs/plans/NIXOS-TEMPLATES.md, 3.13).
+- name: Make sure the machine records its stateVersion
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: state-version
+
+- name: Install the shared NixOS configuration
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../modules/common.nix"
+    dest: /etc/nixos/common.nix
+    mode: "0644"
+
+- name: Install the network configuration
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../modules/network.nix.j2"
+    dest: /etc/nixos/network.nix
+    mode: "0644"
+  vars:
+    host_name: "{{ vm.name }}"
+    host_ip: "{{ final.ip }}"
+    host_prefix_length: "{{ final.prefix_length }}"
+    host_gateway: "{{ final.gateway }}"
+    host_nameserver: "{{ final.nameserver }}"
+
+# common.nix imports these; the network files' SSH CA, OpenBao client
+# and TLS root don't apply to this machine, which gets its own
+# certificate (configuration.nix.j2, roadmap S9.2).
+- name: Install the parts of the shared configuration this machine doesn't use
+  ansible.builtin.copy:
+    content: |
+      # Written by playbooks/ui-host.yaml: not used on the UI machine.
+      { }
+    dest: "/etc/nixos/{{ item }}"
+    mode: "0644"
+  loop: [ssh-trust.nix, openbao-client.nix, pki-trust.nix, app-settings.nix]
+
+# The root that home's OpenBao and the UI's own certificate chain to,
+# for the renewal's requests and its check of what it gets back.
+- name: Install the root the UI's certificate comes from
+  ansible.builtin.copy:
+    content: "{{ ui_host_tls_ca | trim }}\n"
+    dest: /etc/nixos/nixlab-openbao-ca.crt
+    mode: "0644"
+  when: ui_host_tls | length > 0
+
+- name: Remove it when there's no certificate to get
+  ansible.builtin.file:
+    path: /etc/nixos/nixlab-openbao-ca.crt
+    state: absent
+  when: ui_host_tls | length == 0
+
+- name: Install the UI machine's configuration
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../ui-host/configuration.nix.j2"
+    dest: /etc/nixos/configuration.nix
+    mode: "0644"
+
+- name: Switch to it, and move to {{ final.ip }}
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: switch

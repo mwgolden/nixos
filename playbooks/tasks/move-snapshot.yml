@@ -3,8 +3,9 @@
 # switch. Runs on the VM, after move-build.yml in an earlier play (facts
 # move_template, move, nixos_base_build_result carry over).
 #
-# The role's services in <type>_move_quiesce (its defaults/main.yml) are
-# stopped first, so the snapshot holds their data as they left it on disk
+# The role's services in <type>_move_quiesce (its defaults/main.yml), or
+# move_quiesce_services when set (the UI machine has no role), are stopped
+# first, so the snapshot holds their data as they left it on disk
 # (decision 5); other hosts get a crash-consistent snapshot. Those
 # services are started again whether the snapshot worked or not. If it
 # failed, /etc/nixos is put back and the run stops: the running system was
@@ -18,17 +19,21 @@
     fail_msg: "{{ vm.name }}: the build step left no result, so there is nothing to switch to."
     quiet: true
 
-- name: Read {{ vm.type }}'s services to stop for the snapshot
+- name: Read {{ vm.name }}'s services to stop for the snapshot
   ansible.builtin.include_vars:
     file: "{{ playbook_dir }}/../roles/{{ vm.type }}/defaults/main.yml"
     name: move_role_defaults
   delegate_to: localhost
   become: false
+  when: move_quiesce_services is not defined
 
 - name: Name {{ vm.name }}'s snapshot
   ansible.builtin.set_fact:
     move_snapshot: "{{ move_template.name | move_snapshot_name(now(utc=true).strftime('%Y%m%d%H%M')) }}"
-    move_quiesce: "{{ move_role_defaults[vm.type ~ '_move_quiesce'] | default([]) }}"
+    move_quiesce: >-
+      {{ move_quiesce_services
+         if move_quiesce_services is defined
+         else move_role_defaults[vm.type ~ '_move_quiesce'] | default([]) }}
     move_run: "{{ lookup('env', 'NIXLAB_UI_RUN') or 'terminal' }}"
 
 - name: Snapshot {{ vm.name }}
@@ -97,5 +102,5 @@
     msg: >-
       {{ vm.name }}: snapshot {{ move_snapshot }} taken
       {{ '(with ' ~ (move_quiesce | join(', ')) ~ ' stopped)' if move_quiesce else '(crash-consistent)' }}.
-      It is kept after the move; rolling back to it is
-      move-template.yaml -e network={{ vm.network.name }} -e host={{ vm.name }} -e rollback_snapshot={{ move_snapshot }}.
+      It is kept after the move{{ (': rolling back to it is ' ~ move_rollback_command ~ move_snapshot ~ '.')
+                                   if move_rollback_command else '.' }}

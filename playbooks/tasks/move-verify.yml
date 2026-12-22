@@ -11,7 +11,9 @@
 #   - nothing listens on a port the type doesn't use (its tasks/ports.yml);
 #   - the role's own checks (its tasks/verify.yml) pass. They need the
 #     facts a deploy sets, so a snapshot rollback, which doesn't deploy,
-#     leaves them out (move_verify_role: false).
+#     leaves them out (move_verify_role: false);
+#   - for a machine without a role (the UI machine): move_verify_more, a
+#     tasks file that sets move_more_problems, a list.
 
 - name: Wait for {{ vm.name }} to finish starting
   ansible.builtin.command:
@@ -46,17 +48,23 @@
   register: move_listening
   changed_when: false
 
-- name: Note the ports {{ vm.type }} may listen on
+- name: Look for {{ vm.name }}'s role
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../roles/{{ vm.type | default('none') }}/tasks/{{ item }}"
+  loop: [ports.yml, verify.yml]
+  register: move_role_files
+  delegate_to: localhost
+  become: false
+
+- name: Note the ports {{ vm.name }} may listen on
   ansible.builtin.include_role:
     name: "{{ vm.type }}"
     tasks_from: ports
+  when: move_role_files.results[0].stat.exists
 
-- name: Look for {{ vm.type }}'s own checks
-  ansible.builtin.stat:
-    path: "{{ playbook_dir }}/../roles/{{ vm.type }}/tasks/verify.yml"
-  register: move_role_verify
-  delegate_to: localhost
-  become: false
+- name: Note whether {{ vm.name }}'s role has its own checks
+  ansible.builtin.set_fact:
+    move_role_verify: "{{ move_role_files.results[1] }}"
 
 - name: Run {{ vm.type }}'s own checks
   when:
@@ -80,6 +88,10 @@
           {{ vm.type }}'s checks (roles/{{ vm.type }}/tasks/verify.yml) failed at
           "{{ ansible_failed_task.name | default('?') }}": {{ ansible_failed_result.msg | default('') }}
 
+- name: Run {{ vm.name }}'s own checks
+  ansible.builtin.include_tasks: "{{ move_verify_more }}"
+  when: move_verify_more is defined
+
 - name: Note what failed on {{ vm.name }}
   ansible.builtin.set_fact:
     move_problems: >-
@@ -102,11 +114,15 @@
         {%- set _ = p.append('stateVersion changed: ' ~ (sv[1] | b64decode | regex_search('"[^"]+"')) ~ ' before, '
                              ~ (sv[0] | b64decode | regex_search('"[^"]+"') or 'none') ~ ' now.') -%}
       {%- endif -%}
-      {%- set extra = move_listening.stdout | unexpected_listeners([22] + verify_expected_ports | default([])) -%}
+      {%- set extra = move_listening.stdout | unexpected_listeners([22] + verify_expected_ports | default([]))
+                      if move_role_files.results[0].stat.exists else [] -%}
       {%- if extra -%}
         {%- set _ = p.append('unexpected services listening on ' ~ (extra | join(', ')) ~ ' (roles/' ~ vm.type ~ '/tasks/ports.yml).') -%}
       {%- endif -%}
       {%- if move_role_problem | default('') -%}
         {%- set _ = p.append(move_role_problem | trim) -%}
       {%- endif -%}
+      {%- for more in (move_more_problems | default([])) if move_verify_more is defined -%}
+        {%- set _ = p.append(more) -%}
+      {%- endfor -%}
       {{ p }}

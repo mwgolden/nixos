@@ -680,7 +680,8 @@ class TestDataDiskConfiguration(unittest.TestCase):
     def test_playbook_passes_the_disk_and_finds_the_state(self):
         text = (ROOT / "playbooks" / "ui-host.yaml").read_text()
         self.assertIn("proxmox_vm_data_disk: \"{{ ui_host | ui_host_data_disk(nixlab_site.disk_storage) }}\"", text)
-        self.assertLess(text.index("tasks/ui-host-state.yml"), text.index("Install the UI machine's configuration"))
+        configure = (ROOT / "playbooks" / "tasks" / "ui-host-configure.yml").read_text()
+        self.assertLess(configure.index("tasks/ui-host-state.yml"), configure.index("Install the UI machine's configuration"))
 
 
 def _task_names(tasks):
@@ -701,10 +702,13 @@ class TestStateMove(unittest.TestCase):
         return yaml.safe_load((ROOT / "playbooks" / "tasks" / name).read_text())
 
     def test_order_in_the_playbook(self):
+        configure = (ROOT / "playbooks" / "tasks" / "ui-host-configure.yml").read_text()
+        order = [configure.index(x) for x in ("tasks/ui-host-state.yml", "Install the UI machine's configuration",
+                                               "tasks_from: switch")]
+        self.assertEqual(order, sorted(order))
         text = (ROOT / "playbooks" / "ui-host.yaml").read_text()
         text = text[text.index("- name: Configure the UI machine"):]
-        order = [text.index(x) for x in ("tasks/ui-host-state.yml", "Install the UI machine's configuration",
-                                          "tasks_from: switch", "tasks/ui-host-move-state.yml",
+        order = [text.index(x) for x in ("tasks/ui-host-configure.yml", "tasks/ui-host-move-state.yml",
                                           "tasks/ui-host-old-state.yml", "tasks/ui-host-install.yml")]
         self.assertEqual(order, sorted(order))
         self.assertIn("when: ui_host_state.action == 'move'", text)

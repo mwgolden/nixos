@@ -1,0 +1,67 @@
+# The UI machine's own checks after a move or update (docs/plans/
+# NIXOS-TEMPLATES.md, 3.13): its service, its HTTPS login page, and the
+# network repository's state. Included by move-verify.yml as
+# move_verify_more; sets move_more_problems, a list. Changes nothing. Runs
+# on the UI machine.
+
+- name: Wait for the UI to answer
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ ui_host_port }}/api/session"
+    status_code: [200, 401]
+  register: ui_host_move_answer
+  until: ui_host_move_answer.status in [200, 401]
+  retries: 30
+  delay: 2
+  failed_when: false
+
+- name: Look for the UI's certificate
+  ansible.builtin.stat:
+    path: /var/lib/nixlab/tls/cert.pem
+  register: ui_host_move_cert
+  become: true
+
+- name: Check the login page over HTTPS
+  ansible.builtin.uri:
+    url: "https://{{ final.ip }}/"
+    ca_path: /etc/nixlab/openbao-ca.crt
+    status_code: 200
+  register: ui_host_move_https
+  until: ui_host_move_https.status == 200
+  retries: 15
+  delay: 2
+  failed_when: false
+  when: ui_host_move_cert.stat.exists
+
+# The repository the UI edits and releases from, if it is one.
+- name: Check the network repository
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      cd {{ ui_host_home }}/networks
+      if [ ! -e .git ]; then echo "not a repository"; exit 0; fi
+      git rev-parse --verify -q HEAD > /dev/null
+      git status --porcelain > /dev/null
+      if [ -L {{ ui_host_home }}/nixos/releases/selected ]; then
+        test -d "$(readlink -f {{ ui_host_home }}/nixos/releases/selected)"
+      fi
+      echo ok
+  become: true
+  become_user: nixlab
+  register: ui_host_move_repo
+  changed_when: false
+  failed_when: false
+
+- name: Note what failed on the UI machine
+  ansible.builtin.set_fact:
+    move_more_problems: >-
+      {%- set p = [] -%}
+      {%- if ui_host_move_answer.status | default(0) not in [200, 401] -%}
+        {%- set _ = p.append('the UI (nixlab-ui) doesn\'t answer on 127.0.0.1:' ~ ui_host_port ~ '.') -%}
+      {%- endif -%}
+      {%- if ui_host_move_https is not skipped and ui_host_move_https.status | default(0) != 200 -%}
+        {%- set _ = p.append('its login page on https://' ~ final.ip ~ '/ answers ' ~ (ui_host_move_https.status | default('nothing')) ~ ', not 200.') -%}
+      {%- endif -%}
+      {%- if ui_host_move_repo.rc != 0 -%}
+        {%- set _ = p.append('the network repository or its selected release can\'t be read: ' ~ (ui_host_move_repo.stderr | default('') | trim)) -%}
+      {%- endif -%}
+      {{ p }}

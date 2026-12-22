@@ -18,6 +18,10 @@
   ansible.builtin.set_fact:
     move_template: "{{ nixlab_settings_loaded | nixlab_template(vm.template | default(none)) }}"
     move_vm_id: "{{ vm.vm_id }}"
+    # What the messages offer for a rollback to the snapshot; the snapshot's
+    # name goes after it.
+    move_rollback_command: >-
+      move-template.yaml -e network={{ vm.network.name }} -e host={{ vm.name }} -e rollback_snapshot=
 
 - name: Read Proxmox for {{ vm.name }}'s move
   delegate_to: localhost

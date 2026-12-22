@@ -5,6 +5,8 @@
 #   ansible-playbook playbooks/ui-host.yaml
 #   ansible-playbook playbooks/ui-host.yaml -e ui_host_check_only=true   # checks, changes nothing
 #   ansible-playbook playbooks/ui-host.yaml -e ui_host_remove_old_state=true   # after the state moved
+#   ansible-playbook playbooks/ui-host.yaml -e nixos_update=true    # its template's newer pin, or pin it
+#   ansible-playbook playbooks/ui-host.yaml -e template_move=true    # to template: in the settings
 #
 # Before anything changes it checks that the address is in reserved: in the
 # home network's file, that no network file's host has the VM ID or the
@@ -27,6 +29,15 @@
 # repository and bootstrap set the first time only, from networks_from and
 # bootstrap_from in the settings (or -e ui_host_networks_from=<folder>
 # -e ui_host_bootstrap_from=<folder>).
+#
+# -e nixos_update=true and -e template_move=true run a template move's steps
+# (docs/plans/NIXOS-TEMPLATES.md, 3.13 and 4.3) on the existing machine:
+# preflight, a build without switching, a snapshot of both its disks with
+# the UI stopped, the switch and a reboot, the UI's own checks
+# (tasks/ui-host-verify.yml), and the automatic rollback to its generation
+# before the move if anything fails. Then the install step as usual, which
+# remakes the virtualenv if the machine's Python changed. The UI is down
+# from the switch until its checks pass.
 #
 # It holds the template lock throughout, so the template isn't rebuilt
 # under it.
@@ -134,6 +145,74 @@
         msg: "{{ ['The UI machine can\\'t be set up:'] + ui_host_proxmox_errors }}"
       when: ui_host_proxmox_errors | length > 0
 
+    - name: Note whether this run moves or updates the UI machine
+      ansible.builtin.set_fact:
+        ui_host_moving: "{{ (nixos_update | default(false) | bool) or (template_move | default(false) | bool) }}"
+        ui_host_move_template: "{{ nixlab_settings_loaded | nixlab_template(ui_host.template | default(none)) }}"
+
+    - name: Check the UI machine can move
+      when: ui_host_moving | bool
+      module_defaults:
+        group/community.proxmox.proxmox:
+          api_host: "{{ proxmox_api_host }}"
+          api_user: "{{ proxmox_api_user }}"
+          api_token_id: "{{ proxmox_api_token_id }}"
+          api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+          validate_certs: "{{ proxmox_validate_certs }}"
+      block:
+        - name: Require one of nixos_update and template_move, and the machine
+          ansible.builtin.assert:
+            that:
+              - not ((nixos_update | default(false) | bool) and (template_move | default(false) | bool))
+              - ui_host_exists | bool
+              - not (ui_host_check_only | bool)
+            fail_msg: >-
+              -e nixos_update=true and -e template_move=true each change the existing UI machine, one at a
+              time, and not with ui_host_check_only. VM {{ ui_host.vm_id }} {{ 'exists' if ui_host_exists else "doesn't exist" }}.
+              Nothing was changed.
+            quiet: true
+
+        - name: Read the UI machine's VM
+          community.proxmox.proxmox_vm_info:
+            node: "{{ proxmox_node }}"
+            vmid: "{{ ui_host.vm_id }}"
+            config: current
+          register: ui_host_move_vm
+
+        - name: Read the {{ ui_host_move_template.name }} template's VM
+          community.proxmox.proxmox_vm_info:
+            node: "{{ proxmox_node }}"
+            vmid: "{{ ui_host_move_template.vm_id }}"
+            config: current
+          register: ui_host_move_template_vm
+
+        - name: List the node's storage
+          ansible.builtin.uri:
+            url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/storage"
+            headers:
+              Authorization: >-
+                PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
+            validate_certs: "{{ proxmox_validate_certs }}"
+          register: ui_host_move_storage
+          no_log: true
+
+        - name: Require a checked template, and disks that can be snapshotted
+          ansible.builtin.assert:
+            that:
+              - ui_host_move_state.usable or (template_unchecked | default(false) | bool)
+              - ui_host_move_disks | length == 0
+            fail_msg: >-
+              {{ (['The UI machine can\'t move: template ' ~ ui_host_move_template.name ~ ' is '
+                   ~ ui_host_move_state.state ~ ', not checked. ' ~ ui_host_move_state.message]
+                  if not ui_host_move_state.usable else [])
+                 + ui_host_move_disks + ['Nothing was changed.'] }}
+            quiet: true
+          vars:
+            ui_host_move_state: >-
+              {{ ui_host_move_template | template_state(ui_host_move_template_vm.proxmox_vms, true) }}
+            ui_host_move_disks: >-
+              {{ (ui_host_move_vm.proxmox_vms | first).config | move_disk_problems(ui_host_move_storage.json.data) }}
+
     # Only before the VM exists: afterwards the machine itself answers there.
     - name: Make sure nothing answers at {{ ui_host.ip }}
       ansible.builtin.command: ping -c 2 -W 1 {{ ui_host.ip }}
@@ -236,7 +315,7 @@
         # would find python3.13, which a move to another release takes
         # away mid-run.
         ansible_python_interpreter: /run/current-system/sw/bin/python3
-        vm: "{{ ui_host_place.vm }}"
+        vm: "{{ ui_host_place.vm | combine({'type': 'ui-host'}) }}"
         vm_id: "{{ ui_host.vm_id }}"
         # A new clone's state is only what its first switch made.
         ui_host_new_clone: "{{ proxmox_vm_new_clone }}"
@@ -258,6 +337,15 @@
         ui_host_tls: "{{ ui_host_tls if ui_host_tls_ca else {} }}"
         ui_host_tls_ca: "{{ ui_host_tls_ca }}"
         ui_host: "{{ ui_host }}"
+        # For a move or update (move-*.yml): the machine has no role, so
+        # it says which tasks configure it, which services stop for the
+        # snapshot, and which checks are its own.
+        ui_host_moving: "{{ ui_host_moving }}"
+        move_template: "{{ ui_host_move_template }}"
+        move_deploy_tasks: "{{ playbook_dir }}/tasks/ui-host-configure.yml"
+        move_quiesce_services: [nixlab-ui]
+        move_verify_more: "{{ playbook_dir }}/tasks/ui-host-verify.yml"
+        move_rollback_command: ""
       changed_when: false
 
 - name: Configure the UI machine
@@ -274,78 +362,19 @@
     # The settings: proxmox/defaults.yaml and the site files (site/).
     - ansible.builtin.import_tasks: tasks/settings.yml
 
-    - name: Check it is VM {{ vm_id }}
-      ansible.builtin.include_role:
-        name: nixos_base
-        tasks_from: identity
+    - name: Configure the UI machine and switch to it
+      ansible.builtin.include_tasks: tasks/ui-host-configure.yml
+      when: not (ui_host_moving | bool)
 
-    # Where /var/lib/nixlab is decides whether the configuration mounts the
-    # data disk there (ui_host_state_on_data_disk).
-    - name: Find where the UI's state is
-      ansible.builtin.import_tasks: tasks/ui-host-state.yml
+    # A move or update: its checks on the machine, then its build, which
+    # ends this play for it (nixos_base_build_only).
+    - name: Check the UI machine can move
+      ansible.builtin.include_tasks: tasks/ui-host-move-prepare.yml
+      when: ui_host_moving | bool
 
-    # Before common.nix, which imports it: written once, with 26.05 on a
-    # machine from before the file (docs/plans/NIXOS-TEMPLATES.md, 3.13).
-    - name: Make sure the machine records its stateVersion
-      ansible.builtin.include_role:
-        name: nixos_base
-        tasks_from: state-version
-
-    - name: Install the shared NixOS configuration
-      ansible.builtin.template:
-        src: ../modules/common.nix
-        dest: /etc/nixos/common.nix
-        mode: "0644"
-
-    - name: Install the network configuration
-      ansible.builtin.template:
-        src: ../modules/network.nix.j2
-        dest: /etc/nixos/network.nix
-        mode: "0644"
-      vars:
-        host_name: "{{ vm.name }}"
-        host_ip: "{{ final.ip }}"
-        host_prefix_length: "{{ final.prefix_length }}"
-        host_gateway: "{{ final.gateway }}"
-        host_nameserver: "{{ final.nameserver }}"
-
-    # common.nix imports these; the network files' SSH CA, OpenBao client
-    # and TLS root don't apply to this machine, which gets its own
-    # certificate (configuration.nix.j2, roadmap S9.2).
-    - name: Install the parts of the shared configuration this machine doesn't use
-      ansible.builtin.copy:
-        content: |
-          # Written by playbooks/ui-host.yaml: not used on the UI machine.
-          { }
-        dest: "/etc/nixos/{{ item }}"
-        mode: "0644"
-      loop: [ssh-trust.nix, openbao-client.nix, pki-trust.nix, app-settings.nix]
-
-    # The root that home's OpenBao and the UI's own certificate chain to,
-    # for the renewal's requests and its check of what it gets back.
-    - name: Install the root the UI's certificate comes from
-      ansible.builtin.copy:
-        content: "{{ ui_host_tls_ca | trim }}\n"
-        dest: /etc/nixos/nixlab-openbao-ca.crt
-        mode: "0644"
-      when: ui_host_tls | length > 0
-
-    - name: Remove it when there's no certificate to get
-      ansible.builtin.file:
-        path: /etc/nixos/nixlab-openbao-ca.crt
-        state: absent
-      when: ui_host_tls | length == 0
-
-    - name: Install the UI machine's configuration
-      ansible.builtin.template:
-        src: ../ui-host/configuration.nix.j2
-        dest: /etc/nixos/configuration.nix
-        mode: "0644"
-
-    - name: Switch to it, and move to {{ final.ip }}
-      ansible.builtin.include_role:
-        name: nixos_base
-        tasks_from: switch
+    - name: Build what the UI machine will run
+      ansible.builtin.include_tasks: tasks/move-build.yml
+      when: ui_host_moving | bool
 
     - name: Check the UI machine
       ansible.builtin.command: "{{ item }}"
@@ -366,5 +395,67 @@
       ansible.builtin.include_tasks: tasks/ui-host-old-state.yml
       when: ui_host_remove_old_state | default(false) | bool
 
+    - name: Install what the UI runs from
+      ansible.builtin.import_tasks: tasks/ui-host-install.yml
+
+# ---- A move or update (-e nixos_update=true, -e template_move=true) ----
+
+- name: Snapshot the UI machine
+  hosts: ui_host
+  gather_facts: false
+  become: true
+
+  tasks:
+    - name: Only for a move or update
+      ansible.builtin.meta: end_play
+      when: not (ui_host_moving | default(false) | bool)
+
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    # Both disks, with the UI stopped for it.
+    - name: Snapshot
+      ansible.builtin.include_tasks: tasks/move-snapshot.yml
+
+- name: Switch the UI machine, reboot and check it
+  hosts: ui_host
+  gather_facts: false
+  become: true
+  vars:
+    ui_host_home: /var/lib/nixlab
+    ui_host_port: 8470
+    ui_host_data_disk_link: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_nixlab-data
+
+  tasks:
+    - name: Only for a move or update
+      ansible.builtin.meta: end_play
+      when: not (ui_host_moving | default(false) | bool)
+
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Switch, reboot and check, or roll back
+      block:
+        - name: Switch
+          ansible.builtin.include_tasks: tasks/move-switch.yml
+
+        - name: Check
+          ansible.builtin.include_tasks: tasks/move-verify.yml
+          vars:
+            move_verify_release: "{{ move.to_release }}"
+            move_verify_rev: "{{ move_template.nixpkgs.rev }}"
+
+        - name: Stop if the UI machine doesn't pass its checks
+          ansible.builtin.fail:
+            msg: "{{ ['The UI machine moved to ' ~ move.to_template ~ ' but fails its checks:'] + move_problems }}"
+          when: move_problems | length > 0
+
+      rescue:
+        - name: Roll back
+          ansible.builtin.include_tasks: tasks/move-rollback.yml
+
+    - name: Record
+      ansible.builtin.include_tasks: tasks/move-finish.yml
+
+    # As after any setup: the code is the same, but the virtualenv is made
+    # again if the machine's Python changed.
     - name: Install what the UI runs from
       ansible.builtin.import_tasks: tasks/ui-host-install.yml

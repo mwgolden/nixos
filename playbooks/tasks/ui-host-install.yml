@@ -128,9 +128,12 @@
     argv: "{{ ui_host_as + ['sh', '-c', script] }}"
   vars:
     # Its scripts must run too: a virtualenv moved after it was made names
-    # its old place in them, which an older install step did.
+    # its old place in them, which an older install step did. And its
+    # Python must be the system's: after a template move it would still be
+    # the old release's, until that generation is collected.
     script: >-
       {{ ui_host_venv }}/bin/ansible-playbook --version > /dev/null 2>&1 &&
+      [ "$(readlink -f {{ ui_host_venv }}/bin/python)" = "$(readlink -f "$(command -v python3.13)")" ] &&
       cat {{ ui_host_venv }}/.nixlab-requirements;
       sha256sum {{ ui_host_code }}/requirements.txt
   register: ui_host_req

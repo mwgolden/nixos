@@ -20,6 +20,15 @@
   vars:
     nixos_base_switch_result: "{{ nixos_base_build_result }}"
     nixos_base_template_wanted: "{{ move_template }}"
+  when: move_deploy_tasks is not defined
+
+# A machine deployed by its own tasks, not host_deploy (the UI machine).
+- name: Configure {{ vm.name }} and switch it to what was built
+  ansible.builtin.include_tasks: "{{ move_deploy_tasks }}"
+  vars:
+    nixos_base_switch_result: "{{ nixos_base_build_result }}"
+    nixos_base_template_wanted: "{{ move_template }}"
+  when: move_deploy_tasks is defined
 
 - name: Reboot {{ vm.name }}
   ansible.builtin.reboot:

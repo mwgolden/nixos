@@ -8,7 +8,8 @@
 #   2. Copy /etc/nixos to /etc/nixos.pre-move.
 #   3. Write the target's nixpkgs.json, so common.nix pins as it will after
 #      the move (and the deploy's template check finds what it asks for).
-#   4. The host's normal deploy with nixos_base_build_only: it renders every
+#   4. The host's normal deploy (or move_deploy_tasks, a tasks file, for a
+#      machine deployed by its own tasks) with nixos_base_build_only: it renders every
 #      file as a plain deploy does, builds against the target's nixpkgs,
 #      keeps the result as the GC root nixlab-move, and ends the host's play.
 #
@@ -60,6 +61,15 @@
         # The deploy's template check compares with the target, which
         # nixpkgs.json now names.
         nixos_base_template_wanted: "{{ move_template }}"
+      when: move_deploy_tasks is not defined
+
+    # A machine deployed by its own tasks, not host_deploy (the UI machine).
+    - name: Configure {{ vm.name }} up to the build
+      ansible.builtin.include_tasks: "{{ move_deploy_tasks }}"
+      vars:
+        nixos_base_build_only: true
+        nixos_base_template_wanted: "{{ move_template }}"
+      when: move_deploy_tasks is defined
 
   rescue:
     - name: Put {{ vm.name }}'s /etc/nixos back

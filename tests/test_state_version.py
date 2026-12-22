@@ -122,10 +122,8 @@ class Wiring(unittest.TestCase):
         self.assertLess(state, order.index("Install common NixOS configuration"))
 
     def test_ui_host_writes_it_before_common_nix(self):
-        plays = yaml.safe_load((ROOT / "playbooks" / "ui-host.yaml").read_text())
-        tasks = next(p["tasks"] for p in plays if any(
-            (t.get("ansible.builtin.include_role") or {}).get("tasks_from") == "state-version"
-            for t in p.get("tasks") or []))
+        # Its configuration steps are in tasks/ui-host-configure.yml (F14.12).
+        tasks = yaml.safe_load((ROOT / "playbooks" / "tasks" / "ui-host-configure.yml").read_text())
         order = names(tasks)
         self.assertLess(order.index("Make sure the machine records its stateVersion"),
                         order.index("Install the shared NixOS configuration"))

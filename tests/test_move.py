@@ -206,7 +206,8 @@ class Build(unittest.TestCase):
     def test_the_order_inside(self):
         names = [t["name"] for t in self.block["block"]]
         self.assertEqual(names, ["Copy /etc/nixos aside", "Pin /etc/nixos to {{ move_template.name }}",
-                                 "Deploy {{ vm.name }} up to the build"])
+                                 "Deploy {{ vm.name }} up to the build", "Configure {{ vm.name }} up to the build"])
+        self.assertEqual(self.steps["Configure {{ vm.name }} up to the build"]["when"], "move_deploy_tasks is defined")
         copy = self.steps["Copy /etc/nixos aside"]["ansible.builtin.command"]
         self.assertEqual((copy["argv"], copy["creates"]),
                          (["cp", "-a", "/etc/nixos", "/etc/nixos.pre-move"], "/etc/nixos.pre-move"))
@@ -343,14 +344,17 @@ class Switch(unittest.TestCase):
 
     def test_reboot_then_check_then_after_reboot(self):
         self.assertEqual(self.names, [
-            "Switch {{ vm.name }} to what was built", "Reboot {{ vm.name }}", "Read what {{ vm.name }} booted",
+            "Switch {{ vm.name }} to what was built", "Configure {{ vm.name }} and switch it to what was built",
+            "Reboot {{ vm.name }}", "Read what {{ vm.name }} booted",
             "Require {{ vm.name }} to run what was built", "Look for {{ vm.type }}'s after-reboot steps",
             "Run {{ vm.type }}'s after-reboot steps"])
-        reboot = self.tasks[1]["ansible.builtin.reboot"]
+        self.assertEqual(self.tasks[1]["vars"]["nixos_base_switch_result"], "{{ nixos_base_build_result }}")
+        self.assertEqual(self.tasks[1]["when"], "move_deploy_tasks is defined")
+        reboot = self.tasks[2]["ansible.builtin.reboot"]
         self.assertIn("/run/current-system/sw/bin", reboot["search_paths"])
-        need = self.tasks[3]["ansible.builtin.assert"]["that"]
+        need = self.tasks[4]["ansible.builtin.assert"]["that"]
         self.assertIn("[nixos_base_build_result, nixos_base_build_result]", need)
-        after = self.tasks[5]
+        after = self.tasks[6]
         self.assertEqual(after["ansible.builtin.include_role"]["tasks_from"], "after-reboot")
         self.assertEqual(after["when"], "move_after_reboot.stat.exists")
 
@@ -379,6 +383,7 @@ class Verify(unittest.TestCase):
         "move_listening": {"stdout": "LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:80 0.0.0.0:*"},
         "verify_expected_ports": [80],
         "move_role_problem": "",
+        "move_role_files": {"results": [{"stat": {"exists": True}}, {"stat": {"exists": True}}]},
         "move_verify_release": "26.11",
         "move_verify_rev": REV,
     }
@@ -555,7 +560,9 @@ class Rollback(unittest.TestCase):
                                          "move_verify_rev": "{{ move.from_rev }}"})
         self.assertIn("ansible.builtin.fail", self.tasks[-1])
         msg = self.tasks[-1]["ansible.builtin.fail"]["msg"]
-        self.assertIn("rollback_snapshot={{ move_snapshot }}", msg)
+        self.assertIn("move_rollback_command ~ move_snapshot", msg)
+        preflight = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-preflight.yml").read_text())
+        self.assertIn("-e rollback_snapshot=", preflight[0]["ansible.builtin.set_fact"]["move_rollback_command"])
         self.assertIn("qm delsnapshot", msg)
         names = [t["name"] for t in self.tasks]
         self.assertLess(names.index("Put {{ vm.name }}'s /etc/nixos back"),
@@ -692,6 +699,70 @@ class UpdateAll(unittest.TestCase):
         self.assertEqual(include["when"], "host == 'all'")
         names = [t.get("name") for t in first]
         self.assertLess(names.index("Update every host on the network"), names.index("Add the host to the inventory"))
+
+
+class UIMachine(unittest.TestCase):
+    """F14.12: ui-host.yaml -e nixos_update=true / -e template_move=true."""
+
+    def setUp(self):
+        self.plays = yaml.safe_load((ROOT / "playbooks" / "ui-host.yaml").read_text())
+        self.text = (ROOT / "playbooks" / "ui-host.yaml").read_text()
+
+    def test_plays(self):
+        names = [p["name"] for p in self.plays]
+        self.assertEqual(names[-2:], ["Snapshot the UI machine", "Switch the UI machine, reboot and check it"])
+        for play in self.plays[-2:]:
+            self.assertEqual(play["tasks"][0]["when"], "not (ui_host_moving | default(false) | bool)")
+        last = self.plays[-1]["tasks"]
+        block = next(t for t in last if "block" in t)
+        self.assertEqual(block["rescue"][0]["ansible.builtin.include_tasks"], "tasks/move-rollback.yml")
+        self.assertEqual([t.get("ansible.builtin.include_tasks") or t.get("ansible.builtin.import_tasks")
+                          for t in last[-2:]], ["tasks/move-finish.yml", "tasks/ui-host-install.yml"])
+
+    def test_the_configure_play_branches(self):
+        configure = next(p for p in self.plays if p["name"] == "Configure the UI machine")
+        by = {t.get("name"): t for t in configure["tasks"]}
+        self.assertEqual(by["Configure the UI machine and switch to it"]["when"], "not (ui_host_moving | bool)")
+        self.assertEqual(by["Check the UI machine can move"]["ansible.builtin.include_tasks"],
+                         "tasks/ui-host-move-prepare.yml")
+        self.assertEqual(by["Build what the UI machine will run"]["ansible.builtin.include_tasks"],
+                         "tasks/move-build.yml")
+
+    def test_what_the_machine_brings_to_the_move(self):
+        for line in ('move_deploy_tasks: "{{ playbook_dir }}/tasks/ui-host-configure.yml"',
+                     "move_quiesce_services: [nixlab-ui]",
+                     'move_verify_more: "{{ playbook_dir }}/tasks/ui-host-verify.yml"',
+                     "vm: \"{{ ui_host_place.vm | combine({'type': 'ui-host'}) }}\""):
+            self.assertIn(line, self.text)
+
+    def test_one_flag_at_a_time_and_only_for_the_machine_that_exists(self):
+        self.assertIn("not ((nixos_update | default(false) | bool) and (template_move | default(false) | bool))",
+                      self.text)
+        self.assertIn("- ui_host_exists | bool", self.text)
+
+    def test_the_kind_must_match_the_flag(self):
+        prepare = yaml.safe_load((ROOT / "playbooks" / "tasks" / "ui-host-move-prepare.yml").read_text())
+        need = next(t for t in prepare if t["name"] == "Require a move the UI machine can make")
+        self.assertIn("(move.kind == 'move') == (template_move | default(false) | bool)",
+                      need["ansible.builtin.assert"]["that"])
+        names = [t["name"] for t in prepare]
+        self.assertLess(names.index("Make sure this is VM {{ vm_id }}"), names.index("Read what the UI machine records it runs"))
+        self.assertLess(names.index("Require no unfinished move on the UI machine"),
+                        names.index("Read what the UI machine records it runs"))
+
+    def test_the_uis_checks(self):
+        verify = yaml.safe_load((ROOT / "playbooks" / "tasks" / "ui-host-verify.yml").read_text())
+        names = [t["name"] for t in verify]
+        self.assertEqual(names[-1], "Note what failed on the UI machine")
+        self.assertIn("move_more_problems", verify[-1]["ansible.builtin.set_fact"])
+        for t in verify[:-1]:
+            if "ansible.builtin.shell" in t or "ansible.builtin.command" in t:
+                self.assertIs(t.get("changed_when"), False, t["name"])
+
+    def test_the_venv_follows_the_systems_python(self):
+        text = (ROOT / "playbooks" / "tasks" / "ui-host-install.yml").read_text()
+        self.assertIn('[ "$(readlink -f {{ ui_host_venv }}/bin/python)" = "$(readlink -f "$(command -v python3.13)")" ]',
+                      text)
 
 
 if __name__ == "__main__":

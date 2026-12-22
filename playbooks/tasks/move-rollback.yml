@@ -98,7 +98,7 @@
       {%- else -%}
       It was switched back to generation {{ move_generation }}, but still fails its checks:
       {{ move_problems | join(' ') }} A service may have moved its data to a newer format before the
-      failure. The snapshot {{ move_snapshot }}, taken before the switch, brings back everything:
-      move-template.yaml -e network={{ vm.network.name }} -e host={{ vm.name }} -e rollback_snapshot={{ move_snapshot }}
-      (it loses anything written since).
+      failure. The snapshot {{ move_snapshot }}, taken before the switch, brings back everything
+      (it loses anything written since){{ (': ' ~ move_rollback_command ~ move_snapshot) if move_rollback_command
+      else ': roll the VM back to it in Proxmox (qm rollback ' ~ vm.vm_id ~ ' ' ~ move_snapshot ~ ')' }}.
       {%- endif %}
