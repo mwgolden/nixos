@@ -256,6 +256,62 @@ class Template:
                     "save, then make and select a release.")
         return None
 
+    def snapshots(self, now=None):
+        """The template moves' snapshots on the project's VMs, oldest first
+        (nixos_templates.move_snapshots), each with its network and whether
+        the selected release's files declare its VM (only those can be
+        removed or rolled back from the page)."""
+        state = self.proxmox.vms()
+        out = {"proxmox": {k: state[k] for k in ("available", "error")}, "snapshots": [], "errors": [],
+               "old_days": self.tpl.SNAPSHOT_OLD_DAYS}
+        if not state["available"]:
+            return out
+        declared = {}
+        for network, config in (self.network_configs() or {}).items():
+            for host in (config.get("hosts") or []) if isinstance(config, dict) else []:
+                if isinstance(host, dict) and isinstance(host.get("name"), str):
+                    declared[(host.get("vm_id"), host["name"])] = network
+        vms = [v for v in state["vms"] if not v["template"] and not set(_tags(v)) & NOT_HOSTS
+               and ("nixlab" in _tags(v) or _tagged(v, "tpl-") is not None)]
+        listings = []
+        for vm in vms:
+            try:
+                listings.append({"vmid": vm["vmid"], "host": vm["name"], "snapshots": self.proxmox.snapshots(vm["vmid"])})
+            except Exception as err:  # noqa: BLE001 - shown on the page
+                out["errors"].append(f"Couldn't read {vm['name']} ({vm['vmid']})'s snapshots: {err}")
+        found = self.tpl.move_snapshots(listings, time.time() if now is None else now)
+        by_id = {v["vmid"]: v for v in vms}
+        for snap in found:
+            vm = by_id[snap["vmid"]]
+            network = declared.get((snap["vmid"], snap["host"]))
+            out["snapshots"].append({**snap, "network": network or _tagged(vm, "net-"), "declared": network is not None})
+        return out
+
+    def rollback_guard(self, files, network, host, snapshot):
+        """Why rolling network.host back to snapshot can't start now, or None.
+        Read fresh, against the run's own files."""
+        nets = files["networks"]
+        try:
+            inventory = nets.inventory()
+        except Exception as err:  # noqa: BLE001
+            return f"The run's network files have problems: {'; '.join(getattr(err, 'errors', [str(err)]))}"
+        entry = inventory["hosts"].get(f"{network}.{host}")
+        if entry is None:
+            return f"There is no host {network}.{host} in the run's network files."
+        state = self.proxmox.vms(refresh=True)
+        if not state["available"]:
+            return f"Can't check {host}'s VM first: {state['error']}"
+        vm = next((v for v in state["vms"] if v["vmid"] == entry["vm_id"] and v["name"] == host), None)
+        if vm is None:
+            return f"{host} isn't deployed as VM {entry['vm_id']}."
+        try:
+            names = [s.get("name") for s in self.proxmox.snapshots(vm["vmid"])]
+        except Exception as err:  # noqa: BLE001
+            return f"Can't read {host}'s snapshots: {err}"
+        if snapshot not in names:
+            return f"{host} has no snapshot named {snapshot}."
+        return None
+
     def check_guard(self, name):
         """Why check-template.yaml can't run on the template now, or None."""
         template, problem = self._find(name)

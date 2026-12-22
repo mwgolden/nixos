@@ -16,17 +16,21 @@ export const ACTION_LABELS: Record<string, string> = {
   "template-build": "Build template",
   "template-check": "Check template",
   "template-move": "Move to template",
+  "snapshot-remove": "Remove snapshot",
+  "snapshot-remove-old": "Remove old snapshots",
+  "snapshot-rollback": "Roll back to snapshot",
   "test-unit": "Unit tests",
   "test-flake": "Nix flake check",
   "test-eval": "Host types on each template",
 };
 
 // Started again only from where they were started, which asks for the typed name and a code again.
-const DESTRUCTIVE = new Set(["destroy-host", "destroy-network", "template-build", "template-move"]);
+const DESTRUCTIVE = new Set(["destroy-host", "destroy-network", "template-build", "template-move",
+                                    "snapshot-remove", "snapshot-remove-old", "snapshot-rollback"]);
 
-export function runTitle(r: Pick<Run, "action" | "network" | "host" | "template">) {
+export function runTitle(r: Pick<Run, "action" | "network" | "host" | "template" | "snapshot">) {
   const what = ACTION_LABELS[r.action] ?? r.action;
-  const target = [r.network, r.host, r.template].filter(Boolean).join(" / ");
+  const target = [r.network, r.host, r.template, r.snapshot].filter(Boolean).join(" / ");
   return target ? `${what} · ${target}` : what;
 }
 

@@ -787,5 +787,52 @@ class PostgresAfterReboot(unittest.TestCase):
         self.assertIn("ON_ERROR_STOP=1", fix)
 
 
+class RemoveSnapshots(unittest.TestCase):
+    """F15.4: what remove-snapshots.yaml chooses (nixos_templates.move_snapshots)."""
+
+    LISTINGS = [
+        {"vmid": 301, "host": "web", "snapshots": [
+            {"name": "nixlab-pre-nixos-2611-202612010000", "snaptime": 1000, "description": "a move\n"},
+            {"name": "mine", "snaptime": 500}]},
+        {"vmid": 302, "host": "db", "snapshots": [{"name": "nixlab-pre-nixos-2611-202612200000", "snaptime": 900000}]},
+    ]
+    NOW = 1000 + 20 * 86400
+
+    def test_only_move_snapshots_oldest_first(self):
+        from nixos_templates import move_snapshots
+        found = move_snapshots(self.LISTINGS, self.NOW)
+        self.assertEqual([(s["host"], s["name"]) for s in found],
+                         [("web", "nixlab-pre-nixos-2611-202612010000"), ("db", "nixlab-pre-nixos-2611-202612200000")])
+        self.assertEqual((found[0]["age_days"], found[0]["old"], found[0]["description"]), (20.0, True, "a move"))
+        self.assertFalse(found[1]["old"])
+
+    def test_by_name_age_and_host(self):
+        from nixos_templates import move_snapshots
+        self.assertEqual([s["host"] for s in move_snapshots(self.LISTINGS, self.NOW, older_than_days=14)], ["web"])
+        self.assertEqual(move_snapshots(self.LISTINGS, self.NOW, snapshot="mine"), [])
+        self.assertEqual([s["host"] for s in move_snapshots(self.LISTINGS, self.NOW, host="db")], ["db"])
+
+    def test_only_hosts_whose_vm_has_their_id_and_name(self):
+        from nixos_templates import move_snapshot_hosts
+        hosts = [{"name": "web", "vm_id": 301}, {"name": "db", "vm_id": 302}, {"name": "new", "vm_id": 303}]
+        # 302 and 301 swapped names: neither is the host the file means.
+        vms = [{"vmid": 301, "name": "db"}, {"vmid": 302, "name": "web"}, {"vmid": 304, "name": "new"}]
+        self.assertEqual(move_snapshot_hosts(hosts, vms), [])
+        vms = [{"vmid": 301, "name": "web"}, {"vmid": "302", "name": "db"}]
+        self.assertEqual([h["name"] for h in move_snapshot_hosts(hosts, vms)], ["web", "db"])
+        self.assertEqual([h["name"] for h in move_snapshot_hosts(hosts, vms, "db")], ["db"])
+
+    def test_listings_from_the_uri_loop(self):
+        from nixos_templates import move_snapshot_listings
+        results = [{"item": {"name": "web", "vm_id": 301}, "json": {"data": [{"name": "current"}]}}]
+        self.assertEqual(move_snapshot_listings(results), [{"vmid": 301, "host": "web", "snapshots": [{"name": "current"}]}])
+
+    def test_the_playbook_removes_only_what_it_chose(self):
+        text = (ROOT / "playbooks" / "remove-snapshots.yaml").read_text()
+        self.assertIn('loop: "{{ remove_chosen }}"', text)
+        self.assertEqual(text.count("state: absent"), 1)
+        self.assertIn("when: not remove_dry_run", text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -148,6 +148,7 @@ class RunRequest(BaseModel):
     host: str | None = None
     confirm: str | None = None
     template: str | None = None  # template-build and template-check
+    snapshot: str | None = None  # snapshot-remove and snapshot-rollback
     options: dict[str, bool | int] = {}
     code: str = ""  # a fresh TOTP code, for actions that ask again
 
@@ -916,9 +917,13 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             if refused:
                 return refused
         try:
-            if request.action == "template-move":
-                runs.check(request.action, request.network, request.host, request.confirm, request.options)
-                problem = template.move_guard(runs.files_for(request.action), request.network, request.host)
+            if request.action in ("template-move", "snapshot-rollback"):
+                runs.check(request.action, request.network, request.host, request.confirm, request.options,
+                           snapshot=request.snapshot)
+                files = runs.files_for(request.action)
+                problem = template.move_guard(files, request.network, request.host) \
+                    if request.action == "template-move" else \
+                    template.rollback_guard(files, request.network, request.host, request.snapshot)
                 if problem:
                     raise RunError(problem, 409)
             if request.action in ("template-build", "template-check"):
@@ -931,13 +936,18 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 if problem:
                     raise RunError(problem, 409)
             return runs.start(request.action, request.network, request.host, request.confirm, request.options,
-                              user=session["user"], template=request.template)
+                              user=session["user"], template=request.template, snapshot=request.snapshot)
         except RunError as err:
             return run_error(err)
 
     @api.get("/api/templates")
     def template_status(refresh: bool = False):
         return template.status(refresh)
+
+    @api.get("/api/snapshots")
+    def move_snapshots():
+        """The template moves' snapshots on the project's VMs."""
+        return template.snapshots()
 
     @api.get("/api/runs/{run_id}")
     def get_run(run_id: str):

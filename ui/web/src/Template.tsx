@@ -8,6 +8,7 @@ import { api, type RunRequest, type TemplateCard, type TemplatesStatus } from ".
 import { DESTROY_OFF_TITLE, DestroyArmed } from "./Destroy";
 import { useCan } from "./Role";
 import { ConfirmDialog, useStartRun } from "./Runs";
+import { SnapshotsSection } from "./Snapshots";
 
 const STATE_LABELS: Record<string, [string, string]> = {
   declared: ["not built", "plain"],
@@ -97,6 +98,8 @@ export function TemplatesPage() {
               </ul>
             </section>
           )}
+
+          <SnapshotsSection />
 
           <section>
             <h2>Prerequisites</h2>

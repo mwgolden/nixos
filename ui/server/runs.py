@@ -33,6 +33,8 @@ import time
 from .networks import NAME_RE
 
 RUNS_DIR = "ui-runs"
+# A move's snapshot (nixos_templates.move_snapshot_name).
+SNAPSHOT_RE = re.compile(r"^nixlab-pre-[A-Za-z0-9-]{1,40}$")
 KEEP_RUNS = 100
 # Cancel: SIGINT (as Ctrl-C), then SIGTERM, then SIGKILL.
 GRACE_INT = 20
@@ -51,7 +53,10 @@ def _flag(value):
 
 # action -> (playbook or script, what it needs, options, lock kind)
 #   needs:   "network", "host", "confirm" (the network's or host's name,
-#            typed, for a destroy), "confirm-host" (the host's name, typed), "template" (a declared template's name), "template?"
+#            typed, for a destroy), "confirm-host" (the host's name, typed),
+#            "snapshot" (a move snapshot's name, as -e snapshot), "rollback-
+#            snapshot" (the same, as -e rollback_snapshot), "older_than_days"
+#            (that option given), "template" (a declared template's name), "template?"
 #            (one, or the default when none is given), "confirm-force" (the
 #            template's name, typed, when the force or rebuild option is set)
 #   options: name -> extra var (for a playbook) or flag (for a script), for
@@ -73,6 +78,13 @@ ACTIONS = {
     # Moves a host to the template its file names (docs/plans/NIXOS-TEMPLATES.md,
     # 4.3): build, snapshot, switch, reboot, check, and back on failure.
     "template-move": ("playbooks/move-template.yaml", ("network", "host", "confirm-host"), {}, "network"),
+    # A move's snapshot: removed (decision 8), and rolled back to, which
+    # throws away what the VM wrote since (move-template.yaml, 4.3 step 7).
+    "snapshot-remove": ("playbooks/remove-snapshots.yaml", ("network", "host", "snapshot"), {}, "network"),
+    "snapshot-remove-old": ("playbooks/remove-snapshots.yaml", ("network", "older_than_days"),
+                            {"older_than_days": ("older_than_days", 1, 3650)}, "network"),
+    "snapshot-rollback": ("playbooks/move-template.yaml", ("network", "host", "confirm-host", "rollback-snapshot"), {},
+                          "network"),
     # Builds the ISO, then runs proxmox/bootstrap.yaml, which takes the
     # template lock itself. rebuild builds and checks into the scratch ID
     # before the template is replaced (3.11); force destroys it first.
@@ -254,7 +266,8 @@ class Runs:
                            + (f" Declared: {', '.join(sorted(known))}." if known else ""))
         return template, template
 
-    def check(self, action, network=None, host=None, confirm=None, options=None, files=None, template=None):
+    def check(self, action, network=None, host=None, confirm=None, options=None, files=None, template=None,
+              snapshot=None):
         """The extra vars for a run, after checking its arguments against
         the files it will read (files_for)."""
         if action not in self.actions:
@@ -271,6 +284,14 @@ class Runs:
             if host not in hosts:
                 raise RunError(f"There is no host '{host or ''}' in {nets.label(network)}.")
             extra["host"] = host
+        if "snapshot" in needs or "rollback-snapshot" in needs:
+            if not isinstance(snapshot, str) or not SNAPSHOT_RE.match(snapshot):
+                raise RunError(f"'{snapshot or ''}' isn't a move snapshot's name (nixlab-pre-...).")
+            extra["snapshot" if "snapshot" in needs else "rollback_snapshot"] = snapshot
+        elif snapshot is not None:
+            raise RunError(f"{action} isn't for a snapshot.")
+        if "older_than_days" in needs and "older_than_days" not in (options or {}):
+            raise RunError("Give older_than_days, a number of days.")
         if "confirm-host" in needs and confirm != host:
             raise RunError(f"Type '{host}' to confirm.")
         core = nets.core_hosts(network) if network else []
@@ -319,7 +340,7 @@ class Runs:
         return playbook, extra, flags
 
     def start(self, action, network=None, host=None, confirm=None, options=None, user=None, then=None,
-              template=None):
+              template=None, snapshot=None):
         """then: (what, fn) to do once the run succeeds, such as deleting the
         network file after a destroy. what is recorded on the run; fn's
         result (a message) or its error is added when it's done. Lost if
@@ -327,7 +348,7 @@ class Runs:
         if action not in self.actions:
             raise RunError(f"Unknown action '{action}'.")
         files = self.files_for(action)
-        playbook, extra, flags = self.check(action, network, host, confirm, options, files, template)
+        playbook, extra, flags = self.check(action, network, host, confirm, options, files, template, snapshot)
         if files and "release" in (files.get("record") or {}):
             # Pinned explicitly: it wins over releases/selected, which may change during the run.
             extra["network_config_dir"] = str(files["dir"])
@@ -350,6 +371,7 @@ class Runs:
             run = {
                 "id": run_id, "action": action, "playbook": playbook, "network": network, "host": host,
                 **({"template": template} if template else {}),
+                **({"snapshot": snapshot} if snapshot else {}),
                 "user": user,
                 "options": {k: v for k, v in (options or {}).items() if v},
                 "command": shown,

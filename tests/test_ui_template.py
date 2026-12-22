@@ -56,6 +56,7 @@ class FakeApi:
 
     def __init__(self, vms, configs, storage_type="lvmthin"):
         self.vms, self.configs, self.calls = vms, configs, []
+        self.snapshots = {}
         self.storage_type = storage_type
 
     def storage(self, name):
@@ -78,9 +79,18 @@ class FakeApi:
                 api.calls.append(("config", self.vmid))
                 return api.configs[self.vmid]
 
+        class Snapshot:
+            def __init__(self, vmid):
+                self.vmid = vmid
+
+            def get(self):
+                api.calls.append(("snapshot", self.vmid))
+                return api.snapshots.get(self.vmid, []) + [{"name": "current"}]
+
         class Vm:
             def __init__(self, vmid):
                 self.config = Config(vmid)
+                self.snapshot = Snapshot(vmid)
 
         class Qemu:
             def __call__(self, vmid):
@@ -344,6 +354,92 @@ class Cards(TemplateTestCase):
         default, known = self.template(ALL).declared()
         self.assertEqual((default, sorted(known)), ("nixos-2605", ["nixos-2605", "nixos-2611"]))
         self.assertEqual(known["nixos-2611"]["vm_name"], "nixos-2611")
+
+
+NOW = 1_800_000_000
+DAY = 86400
+
+
+class Snapshots(TemplateTestCase):
+    """F15.4: the move snapshots on the project's VMs."""
+
+    def template(self, vms):
+        proxmox, self.api = make_proxmox(self.repo, vms)
+        self.api.snapshots = {
+            304: [{"name": "nixlab-pre-nixos-2611-202612010000", "snaptime": NOW - 20 * DAY, "description": "a move"},
+                  {"name": "before-my-change", "snaptime": NOW - 30 * DAY}],  # someone else's
+            305: [{"name": "nixlab-pre-nixos-2611-202612200000", "snaptime": NOW - 2 * DAY}],
+            110: [{"name": "nixlab-pre-x-202601010000", "snaptime": NOW - 99 * DAY}],  # the template: never listed
+        }
+        return Template(self.repo, TWO_SETTINGS, proxmox, Locks(self.repo), network_configs=lambda: NETWORK_FILES)
+
+    def test_listed_oldest_first_with_age(self):
+        out = self.template(TAGGED).snapshots(now=NOW)
+        self.assertEqual([(s["host"], s["age_days"], s["old"], s["network"], s["declared"]) for s in out["snapshots"]],
+                         [("ws", 20.0, True, "lab", True), ("db", 2.0, False, "lab", True)])
+        self.assertEqual(out["old_days"], 14)
+        self.assertNotIn(("snapshot", 110), self.api.calls)
+        self.assertNotIn(("snapshot", 301), self.api.calls)  # not the project's
+
+    def test_a_vm_not_in_the_files(self):
+        vms = [dict(v, name="renamed") if v["vmid"] == 305 else v for v in TAGGED]
+        out = self.template(vms).snapshots(now=NOW)
+        self.assertEqual([(s["host"], s["declared"]) for s in out["snapshots"]], [("ws", True), ("renamed", False)])
+
+    def test_rollback_guard(self):
+        template = self.template(TAGGED)
+
+        class Nets:
+            def inventory(self):
+                return {"hosts": {"lab.ws": {"vm_id": 304}, "lab.new": {"vm_id": 306}}}
+
+        files = {"networks": Nets()}
+        self.assertIsNone(template.rollback_guard(files, "lab", "ws", "nixlab-pre-nixos-2611-202612010000"))
+        self.assertIn("no snapshot named", template.rollback_guard(files, "lab", "ws", "nixlab-pre-nope"))
+        self.assertIn("isn't deployed", template.rollback_guard(files, "lab", "new", "nixlab-pre-nope"))
+        self.assertIn("no host lab.db", template.rollback_guard(files, "lab", "db", "nixlab-pre-nope"))
+
+
+class SnapshotArguments(unittest.TestCase):
+    def setUp(self):
+        self.repo = make_repo()
+        self.addCleanup(shutil.rmtree, self.repo)
+        self.runs = Runs(self.repo, Networks(self.repo), Locks(self.repo))
+
+    def test_remove_one(self):
+        self.assertEqual(self.runs.check("snapshot-remove", "lab", "router", snapshot="nixlab-pre-nixos-2611-202612010000"),
+                         ("playbooks/remove-snapshots.yaml",
+                          {"network": "lab", "host": "router", "snapshot": "nixlab-pre-nixos-2611-202612010000"}, []))
+        for bad in (None, "before-my-change", "nixlab-pre-x;rm"):
+            with self.assertRaises(RunError):
+                self.runs.check("snapshot-remove", "lab", "router", snapshot=bad)
+
+    def test_remove_old(self):
+        self.assertEqual(self.runs.check("snapshot-remove-old", "lab", options={"older_than_days": 14}),
+                         ("playbooks/remove-snapshots.yaml", {"network": "lab", "older_than_days": "14"}, []))
+        with self.assertRaises(RunError):
+            self.runs.check("snapshot-remove-old", "lab")
+        with self.assertRaises(RunError):
+            self.runs.check("snapshot-remove-old", "lab", options={"older_than_days": 0})
+
+    def test_rollback(self):
+        with self.assertRaises(RunError) as caught:
+            self.runs.check("snapshot-rollback", "lab", "router", confirm="lab", snapshot="nixlab-pre-a-202612010000")
+        self.assertIn("Type 'router'", str(caught.exception))
+        self.assertEqual(self.runs.check("snapshot-rollback", "lab", "router", confirm="router",
+                                         snapshot="nixlab-pre-a-202612010000"),
+                         ("playbooks/move-template.yaml",
+                          {"network": "lab", "host": "router", "rollback_snapshot": "nixlab-pre-a-202612010000"}, []))
+
+    def test_other_runs_take_no_snapshot(self):
+        with self.assertRaises(RunError):
+            self.runs.check("deploy-host", "lab", "router", snapshot="nixlab-pre-a-202612010000")
+
+    def test_admin_and_codes(self):
+        from ui.server.access import ADMIN_ACTIONS, step_up_needed
+        self.assertTrue({"snapshot-remove", "snapshot-remove-old", "snapshot-rollback"} <= ADMIN_ACTIONS)
+        self.assertTrue(step_up_needed("snapshot-rollback", {}))
+        self.assertFalse(step_up_needed("snapshot-remove", {}))
 
 
 class BuildArguments(unittest.TestCase):

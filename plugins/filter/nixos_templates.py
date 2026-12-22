@@ -393,6 +393,55 @@ def move_snapshot_name(template_name, stamp):
     return name
 
 
+# A move snapshot older than this many days is flagged: on LVM-thin it
+# costs pool space as the VM writes (decision 8).
+SNAPSHOT_OLD_DAYS = 14
+
+
+def move_snapshots(listings, now, snapshot=None, older_than_days=None, host=None):
+    """The move snapshots (nixlab-pre-*) in Proxmox snapshot listings, oldest
+    first, optionally only one by name, those older than a number of days,
+    or one host's. Never anything else: other snapshots are someone else's.
+
+    listings: [{"vmid", "host", "snapshots": GET .../qemu/<vmid>/snapshot's
+    data}]. now: seconds since the epoch. Returns [{"vmid", "host", "name",
+    "taken" (epoch seconds), "age_days", "old", "description"}]."""
+    out = []
+    for listing in listings or []:
+        if host is not None and listing.get("host") != host:
+            continue
+        for snap in listing.get("snapshots") or []:
+            name = str(snap.get("name") or "")
+            if not name.startswith(MOVE_SNAPSHOT_PREFIX):
+                continue
+            if snapshot is not None and name != snapshot:
+                continue
+            taken = int(snap.get("snaptime") or 0)
+            age = max(0.0, (float(now) - taken) / 86400) if taken else None
+            if older_than_days is not None and (age is None or age < float(older_than_days)):
+                continue
+            out.append({"vmid": int(listing["vmid"]), "host": listing.get("host"), "name": name, "taken": taken,
+                        "age_days": round(age, 1) if age is not None else None,
+                        "old": age is not None and age > SNAPSHOT_OLD_DAYS,
+                        "description": str(snap.get("description") or "").strip()})
+    return sorted(out, key=lambda s: (s["taken"], s["vmid"], s["name"]))
+
+
+def move_snapshot_hosts(hosts, vms, host=None):
+    """The declared hosts ({name, vm_id}) whose VM exists with that ID and
+    that name, or only the one named host. vms: proxmox_vm_info's VMs."""
+    existing = {(int(v["vmid"]), v.get("name")) for v in vms or []}
+    return [h for h in hosts or [] if (host is None or h.get("name") == host)
+            and (int(h.get("vm_id") or -1), h.get("name")) in existing]
+
+
+def move_snapshot_listings(results):
+    """move_snapshots' listings from a uri loop over hosts ({name, vm_id})
+    that read each VM's GET .../qemu/<vmid>/snapshot."""
+    return [{"vmid": r["item"]["vm_id"], "host": r["item"]["name"],
+             "snapshots": ((r.get("json") or {}).get("data") or [])} for r in results or []]
+
+
 # Proxmox storage types whose disks can be snapshotted in place
 # (decision 5). Directory storage can't, for raw disks: a move then stops.
 SNAPSHOT_STORAGE_TYPES = {"lvmthin", "zfspool", "rbd"}
@@ -665,7 +714,10 @@ def main(argv, environ=None):
 
 class FilterModule:
     def filters(self):
-        return {"nixlab_template": nixlab_template, "template_errors": template_errors,
+        return {
+            "move_snapshots": move_snapshots, "move_snapshot_listings": move_snapshot_listings,
+            "move_snapshot_hosts": move_snapshot_hosts,
+            "nixlab_template": nixlab_template, "template_errors": template_errors,
                 "scratch_errors": scratch_errors,
                 "state_version_nix": state_version_nix, "state_version_action": state_version_action,
                 "template_deploy_action": template_deploy_action,

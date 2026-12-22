@@ -234,6 +234,7 @@ export interface Run {
   network: string | null;
   host: string | null;
   template?: string | null;
+  snapshot?: string | null;
   options: Record<string, boolean | number>;
   command: string[];
   started: string;
@@ -297,6 +298,7 @@ export interface RunRequest {
   host?: string;
   confirm?: string;
   template?: string; // template-build and template-check
+  snapshot?: string; // snapshot-remove and snapshot-rollback
   options?: Record<string, boolean | number>; // on/off options, and deploy-network's parallel (1 to 8)
   code?: string; // a fresh code from the authenticator app, for destroys and rebuilds
 }
@@ -325,6 +327,25 @@ export interface TemplateCard {
   hosts_on: { vmid: number; name: string; network: string | null; asks: string | null }[];
   // Hosts whose files resolve to this template, and what their VMs run.
   hosts_asking: { id: string; vm_id: number | null; deployed: boolean; runs: string | null }[];
+}
+
+export interface MoveSnapshot {
+  vmid: number;
+  host: string; // the VM's name
+  network: string | null;
+  declared: boolean; // the selected release's files declare this VM: it can be removed or rolled back here
+  name: string;
+  taken: number; // seconds since the epoch
+  age_days: number | null;
+  old: boolean;
+  description: string;
+}
+
+export interface MoveSnapshots {
+  proxmox: { available: boolean; error: string | null };
+  snapshots: MoveSnapshot[];
+  errors: string[];
+  old_days: number;
 }
 
 export interface TemplatesStatus {
@@ -649,6 +670,7 @@ export const api = {
       body: JSON.stringify({ base_hash: baseHash, text, app_settings: appSettings }),
     }),
   templates: (refresh = false) => call<TemplatesStatus>(`/api/templates${refresh ? "?refresh=true" : ""}`),
+  snapshots: () => call<MoveSnapshots>("/api/snapshots"),
   locks: () => call<LockStatus>("/api/locks"),
   runs: (network?: string) =>
     call<{ runs: Run[] }>(`/api/runs${network ? `?network=${encodeURIComponent(network)}` : ""}`),

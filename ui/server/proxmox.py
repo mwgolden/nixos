@@ -122,6 +122,19 @@ class Proxmox:
         except Exception as err:  # noqa: BLE001
             raise RuntimeError(str(err).replace(secret, "…") if secret else str(err)) from None
 
+    def snapshots(self, vmid):
+        """One VM's snapshots (GET /nodes/<node>/qemu/<vmid>/snapshot), read
+        fresh: [{name, snaptime, description, ...}], without "current"."""
+        secret = token_secret(self.root)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                api = self.client(self.settings, secret)
+                rows = api.nodes(self.settings["proxmox_node"]).qemu(int(vmid)).snapshot.get() or []
+        except Exception as err:  # noqa: BLE001
+            raise RuntimeError(str(err).replace(secret, "…") if secret else str(err)) from None
+        return [r for r in rows if r.get("name") != "current"]
+
     def linked_clones(self, template_id, template_name=None):
         """{"known": bool, "error": str or None, "storage_type": str,
         "clones": [{"vmid", "name", "why", "base_disk"}]}: the VMs that are,
