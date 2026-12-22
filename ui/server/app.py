@@ -997,25 +997,50 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             path, old, new = new_templates.saved_text(name)
         except TemplateFormError as err:
             return form_error(err)
+        release = new_templates.draft(name)["request"]["entry"]["release"]
+        result = save_site_templates(path, new, f"site: declare template {name} (NixOS {release})", raw)
+        if isinstance(result, dict):
+            new_templates.discard(name)
+            result["name"] = name
+        return result
+
+    def save_site_templates(path, new, message, raw):
+        """Writes site/templates.yaml after checking every network file with
+        it, and commits it: the result, or the refusal."""
         problems = new_templates.check_saved(new)
         if problems:
             return JSONResponse({"detail": "Not saved: the network files would have problems with it.",
                                  "errors": problems}, status_code=422)
         path.parent.mkdir(exist_ok=True)
         path.write_text(new)
-        release = new_templates.draft(name)["request"]["entry"]["release"]
-        result = {"name": name, "commit": None, "commit_error": None, "push_error": None}
+        result = {"commit": None, "commit_error": None, "push_error": None}
         repo = Repo(networks.dir)
         if repo.why_not() is None:
             try:
-                result["commit"] = repo.commit_files(["site/templates.yaml"],
-                                                     f"site: declare template {name} (NixOS {release})",
-                                                     author=who(raw)[1])
+                result["commit"] = repo.commit_files(["site/templates.yaml"], message, author=who(raw)[1])
             except GitError as err:
                 result["commit_error"] = f"Saved, but not committed: {err}"
             if result["commit"]:
                 result["push_error"] = repo.push()
-        new_templates.discard(name)
+        return result
+
+    @api.put("/api/templates/{name}/settings")
+    def edit_template(name: str, request: dict, raw: Request):
+        """Changes a declared template's build settings in the branch's
+        site/templates.yaml. They apply to its next build."""
+        busy = locks.busy("template")
+        if busy:
+            return JSONResponse({"detail": f"Not saved while the template lock is held. {busy}"}, status_code=409)
+        try:
+            path, old, new = new_templates.edit_text(name, request.get("build") or {})
+        except TemplateFormError as err:
+            return form_error(err)
+        if new == old:
+            return {"name": name, "commit": None, "commit_error": None, "push_error": None, "unchanged": True}
+        keys = ", ".join(sorted(request.get("build") or {}))
+        result = save_site_templates(path, new, f"site: change template {name}'s {keys}", raw)
+        if isinstance(result, dict):
+            result["name"] = name
         return result
 
     @api.get("/api/templates/{name}/update-plan")

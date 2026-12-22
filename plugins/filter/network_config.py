@@ -1989,7 +1989,9 @@ def template_proxmox_errors(network_configs, vms, templates, allow_unchecked=Fal
       host or be a move's target (decision 13). A change of default is
       caught here too, as the moves it makes. allow_unchecked
       (-e template_unchecked=true, from a terminal, for testing) turns
-      this rule off.
+      this rule off;
+    - a template's release can't change once it's built
+      (nixos_templates.template_release_errors).
     """
     declared = (templates or {}).get("templates") or {}
     by_id = {int(vm["vmid"]): vm for vm in vms}
@@ -2045,6 +2047,8 @@ def template_proxmox_errors(network_configs, vms, templates, allow_unchecked=Fal
             shown = ", ".join(hosts[:5]) + (f" and {len(hosts) - 5} more" if len(hosts) > 5 else "")
             errors += _unusable_template(template, declared.get(template) or {}, vms,
                                          f"hosts ({shown}) would move to it")
+    # A template's release can't change (3.8).
+    errors += _templates_module().template_release_errors(templates, vms)
     return errors
 
 

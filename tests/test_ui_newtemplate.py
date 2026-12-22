@@ -179,6 +179,31 @@ class Save(Case):
             self.new.saved_text("nixos-2705")
 
 
+class Edit(Case):
+    """F15.7: a declared template's build settings."""
+
+    def test_set_and_put_back(self):
+        path, old, new = self.new.edit_text("nixos-2605", {"cores": 4, "memory_mb": 8192})
+        entry = yaml.safe_load(new)["templates"]["nixos-2605"]
+        self.assertEqual((entry["cores"], entry["memory_mb"]), (4, 8192))
+        self.assertTrue(new.startswith(old.split("default:")[0]))  # its comments
+        path.write_text(new)
+        _, _, back = self.new.edit_text("nixos-2605", {"cores": None, "memory_mb": ""})
+        self.assertEqual(back, old)
+
+    def test_what_cant_change(self):
+        for key, says in (("release", "release can't be changed"), ("vm_id", "vm id isn't changed"),
+                          ("nixpkgs", "update pin"), ("vm_name", "name isn't changed")):
+            with self.assertRaises(TemplateFormError) as caught:
+                self.new.edit_text("nixos-2605", {key: "x"})
+            self.assertIn(says, " ".join(caught.exception.errors).lower(), key)
+        with self.assertRaises(TemplateFormError):
+            self.new.edit_text("nixos-2605", {"vmstate": 1})
+        with self.assertRaises(TemplateFormError) as caught:
+            self.new.edit_text("nixos-9905", {"cores": 4})
+        self.assertEqual(caught.exception.status, 404)
+
+
 class Script(unittest.TestCase):
     """scripts/template_declare.py, with the pin and check-eval.sh stubbed."""
 
@@ -269,6 +294,21 @@ class RunAndApi(Case):
         self.assertIn("nixos-2705", (self.repo / "networks" / "site" / "templates.yaml").read_text())
         self.assertIsNone(self.new.draft("nixos-2705"))
         self.assertEqual(client.put("/api/templates/new/nixos-2705", headers=ORIGIN).status_code, 404)
+
+    def test_edit_through_the_api(self):
+        client = self.client()
+        response = client.put("/api/templates/nixos-2605/settings", json={"build": {"cores": 4}}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("cores: 4", (self.repo / "networks" / "site" / "templates.yaml").read_text())
+        response = client.put("/api/templates/nixos-2605/settings", json={"build": {"release": "26.11"}}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("release can't be changed", " ".join(response.json()["errors"]))
+        # Checked with every network file: a value the schema refuses isn't written.
+        response = client.put("/api/templates/nixos-2605/settings", json={"build": {"cores": "lots"}}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("cores: 4", (self.repo / "networks" / "site" / "templates.yaml").read_text())
+        self.assertEqual(self.client("operator").put("/api/templates/nixos-2605/settings", json={"build": {}},
+                                                     headers=ORIGIN).status_code, 403)
 
     def test_a_bad_form_is_refused_before_any_run(self):
         response = self.client().post("/api/templates/new", json=self.request(branch="nixos-unstable"), headers=ORIGIN)

@@ -638,6 +638,71 @@ def template_state(template, vms, in_use=False):
             "vm": vm_id if vm else None, "record": record, "message": message}
 
 
+def _disk_size_gb(value):
+    m = SIZE_RE.search(str(value or ""))
+    if not m:
+        return None
+    number, unit = float(m.group(1)), m.group(2) or "G"
+    gb = number * {"K": 1 / 1024 ** 2, "M": 1 / 1024, "G": 1, "T": 1024}[unit]
+    return int(gb) if gb == int(gb) else round(gb, 2)
+
+
+def template_build_settings(config):
+    """A template VM's build settings, read from its Proxmox config: {cores,
+    memory_mb, cpu_type, disk_size_gb, disk_storage, cloudinit_storage},
+    with None for what it doesn't say."""
+    config = config or {}
+    disk = str(config.get("scsi0") or "")
+    cloudinit = next((str(v) for k, v in sorted(config.items())
+                      if re.match(r"^(ide|sata|scsi)\d+$", k) and "cloudinit" in str(v)), "")
+
+    def number(key):
+        try:
+            return int(config[key])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    return {"cores": number("cores"), "memory_mb": number("memory"), "cpu_type": config.get("cpu") or None,
+            "disk_size_gb": _disk_size_gb(disk), "disk_storage": disk.split(":", 1)[0] if ":" in disk else None,
+            "cloudinit_storage": cloudinit.split(":", 1)[0] if ":" in cloudinit else None}
+
+
+def template_build_drift(template, config):
+    """The build settings the template's entry (resolve()'s result) has now
+    that its VM wasn't built with: [{key, file, vm}]. A change applies only
+    to the next build (docs/plans/NIXOS-TEMPLATES.md, 3.8), so the card
+    says to rebuild. A setting the VM's config doesn't show isn't listed."""
+    built = template_build_settings(config)
+    out = []
+    for key in BUILD_KEYS:
+        want, have = template.get(key), built.get(key)
+        if want is None or have is None:
+            continue
+        if str(want) != str(have):
+            out.append({"key": key, "file": want, "vm": have})
+    return out
+
+
+def template_release_errors(templates, vms):
+    """A template's release can't change (3.8): a new release is a new
+    template, since hosts and stateVersion refer to it. An error for each
+    declared template whose VM's build record names it with another
+    release. templates: site/templates.yaml's data; vms with config."""
+    errors = []
+    by_id = {str(v.get("vmid")): v for v in vms or []}
+    for name, entry in sorted(((templates or {}).get("templates") or {}).items()):
+        if not isinstance(entry, dict):
+            continue
+        vm = by_id.get(str(entry.get("vm_id")))
+        record = recorded_template(((vm or {}).get("config") or {}).get("description"))
+        if record["name"] == name and record["release"] and str(record["release"]) != str(entry.get("release")):
+            errors.append(f"site/templates.yaml: template {name}'s release is {entry.get('release')}, but VM "
+                          f"{entry.get('vm_id')} was built with {record['release']}. A template's release can't "
+                          f"change: declare a new template for {entry.get('release')} (New template… on the "
+                          f"Templates page), and put {name}'s back to {record['release']}.")
+    return errors
+
+
 ISO_NAME_RE = re.compile(r"^nixos-installer-[A-Za-z0-9._-]+\.iso$")
 
 
@@ -717,6 +782,7 @@ class FilterModule:
         return {
             "move_snapshots": move_snapshots, "move_snapshot_listings": move_snapshot_listings,
             "move_snapshot_hosts": move_snapshot_hosts,
+            "template_build_drift": template_build_drift, "template_release_errors": template_release_errors,
             "nixlab_template": nixlab_template, "template_errors": template_errors,
                 "scratch_errors": scratch_errors,
                 "state_version_nix": state_version_nix, "state_version_action": state_version_action,

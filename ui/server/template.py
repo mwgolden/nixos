@@ -136,13 +136,23 @@ class Template:
         files_ask = {h["id"]: name for name, hosts in asking.items() for h in hosts}
         hosts = [v for v in vms if "nixlab" in _tags(v) and not v.get("template") and not set(_tags(v)) & NOT_HOSTS]
         cards = []
+        loaded = getattr(self.settings, "loaded", None) or {}
+        entries = (loaded.get("templates") or {}).get("templates") or {}
+        values, sources = loaded.get("values") or {}, loaded.get("sources") or {}
         for name, t in sorted(templates.items(), key=lambda kv: (self._order(kv[1]), kv[0])):
             vm = by_id.get(t.get("vm_id"))
+            own = entries.get(name) if isinstance(entries.get(name), dict) else {}
             card = {
                 "name": name, "default": name == default, "release": t.get("release"), "eol": t.get("eol"),
                 "vm_id": t.get("vm_id"), "vm_name": t.get("vm_name"), "nixpkgs": t.get("nixpkgs") or {},
                 "vm": vm, "state": None,
                 "hosts_on": [], "hosts_asking": [],
+                # Its build settings: those its entry sets, and what the rest inherit.
+                "build": {k: {"value": t.get(k), "own": k in own,
+                              "inherited": values.get(k), "from": sources.get(k) or "default"}
+                          for k in self.tpl.BUILD_KEYS},
+                # Settings the file has now that its VM wasn't built with: rebuild to apply.
+                "drift": [],
             }
             if state["available"]:
                 config = {}
@@ -152,6 +162,8 @@ class Template:
                     except Exception as err:  # noqa: BLE001 - shown on the card
                         card["error"] = f"Couldn't read VM {vm['vmid']}'s notes: {err}"
                 found = [{**vm, "config": config}] if vm is not None else []
+                if vm is not None and vm.get("template") and config:
+                    card["drift"] = self.tpl.template_build_drift(t, config)
                 on = [v for v in hosts if _tagged(v, "tpl-") == name]
                 card["state"] = self.tpl.template_state(t, found, bool(on or asking.get(name)))
                 card["hosts_on"] = [{"vmid": v["vmid"], "name": v["name"], "network": _tagged(v, "net-"),

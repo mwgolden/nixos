@@ -327,6 +327,10 @@ export interface TemplateCard {
   hosts_on: { vmid: number; name: string; network: string | null; asks: string | null }[];
   // Hosts whose files resolve to this template, and what their VMs run.
   hosts_asking: { id: string; vm_id: number | null; deployed: boolean; runs: string | null }[];
+  // Build settings: its own (set in its entry) or inherited, and where from.
+  build: Record<string, { value: string | number | null; own: boolean; inherited: string | number | null; from: string }>;
+  // Settings the file has now that its VM wasn't built with: they apply at its next build.
+  drift: { key: string; file: string | number; vm: string | number }[];
 }
 
 export interface MoveSnapshot {
@@ -712,6 +716,11 @@ export const api = {
   newTemplateSave: (name: string) =>
     call<{ name: string; commit: string | null; commit_error: string | null; push_error: string | null }>(
       `/api/templates/new/${encodeURIComponent(name)}`, { method: "PUT" }),
+  editTemplate: (name: string, build: Record<string, string | number | null>) =>
+    call<{ name: string; commit: string | null; commit_error: string | null; push_error: string | null; unchanged?: boolean }>(
+      `/api/templates/${encodeURIComponent(name)}/settings`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ build }),
+      }),
   newTemplateDiscard: (name: string) =>
     call<{ discarded: string }>(`/api/templates/new/${encodeURIComponent(name)}`, { method: "DELETE" }),
   updatePlan: (name: string) => call<UpdatePlan>(`/api/templates/${encodeURIComponent(name)}/update-plan`),

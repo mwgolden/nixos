@@ -231,6 +231,44 @@ class NewTemplates:
             raise TemplateFormError(f"site/templates.yaml can't be changed: {err}", 409)
         return path, old, new
 
+    # Editing a declared template (F15.7)
+
+    FIXED = {
+        "release": "A template's release can't be changed: hosts and their stateVersion refer to it. Declare a new "
+                   "template for the other release with New template….",
+        "vm_id": "A template's VM ID isn't changed here: its VM and its hosts' records use it.",
+        "nixpkgs": "The pin is changed with Update pin…, which checks the new one.",
+        "vm_name": "The template VM's name isn't changed here.",
+    }
+
+    def edit_text(self, name, build):
+        """(path, old, new text of site/templates.yaml) with name's build
+        settings changed: a value sets one, None or "" puts it back to what
+        it inherits. Only build settings: a change applies to the
+        template's next build. Raises TemplateFormError."""
+        if name not in (self._templates().get("templates") or {}):
+            raise TemplateFormError(f"There is no template '{name}' in the branch's site/templates.yaml.", 404)
+        problems = []
+        changes = []
+        for key, value in (build or {}).items():
+            if key in self.FIXED:
+                problems.append(self.FIXED[key])
+            elif key not in self.tpl.BUILD_KEYS:
+                problems.append(f"'{key}' isn't a build setting.")
+            elif value in (None, ""):
+                changes.append({"op": "delete", "path": ["templates", name, key]})
+            else:
+                changes.append({"op": "set", "path": ["templates", name, key], "value": value})
+        if problems:
+            raise TemplateFormError(f"{name} wasn't changed.", errors=problems)
+        path = self.networks.dir / "site" / "templates.yaml"
+        old = path.read_text()
+        try:
+            new = editor.apply(old, changes)
+        except editor.EditError as err:
+            raise TemplateFormError(f"site/templates.yaml can't be changed: {err}", 409)
+        return path, old, new
+
     def check_saved(self, new):
         """The problems every network file would have with new as site/templates.yaml."""
         site = self.networks.dir / "site"

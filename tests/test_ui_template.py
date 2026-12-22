@@ -274,6 +274,24 @@ class Cards(TemplateTestCase):
         self.assertEqual(new["nixpkgs"]["date"], "2026-12-20")
         self.assertEqual(new["vm_name"], "nixos-2611")
 
+    def test_build_settings_and_rebuild_to_apply(self):
+        # F15.7: cores set in the file, 2 on the VM: the card says to rebuild.
+        import copy
+
+        class Edited(Settings):
+            loaded = copy.deepcopy(TWO)
+
+        Edited.loaded["templates"]["templates"]["nixos-2605"]["cores"] = 4
+        Edited.loaded["values"] = {"cores": 2, "memory_mb": 4096}
+        Edited.loaded["sources"] = {"cores": "default", "memory_mb": "site"}
+        proxmox, _ = make_proxmox(self.repo, ALL, configs={**CONFIGS, 110: {**CONFIGS[110], "cores": 2}})
+        template = Template(self.repo, Edited(SETTINGS), proxmox, Locks(self.repo), network_configs=lambda: {})
+        with unittest.mock.patch.object(Template, "prerequisites", return_value={"ok": True, "items": []}):
+            old = template.status()["templates"][0]
+        self.assertEqual(old["build"]["cores"], {"value": 4, "own": True, "inherited": 2, "from": "default"})
+        self.assertEqual(old["build"]["memory_mb"], {"value": 4096, "own": False, "inherited": 4096, "from": "site"})
+        self.assertEqual(old["drift"], [{"key": "cores", "file": 4, "vm": 2}])
+
     def test_hosts_on_and_asking(self):
         old, new = self.status(TAGGED)["templates"]
         # From the tpl- tags.

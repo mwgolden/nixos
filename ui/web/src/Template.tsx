@@ -8,7 +8,7 @@ import { api, type RunRequest, type TemplateCard, type TemplatesStatus, type Upd
 import { DESTROY_OFF_TITLE, DestroyArmed } from "./Destroy";
 import { useCan } from "./Role";
 import { ConfirmDialog, useStartRun } from "./Runs";
-import { NewTemplateDialog } from "./NewTemplate";
+import { EditTemplateDialog, NewTemplateDialog } from "./NewTemplate";
 import { SnapshotsSection } from "./Snapshots";
 
 const STATE_LABELS: Record<string, [string, string]> = {
@@ -38,6 +38,7 @@ export function TemplatesPage() {
   const [rebuilding, setRebuilding] = useState<TemplateCard | null>(null);
   const [updating, setUpdating] = useState<TemplateCard | null>(null);
   const [declaring, setDeclaring] = useState<{ resume?: string } | null>(null);
+  const [editing, setEditing] = useState<TemplateCard | null>(null);
   const [declared, setDeclared] = useState<string | null>(null);
   const isAdmin = useCan("admin");
   const { start, error: startError, starting } = useStartRun();
@@ -65,6 +66,10 @@ export function TemplatesPage() {
       </p>
       {error && <div className="notice error" role="alert">{error.message}</div>}
       {declared && <div className="notice ok-notice">{declared}</div>}
+      {editing && (
+        <EditTemplateDialog t={editing} onClose={() => setEditing(null)}
+                            onSaved={(m) => { setEditing(null); setDeclared(m); load(); }} />
+      )}
       {declaring && (
         <NewTemplateDialog resume={declaring.resume} onClose={() => setDeclaring(null)}
                            onSaved={(m) => { setDeclaring(null); setDeclared(m); load(); }} />
@@ -83,7 +88,8 @@ export function TemplatesPage() {
             <div className="cards template-cards">
               {data.templates.map((t) => (
                 <TemplateCardView key={t.name} t={t} data={data} starting={starting}
-                                  start={start} onRebuild={() => setRebuilding(t)} onUpdate={() => setUpdating(t)} />
+                                  start={start} onRebuild={() => setRebuilding(t)} onUpdate={() => setUpdating(t)}
+                                  onEdit={() => { setDeclared(null); setEditing(t); }} />
               ))}
             </div>
           )}
@@ -225,13 +231,14 @@ function UpdateDialog({ t, onClose, onConfirm }: {
   );
 }
 
-function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate }: {
+function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdit }: {
   t: TemplateCard;
   data: TemplatesStatus;
   starting: boolean;
   start: (r: RunRequest) => void;
   onRebuild: () => void;
   onUpdate: () => void;
+  onEdit: () => void;
 }) {
   const { armed } = useContext(DestroyArmed);
   const isAdmin = useCan("admin");
@@ -272,6 +279,13 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate }: {
       </dl>
       {t.state && state !== "checked" && <p className="muted small">{t.state.message}</p>}
       {t.error && <p className="card-note">{t.error}</p>}
+      {t.drift.length > 0 && (
+        <div className="notice warn small">
+          Rebuild to apply: {t.drift.map((d, i) => (
+            <span key={d.key}>{i > 0 && ", "}<code>{d.key}</code> {String(d.vm)} → {String(d.file)}</span>
+          ))}. The template VM was built with the first; its next build takes the second.
+        </div>
+      )}
 
       <h3>Hosts on it</h3>
       {!t.state ? <p className="muted small">Unknown without Proxmox.</p> : t.hosts_on.length === 0 ? (
@@ -326,6 +340,7 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate }: {
               Update hosts on {t.name}…
             </button>
           )}
+          <button onClick={onEdit} disabled={starting}>Edit settings…</button>
           {exists && (
             <button className="danger" disabled={buildBlocked || starting || !armed}
                     title={!armed ? DESTROY_OFF_TITLE : buildTitle} onClick={onRebuild}>

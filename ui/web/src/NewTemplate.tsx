@@ -242,3 +242,74 @@ export function NewTemplateDialog({ onClose, onSaved, resume }: {
     </div>
   );
 }
+
+/** Edit settings… on a template's card: its build settings, which apply to its next build. */
+export function EditTemplateDialog({ t, onClose, onSaved }: {
+  t: import("./api").TemplateCard;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+}) {
+  const start = Object.fromEntries(Object.entries(t.build).map(([k, b]) => [k, b.own && b.value !== null ? String(b.value) : ""]));
+  const [build, setBuild] = useState<Record<string, string>>(start);
+  const [error, setError] = useState<string | null>(null);
+  const [details, setDetails] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const changed = Object.keys(build).filter((k) => build[k] !== start[k]);
+
+  const save = async () => {
+    setBusy(true); setError(null); setDetails([]);
+    const body = Object.fromEntries(changed.map((k) => [k, build[k] === "" ? null
+      : NUMBERS.has(k) && /^\d+$/.test(build[k]) ? Number(build[k]) : build[k]]));
+    try {
+      const got = await api.editTemplate(t.name, body);
+      onSaved(`${t.name}'s ${changed.join(", ")} changed${got.commit ? `, committed as ${got.commit.slice(0, 12)}` : ""}${
+        got.commit_error ? `. ${got.commit_error}` : ""}${got.push_error ? `. Not pushed: ${got.push_error}` : ""}. ` +
+        "They apply to its next build: make and select a release, then rebuild it.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setDetails(e instanceof ApiError ? e.details : []);
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="edit-template-title"
+         onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
+      <div className="dialog-box">
+        <h2 id="edit-template-title">Edit {t.name}</h2>
+        <p className="muted small">
+          Build settings apply to the template's next build only: the VM it is now keeps what it was built with, and
+          so do hosts already cloned from it. Changes are committed to the branch's <code>site/templates.yaml</code>.
+        </p>
+        <dl className="facts">
+          <dt>release</dt><dd>NixOS {t.release} <span className="muted small">· can't be changed: a new release is a new template</span></dd>
+          <dt>vm_id</dt><dd><code>{t.vm_id}</code> <span className="muted small">· its VM and hosts' records use it</span></dd>
+          <dt>vm_name</dt><dd><code>{t.vm_name}</code></dd>
+        </dl>
+        <div className="field-grid">
+          {Object.entries(t.build).map(([key, b]) => (
+            <div className="field" key={key}>
+              <label htmlFor={`et-${key}`}>{key}</label>
+              <input id={`et-${key}`} value={build[key] ?? ""} spellCheck={false}
+                     placeholder={`${b.inherited ?? "unset"}, from ${b.from}`}
+                     onChange={(e) => setBuild({ ...build, [key]: e.target.value })} />
+              <small className="muted">{BUILD_LABELS[key]}{build[key] !== start[key] && " · changed"}</small>
+            </div>
+          ))}
+        </div>
+        {error && (
+          <div className="notice error" role="alert">
+            {error}
+            {details.length > 0 && <ul>{details.map((m, i) => <li key={i}>{m}</li>)}</ul>}
+          </div>
+        )}
+        <div className="actions">
+          <button onClick={onClose}>Close</button>
+          <span className="spacer" />
+          <button className="primary" onClick={save} disabled={busy || changed.length === 0}>
+            Save {changed.length ? changed.join(", ") : "settings"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

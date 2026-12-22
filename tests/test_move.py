@@ -848,5 +848,58 @@ class RemoveSnapshots(unittest.TestCase):
         self.assertIn("when: not remove_dry_run", text)
 
 
+class TemplateEdits(unittest.TestCase):
+    """F15.7: a template's build settings against its VM, and its release."""
+
+    # VM 110's config, as Proxmox gives it (read 2026-12-22).
+    CONFIG = {"cores": 2, "memory": "4096", "cpu": "x86-64-v2-AES", "scsi0": "local-lvm:base-110-disk-0,size=20G",
+              "ide0": "local-lvm:vm-110-cloudinit,media=cdrom,size=4M", "ide2": "none,media=cdrom", "template": 1}
+    TEMPLATE = {"name": "nixos-2605", "release": "26.05", "vm_id": 110, "cores": 2, "memory_mb": 4096,
+                "cpu_type": "x86-64-v2-AES", "disk_size_gb": 20, "disk_storage": "local-lvm",
+                "cloudinit_storage": "local-lvm"}
+
+    def test_read_from_the_vm(self):
+        self.assertEqual(nt.template_build_settings(self.CONFIG),
+                         {"cores": 2, "memory_mb": 4096, "cpu_type": "x86-64-v2-AES", "disk_size_gb": 20,
+                          "disk_storage": "local-lvm", "cloudinit_storage": "local-lvm"})
+        self.assertEqual(nt.template_build_settings({"scsi0": "zfs:base-1-disk-0,size=512M"})["disk_size_gb"], 0.5)
+        self.assertEqual(nt.template_build_settings({})["cores"], None)
+
+    def test_drift(self):
+        self.assertEqual(nt.template_build_drift(self.TEMPLATE, self.CONFIG), [])
+        changed = dict(self.TEMPLATE, cores=4, disk_storage="fast")
+        self.assertEqual(nt.template_build_drift(changed, self.CONFIG),
+                         [{"key": "cores", "file": 4, "vm": 2}, {"key": "disk_storage", "file": "fast", "vm": "local-lvm"}])
+        # What the VM's config doesn't show isn't a difference.
+        self.assertEqual(nt.template_build_drift(changed, {"cores": 4}), [])
+
+    def test_release_cant_change(self):
+        built = nt.record_template_build("", {"name": "nixos-2605", "release": "26.05", "nixpkgs": {"rev": "a" * 40}},
+                                         "2026-12-21T10:00", "r", "x.iso")
+        vms = [{"vmid": 110, "config": {"description": built}}]
+        same = {"templates": {"nixos-2605": {"release": "26.05", "vm_id": 110}}}
+        self.assertEqual(nt.template_release_errors(same, vms), [])
+        moved = {"templates": {"nixos-2605": {"release": "26.11", "vm_id": 110}}}
+        [error] = nt.template_release_errors(moved, vms)
+        self.assertIn("release can't change", error)
+        self.assertIn("built with 26.05", error)
+        # A VM built for another template, or without a record, says nothing.
+        self.assertEqual(nt.template_release_errors({"templates": {"other": {"release": "26.11", "vm_id": 110}}}, vms), [])
+        self.assertEqual(nt.template_release_errors(moved, [{"vmid": 110, "config": {}}]), [])
+
+    def test_in_the_validators_proxmox_checks(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("nc_edit", ROOT / "plugins" / "filter" / "network_config.py")
+        nc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(nc)
+        built = nt.record_template_build("", {"name": "nixos-2605", "release": "26.05", "nixpkgs": {"rev": "a" * 40}},
+                                         "2026-12-21T10:00", "r", "x.iso")
+        vms = [{"vmid": 110, "name": "nixos-template", "template": 1,
+                "config": {"description": built, "template": 1, "ide0": "local-lvm:cloudinit"}}]
+        moved = {"default": "nixos-2605", "templates": {"nixos-2605": {"release": "26.11", "vm_id": 110}}}
+        errors = nc.template_proxmox_errors({}, vms, moved)
+        self.assertTrue(any("release can't change" in e for e in errors), errors)
+
+
 if __name__ == "__main__":
     unittest.main()
