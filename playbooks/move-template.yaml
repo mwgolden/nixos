@@ -37,6 +37,10 @@
 # fails either way, naming the snapshot if the checks still fail. Rolling
 # back to the snapshot is its own run: -e rollback_snapshot=<name>.
 #
+# -e rollback_snapshot=<name> rolls the host back to a move's snapshot
+# instead (tasks/move-snapshot-rollback.yml), throwing away what it wrote
+# since, then puts its /etc/nixos and record right and checks it.
+#
 # For testing the rollback: -e move_force_failure=before-switch fails step
 # 4 before its switch, and =after-switch fails it after the reboot.
 
@@ -100,6 +104,10 @@
   tasks:
     - ansible.builtin.import_tasks: tasks/settings.yml
 
+    - name: Not for a rollback to a snapshot
+      ansible.builtin.meta: end_play
+      when: rollback_snapshot is defined
+
     - name: Preflight
       ansible.builtin.include_tasks: tasks/move-preflight.yml
 
@@ -114,6 +122,10 @@
   tasks:
     - ansible.builtin.import_tasks: tasks/settings.yml
 
+    - name: Not for a rollback to a snapshot
+      ansible.builtin.meta: end_play
+      when: rollback_snapshot is defined
+
     - name: Snapshot
       ansible.builtin.include_tasks: tasks/move-snapshot.yml
 
@@ -124,6 +136,10 @@
 
   tasks:
     - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Not for a rollback to a snapshot
+      ansible.builtin.meta: end_play
+      when: rollback_snapshot is defined
 
     - name: Switch, reboot and check, or roll back
       block:
@@ -157,3 +173,18 @@
 
     - name: Record
       ansible.builtin.include_tasks: tasks/move-finish.yml
+
+- name: Roll {{ host }} back to {{ rollback_snapshot | default('a snapshot') }}
+  hosts: nixlab_deploy
+  serial: 1
+  gather_facts: false
+
+  tasks:
+    - name: Only for a rollback to a snapshot
+      ansible.builtin.meta: end_play
+      when: rollback_snapshot is not defined
+
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Roll back to the snapshot
+      ansible.builtin.include_tasks: tasks/move-snapshot-rollback.yml

@@ -1,0 +1,213 @@
+# Rolls a host back to the snapshot a template move took
+# (docs/plans/NIXOS-TEMPLATES.md, 4.3, step 7): move-template.yaml
+# -e rollback_snapshot=<name>. Never automatic: it throws away everything
+# the VM wrote since the snapshot. Runs for one host added by
+# network_config's inventory.yml, with the settings loaded.
+#
+# Proxmox brings back the disks and the configuration, tags included, but
+# not the notes (phase 0), and the snapshot was taken mid-move, after
+# /etc/nixos was copied aside. So afterwards: /etc/nixos.pre-move is put
+# back, the notes' nixpkgs: line and the tpl- tag are rewritten from the
+# restored nixpkgs.json, and the nixlab-moved: line for this snapshot goes.
+# Then the role's after-reboot steps (OpenBao unseals), and the checks.
+# The snapshot itself is kept.
+
+- name: Read Proxmox for {{ vm.name }}'s rollback
+  delegate_to: localhost
+  become: false
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+  block:
+    - name: Look up the {{ vm.name }} VM
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ vm.vm_id }}"
+      register: rollback_vm_info
+
+    - name: Require the {{ vm.name }} VM
+      ansible.builtin.assert:
+        that:
+          - rollback_vm_info.proxmox_vms | length == 1
+          - (rollback_vm_info.proxmox_vms | first).name == vm.name
+        fail_msg: "{{ vm.name }}: VM {{ vm.vm_id }} isn't there under that name. Nothing was changed."
+        quiet: true
+
+    - name: List {{ vm.name }}'s snapshots
+      ansible.builtin.uri:
+        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ vm.vm_id }}/snapshot"
+        headers:
+          Authorization: >-
+            PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
+        validate_certs: "{{ proxmox_validate_certs }}"
+      register: rollback_snapshots
+      no_log: true
+
+    # Only a move's own snapshots: what the rest of this file puts right
+    # afterwards is what a move leaves in one.
+    - name: Require {{ rollback_snapshot }}, one of {{ vm.name }}'s move snapshots
+      ansible.builtin.assert:
+        that:
+          - rollback_snapshot is match('^nixlab-pre-')
+          - rollback_snapshot in rollback_names
+        fail_msg: >-
+          {{ vm.name }} has no move snapshot named {{ rollback_snapshot }}. Its move snapshots:
+          {{ rollback_names | select('match', '^nixlab-pre-') | join(', ') or 'none' }}. Nothing was changed.
+        quiet: true
+      vars:
+        rollback_names: "{{ rollback_snapshots.json.data | map(attribute='name') | list }}"
+
+    - name: Roll {{ vm.name }} back to {{ rollback_snapshot }}
+      community.proxmox.proxmox_snap:
+        vmid: "{{ vm.vm_id }}"
+        snapname: "{{ rollback_snapshot }}"
+        state: rollback
+        timeout: 600
+
+    # A disk-only snapshot comes back stopped.
+    - name: Start {{ vm.name }}
+      community.proxmox.proxmox_kvm:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ vm.vm_id }}"
+        state: started
+
+    - name: Read the {{ vm.name }} VM's configuration
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ vm.vm_id }}"
+        config: current
+      register: rollback_vm_config
+
+- name: Note the {{ vm.name }} VM's configuration
+  ansible.builtin.set_fact:
+    proxmox_vm_config: "{{ (rollback_vm_config.proxmox_vms | first).config }}"
+    proxmox_vm_new_clone: false
+
+- name: Find the {{ vm.name }} VM
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: placement
+    apply:
+      delegate_to: localhost
+      become: false
+
+- name: Make sure this is VM {{ vm.vm_id }}
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: mac-check
+
+- name: Put {{ vm.name }}'s /etc/nixos back
+  ansible.builtin.include_tasks: move-restore-etc.yml
+
+- name: Read what {{ vm.name }} records it runs
+  ansible.builtin.slurp:
+    src: /etc/nixos/nixpkgs.json
+  register: rollback_nixpkgs_json
+  failed_when: false
+  become: true
+
+- name: Read {{ vm.name }}'s NixOS version
+  ansible.builtin.command:
+    cmd: nixos-version
+  register: rollback_nixos_version
+  changed_when: false
+
+# What it runs, from the restored files: a pinned host's nixpkgs.json, or
+# an adopted host's channel under the template its restored tag names.
+- name: Note what {{ vm.name }} runs after the rollback
+  ansible.builtin.set_fact:
+    rollback_runs: >-
+      {{ {'name': rollback_pin.template | default(rollback_tag_template),
+          'release': rollback_pin.release | default((rollback_nixos_version.stdout | trim).split('.')[:2] | join('.')),
+          'rev': rollback_pin.rev | default('')} }}
+  vars:
+    rollback_pin: >-
+      {{ (rollback_nixpkgs_json.content | b64decode | from_json)
+         if rollback_nixpkgs_json.content is defined else {} }}
+    rollback_tag_template: >-
+      {{ (proxmox_vm_config.tags | default('')).split(';') | select('match', '^tpl-') | map('regex_replace', '^tpl-', '')
+         | first | default('') }}
+
+- name: Require a template to record for {{ vm.name }}
+  ansible.builtin.assert:
+    that: rollback_runs.name | length > 0
+    fail_msg: >-
+      {{ vm.name }} was rolled back to {{ rollback_snapshot }}, but neither /etc/nixos/nixpkgs.json nor
+      its tags say which template it runs, so its record wasn't rewritten. Deploy it to record it.
+    quiet: true
+
+- name: Rewrite {{ vm.name }}'s record
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: template-record
+  vars:
+    nixos_base_template: "{{ rollback_runs }}"
+
+- name: Read {{ vm.name }}'s notes
+  community.proxmox.proxmox_vm_info:
+    node: "{{ proxmox_node }}"
+    vmid: "{{ vm.vm_id }}"
+    config: current
+  register: rollback_vm_after
+  delegate_to: localhost
+  become: false
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+
+- name: Drop the undone move from {{ vm.name }}'s notes
+  ansible.builtin.include_role:
+    name: proxmox_vm
+    tasks_from: api-set
+  vars:
+    proxmox_vm_api_vmid: "{{ vm.vm_id }}"
+    proxmox_vm_api_config:
+      description: "{{ rollback_notes_new }}"
+    rollback_notes_old: "{{ (rollback_vm_after.proxmox_vms | first).config.description | default('') }}"
+    rollback_notes_new: "{{ rollback_notes_old | clear_move(rollback_snapshot) }}"
+  when: rollback_notes_new != rollback_notes_old
+
+- name: Look for {{ vm.type }}'s after-reboot steps
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../roles/{{ vm.type }}/tasks/after-reboot.yml"
+  register: rollback_after_reboot
+  delegate_to: localhost
+  become: false
+
+- name: Run {{ vm.type }}'s after-reboot steps
+  ansible.builtin.include_role:
+    name: "{{ vm.type }}"
+    tasks_from: after-reboot
+    apply:
+      become: true
+  when: rollback_after_reboot.stat.exists
+
+- name: Check {{ vm.name }} after the rollback
+  ansible.builtin.include_tasks: move-verify.yml
+  vars:
+    move_verify_release: "{{ rollback_runs.release }}"
+    move_verify_rev: "{{ rollback_runs.rev }}"
+    # They need the facts a deploy sets; verify-network checks the service.
+    move_verify_role: false
+
+- name: Say how {{ vm.name }}'s rollback went
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }} is back as it was at {{ rollback_snapshot }}: {{ rollback_runs.name }}
+      ({{ rollback_runs.release }}). Anything it wrote since was thrown away.
+      {{ 'It passes the checks a rollback can make (units, release, listeners); verify-network.yaml
+      checks its service.' if move_problems | length == 0 else '' }}
+      The snapshot is kept; remove it with qm delsnapshot {{ vm.vm_id }} {{ rollback_snapshot }} once you're sure.
+
+- name: Fail if {{ vm.name }} doesn't pass its checks after the rollback
+  ansible.builtin.fail:
+    msg: "{{ [vm.name ~ ' was rolled back to ' ~ rollback_snapshot ~ ' but fails its checks:'] + move_problems }}"
+  when: move_problems | length > 0

@@ -9,7 +9,9 @@
 #   - nixos-version reports the expected release and revision;
 #   - stateVersion is what it was before the move (/etc/nixos.pre-move);
 #   - nothing listens on a port the type doesn't use (its tasks/ports.yml);
-#   - the role's own checks (its tasks/verify.yml) pass.
+#   - the role's own checks (its tasks/verify.yml) pass. They need the
+#     facts a deploy sets, so a snapshot rollback, which doesn't deploy,
+#     leaves them out (move_verify_role: false).
 
 - name: Wait for {{ vm.name }} to finish starting
   ansible.builtin.command:
@@ -57,7 +59,9 @@
   become: false
 
 - name: Run {{ vm.type }}'s own checks
-  when: move_role_verify.stat.exists
+  when:
+    - move_role_verify.stat.exists
+    - move_verify_role | default(true) | bool
   block:
     - name: Check {{ vm.name }} as a deploy does
       ansible.builtin.include_role:

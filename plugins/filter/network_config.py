@@ -2716,6 +2716,15 @@ def record_move(description, from_template, to_template, date, snapshot):
     return _set_line(description or "", MOVED_RE, line)
 
 
+def clear_move(description, snapshot):
+    """The notes without the nixlab-moved: line, when that move's snapshot
+    is the one the VM was just rolled back to: the move is undone. A line
+    for another snapshot is kept."""
+    if recorded_move(description).get("snapshot") != snapshot:
+        return description or ""
+    return _set_line(description or "", MOVED_RE, "")
+
+
 def recorded_move(description):
     """The host's last move from its notes: {from, to, date, snapshot}, or {}."""
     match = MOVED_RE.search(description or "")
@@ -3784,6 +3793,7 @@ class FilterModule:
             "record_nixpkgs": record_nixpkgs,
             "record_move": record_move,
             "recorded_move": recorded_move,
+            "clear_move": clear_move,
             "template_tag": template_tag,
             "network_config_deploy_order": network_config_deploy_order,
             "network_config_deploy_batches": network_config_deploy_batches,

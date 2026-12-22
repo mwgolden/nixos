@@ -566,5 +566,63 @@ class Rollback(unittest.TestCase):
         self.assertEqual(nt.move_plan({}, T2605, VERSION_2605, update=True)["from_rev"], "")
 
 
+class SnapshotRollback(unittest.TestCase):
+    """F14.9: -e rollback_snapshot=<name>, then the files and the record put right."""
+
+    def setUp(self):
+        self.tasks = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-snapshot-rollback.yml").read_text())
+        self.names = [t["name"] for t in self.tasks]
+        self.plays = yaml.safe_load((ROOT / "playbooks" / "move-template.yaml").read_text())
+
+    def test_only_one_path_runs(self):
+        for play in self.plays[1:4]:
+            stop = next(t for t in play["tasks"] if t.get("ansible.builtin.meta") == "end_play")
+            self.assertEqual(stop["when"], "rollback_snapshot is defined", play["name"])
+        last = self.plays[-1]
+        self.assertEqual(last["tasks"][0]["when"], "rollback_snapshot is not defined")
+        self.assertEqual(last["tasks"][-1]["ansible.builtin.include_tasks"], "tasks/move-snapshot-rollback.yml")
+
+    def test_only_a_move_snapshot_that_exists(self):
+        read = self.tasks[0]["block"]
+        need = next(t for t in read if t["name"].startswith("Require {{ rollback_snapshot }}"))
+        that = need["ansible.builtin.assert"]["that"]
+        self.assertIn("rollback_snapshot is match('^nixlab-pre-')", that)
+        self.assertIn("rollback_snapshot in rollback_names", that)
+        names = [t["name"] for t in read]
+        self.assertLess(names.index(need["name"]), names.index("Roll {{ vm.name }} back to {{ rollback_snapshot }}"))
+        roll = next(t for t in read if "community.proxmox.proxmox_snap" in t)["community.proxmox.proxmox_snap"]
+        self.assertEqual(roll["state"], "rollback")
+
+    def test_files_then_record_then_checks(self):
+        order = ["Make sure this is VM {{ vm.vm_id }}", "Put {{ vm.name }}'s /etc/nixos back",
+                 "Read what {{ vm.name }} records it runs", "Rewrite {{ vm.name }}'s record",
+                 "Drop the undone move from {{ vm.name }}'s notes", "Run {{ vm.type }}'s after-reboot steps",
+                 "Check {{ vm.name }} after the rollback"]
+        self.assertEqual([n for n in self.names if n in order], order)
+        check = self.tasks[self.names.index("Check {{ vm.name }} after the rollback")]
+        self.assertIs(check["vars"]["move_verify_role"], False)
+        record = self.tasks[self.names.index("Rewrite {{ vm.name }}'s record")]
+        self.assertEqual(record["vars"]["nixos_base_template"], "{{ rollback_runs }}")
+
+    def test_the_snapshot_is_kept(self):
+        snaps = [t for t in self.tasks[0]["block"] if "community.proxmox.proxmox_snap" in t]
+        self.assertEqual([t["community.proxmox.proxmox_snap"]["state"] for t in snaps], ["rollback"])
+
+    def test_role_checks_are_optional(self):
+        verify = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-verify.yml").read_text())
+        role = next(t for t in verify if t.get("name") == "Run {{ vm.type }}'s own checks")
+        self.assertIn("move_verify_role | default(true) | bool", role["when"])
+
+    def test_clear_move(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("nc_rb", ROOT / "plugins" / "filter" / "network_config.py")
+        nc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(nc)
+        notes = nc.record_move("nixlab-address: x on vmbr2", "nixos-2605", "nixos-2611", "2026-12-22", "s1")
+        self.assertEqual(nc.clear_move(notes, "s1"), "nixlab-address: x on vmbr2")
+        self.assertEqual(nc.clear_move(notes, "s0"), notes)
+        self.assertEqual(nc.clear_move("", "s1"), "")
+
+
 if __name__ == "__main__":
     unittest.main()
