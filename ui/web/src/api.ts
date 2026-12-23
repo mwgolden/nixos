@@ -690,6 +690,7 @@ export interface Session {
   accounts?: boolean;
   user?: string;
   role?: "admin" | "operator" | "viewer";
+  asks_code?: boolean; // false: the login's code counts for the session
 }
 
 // Sent when a request finds the session gone, so the app shows the login page.

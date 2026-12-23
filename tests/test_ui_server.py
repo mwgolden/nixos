@@ -37,6 +37,14 @@ BASE = f"http://127.0.0.1:{PORT}"
 ORIGIN = {"Origin": BASE}
 
 
+def ask_again(test):
+    """Sessions whose login code doesn't count (access.LOGIN_STEPS_UP off),
+    for the tests of asking again."""
+    patcher = unittest.mock.patch("ui.server.access.LOGIN_STEPS_UP", False)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
 def make_accounts(repo):
     """An admin account, admin / PASSWORD, with TOTP secret SECRET."""
     accounts = Accounts(pathlib.Path(repo) / "ui-state" / "users.json")
@@ -678,6 +686,7 @@ class MoveApi(UiTestCase):
     """F15.3: the template-move run kind."""
 
     def setUp(self):
+        ask_again(self)
         super().setUp()
         self.sign_in()
         site = self.repo / "networks" / "site" / "templates.yaml"
@@ -1039,10 +1048,48 @@ class Roles(UiTestCase):
         self.assertEqual(needed_role("DELETE", "/api/accounts/bob"), "admin")
 
 
+class LoginCodeCounts(UiTestCase):
+    """By default the code given at login counts for the whole session."""
+
+    def setUp(self):
+        super().setUp()
+        self.sign_in()
+
+    def test_destroy_asks_no_code(self):
+        # A wrong confirmation: past the code check it stops there (400), not at it (403).
+        response = self.client.post("/api/runs", json={"action": "destroy-network", "network": "lab", "confirm": "x"},
+                                    headers=ORIGIN)
+        self.assertEqual(response.status_code, 400, response.text)
+
+    def test_still_after_the_window(self):
+        from ui.server import access
+        with unittest.mock.patch.object(access, "STEP_UP_WINDOW", -1):
+            response = self.client.post("/api/runs", json={"action": "destroy-network", "network": "lab", "confirm": "x"},
+                                        headers=ORIGIN)
+        self.assertEqual(response.status_code, 400, response.text)
+
+    def test_session_says_so(self):
+        self.assertFalse(self.client.get("/api/session").json()["asks_code"])
+
+    def test_off_the_session_asks(self):
+        ask_again(self)  # read when a session starts
+        self.client.post("/api/logout", headers=ORIGIN)
+        self.sign_in_again()
+        self.assertTrue(self.client.get("/api/session").json()["asks_code"])
+
+    def sign_in_again(self):
+        # The login before used this step's code; the next step's is fresh.
+        code = totp.code_at(SECRET, totp.step_at() + 1)
+        response = self.client.post("/api/login", json={"name": "admin", "password": PASSWORD, "code": code},
+                                    headers=ORIGIN)
+        self.assertEqual(response.status_code, 200, response.text)
+
+
 class AskingAgain(UiTestCase):
     """Destroys and a template rebuild need a fresh code, good for a while."""
 
     def setUp(self):
+        ask_again(self)
         super().setUp()
         self.sign_in()
 
@@ -1096,6 +1143,7 @@ class AskingAgain(UiTestCase):
 
 class AccountsApi(UiTestCase):
     def setUp(self):
+        ask_again(self)
         super().setUp()
         self.sign_in()
         self.fresh = totp.code_at(SECRET, totp.step_at() + 1)  # the admin's, for asking again

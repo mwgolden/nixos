@@ -77,10 +77,10 @@ Reuse these before writing new CSS:
 - **Hide what the role can't do** with `useCan("operator")` or `useCan("admin")` from `Role.tsx`. This only shapes the page. The server enforces it (`ui/server/access.py`). **A new action needs its server-side check and a test in `tests/test_ui_*.py`**, not just a hidden button.
 - **Destroying VMs, rebuilding the template, and other irreversible admin actions** follow the existing flow:
   1. The button is `button.danger`, disabled until the header's **Allow destroy** switch (`DestroyArmed`) is on, with `title={DESTROY_OFF_TITLE}` while it's off.
-  2. `ConfirmDialog` from `Runs.tsx`: type the name, plus a fresh TOTP code. The safe button comes first and says what you keep ("Keep it"). The dangerous one names the action ("Destroy lab").
+  2. `ConfirmDialog` from `Runs.tsx`: type the name, plus a fresh TOTP code when the session asks for one. The safe button comes first and says what you keep ("Keep it"). The dangerous one names the action ("Destroy lab").
   3. Turn the switch off again once the action starts.
 - **Secrets never reach the browser.** Unseal keys, tokens and `init.json` stay on the server. Passwords and TOTP codes go to the server once and are never stored in state longer than the form needs them. Don't log responses to the console.
-- Destructive or account-changing admin actions ask for a fresh TOTP code (`autoComplete="one-time-code"`, `inputMode="numeric"`).
+- Destructive or account-changing admin actions can ask for a fresh TOTP code (`autoComplete="one-time-code"`, `inputMode="numeric"`). By default the login's code counts for the session (`LOGIN_STEPS_UP` in `ui/server/access.py`), and `/api/session` says `asks_code: false`: show a code field only when `useAsksCode()` (`Role.tsx`) is true, and don't require one otherwise.
 
 ## Writing on the page
 

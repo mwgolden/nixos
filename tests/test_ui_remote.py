@@ -30,7 +30,7 @@ try:
 except ImportError as err:
     raise unittest.SkipTest(f"UI server libraries missing: {err}")
 
-from tests.test_ui_server import (BASE, ORIGIN, PASSWORD, PORT, SECRET, FakeProxmox, log_in,  # noqa: E402
+from tests.test_ui_server import (BASE, ask_again, ORIGIN, PASSWORD, PORT, SECRET, FakeProxmox, log_in,  # noqa: E402
                                   make_accounts, make_repo)
 
 IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@t"]
@@ -160,6 +160,7 @@ class TestInTheUI(unittest.TestCase):
     """/api/remote, admins only, changes with a fresh code."""
 
     def setUp(self):
+        ask_again(self)
         self.root = make_repo()
         self.addCleanup(shutil.rmtree, self.root)
         (self.root / "roles").symlink_to(ROOT / "roles")

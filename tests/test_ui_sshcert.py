@@ -14,6 +14,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -30,6 +31,14 @@ except ImportError as err:  # the UI's libraries aren't installed
 
 BASE = "http://127.0.0.1:8470"
 ORIGIN = {"Origin": BASE}
+
+
+def ask_again(test):
+    """Sessions whose login code doesn't count (access.LOGIN_STEPS_UP off),
+    for the tests of asking again."""
+    patcher = unittest.mock.patch("ui.server.access.LOGIN_STEPS_UP", False)
+    patcher.start()
+    test.addCleanup(patcher.stop)
 
 
 def pack(*fields):
@@ -273,6 +282,7 @@ class FakeSealed:
 
 class TestUnseal(SshCertTestCase):
     def setUp(self):
+        ask_again(self)
         super().setUp()
         (self.repo / "secrets" / "home" / "openbao-init.json").write_text(
             '{"unseal_keys_b64": ["KEY1", "KEY2"], "root_token": "ROOT"}')

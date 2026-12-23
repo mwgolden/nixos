@@ -33,6 +33,14 @@ try:
 except ImportError as err:
     raise unittest.SkipTest(f"UI server libraries missing: {err}")
 
+def ask_again(test):
+    """Sessions whose login code doesn't count (access.LOGIN_STEPS_UP off),
+    for the tests of asking again."""
+    patcher = unittest.mock.patch("ui.server.access.LOGIN_STEPS_UP", False)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
 class Settings(dict):
     """The UI's settings as LiveSettings gives them: the Proxmox names, and
     the default template."""
@@ -787,6 +795,7 @@ class IsoRuns(unittest.TestCase):
 
 class BuildApi(unittest.TestCase):
     def setUp(self):
+        ask_again(self)
         self.repo = make_repo()
         self.addCleanup(shutil.rmtree, self.repo)
         proxmox, _ = make_proxmox(self.repo, ALL, "zfspool")

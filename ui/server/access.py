@@ -52,6 +52,9 @@ ADMIN_ACTIONS = {"destroy-host", "destroy-network", "template-build", "template-
 # Asking again: a fresh code from the authenticator app before a destroy, a
 # template rebuild, unsealing or an account change, good for this long.
 STEP_UP_WINDOW = 300
+# The code given at login counts for the whole session, so a session doesn't
+# ask again. The typed name and the Allow destroy switch still guard destroys.
+LOGIN_STEPS_UP = True
 
 
 def step_up_needed(action, options):
@@ -86,8 +89,9 @@ def local_hosts(port, names=()):
 
 
 class Sessions:
-    def __init__(self, idle=IDLE, longest=LONGEST, clock=time.time):
+    def __init__(self, idle=IDLE, longest=LONGEST, clock=time.time, login_steps_up=None):
         self.idle, self.longest, self.clock = idle, longest, clock
+        self.login_steps_up = login_steps_up  # None: LOGIN_STEPS_UP
         self.lock = threading.Lock()
         self.items = {}
 
@@ -95,7 +99,8 @@ class Sessions:
         sid = secrets.token_urlsafe(32)
         now = self.clock()
         with self.lock:
-            self.items[sid] = {"user": user, "role": role, "created": now, "seen": now, "stepped_up": 0}
+            self.items[sid] = {"user": user, "role": role, "created": now, "seen": now, "stepped_up": 0,
+                               "login_stepped_up": LOGIN_STEPS_UP if self.login_steps_up is None else self.login_steps_up}
         return sid
 
     def get(self, sid, touch=True):
@@ -115,9 +120,11 @@ class Sessions:
             return dict(session, id=sid)
 
     def stepped_up(self, sid):
-        """Whether the session gave a fresh code within STEP_UP_WINDOW."""
+        """Whether the session's login code counts (LOGIN_STEPS_UP), or it
+        gave a fresh code within STEP_UP_WINDOW."""
         session = self.get(sid, touch=False)
-        return bool(session) and self.clock() - session["stepped_up"] <= STEP_UP_WINDOW
+        return bool(session) and (session.get("login_stepped_up", False)
+                                  or self.clock() - session["stepped_up"] <= STEP_UP_WINDOW)
 
     def update(self, sid, **changes):
         with self.lock:

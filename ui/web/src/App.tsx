@@ -7,7 +7,7 @@ import { DESTROY_OFF_TITLE, DestroyArmed, DestroySwitch } from "./Destroy";
 import { EditorPage } from "./Editor";
 import { LoginPage } from "./Login";
 import { OpenBaoStatus } from "./OpenBao";
-import { RoleContext, useCan } from "./Role";
+import { AsksCode, RoleContext, useCan } from "./Role";
 import { ReleasesPage } from "./Releases";
 import { RepoStatus } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
@@ -61,6 +61,7 @@ export function App() {
   const logout = () => api.logout().finally(() => { setArmed(false); setSession({ signed_in: false, accounts: true }); });
   return (
     <RoleContext.Provider value={session.role ?? "viewer"}>
+    <AsksCode.Provider value={session.asks_code !== false}>
     <DestroyArmed.Provider value={{ armed, setArmed }}>
     <RunConsoleProvider>
     <div className={`shell${route[0] === "networks" && route[1] && route[2] !== "edit" ? " wide" : ""}`}>
@@ -112,6 +113,7 @@ export function App() {
     </div>
     </RunConsoleProvider>
     </DestroyArmed.Provider>
+    </AsksCode.Provider>
     </RoleContext.Provider>
   );
 }

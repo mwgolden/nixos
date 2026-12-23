@@ -4,6 +4,7 @@
 // own (ui/server/app.py, step_up), unless you gave one in the last minutes.
 
 import { useEffect, useState } from "react";
+import { useAsksCode } from "./Role";
 import { api, type AccountsState } from "./api";
 
 function when(seconds: number) {
@@ -14,6 +15,7 @@ export function AccountsPage() {
   const [state, setState] = useState<AccountsState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [code, setCode] = useState("");
+  const asksCode = useAsksCode();
   const [enrol, setEnrol] = useState<{ secret: string; uri: string; qr_svg: string | null } | null>(null);
   const [name, setName] = useState("");
   const [role, setRole] = useState("operator");
@@ -40,14 +42,15 @@ export function AccountsPage() {
     <>
       <div className="page-head"><h1>Accounts</h1></div>
       <p className="lede">
-        The UI's own accounts, kept on the machine it runs on. Changes here ask for a fresh code from your own
-        authenticator app. A lost password or app is reset there: <code>./ui.sh user reset &lt;name&gt;</code>.
+        The UI's own accounts, kept on the machine it runs on.{asksCode && " Changes here ask for a fresh code from your own authenticator app."} A lost password or app is reset there: <code>./ui.sh user reset &lt;name&gt;</code>.
       </p>
-      <div className="field" style={{ maxWidth: 280 }}>
-        <label htmlFor="my-code">Your code, for the change you make next</label>
-        <input id="my-code" value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={8}
-               autoComplete="one-time-code" />
-      </div>
+      {asksCode && (
+        <div className="field" style={{ maxWidth: 280 }}>
+          <label htmlFor="my-code">Your code, for the change you make next</label>
+          <input id="my-code" value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={8}
+                 autoComplete="one-time-code" />
+        </div>
+      )}
       {error && <div className="notice error" role="alert">{error}</div>}
 
       {state && (
