@@ -1,4 +1,4 @@
-// Where edge labels go (docs/plans/NETWORK-MAP-LOOK.md 2.3): on a run of
+// Where edge labels go (docs/plans/completed/NETWORK-MAP-LOOK.md 2.3): on a run of
 // their trace, longest first, nudged along it until they touch nothing
 // placed before them. Pure functions, no DOM.
 

@@ -1,4 +1,4 @@
-// Cables as circuit-board traces (docs/plans/NETWORK-MAP-LOOK.md 2.3):
+// Cables as circuit-board traces (docs/plans/completed/NETWORK-MAP-LOOK.md 2.3):
 // straight runs, right-angle bends with rounded corners, parallel lanes.
 // Pure functions, no DOM, like layout.ts.
 //

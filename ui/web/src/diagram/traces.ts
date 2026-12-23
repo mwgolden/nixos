@@ -1,4 +1,4 @@
-// The network's links as traces between ports (docs/plans/NETWORK-MAP-LOOK.md
+// The network's links as traces between ports (docs/plans/completed/NETWORK-MAP-LOOK.md
 // 2.3): upstream → the router's WAN jack, the router's LAN and DMZ jacks →
 // their group's bus, and a drop from each bus to each host's jack. On a home
 // network the gateway feeds the bus. Pure functions, no DOM: ports and buses

@@ -290,7 +290,7 @@ class Diagram(unittest.TestCase):
                                 "lines": ["home.gitea", "gitea, 192.168.1.14"], "pending": False,
                                 "network": "home", "host": "home.gitea", "name": "gitea", "type": "gitea",
                                 "deployed": True,
-                                # The structured fields beside the lines (docs/plans/NETWORK-MAP-LOOK.md 2.6).
+                                # The structured fields beside the lines (docs/plans/completed/NETWORK-MAP-LOOK.md 2.6).
                                 "vm_id": 114, "ip": "192.168.1.14", "fqdn": "gitea.home.arpa", "zone": "lan",
                                 "ports": [], "services": [],
                                 "hardware": {"cpu": None, "cores": None, "memory_mb": None, "data_disk_gb": 40,

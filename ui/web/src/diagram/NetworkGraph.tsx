@@ -514,7 +514,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
         {/* Nothing is drawn until the text can be measured in the map's fonts. */}
         <g className={`g-level-${level}`} transform={transform.toString()}>{fonts > 0 && content}</g>
       </svg>
-      {/* Panels fixed on the canvas (docs/plans/NETWORK-MAP-LOOK.md 2.5), HTML over the SVG like the minimap. */}
+      {/* Panels fixed on the canvas (docs/plans/completed/NETWORK-MAP-LOOK.md 2.5), HTML over the SVG like the minimap. */}
       <MapTitle model={model} />
       <div className="map-side" ref={sideRef}>
         <MapNetworks model={model} />

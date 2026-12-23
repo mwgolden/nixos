@@ -315,7 +315,7 @@ class Model(unittest.TestCase):
 
 
 class Fields(unittest.TestCase):
-    """The structured fields beside each node's lines (docs/plans/NETWORK-MAP-LOOK.md 2.6)."""
+    """The structured fields beside each node's lines (docs/plans/completed/NETWORK-MAP-LOOK.md 2.6)."""
 
     def nodes(self, network, configure=full):
         inv = inventory(configure)
@@ -362,7 +362,7 @@ class Fields(unittest.TestCase):
 
 
 class ServicesAndHardware(unittest.TestCase):
-    """services and hardware on host nodes (docs/plans/NETWORK-MAP-LOOK.md 2.6, M5.2)."""
+    """services and hardware on host nodes (docs/plans/completed/NETWORK-MAP-LOOK.md 2.6, M5.2)."""
 
     def nodes(self, configure=full, network="lab"):
         inv = inventory(configure)
@@ -421,7 +421,7 @@ class ServicesAndHardware(unittest.TestCase):
 
 
 class RouterAndGroups(unittest.TestCase):
-    """The router's interfaces and the groups' fields (docs/plans/NETWORK-MAP-LOOK.md 2.6, M5.3)."""
+    """The router's interfaces and the groups' fields (docs/plans/completed/NETWORK-MAP-LOOK.md 2.6, M5.3)."""
 
     def model(self, network, configure=None):
         inv = inventory(configure) if configure else inventory()

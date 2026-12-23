@@ -1,4 +1,4 @@
-// The icon on each card (docs/plans/NETWORK-MAP-LOOK.md 2.4): a host type's
+// The icon on each card (docs/plans/completed/NETWORK-MAP-LOOK.md 2.4): a host type's
 // brand icon where there is one, bundled from homarr-labs/dashboard-icons
 // (icons/NOTICE), else a plain glyph for its kind, drawn in the zone's
 // colour. The SVGs are imported, so they're in the build: nothing is fetched

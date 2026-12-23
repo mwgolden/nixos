@@ -148,7 +148,7 @@ export interface DiagramNode {
   network?: string; // router_ref, upstream and upstream_host: the network it opens
   reached_from?: string[]; // isolated networks whose upstream rules name this host
   deploy_blocked?: string[]; // why deploying it stops, though the files are valid
-  // Structured fields beside lines (network_diagram_model, docs/plans/NETWORK-MAP-LOOK.md 2.6): on hosts,
+  // Structured fields beside lines (network_diagram_model, docs/plans/completed/NETWORK-MAP-LOOK.md 2.6): on hosts,
   // the router, router_ref and upstream_host. Older models lack them; the UI falls back to lines.
   vm_id?: number;
   ip?: string; // a router_ref's: its WAN address

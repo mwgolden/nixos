@@ -222,7 +222,7 @@ def _hardware(h):
 
 
 def _host_fields(h, net):
-    """The structured fields of a host's node (docs/plans/NETWORK-MAP-LOOK.md
+    """The structured fields of a host's node (docs/plans/completed/NETWORK-MAP-LOOK.md
     2.6), beside its lines: the UI draws cards from these."""
     return {"vm_id": h["vm_id"], "ip": h["ip"], "fqdn": _fqdn(h), "type": h["type"],
             "zone": h.get("zone") or "lan", "ports": _port_fields(_service_ports(h, net)),

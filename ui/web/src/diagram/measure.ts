@@ -1,5 +1,5 @@
 // Text widths for the topology map, measured rather than guessed
-// (docs/plans/NETWORK-MAP-LOOK.md 2.2). A canvas 2D context's measureText
+// (docs/plans/completed/NETWORK-MAP-LOOK.md 2.2). A canvas 2D context's measureText
 // gives the width of a string in a CSS font; widths are cached per font and
 // text. The map's fonts (Fira Sans, Fira Code, public/fonts) must be loaded
 // before measuring, or the widths are the fallback font's: loadMapFonts()

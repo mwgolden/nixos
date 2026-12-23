@@ -5,7 +5,7 @@
 // their hosts. A home network is one box with its gateway, hosts
 // and the routers of isolated networks on it.
 //
-// portsOf gives the jacks cables end at (docs/plans/NETWORK-MAP-LOOK.md 2.3):
+// portsOf gives the jacks cables end at (docs/plans/completed/NETWORK-MAP-LOOK.md 2.3):
 // the router's interfaces, each host's NIC, and each group's bus.
 
 import type { DiagramEdge, DiagramModel, DiagramNode } from "../api";

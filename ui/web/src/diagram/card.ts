@@ -1,4 +1,4 @@
-// What a node's card shows (docs/plans/NETWORK-MAP-LOOK.md 2.2): a header of
+// What a node's card shows (docs/plans/completed/NETWORK-MAP-LOOK.md 2.2): a header of
 // name · type with the VM ID on the right, mono lines (addresses), then the
 // other lines, in its zone's colour. Pure functions, no DOM.
 //
@@ -137,7 +137,7 @@ function linesCard(n: DiagramNode): Card {
 }
 
 /**
- * How much a card shows (docs/plans/NETWORK-MAP-LOOK.md 2.2): 1, the header
+ * How much a card shows (docs/plans/completed/NETWORK-MAP-LOOK.md 2.2): 1, the header
  * only; 2, with its addresses and its ports; 3, everything (and, from M5,
  * the SERVICES and HARDWARE tiles).
  */

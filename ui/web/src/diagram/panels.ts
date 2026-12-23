@@ -1,4 +1,4 @@
-// What the panels on the canvas say (docs/plans/NETWORK-MAP-LOOK.md 2.5).
+// What the panels on the canvas say (docs/plans/completed/NETWORK-MAP-LOOK.md 2.5).
 // Pure functions, no DOM. The Networks panel takes the groups' fields
 // (cidr, bridge, gateway) where the model has them, and otherwise reads the
 // lines written for the diagrams: "LAN 10.1.0.0/24 on vmbr1", and the
