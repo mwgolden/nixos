@@ -739,12 +739,28 @@ dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6
 .map-title { left: 10px; top: 10px; display: flex; flex-direction: column; max-width: 40%; }
 .map-title strong { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .map-panel h4 { margin: 0 0 4px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--map-section); }
-.map-networks { right: 10px; top: 46px; max-width: 280px; }
+/* The right-hand column: Networks, then the Legend. */
+.map-side { position: absolute; right: 10px; top: 46px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: 280px; }
+.map-side .map-panel { position: static; }
+.map-networks { max-width: 280px; }
 .map-networks ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .map-networks li { --zone: var(--zone-other); }
 .map-zone-name { font-weight: 600; color: var(--zone); margin-right: 6px; }
 .map-networks code { font-family: var(--mono); font-size: 11px; color: var(--map-mono); }
 .map-networks li > div { font-size: 11px; }
+.map-legend ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 11px; }
+.map-legend li { display: flex; align-items: center; gap: 6px; }
+.map-legend-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.map-legend-close { border: 0; background: transparent; color: var(--muted); padding: 0 2px; font-size: 14px; line-height: 1; }
+.map-legend-open { font-size: 11px; padding: 3px 10px; }
+.map-legend-line .g-trace-line { stroke-width: 2.5; }
+.map-legend-line .g-trace:not(.kind-link) .g-trace-line { stroke-width: 1.6; }
+.map-legend-mark {
+  font-size: 9px; font-weight: 600; letter-spacing: 0.04em; padding: 0 6px; border-radius: 999px;
+  border: 1px solid var(--warn); background: var(--warn-bg); color: var(--warn);
+}
+.map-legend-mark.mark-added { border-color: var(--accent); background: var(--map-new-bg); color: var(--accent); }
+.map-legend-mark.mark-blocked { border-color: var(--bad); background: var(--bad-bg); color: var(--bad); }
 @media (max-width: 700px) { .map-networks { display: none; } }
 .graph-search input {
   font: inherit; font-size: 0.85em; padding: 4px 8px; width: 170px; border: 1px solid var(--border); border-radius: 6px;

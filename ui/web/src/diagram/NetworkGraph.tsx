@@ -81,6 +81,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   const boxRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
+  const sideRef = useRef<HTMLDivElement>(null);
   const fittedFor = useRef<string | null>(null);
   // Set once the user zooms or pans; until then the view refits when the box changes size.
   const moved = useRef(false);
@@ -198,12 +199,15 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
     const z = zoomRef.current;
     const mid = bounds(boxesAt.get(2)!.values());
     if (!z || !mid || !size) return;
-    // The panels along the top (title, search, networks) get a band of their own.
+    // The panels along the top (title, search) get a band of their own, and on a wide box the
+    // column on the right (Networks, Legend) keeps its width clear too.
     const h = size.h - FIT_TOP - FIT_PAD;
-    const k = Math.max(SCALE[0], Math.min(1.25, (size.w - 2 * FIT_PAD) / mid.w, h / mid.h));
+    const side = size.w > 900 ? (sideRef.current?.offsetWidth ?? 0) : 0;
+    const w = size.w - 2 * FIT_PAD - (side ? side + 10 : 0);
+    const k = Math.max(SCALE[0], Math.min(1.25, w / mid.w, h / mid.h));
     const shown = detail === "compact" ? 1 : detail === "full" ? 3 : levelFor(k, 2);
     const b = bounds(boxesAt.get(shown)!.values())!;
-    const x = (size.w - b.w * k) / 2 - b.x * k;
+    const x = FIT_PAD + (w - b.w * k) / 2 - b.x * k;
     const y = FIT_TOP + (h - b.h * k) / 2 - b.y * k;
     moved.current = false;
     skipAnchor.current = shown !== level;
@@ -510,7 +514,10 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
       </svg>
       {/* Panels fixed on the canvas (docs/plans/NETWORK-MAP-LOOK.md 2.5), HTML over the SVG like the minimap. */}
       <MapTitle model={model} />
-      <MapNetworks model={model} />
+      <div className="map-side" ref={sideRef}>
+        <MapNetworks model={model} />
+        <MapLegend model={model} uid={uid} uses={showUses} marks={marks} />
+      </div>
       <div className="graph-controls">
         <button type="button" onClick={() => zoomBy(1.25)} title="Zoom in (+)" aria-label="Zoom in">+</button>
         <button type="button" onClick={() => zoomBy(0.8)} title="Zoom out (−)" aria-label="Zoom out">−</button>
@@ -744,6 +751,73 @@ function MapNetworks({ model }: { model: DiagramModel }) {
             {r.details.length > 0 && <div className="muted">{r.details.join(" · ")}</div>}
           </li>
         ))}
+      </ul>
+    </section>
+  );
+}
+
+const LEGEND_KEY = "nixlab.legend";
+
+/**
+ * The Legend, under the Networks panel: each edge style on the map, drawn with the same classes, path and
+ * markers as the real traces, the state dots, and the marks in use. Collapses to a button, remembered per browser.
+ */
+function MapLegend({ model, uid, uses, marks }: { model: DiagramModel; uid: string; uses: boolean; marks?: Map<string, Mark> }) {
+  const [open, setOpen] = useState(() => localStorage.getItem(LEGEND_KEY) !== "closed");
+  const toggle = () => setOpen((o) => { localStorage.setItem(LEGEND_KEY, o ? "closed" : "open"); return !o; });
+  if (!open) {
+    return <button type="button" className="map-legend-open" onClick={toggle} aria-expanded={false}>Legend</button>;
+  }
+  const has = (kind: DiagramEdge["kind"]) => model.edges.some((e) => e.kind === kind);
+  const vpn = model.nodes.some((n) => n.kind === "vpn");
+  const zones = [...new Set(networkRows(model).map((r) => r.zone).filter((z) => z !== "vpn"))];
+  const line = (cls: string, marker?: string) => {
+    const d = pathOf([[2, 7], [34, 7]]);
+    return (
+      <svg className="map-legend-line" width={36} height={14} aria-hidden="true">
+        <g className={`g-trace ${cls}`}>
+          <path className="g-trace-under" d={d} />
+          <path className="g-trace-line" d={d} markerEnd={marker && `url(#${uid}-${marker})`} />
+        </g>
+      </svg>
+    );
+  };
+  const dot = (state: string) => (
+    <svg className="map-legend-dot" width={14} height={14} aria-hidden="true">
+      {state === "stopped" ? <rect className={`g-dot state-${state}`} x={2.5} y={2.5} width={9} height={9} rx={1.5} />
+        : <circle className={`g-dot state-${state}`} cx={7} cy={7} r={4.5} />}
+    </svg>
+  );
+  const used = new Set(marks?.values() ?? []);
+  const blocked = model.nodes.some((n) => n.deploy_blocked?.length);
+  return (
+    <section className="map-panel map-legend" aria-label="Legend">
+      <div className="map-legend-head">
+        <h4>Legend</h4>
+        <button type="button" className="map-legend-close" onClick={toggle} aria-expanded={true} title="Hide the legend">×</button>
+      </div>
+      <ul>
+        <li>
+          <svg className="map-legend-line" width={36} height={4 + 5 * zones.length} aria-hidden="true">
+            {zones.map((z, i) => {
+              const d = pathOf([[2, 4 + 5 * i], [34, 4 + 5 * i]]);
+              return <g key={z} className={`g-trace kind-link zone-${z}`}><path className="g-trace-line" d={d} /></g>;
+            })}
+          </svg>
+          network link, in its zone's colour
+        </li>
+        {has("flow") && <li>{line("kind-flow", "flow")} allowed traffic</li>}
+        {has("blocked") && <li>{line("kind-blocked", "blocked")} blocked</li>}
+        {has("uses") && uses && <li>{line("kind-uses", "uses")} uses (a host's uses: entry)</li>}
+        {vpn && <li>{line("kind-flow vpn zone-vpn", "flow")} VPN</li>}
+        <li>{dot("running")} running</li>
+        <li>{dot("stopped")} deployed, not running</li>
+        <li>{dot("missing")} not deployed</li>
+        <li>{dot("unknown")} state unknown</li>
+        {used.has("added") && <li><span className="map-legend-mark mark-added">UNSAVED</span> in the draft, not saved</li>}
+        {used.has("changed") && <li><span className="map-legend-mark">EDITED</span> changed in the draft</li>}
+        {used.has("pending") && <li><span className="map-legend-mark">NOT APPLIED</span> settings saved, not deployed</li>}
+        {blocked && <li><span className="map-legend-mark mark-blocked">WON'T DEPLOY</span> a use its router drops</li>}
       </ul>
     </section>
   );

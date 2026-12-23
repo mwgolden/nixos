@@ -581,19 +581,6 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                        canEdit={canOperate} canRun={canRun} onDeploy={deployHost}
                        pins={pins} onPinsChange={canOperate ? savePins : undefined}
                        lastDeploy={lastDeploy} menuFor={menuFor} />
-            <ul className="legend">
-              <li><span className="dot state-running" /> running</li>
-              <li><span className="dot state-stopped" /> deployed, not running</li>
-              <li><span className="dot state-missing" /> not deployed</li>
-              <li><span className="line link" /> network connection</li>
-              <li><span className="line flow" /> allowed traffic (hover for details)</li>
-              <li><span className="line blocked" /> blocked</li>
-              {shown?.model.edges.some((e) => e.kind === "uses") && <li><span className="line uses" /> uses (a host's uses: entry)</li>}
-              {blockedHosts.length > 0 && <li><span className="badge bad">won't deploy</span> a use its router drops</li>}
-              {(d.app_settings_pending ?? []).length > 0 && (
-                <li><span className="badge warn">not applied</span> application settings saved, not deployed yet</li>
-              )}
-            </ul>
           </>
         )}
       </section>
