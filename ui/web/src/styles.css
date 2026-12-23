@@ -731,6 +731,13 @@ dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6
 
 /* Search, overlay and the host menu, on the topology */
 .graph-search { position: absolute; top: 10px; right: 10px; display: flex; align-items: center; gap: 6px; }
+/* Panels on the canvas (NetworkGraph's MapTitle, MapNetworks, MapLegend): fixed to the view, not the zoom. */
+.map-panel {
+  position: absolute; z-index: 5; background: color-mix(in srgb, var(--map-panel) 92%, transparent);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 12px; line-height: 1.4;
+}
+.map-title { left: 10px; top: 10px; display: flex; flex-direction: column; max-width: 40%; }
+.map-title strong { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .graph-search input {
   font: inherit; font-size: 0.85em; padding: 4px 8px; width: 170px; border: 1px solid var(--border); border-radius: 6px;
   background: var(--surface); color: var(--text);
@@ -742,7 +749,7 @@ dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6
 .g-node.ov-ok .g-body { fill: var(--ok-bg); stroke: var(--ok); }
 .g-node.ov-failed .g-body { fill: var(--bad-bg); stroke: var(--bad); stroke-width: 2; }
 .g-node.ov-never .g-body { fill: var(--code-bg); }
-.graph-legend { position: absolute; left: 10px; top: 10px; margin: 0; padding: 4px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.graph-legend { position: absolute; left: 10px; top: 64px; margin: 0; padding: 4px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; border: 1px solid var(--border); }
 .swatch.ov-ok { background: var(--ok-bg); border-color: var(--ok); } .swatch.ov-failed { background: var(--bad-bg); border-color: var(--bad); border-width: 2px; } .swatch.ov-never { background: var(--code-bg); }
 .host-menu {

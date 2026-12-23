@@ -27,6 +27,7 @@ import type { HostActivity } from "../RunConsole";
 
 const SCALE: [number, number] = [0.25, 3];
 const FIT_PAD = 24;
+const FIT_TOP = 64; // under the title panel
 const MINI_W = 180;
 const MINI_H = 120;
 const GRID = 24;
@@ -196,11 +197,13 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
     const z = zoomRef.current;
     const mid = bounds(boxesAt.get(2)!.values());
     if (!z || !mid || !size) return;
-    const k = Math.max(SCALE[0], Math.min(1.25, (size.w - 2 * FIT_PAD) / mid.w, (size.h - 2 * FIT_PAD) / mid.h));
+    // The panels along the top (title, search, networks) get a band of their own.
+    const h = size.h - FIT_TOP - FIT_PAD;
+    const k = Math.max(SCALE[0], Math.min(1.25, (size.w - 2 * FIT_PAD) / mid.w, h / mid.h));
     const shown = detail === "compact" ? 1 : detail === "full" ? 3 : levelFor(k, 2);
     const b = bounds(boxesAt.get(shown)!.values())!;
     const x = (size.w - b.w * k) / 2 - b.x * k;
-    const y = (size.h - b.h * k) / 2 - b.y * k;
+    const y = FIT_TOP + (h - b.h * k) / 2 - b.y * k;
     moved.current = false;
     skipAnchor.current = shown !== level;
     select(svgRef.current!).call(z.transform, zoomIdentity.translate(x, y).scale(k));
@@ -504,6 +507,8 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
         {/* Nothing is drawn until the text can be measured in the map's fonts. */}
         <g className={`g-level-${level}`} transform={transform.toString()}>{fonts > 0 && content}</g>
       </svg>
+      {/* Panels fixed on the canvas (docs/plans/NETWORK-MAP-LOOK.md 2.5), HTML over the SVG like the minimap. */}
+      <MapTitle model={model} />
       <div className="graph-controls">
         <button type="button" onClick={() => zoomBy(1.25)} title="Zoom in (+)" aria-label="Zoom in">+</button>
         <button type="button" onClick={() => zoomBy(0.8)} title="Zoom out (−)" aria-label="Zoom out">−</button>
@@ -705,6 +710,19 @@ function CardIcon({ icon, x, y }: { icon: Icon; x: number; y: number }) {
         </>
       )}
     </g>
+  );
+}
+
+/** The title panel, top left: the network's name and what kind of network it is. */
+function MapTitle({ model }: { model: DiagramModel }) {
+  const upstream = model.nodes.find((n) => n.kind === "upstream")?.network;
+  return (
+    <div className="map-panel map-title">
+      <strong>{model.network}</strong>
+      <span className="muted small">
+        {model.type === "home" ? "Home network" : `Isolated network${upstream ? `, on ${upstream}` : ""}`}
+      </span>
+    </div>
   );
 }
 
