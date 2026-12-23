@@ -163,10 +163,12 @@ td.wrap { white-space: normal; }
   --map-bg: #f6f8fa; --map-grid: #d5dbe3;
   --map-panel: #ffffff; --map-panel2: #f0f3f7; --map-chip: #e8edf3; --map-border: #c9d1db;
   --map-text: #1f2328; --map-muted: #57606a; --map-faint: #6e7781;
-  --map-section: #bc4c00; --map-mono: #0969da; --map-selection: #0969da;
+  --map-section: #bc4c00; --map-mono: #0860c8; --map-selection: #0969da;
   --zone-upstream: #1a7f37; --zone-lan: #0550ae; --zone-dmz: #9a6700; --zone-vpn: #8250df; --zone-other: #59636e;
   --run: #1a7f37; --stop: #9a6700; --missing: #818b98;
   --edge-link: #59636e; --edge-flow: #0969da; --edge-blocked: #cf222e; --edge-uses: #8250df;
+  --map-ok: #1a7f37; --map-ok-bg: #dafbe1; --map-warn: #8a5d00; --map-warn-bg: #fff4c2;
+  --map-bad: #cf222e; --map-bad-bg: #ffebe9; --map-new-bg: #ddf4ff;
 }
 :root[data-theme="dark"] .network-graph {
   --map-bg: #0b0f15; --map-grid: #1c2533;
@@ -176,10 +178,14 @@ td.wrap { white-space: normal; }
   --zone-upstream: #3fb950; --zone-lan: #4493f8; --zone-dmz: #d29922; --zone-vpn: #a371f7; --zone-other: #7d8a9b;
   --run: #3fb950; --stop: #d29922; --missing: #6e7681;
   --edge-link: #7d8a9b; --edge-flow: #58a6ff; --edge-blocked: #f85149; --edge-uses: #d2a8ff;
+  --map-ok: #3fb950; --map-ok-bg: #12261a; --map-warn: #d29922; --map-warn-bg: #2b2111;
+  --map-bad: #f85149; --map-bad-bg: #2d1416; --map-new-bg: #0f2238;
 }
 .network-graph {
   --bg: var(--map-bg); --surface: var(--map-panel); --code-bg: var(--map-chip); --border: var(--map-border);
   --text: var(--map-text); --muted: var(--map-muted); --accent: var(--map-selection);
+  --ok: var(--map-ok); --ok-bg: var(--map-ok-bg); --warn: var(--map-warn); --warn-bg: var(--map-warn-bg);
+  --bad: var(--map-bad); --bad-bg: var(--map-bad-bg);
   --map-font: "Fira Sans", system-ui, sans-serif;
   --mono: "Fira Code", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   color: var(--text); font-family: var(--map-font);
@@ -666,14 +672,16 @@ pre.run-log:focus-visible { outline: 2px solid var(--accent); }
 .drag-ghost strong { font-family: var(--mono); }
 .drag-ghost.ok { border-color: var(--accent); }
 .drag-ghost.no { border-color: var(--bad); color: var(--bad); }
+/* Drop targets while a palette item is dragged: dashed in the selection colour, solid and washed when over. */
 .g-group.drop-ok > rect, .g-node.drop-ok .g-body { stroke: var(--accent); stroke-dasharray: 6 4; stroke-width: 2; }
-.g-group.drop-over > rect, .g-node.drop-over .g-body { stroke-dasharray: none; stroke-width: 3; }
+.g-group.drop-over > rect, .g-node.drop-over .g-body { stroke-dasharray: none; stroke-width: 3; fill: var(--map-new-bg); }
 .g-group.drop-no, .g-node.drop-no, .g-node.drop-none { opacity: 0.35; }
 .g-node.mark-added .g-body { stroke: var(--accent); stroke-dasharray: 5 3; }
 .g-node.mark-changed .g-body { stroke: var(--warn); }
+/* Marks: small uppercase pills on the card's corner (NetworkGraph's MARK_TEXT), in the map's outcome colours. */
 .g-mark rect { fill: var(--warn-bg); stroke: var(--warn); stroke-width: 1; stroke-dasharray: none; }
-.g-node.mark-added .g-mark rect { fill: var(--surface); stroke: var(--accent); }
-.g-mark text { font-size: 10px; font-weight: 600; fill: var(--warn); }
+.g-node.mark-added .g-mark rect { fill: var(--map-new-bg); stroke: var(--accent); }
+.g-mark text { font-size: 9.5px; font-weight: 600; letter-spacing: 0.04em; fill: var(--warn); }
 .g-node.mark-added .g-mark text { fill: var(--accent); }
 /* Saved application settings not deployed yet: dotted, so it reads apart from "edited" without colour. */
 .g-node.mark-pending .g-body { stroke: var(--warn); stroke-dasharray: 2 3; }
@@ -697,12 +705,13 @@ dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6
 .graph-controls button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .g-node.match .g-body { stroke: var(--accent); stroke-width: 2.5; }
 .g-node.moving { opacity: 0.85; cursor: grabbing; }
-.g-node.ov-ok .g-body { fill: var(--ok-bg); }
-.g-node.ov-failed .g-body { fill: var(--bad-bg); }
+/* The last-deploy overlay: a wash and an outline, so it shows over the zone colours. */
+.g-node.ov-ok .g-body { fill: var(--ok-bg); stroke: var(--ok); }
+.g-node.ov-failed .g-body { fill: var(--bad-bg); stroke: var(--bad); stroke-width: 2; }
 .g-node.ov-never .g-body { fill: var(--code-bg); }
 .graph-legend { position: absolute; left: 10px; top: 10px; margin: 0; padding: 4px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; border: 1px solid var(--border); }
-.swatch.ov-ok { background: var(--ok-bg); } .swatch.ov-failed { background: var(--bad-bg); } .swatch.ov-never { background: var(--code-bg); }
+.swatch.ov-ok { background: var(--ok-bg); border-color: var(--ok); } .swatch.ov-failed { background: var(--bad-bg); border-color: var(--bad); border-width: 2px; } .swatch.ov-never { background: var(--code-bg); }
 .host-menu {
   position: absolute; z-index: 25; list-style: none; margin: 0; padding: 4px; min-width: 200px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.15);

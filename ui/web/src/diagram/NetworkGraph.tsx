@@ -63,9 +63,10 @@ interface Props {
 
 /** A host's mark: the draft adds or changes it, or its saved application settings aren't deployed yet. */
 export type Mark = "added" | "changed" | "pending";
-const MARK_TEXT: Record<Mark, string> = { added: "unsaved", changed: "edited", pending: "not applied" };
-const MARK_W: Record<Mark, number> = { added: 54, changed: 44, pending: 70 };
-const BLOCKED_W = 76;
+const MARK_TEXT: Record<Mark, string> = { added: "UNSAVED", changed: "EDITED", pending: "NOT APPLIED" };
+const BLOCKED_TEXT = "WON'T DEPLOY";
+/** A mark pill's width: its text in FONTS.mark, the CSS letter-spacing (0.04em of 9.5px) and 8px each side. */
+const pillW = (text: string) => Math.ceil(measure.width(text, FONTS.mark) + [...text].length * 0.38 + 16);
 
 export function NetworkGraph({ model, hosts, known, selected, onSelect, activity, marks, drop, hitRef,
                               pins = {}, onPinsChange, lastDeploy, menuFor }: Props) {
@@ -560,14 +561,14 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
       <CardText card={card} w={box.w} state={state} dot={node.deployed !== undefined} level={level} />
       {mark && (
         <g className={`g-mark mark-${mark}`} transform={`translate(${box.w - 8},${-8})`}>
-          <rect x={-MARK_W[mark]} width={MARK_W[mark]} height={16} rx={8} />
-          <text x={-MARK_W[mark] / 2} y={12} textAnchor="middle">{MARK_TEXT[mark]}</text>
+          <rect x={-pillW(MARK_TEXT[mark])} width={pillW(MARK_TEXT[mark])} height={16} rx={8} />
+          <text x={-pillW(MARK_TEXT[mark]) / 2} y={11.5} textAnchor="middle">{MARK_TEXT[mark]}</text>
         </g>
       )}
       {!!node.deploy_blocked?.length && (
         <g className="g-mark mark-blocked" transform={`translate(${box.w - 8},${box.h - 8})`}>
-          <rect x={-BLOCKED_W} width={BLOCKED_W} height={16} rx={8} />
-          <text x={-BLOCKED_W / 2} y={12} textAnchor="middle">won't deploy</text>
+          <rect x={-pillW(BLOCKED_TEXT)} width={pillW(BLOCKED_TEXT)} height={16} rx={8} />
+          <text x={-pillW(BLOCKED_TEXT) / 2} y={11.5} textAnchor="middle">{BLOCKED_TEXT}</text>
         </g>
       )}
     </g>

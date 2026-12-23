@@ -80,7 +80,11 @@ const MAP_PAIRS = [
   ...["--run", "--stop", "--missing"].map((c) => [c, "--map-panel", MARK]),
   ...["--edge-link", "--edge-flow", "--edge-blocked", "--edge-uses"].map((c) => [c, "--map-bg", MARK]),
   // The page's marks and overlay colours, drawn on the map.
-  ["--warn", "--warn-bg", TEXT], ["--bad", "--bad-bg", TEXT], ["--map-text", "--ok-bg", TEXT], ["--map-text", "--bad-bg", TEXT],
+  // Inside the map, --ok, --warn, --bad and their -bg point at the map's own (--map-ok and the rest).
+  ["--ok", "--ok-bg", TEXT], ["--warn", "--warn-bg", TEXT], ["--bad", "--bad-bg", TEXT],
+  ["--map-selection", "--map-new-bg", TEXT], ["--map-text", "--map-new-bg", TEXT],
+  ...["--ok-bg", "--bad-bg", "--map-chip"].flatMap((bg) => [["--map-text", bg, TEXT], ["--map-muted", bg, TEXT], ["--map-mono", bg, TEXT]]),
+  ...["--ok", "--bad", "--warn"].map((c) => [c, "--map-panel", MARK]),
 ];
 
 let failed = 0;
