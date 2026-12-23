@@ -181,11 +181,38 @@ def _port_fields(ports):
     return out
 
 
+def _services(h, net):
+    """What reaches a host, as its network file declares it: proxy routes to
+    it, port forwards to it and DMZ access to it (a DMZ rule that only
+    carries a proxy route is left out, as the edges do)."""
+    name = h["name"]
+    routes = [r for r in net.get("proxy_routes") or [] if r["host"] == name]
+    out = [{"kind": "route", "name": r["name"], "proto": "tcp", "port": r["port"], "fqdn": r["fqdn"],
+            "external": bool(r["external"])} for r in routes]
+    out += [{"kind": "forward", "name": f["name"], "proto": f["proto"], "port": f["lan_port"], "wan_port": f["wan_port"]}
+            for f in net.get("port_forwards") or [] if f["host"] == name]
+    routed = {(net.get("proxy"), r["host"], "tcp", r["port"]) for r in net.get("proxy_routes") or []}
+    out += [{"kind": "reach", "name": f"from {d['src_host']}", "proto": d["proto"], "port": d["port"], "from": d["src_host"]}
+            for d in net.get("dmz_rules") or []
+            if d["dst_host"] == name and (d["src_host"], d["dst_host"], d["proto"], d["port"]) not in routed]
+    return out
+
+
+def _hardware(h):
+    """The VM's size as its network file sets it. None where it isn't set,
+    which keeps the VM's own (its template's): the files don't know it."""
+    disk = h.get("data_disk") or {}
+    return {"cpu": h.get("cpu") or None, "cores": int(h.get("cores") or 0) or None,
+            "memory_mb": int(h.get("memory_mb") or 0) or None,
+            "data_disk_gb": disk.get("size_gb") or None, "template": h.get("template")}
+
+
 def _host_fields(h, net):
     """The structured fields of a host's node (docs/plans/NETWORK-MAP-LOOK.md
     2.6), beside its lines: the UI draws cards from these."""
     return {"vm_id": h["vm_id"], "ip": h["ip"], "fqdn": _fqdn(h), "type": h["type"],
-            "zone": h.get("zone") or "lan", "ports": _port_fields(_service_ports(h, net))}
+            "zone": h.get("zone") or "lan", "ports": _port_fields(_service_ports(h, net)),
+            "services": _services(h, net), "hardware": _hardware(h)}
 
 
 def _upstream_node(host_id):
@@ -221,7 +248,11 @@ def network_diagram_model(inventory, network, deployed):
               the fields the lines are written from: vm_id, ip, fqdn,
               type, zone (lan or dmz, as in the file) and ports
               ([{"proto", "port"}], what _service_ports finds); a
-              router_ref's ip is its WAN address.
+              router_ref's ip is its WAN address. services lists what
+              reaches it ({"kind": route, forward or reach, "name",
+              "proto", "port", ...}) and hardware its size as the file
+              sets it ({"cpu", "cores", "memory_mb", "data_disk_gb",
+              "template"}, None where the VM keeps its own).
       edges   [{"from", "to", "kind", "lines"}]: kind is link (a network
               connection), flow (traffic the configuration allows),
               blocked, or uses (a host's uses: entry, to a host drawn

@@ -359,3 +359,62 @@ class Fields(unittest.TestCase):
         text = nd.network_diagram(inv, "lab", nd.network_diagram_deployed(inv))
         self.assertNotIn("fqdn", text)
         self.assertNotIn("'proto'", text)
+
+
+class ServicesAndHardware(unittest.TestCase):
+    """services and hardware on host nodes (docs/plans/NETWORK-MAP-LOOK.md 2.6, M5.2)."""
+
+    def nodes(self, configure=full, network="lab"):
+        inv = inventory(configure)
+        model = nd.network_diagram_model(inv, network, nd.network_diagram_deployed(inv))
+        return inv, {n["id"]: n for n in model["nodes"]}
+
+    def test_routes(self):
+        inv, nodes = self.nodes()
+        net = inv["networks"]["lab"]
+        for r in net["proxy_routes"]:
+            services = nodes[nd._node(r["host"])]["services"]
+            self.assertIn({"kind": "route", "name": r["name"], "proto": "tcp", "port": r["port"], "fqdn": r["fqdn"],
+                           "external": bool(r["external"])}, services)
+
+    def test_forwards(self):
+        inv, nodes = self.nodes()
+        forwards = inv["networks"]["lab"]["port_forwards"]
+        self.assertTrue(forwards)
+        for f in forwards:
+            self.assertIn({"kind": "forward", "name": f["name"], "proto": f["proto"], "port": f["lan_port"],
+                           "wan_port": f["wan_port"]}, nodes[nd._node(f["host"])]["services"])
+
+    def test_dmz_access(self):
+        # full gives the proxy reach: to postgres on 5432.
+        _, nodes = self.nodes()
+        self.assertIn({"kind": "reach", "name": "from proxy", "proto": "tcp", "port": 5432, "from": "proxy"},
+                      nodes["h_postgres"]["services"])
+
+    def test_dmz_rules_for_routes_are_not_repeated(self):
+        inv, nodes = self.nodes()
+        routed = {r["host"] for r in inv["networks"]["lab"]["proxy_routes"]}
+        for host in routed:
+            reaches = [s for s in nodes[nd._node(host)]["services"] if s["kind"] == "reach" and s["from"] == "proxy"]
+            ports = {r["port"] for r in inv["networks"]["lab"]["proxy_routes"] if r["host"] == host}
+            self.assertFalse([s for s in reaches if s["port"] in ports], host)
+
+    def test_hardware_as_set(self):
+        def sized(configs):
+            full(configs)
+            h = host(configs, "lab", "postgres")
+            h.update({"cores": 4, "memory_mb": 8192, "cpu": "host"})
+        _, nodes = self.nodes(sized)
+        hw = nodes["h_postgres"]["hardware"]
+        self.assertEqual((hw["cores"], hw["memory_mb"], hw["cpu"]), (4, 8192, "host"))
+        self.assertEqual(hw["data_disk_gb"], 20)
+
+    def test_hardware_defaults_are_unknown(self):
+        # Not set in the file: the VM keeps its own, which the files don't know.
+        _, nodes = self.nodes()
+        hw = nodes["h_proxy"]["hardware"]
+        self.assertEqual((hw["cores"], hw["memory_mb"], hw["cpu"], hw["data_disk_gb"]), (None, None, None, None))
+
+    def test_no_services(self):
+        _, nodes = self.nodes()
+        self.assertEqual(nodes["h_ws"]["services"], [])
