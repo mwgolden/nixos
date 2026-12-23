@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { Fragment, useContext, useEffect, useMemo, useState } from "react";
 import { api, ApiError, SIGNED_OUT, type RepoState, type Session, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
 import { AdminPage } from "./Admin";
 import { useLoad } from "./load";
@@ -14,6 +14,7 @@ import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs"
 import { TemplatesPage } from "./Template";
 import { ThemeSwitch } from "./Theme";
 import { Workbench } from "./diagram/Workbench";
+import { HostPanel } from "./diagram/HostPanel";
 import { DeleteNetworkDialog, NewNetworkDialog } from "./Networks";
 import type { Pins } from "./diagram/layout";
 import type { LastDeploy, Mark, MenuItem } from "./diagram/NetworkGraph";
@@ -605,11 +606,17 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
               <tbody>
                 {d.hosts.map((h) => {
                   const [label, cls] = stateLabel(h, d.deployed_known);
+                  const open = h.id === selected;
+                  const toggle = () => setSelected(open ? null : h.id);
                   return (
-                    <tr key={h.id} className={h.id === selected ? "selected" : undefined}
-                        title="Show it on the topology"
-                        onClick={() => { setSelected(h.id); setTab("topology"); }}>
-                      <td>{h.name}{h.core && <> <span className="badge warn" title="core: true">core</span></>}</td>
+                    <Fragment key={h.id}>
+                    <tr className={`host-row${open ? " selected" : ""}`} onClick={toggle}>
+                      <td>
+                        <button className="row-toggle" aria-expanded={open} aria-controls={`host-${h.name}`}
+                                onClick={(e) => { e.stopPropagation(); toggle(); }}
+                                title={open ? "Hide its settings" : "Show its settings"}>
+                          <span aria-hidden>{open ? "▾" : "▸"}</span> {h.name}
+                        </button>{h.core && <> <span className="badge warn" title="core: true">core</span></>}</td>
                       <td>{h.type}</td><td>{h.zone}</td>
                       <td className="num">{h.vm_id}</td><td><code>{h.ip}</code></td>
                       <td><span className={`dot state-${cls}`} /> {label}</td>
@@ -626,6 +633,20 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                         </button>}
                       </td>
                     </tr>
+                    {open && (
+                      <tr className="host-detail" id={`host-${h.name}`}>
+                        <td colSpan={7}>
+                          <HostPanel inline network={name} hostId={h.id} host={(shown ?? d).hosts.find((x) => x.id === h.id) ?? h}
+                                     known={d.deployed_known} model={(shown ?? d).model} draft={draft} runs={history.data?.runs ?? []}
+                                     canEdit={canOperate} canRun={canRun}
+                                     appPending={((shown ?? d).app_settings_pending ?? []).includes(h.name)}
+                                     appApplied={(shown ?? d).app_settings_applied?.[h.name]}
+                                     relations={(shown ?? d).relations ?? []} suggestions={(shown ?? d).suggestions ?? []}
+                                     onDeploy={deployHost} onClose={() => setSelected(null)} />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   );
                 })}
               </tbody>

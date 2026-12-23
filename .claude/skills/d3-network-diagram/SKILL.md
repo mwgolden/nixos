@@ -109,7 +109,7 @@ Style everything through CSS classes in `styles.css`, under `/* Topology (diagra
 
 - **Zoom and pan:** `d3-zoom`, with `scaleExtent([0.25, 3])`. Fit everything on first draw. Offer "Fit" and "+/−" buttons, because not everyone has a scroll wheel or trackpad. Don't zoom from the scroll wheel unless the pointer is over the diagram.
 - **Hover:** highlight the node, its edges and its neighbours, and dim the rest to about 0.25 opacity. Show the full `lines` in a `title` element or a small tooltip. Keep tooltips inside the box.
-- **Select:** a click on a VM calls `onSelect(hostId)`, as `Topology` does. The configuration panel (below) follows. The host table is on the page's **Hosts and connections** tab; clicking a row there selects the host and switches to the **Topology** tab. A click on empty space, or Esc, clears it. Selection shows as `stroke: var(--accent)` at 3px. The VM's row in the host table gets `tr.selected` too.
+- **Select:** a click on a VM calls `onSelect(hostId)`, as `Topology` does. The configuration panel (below) follows. The host table is on the page's **Hosts and connections** tab; clicking a row there opens the same panel (`HostPanel` with `inline`) under the row, as an accordion; the selection is shared with the topology. A click on empty space, or Esc, clears it. Selection shows as `stroke: var(--accent)` at 3px. The VM's row in the host table gets `tr.selected` too.
 - **Drag:** two kinds, each covered in its own section below:
   - adding a VM or service from the palette
   - moving a VM between LAN and DMZ
