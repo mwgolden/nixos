@@ -201,7 +201,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     if pin_drafts is None:
         pin_drafts = PinDrafts(root, templates=lambda: (networks.vars.loaded.get("templates") or {}).get("templates")
                                or {})
-    site_settings = SiteSettings(root, networks)
+    site_settings = SiteSettings(root, networks, proxmox)
     certificates = Certificates(root, networks, session=bao_session)
     openbao = OpenBaoHealth(pathlib.Path(root), networks, session=bao_session)
     host_secrets = HostSecrets(pathlib.Path(root), networks, session=bao_session)
@@ -1151,10 +1151,14 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 return JSONResponse({"detail": f"site/{name} changed since you opened it. Reload it, then make your "
                                                "changes again."}, status_code=409)
         try:
-            preview = site_settings.preview(request)
+            # Proxmox read again: a host deployed since the preview needs its pin.
+            preview = site_settings.preview(request, refresh=True)
             got = site_settings.changed(request)
         except SiteError as err:
             return site_error(err)
+        if request.get("pin_hosts") and sorted(request.get("pinned") or []) != got["pinned"]:
+            return JSONResponse({"detail": "Not saved: the hosts to pin changed since the preview. Check the new "
+                                           "preview, then save again.", "preview": preview}, status_code=409)
         if preview["errors"]:
             return JSONResponse({"detail": "Not saved: the network files would have problems with these settings.",
                                  "errors": preview["errors"]}, status_code=422)
@@ -1170,7 +1174,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             (site_dir / file).write_text(text)
         for name, text in got["networks"].items():
             networks.write_text(name, text)
-        result = {"commit": None, "commit_error": None, "push_error": None, "pinned": sorted(got["networks"])}
+        result = {"commit": None, "commit_error": None, "push_error": None, "pinned": got["pinned"]}
         repo = Repo(networks.dir)
         if repo.why_not() is None:
             try:
@@ -1182,6 +1186,57 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             if result["commit"]:
                 result["push_error"] = repo.push()
         return result
+
+    @api.post("/api/site/host-templates/preview")
+    def host_templates_preview(request: dict):
+        """What setting template: on the chosen hosts would change (Move hosts)."""
+        try:
+            return site_settings.preview_host_templates(request)
+        except SiteError as err:
+            return site_error(err)
+
+    @api.put("/api/site/host-templates")
+    def host_templates_save(request: dict, raw: Request):
+        """Sets template: on the chosen hosts, after the checks, in one commit."""
+        try:
+            preview = site_settings.preview_host_templates(request)
+            got = site_settings.host_templates(request)
+        except SiteError as err:
+            return site_error(err)
+        for name, digest in (request.get("hashes") or {}).items():
+            if preview["hashes"].get(name, digest) != digest:
+                return JSONResponse({"detail": f"{name}.yaml changed since the preview. Check the new preview, then "
+                                               "save again.", "preview": preview}, status_code=409)
+        if preview["errors"]:
+            return JSONResponse({"detail": "Not saved: the network files would have problems.",
+                                 "errors": preview["errors"]}, status_code=422)
+        if not preview["changed"]:
+            return {"commit": None, "commit_error": None, "push_error": None, "unchanged": True, "hosts": got["hosts"]}
+        for name in got["networks"]:
+            busy = locks.busy("network", name)
+            if busy:
+                return JSONResponse({"detail": f"Not saved while a run uses {name}. {busy}"}, status_code=409)
+        for name, text in got["networks"].items():
+            networks.write_text(name, text)
+        result = {"commit": None, "commit_error": None, "push_error": None, "hosts": got["hosts"]}
+        repo = Repo(networks.dir)
+        if repo.why_not() is None:
+            try:
+                result["commit"] = repo.commit_files([f"{n}.yaml" for n in sorted(got["networks"])],
+                                                     site_settings.host_templates_message(got), author=who(raw)[1])
+            except GitError as err:
+                result["commit_error"] = f"Saved, but not committed: {err}"
+            if result["commit"]:
+                result["push_error"] = repo.push()
+        return result
+
+    @api.get("/api/templates-move-order")
+    def templates_move_order():
+        """Each network's hosts in the order to move them, from the selected release."""
+        try:
+            return template.move_order(runs.files_for("template-move"))
+        except RunError as err:
+            return run_error(err)
 
     @api.get("/api/templates/{name}/update-plan")
     def update_plan(name: str):

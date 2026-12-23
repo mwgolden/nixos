@@ -53,15 +53,18 @@ export function useStartRun() {
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const runConsole = useRunConsole();
-  const start = async (request: RunRequest) => {
+  // The run it started, or null when it was refused (error says why).
+  const start = async (request: RunRequest): Promise<Run | null> => {
     setStarting(true);
     setError(null);
     try {
       const run = await api.startRun(request);
       if (runConsole) runConsole.open(run.id);
       else window.location.hash = `#/runs/${run.id}`;
+      return run;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      return null;
     } finally {
       setStarting(false);
     }

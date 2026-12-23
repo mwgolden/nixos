@@ -28,6 +28,24 @@ def _tags(vm):
     return [t for t in re.split(r"[;, ]+", str(vm.get("tags") or "")) if t]
 
 
+_MOVE_DESCRIPTION = re.compile(r"from (?P<from>.+?) \((?P<from_release>[^)]*)\) to (?P<to>\S+) "
+                               r"\((?P<to_release>[^)]*)\), generation (?P<generation>\d+)")
+_MOVE_NAME = re.compile(r"^nixlab-pre-(?P<to>.+)-\d{12}$")
+
+
+def _snapshot_move(name, description):
+    """{from, to, generation} of a move's snapshot, from the description
+    move-snapshot.yml writes ("before moving gitea from nixos-2605 (26.05)
+    to nixos-2611 (26.11), generation 13"), else to from its name; None
+    where neither says. from is "its channel" for a host that had no
+    template."""
+    found = _MOVE_DESCRIPTION.search(" ".join(str(description or "").split()))
+    if found:
+        return {"from": found["from"], "to": found["to"], "generation": int(found["generation"])}
+    named = _MOVE_NAME.match(str(name or ""))
+    return {"from": None, "to": named["to"] if named else None, "generation": None}
+
+
 def _tagged(vm, prefix):
     return next((t[len(prefix):] for t in _tags(vm) if t.startswith(prefix)), None)
 
@@ -165,6 +183,34 @@ class Template:
             out.setdefault(name, []).append({"id": host, "vm_id": vm_ids.get(host)})
         return out
 
+    def _hosts(self, default, templates, vms, available):
+        """Every host in the files, for the page's Hosts tab
+        (docs/plans/TEMPLATES-PAGE.md, 4.2): [{id, network, name, vm_id,
+        template, source, release, deployed, runs, skip_release_check}]. source says where its
+        template comes from: "host", "network" or "default". deployed is
+        whether a VM has its vm_id and its name, as a move checks, and None
+        without Proxmox; runs is that VM's tpl- tag, None when it has none."""
+        by_key = {(v["vmid"], v["name"]): v for v in vms}
+        out = []
+        for network, config in sorted((self.network_configs() or {}).items()):
+            if not isinstance(config, dict):
+                continue
+            net = config.get("network") if isinstance(config.get("network"), dict) else {}
+            for host in config.get("hosts") or []:
+                if not (isinstance(host, dict) and isinstance(host.get("name"), str)):
+                    continue
+                name, source = (host["template"], "host") if host.get("template") else \
+                    (net["template"], "network") if net.get("template") else (default, "default")
+                name = name if isinstance(name, str) or name is None else str(name)
+                vm = by_key.get((host.get("vm_id"), host["name"])) if available else None
+                out.append({"id": self.nc.host_id(network, host["name"]), "network": network, "name": host["name"],
+                            "vm_id": host.get("vm_id"), "template": name, "source": source,
+                            "release": (templates.get(name) or {}).get("release") if name else None,
+                            "deployed": (vm is not None) if available else None,
+                            "runs": _tagged(vm, "tpl-") if vm else None,
+                            "skip_release_check": host.get("skip_release_check") is True})
+        return out
+
     def _host_revs(self, vms):
         """[{name, rev}] for host VMs, from each one's notes: the pin a
         pinned host runs, channel:<rev> for one on its channel, None when
@@ -228,7 +274,7 @@ class Template:
                 "name": name, "default": name == default, "release": t.get("release"), "eol": t.get("eol"),
                 "vm_id": t.get("vm_id"), "vm_name": t.get("vm_name"), "nixpkgs": t.get("nixpkgs") or {},
                 "vm": vm, "state": None,
-                "hosts_on": [], "hosts_asking": [],
+                "hosts_on": [],
                 # Its build settings: those its entry sets, and what the rest inherit.
                 "build": {k: {"value": t.get(k), "own": k in own,
                               "inherited": values.get(k), "from": sources.get(k) or "default"}
@@ -256,10 +302,6 @@ class Template:
                                      "asks": files_ask.get(f"{_tagged(v, 'net-')}.{v['name']}")} for v in on]
             if card["freshness"] is None:
                 card["freshness"] = self._fresh(name, t, templates, [])
-            for host in asking.get(name, []):
-                vm_found = by_id.get(host["vm_id"]) if host["vm_id"] is not None else None
-                card["hosts_asking"].append({**host, "deployed": vm_found is not None,
-                                             "runs": _tagged(vm_found, "tpl-") if vm_found else None})
             cards.append(card)
         proxmox_isos, iso_error = None, None
         if state["available"]:
@@ -274,12 +316,20 @@ class Template:
             card["isos"] = [i for i in isos if i["template"] == card["name"]]
         not_adopted = [{"vmid": v["vmid"], "name": v["name"], "network": _tagged(v, "net-")}
                        for v in hosts if _tagged(v, "tpl-") is None]
+        file_hosts = self._hosts(default, templates, vms, state["available"])
+        takers = [h for h in file_hosts if h["source"] == "default"]
         undeclared = sorted({_tagged(v, "tpl-") for v in hosts} - set(templates) - {None})
         return {
             "proxmox": {k: state[k] for k in ("available", "error")},
             "default": default,
             "templates": cards,
             "not_adopted": not_adopted,
+            # Every host in the files, its template and where it comes from (4.2).
+            "hosts": file_hosts,
+            # Those taking the default, split by whether they're deployed; unknown without Proxmox.
+            "default_hosts": {"total": len(takers), "deployed": sum(h["deployed"] is True for h in takers),
+                              "undeployed": sum(h["deployed"] is False for h in takers),
+                              "unknown": sum(h["deployed"] is None for h in takers)},
             # Templates hosts run that site/templates.yaml no longer declares.
             "undeclared": [{"name": n, "hosts": [{"vmid": v["vmid"], "name": v["name"]} for v in hosts
                                                  if _tagged(v, "tpl-") == n]} for n in undeclared],
@@ -399,7 +449,8 @@ class Template:
         for snap in found:
             vm = by_id[snap["vmid"]]
             network = declared.get((snap["vmid"], snap["host"]))
-            out["snapshots"].append({**snap, "network": network or _tagged(vm, "net-"), "declared": network is not None})
+            out["snapshots"].append({**snap, "network": network or _tagged(vm, "net-"), "declared": network is not None,
+                                     **_snapshot_move(snap.get("name"), snap.get("description"))})
         return out
 
     def rollback_guard(self, files, network, host, snapshot):
@@ -426,6 +477,23 @@ class Template:
         if snapshot not in names:
             return f"{host} has no snapshot named {snapshot}."
         return None
+
+    def move_order(self, files):
+        """{order: {network: [network.host, ...]}, release, error}: each
+        network's hosts in the order to move them (network_config_move_order:
+        hosts nothing depends on first, the router last), from the run's
+        files (the selected release). The Move hosts page ticks the first
+        movable one (docs/plans/TEMPLATES-PAGE.md, decision 4)."""
+        nets = files["networks"]
+        tag = ((files.get("record") or {}).get("release") or {}).get("tag")
+        try:
+            inventory = nets.inventory()
+        except Exception as err:  # noqa: BLE001
+            return {"order": {}, "release": tag,
+                    "error": f"The network files have problems: {'; '.join(getattr(err, 'errors', [str(err)]))}"}
+        networks = sorted({h["network"]["name"] for h in inventory["hosts"].values()})
+        return {"order": {n: self.nc.network_config_move_order(inventory, n) for n in networks}, "release": tag,
+                "error": None}
 
     def update_plan(self, files, name):
         """What Update all hosts on <name> does, network by network: each

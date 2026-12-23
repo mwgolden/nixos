@@ -363,8 +363,6 @@ export interface TemplateCard {
   error?: string;
   // Hosts whose VMs carry tpl-<name>, and what their files ask for.
   hosts_on: { vmid: number; name: string; network: string | null; asks: string | null }[];
-  // Hosts whose files resolve to this template, and what their VMs run.
-  hosts_asking: { id: string; vm_id: number | null; deployed: boolean; runs: string | null }[];
   // Build settings: its own (set in its entry) or inherited, and where from.
   build: Record<string, { value: string | number | null; own: boolean; inherited: string | number | null; from: string }>;
   // Settings the file has now that its VM wasn't built with: they apply at its next build.
@@ -438,6 +436,10 @@ export interface MoveSnapshot {
   age_days: number | null;
   old: boolean;
   description: string;
+  // The move it was taken before, from its description (or, for to, its name); null where neither says.
+  from: string | null; // "its channel" for a host that had no template
+  to: string | null;
+  generation: number | null;
 }
 
 export interface MoveSnapshots {
@@ -505,7 +507,16 @@ export interface SiteRequest {
   values?: Record<string, unknown>;
   default_template?: string;
   pin_hosts?: boolean;
+  pinned?: string[]; // the preview's, with pin_hosts: the save is refused if they've changed since
   hashes?: Record<string, string>;
+}
+
+/** The hosts that take the default (neither they nor their network names a template), as network.host. */
+export interface DefaultHosts {
+  all: string[];
+  deployed: string[] | null; // null, with error, when Proxmox can't be read
+  undeployed: string[] | null;
+  error: string | null;
 }
 
 export interface SitePreview {
@@ -513,16 +524,45 @@ export interface SitePreview {
   errors: string[];
   warnings: string[];
   template_changes: { host: string; old: string | null; new: string | null }[];
-  pinned: string[]; // network files Pin current hosts sets template: in
+  pinned: string[]; // the deployed hosts (network.host) Pin current hosts sets template: on
+  default_hosts: DefaultHosts | null; // when the default changes
   old_default: string | null;
   new_default: string | null;
   changed: boolean;
+}
+
+/** What setting template: on chosen hosts writes (Move hosts, docs/plans/TEMPLATES-PAGE.md, decision 2). */
+export interface HostTemplatesPreview {
+  diffs: Record<string, string>;
+  errors: string[];
+  template_changes: { host: string; old: string | null; new: string | null }[];
+  hosts: string[];
+  template: string;
+  changed: boolean;
+  hashes: Record<string, string>; // the files it changes, as read: the save is refused if they've changed since
+}
+
+/** A host in the selected release's files, with its template (docs/plans/TEMPLATES-PAGE.md, 4.2). */
+export interface TemplateHost {
+  id: string; // network.host
+  network: string;
+  name: string;
+  vm_id: number | null;
+  template: string | null; // what it resolves to
+  source: "host" | "network" | "default"; // where that comes from
+  release: string | null; // the template's
+  deployed: boolean | null; // a VM has its vm_id and name; null without Proxmox
+  runs: string | null; // its VM's tpl- tag: null when not adopted or not deployed
+  skip_release_check: boolean;
 }
 
 export interface TemplatesStatus {
   proxmox: { available: boolean; error: string | null };
   default: string | null;
   templates: TemplateCard[];
+  hosts: TemplateHost[];
+  // The hosts taking the default, split; unknown without Proxmox.
+  default_hosts: { total: number; deployed: number; undeployed: number; unknown: number };
   not_adopted: { vmid: number; name: string; network: string | null }[];
   undeclared: { name: string; hosts: { vmid: number; name: string }[] }[];
   isos: IsoInfo[];
@@ -680,7 +720,8 @@ export interface SecretValues {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public details: string[] = []) {
+  // body: the response's JSON, when it was JSON (a 409 from PUT /api/site carries the new preview).
+  constructor(public status: number, message: string, public details: string[] = [], public body: unknown = null) {
     super(message);
   }
 }
@@ -702,14 +743,16 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let message = await response.text();
     let details: string[] = [];
+    let body: unknown = null;
     try {
-      const body = JSON.parse(message);
-      message = body.detail ?? message;
-      details = body.errors ?? [];
+      body = JSON.parse(message);
+      const parsed = body as { detail?: string; errors?: string[] };
+      message = parsed.detail ?? message;
+      details = parsed.errors ?? [];
     } catch {
       // plain text from the access checks
     }
-    throw new ApiError(response.status, message.trim(), details);
+    throw new ApiError(response.status, message.trim(), details, body);
   }
   return response.json() as Promise<T>;
 }
@@ -880,6 +923,14 @@ export const api = {
       }),
   newTemplateDiscard: (name: string) =>
     call<{ discarded: string }>(`/api/templates/new/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  moveOrder: () => call<{ order: Record<string, string[]>; release: string | null; error: string | null }>("/api/templates-move-order"),
+  hostTemplatesPreview: (body: { template: string; hosts: string[] }) =>
+    call<HostTemplatesPreview>("/api/site/host-templates/preview", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }),
+  hostTemplatesSave: (body: { template: string; hosts: string[]; hashes: Record<string, string> }) =>
+    call<{ commit: string | null; commit_error: string | null; push_error: string | null; unchanged?: boolean; hosts: string[] }>(
+      "/api/site/host-templates", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   updatePlan: (name: string) => call<UpdatePlan>(`/api/templates/${encodeURIComponent(name)}/update-plan`),
   locks: () => call<LockStatus>("/api/locks"),
   runs: (network?: string) =>

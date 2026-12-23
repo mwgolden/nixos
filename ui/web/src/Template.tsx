@@ -1,17 +1,32 @@
-// The Templates page (ui/server/template.py): one card per template in the
-// selected release's site/templates.yaml, with its state, pin, Proxmox VM,
-// the hosts that run it and the hosts whose files ask for it; building,
-// checking and rebuilding each; bootstrap.sh's prerequisites; the ISOs
-// (Isos.tsx), on each card and below.
+// The Templates page (ui/server/template.py, docs/plans/TEMPLATES-PAGE.md):
+// four tabs, #/templates (Overview), #/templates/hosts, #/templates/snapshots
+// and #/templates/build. Overview: one card per template in the selected
+// release's site/templates.yaml, with its state, pin, Proxmox VM, the hosts
+// that run it and the hosts whose files ask for it; building, checking and
+// rebuilding each. Hosts: the hosts and their templates. Snapshots: the
+// moves' snapshots (Snapshots.tsx). Build environment: bootstrap.sh's
+// prerequisites, free space and the ISOs (Isos.tsx).
 
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type RunRequest, type TemplateCard, type TemplatesStatus, type UpdatePlan } from "./api";
 import { DESTROY_OFF_TITLE, DestroyArmed } from "./Destroy";
 import { useCan } from "./Role";
 import { ConfirmDialog, useStartRun } from "./Runs";
 import { BuildIsoButton, IsoList, IsoSection } from "./Isos";
 import { EditTemplateDialog, NewTemplateDialog, UpdatePinDialog } from "./NewTemplate";
-import { SnapshotsSection } from "./Snapshots";
+import { SnapshotsSection, useSnapshots } from "./Snapshots";
+import { buildEnvironment, releaseKey, retireBlockers } from "./templates";
+import { TemplateHostsTab } from "./TemplateHosts";
+import { AttentionSection, TemplatesTable, type OverviewActions } from "./TemplateOverview";
+
+export type TemplatesTab = "overview" | "hosts" | "snapshots" | "build";
+
+/** The tab, and the query after "?" in the hash's last part: #/templates/hosts?filter=default. */
+export function templatesRoute(route: string[]): { tab: TemplatesTab; query: URLSearchParams } {
+  const [name, query = ""] = (route[0] ?? "").split("?");
+  const tab = (["hosts", "snapshots", "build"] as const).find((t) => t === name) ?? "overview";
+  return { tab, query: new URLSearchParams(query) };
+}
 
 const STATE_LABELS: Record<string, [string, string]> = {
   declared: ["not built", "plain"],
@@ -33,7 +48,9 @@ function when(stamp: string) {
   return Number.isNaN(d.getTime()) ? stamp : d.toLocaleString();
 }
 
-export function TemplatesPage() {
+export function TemplatesPage({ route = [] }: { route?: string[] }) {
+  const { tab, query } = templatesRoute(route);
+  const snapshots = useSnapshots();
   const [data, setData] = useState<TemplatesStatus | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(true);
@@ -45,9 +62,13 @@ export function TemplatesPage() {
   const [pinning, setPinning] = useState<{ t: TemplateCard; fromDraft?: boolean } | null>(null);
   const [pinError, setPinError] = useState<string | null>(null);
   const [declared, setDeclared] = useState<string | null>(null);
+  const [building, setBuilding] = useState(false);
   const isAdmin = useCan("admin");
   const { start, error: startError, starting } = useStartRun();
   const { setArmed } = useContext(DestroyArmed);
+  // Move hosts… moves to the newest usable template.
+  const newest = data ? [...data.templates].filter((t) => t.state?.usable)
+    .sort((a, b) => (releaseKey(b.release) ?? 0) - (releaseKey(a.release) ?? 0))[0]?.name : undefined;
 
   const load = (refresh = false) => {
     setLoading(true);
@@ -69,20 +90,40 @@ export function TemplatesPage() {
     load();
   };
 
+  const actions: OverviewActions = {
+    isAdmin, starting,
+    onNewTemplate: () => { setDeclared(null); setDeclaring({}); },
+    onReviewDraft: (t) => { setDeclared(null); setPinning({ t, fromDraft: true }); },
+    onDismissDraft: (t) => dismissDraft(t),
+    onStep: (t, step) => {
+      if (step === "build" || step === "build-again") start({ action: "template-build", template: t.name });
+      else if (step === "check" || step === "check-adopt") {
+        start({ action: "template-check", template: t.name, options: step === "check-adopt" ? { adopt: true } : {} });
+      } else if (step === "review-pin") { setDeclared(null); setPinning({ t, fromDraft: true }); }
+      else if (step === "update-hosts") setUpdating(t);
+    },
+    blocked: (_t, step) => {
+      if (!data) return null;
+      const gate = runGate(data);
+      return (step === "build" || step === "build-again" ? gate.build
+        : step === "check" || step === "check-adopt" || step === "update-hosts" ? gate.busy : undefined) ?? null;
+    },
+  };
+
   return (
     <>
       <div className="page-head">
         <h1>Templates</h1>
         <div className="actions">
+          <button onClick={() => { load(true); snapshots.load(); }} disabled={loading}>{loading ? "Checking…" : "Check again"}</button>
           {isAdmin && <button onClick={() => { setDeclared(null); setDeclaring({}); }}>New template…</button>}
-          <button onClick={() => load(true)} disabled={loading}>{loading ? "Checking…" : "Check again"}</button>
+          {isAdmin && newest && <a className="button-link" href={`#/templates/move/${encodeURIComponent(newest)}`}>Move hosts…</a>}
+          {isAdmin && data && data.templates.length > 0 && (
+            <button className="primary" onClick={() => setBuilding(true)}>Build…</button>
+          )}
         </div>
       </div>
-      <p className="lede">
-        Every VM is a clone of a NixOS template, one per release, declared in the selected release's{" "}
-        <code>site/templates.yaml</code>. Building one makes its installer ISO, installs NixOS on a new VM, converts it
-        into a template and checks it: <code>./bootstrap.sh --template &lt;name&gt;</code>, as from a terminal.
-      </p>
+      <TemplatesTabs tab={tab} data={data} snapshots={snapshots.data} />
       {error && <div className="notice error" role="alert">{error.message}</div>}
       {declared && <div className="notice ok-notice">{declared}</div>}
       {pinError && <div className="notice error" role="alert">{pinError}</div>}
@@ -98,6 +139,11 @@ export function TemplatesPage() {
         <NewTemplateDialog resume={declaring.resume} onClose={() => setDeclaring(null)}
                            onSaved={(m) => { setDeclaring(null); setDeclared(m); load(); }} />
       )}
+      {building && data && (
+        <BuildDialog data={data} starting={starting} onClose={() => setBuilding(false)}
+                     onRebuild={(t) => { setBuilding(false); setRebuilding({ t }); }}
+                     start={(r) => { setBuilding(false); start(r); }} />
+      )}
       {startError && <div className="notice error" role="alert">{startError}</div>}
       {!data && !error && <p className="muted">Loading…</p>}
       {data && (
@@ -106,32 +152,24 @@ export function TemplatesPage() {
             the hosts on them aren't known: {data.proxmox.error}</div>}
           {data.busy && <div className="notice warn">{data.busy}</div>}
           {data.pin_draft_error && <div className="notice warn">{data.pin_draft_error}</div>}
+          {tab === "overview" && <>
           {data.templates.length === 0 ? (
             <p>No templates are declared. Add one to <code>site/templates.yaml</code> with{" "}
-              <code>scripts/template-pin</code>, then make and select a release.</p>
+              <code>scripts/template-pin</code>, or with <strong>New template…</strong>, then make and select a release.</p>
           ) : (
-            <div className="cards template-cards">
-              {data.templates.map((t) => (
-                <TemplateCardView key={t.name} t={t} data={data} starting={starting}
-                                  start={start} onRebuild={(iso) => setRebuilding({ t, iso })}
-                                  onUpdate={() => setUpdating(t)}
-                                  onEdit={() => { setDeclared(null); setEditing(t); }}
-                                  onPin={() => { setDeclared(null); setPinning({ t }); }}
-                                  onReviewDraft={() => { setDeclared(null); setPinning({ t, fromDraft: true }); }}
-                                  onDismissDraft={() => dismissDraft(t)} />
-              ))}
-            </div>
-          )}
-
-          {data.not_adopted.length > 0 && (
-            <section>
-              <h2>Not adopted</h2>
-              <p className="muted small">
-                These hosts have no <code>tpl-</code> tag, so it isn't known which template they run. Their next
-                deploy adopts them.
-              </p>
-              <ul>{data.not_adopted.map((h) => <li key={h.vmid}><code>{hostName(h)}</code> ({h.vmid})</li>)}</ul>
-            </section>
+            <>
+              <AttentionSection data={data} actions={actions} />
+              <TemplatesTable data={data} actions={actions} />
+              <div className="template-panels">
+                {data.templates.map((t) => (
+                  <TemplatePanel key={t.name} t={t} data={data} starting={starting}
+                                 start={start} onRebuild={(iso) => setRebuilding({ t, iso })}
+                                 onUpdate={() => setUpdating(t)}
+                                 onEdit={() => { setDeclared(null); setEditing(t); }}
+                                 onPin={() => { setDeclared(null); setPinning({ t }); }} />
+                ))}
+              </div>
+            </>
           )}
 
           {data.undeclared.length > 0 && (
@@ -147,18 +185,24 @@ export function TemplatesPage() {
             </section>
           )}
 
-          <SnapshotsSection />
-
-          <section>
-            <h2>Prerequisites</h2>
-            <ul className="checks">
-              {data.prerequisites.items.map((i, n) => (
-                <li key={n} className={i.ok ? "ok" : "bad"}><span aria-hidden>{i.ok ? "✓" : "✗"}</span> {i.text}</li>
-              ))}
-            </ul>
-          </section>
-
-          <IsoSection data={data} start={start} starting={starting} />
+          </>}
+          {tab === "hosts" && <TemplateHostsTab key={query.toString()} data={data} query={query} />}
+          {tab === "snapshots" && <SnapshotsSection snapshots={snapshots} />}
+          {tab === "build" && <>
+            <IsoSection data={data} start={start} starting={starting} />
+            <details className="template-panel prerequisites" open={!data.prerequisites.ok}>
+              <summary>Prerequisites{" "}
+                <span className={data.prerequisites.ok ? "ok-text" : "warn-text"}>
+                  {data.prerequisites.items.filter((i) => i.ok).length} of {data.prerequisites.items.length} ready
+                </span></summary>
+              <ul className="checks">
+                {data.prerequisites.items.map((i, n) => (
+                  <li key={n} className={i.ok ? "ok" : "bad"}><span aria-hidden>{i.ok ? "✓" : "✗"}</span> {i.text}
+                    {!i.ok && <span className="visually-hidden"> (missing)</span>}</li>
+                ))}
+              </ul>
+            </details>
+          </>}
         </>
       )}
 
@@ -196,6 +240,32 @@ export function TemplatesPage() {
         </ConfirmDialog>
       )}
     </>
+  );
+}
+
+function TemplatesTabs({ tab, data, snapshots }: {
+  tab: TemplatesTab;
+  data: TemplatesStatus | null;
+  snapshots: { snapshots: { old: boolean }[] } | null;
+}) {
+  const env = data ? buildEnvironment(data) : null;
+  const old = snapshots?.snapshots.filter((s) => s.old).length ?? 0;
+  const tabs: { id: TemplatesTab; label: string; href: string; extra?: ReactNode }[] = [
+    { id: "overview", label: "Overview", href: "#/templates" },
+    { id: "hosts", label: "Hosts", href: "#/templates/hosts", extra: data && <span className="muted">{data.hosts.length}</span> },
+    { id: "snapshots", label: "Snapshots", href: "#/templates/snapshots",
+      extra: snapshots && <span className="muted">{snapshots.snapshots.length}{old > 0 && <>, {old} old</>}</span> },
+    { id: "build", label: "Build environment", href: "#/templates/build",
+      extra: env && <span className={env.ok ? "ok-text" : "warn-text"}>{env.text}</span> },
+  ];
+  return (
+    <div className="tabs templates-tabs" role="tablist">
+      {tabs.map((t) => (
+        <a key={t.id} role="tab" aria-selected={t.id === tab} href={t.href} className="tab-link">
+          {t.label}{t.extra && <> {t.extra}</>}
+        </a>
+      ))}
+    </div>
   );
 }
 
@@ -244,9 +314,15 @@ function UpdateDialog({ t, onClose, onConfirm }: {
     </ConfirmDialog>
   );
 }
+/** Why a template's build or check can't start now, or undefined (shared by the panel, the table and Build…). */
+export function runGate(data: TemplatesStatus) {
+  const busy = data.busy ?? (!data.proxmox.available ? "Proxmox can't be read." : undefined);
+  const build = busy ?? (!data.prerequisites.ok ? "Fix the missing prerequisites on the Build environment tab first." : undefined);
+  return { busy, build };
+}
 
-function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdit, onPin, onReviewDraft,
-                            onDismissDraft }: {
+/** A template's details and other actions, under the Overview's table (docs/plans/TEMPLATES-PAGE.md, 5). */
+function TemplatePanel({ t, data, starting, start, onRebuild, onUpdate, onEdit, onPin }: {
   t: TemplateCard;
   data: TemplatesStatus;
   starting: boolean;
@@ -255,8 +331,6 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
   onUpdate: () => void;
   onEdit: () => void;
   onPin: () => void;
-  onReviewDraft: () => void;
-  onDismissDraft: () => void;
 }) {
   const f = t.freshness;
   const { armed } = useContext(DestroyArmed);
@@ -264,53 +338,38 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
   const state = t.state?.state;
   const [label, tone] = state ? STATE_LABELS[state] : ["unknown", "plain"];
   const exists = state !== undefined && state !== "declared" && state !== "failed" && state !== "foreign";
-  const busyTitle = data.busy ?? (!data.proxmox.available ? "Proxmox can't be read." : undefined);
-  const buildBlocked = !!busyTitle || !data.prerequisites.ok;
-  const buildTitle = busyTitle ?? (!data.prerequisites.ok ? "Fix the missing prerequisites below first." : undefined);
+  const gate = runGate(data);
   const rec = t.state?.record;
-  const waiting = t.hosts_asking.filter((h) => h.runs !== t.name);
+  const blockers = retireBlockers(data, t.name);
+  // Open by itself when something is wrong with it.
+  const open = state === "failed" || state === "declared" || state === "foreign" || !!t.error || t.drift.length > 0;
 
   return (
-    <section className="card template-card" aria-labelledby={`tpl-${t.name}`}>
-      <div className="card-head">
-        <h2 id={`tpl-${t.name}`}><code>{t.name}</code></h2>
-        <span>
-          {t.default && <span className="badge run">default</span>}{" "}
-          <span className={`badge ${tone}`}>{label}</span>
-        </span>
-      </div>
-      <dl className="facts">
+    <details className="template-panel" open={open} aria-labelledby={`tpl-${t.name}`}>
+      <summary><span id={`tpl-${t.name}`}><code>{t.name}</code> details and actions</span>
+        {state !== "checked" && <> <span className={`badge ${tone}`}>{label}</span></>}</summary>
+      <dl className="facts panel-facts">
+        <dt>VM</dt>
+        <dd>
+          <code>{t.vm_id}</code> {t.vm ? <>{t.vm.name}{!t.vm.template && <span className="muted"> (not a template)</span>}</>
+            : <span className="muted">{t.state ? "doesn't exist yet" : "unknown without Proxmox"}</span>}
+        </dd>
         <dt>Release</dt>
         <dd>NixOS {t.release}</dd>
-        <dt>Support</dt>
+        <dt>Built and checked</dt>
         <dd>
-          {f?.eol ? <>expected to end {f.eol}{f.eol_days !== null && (
-            <span className={f.eol_days <= 60 ? "" : "muted"}> · {f.eol_days < 0 ? `${-f.eol_days} days ago` : `in ${f.eol_days} days`}</span>
-          )}</> : t.eol ?? "unknown"}
+          {rec?.built ? when(rec.built) : <span className="muted">not built</span>}
+          {rec?.rev && rec.rev !== t.nixpkgs.rev && <span className="muted"> from <code>{rec.rev.slice(0, 7)}</code></span>}
+          {rec?.built && (rec.checked ? <div className="muted small">checked {when(rec.checked)}</div>
+            : <div className="muted small">not checked</div>)}
         </dd>
         <dt>Pin</dt>
         <dd>
           {t.nixpkgs.rev ? <code title={t.nixpkgs.rev}>{t.nixpkgs.rev.slice(0, 12)}</code> : "none"}
-          {t.nixpkgs.date && <span className="muted"> · {t.nixpkgs.date}{f?.pin_age_days != null && `, ${f.pin_age_days} days old`}</span>}
+          {t.nixpkgs.date && <span className="muted"> · {t.nixpkgs.date}</span>}
+          {f?.checked && <div className="muted small">GitHub read {new Date(f.checked).toLocaleDateString()}
+            {f.error && f.ahead_by !== null && <>, {f.error}: this is what it last knew</>}</div>}
         </dd>
-        <dt>Branch</dt>
-        <dd>
-          {!f || f.ahead_by === null ? <span className="muted">{f?.error ?? "not compared yet"}</span>
-            : f.ahead_by === 0 ? <>the pin is its head</>
-            : <><a href={f.compare_url ?? undefined} target="_blank" rel="noreferrer">
-                {f.ahead_by.toLocaleString()} commit{f.ahead_by === 1 ? "" : "s"} since the pin
-              </a>{f.days_behind != null && <span className="muted"> · for {f.days_behind} days</span>}</>}
-          {f?.checked && <span className="muted small"> · GitHub read {new Date(f.checked).toLocaleDateString()}</span>}
-          {f?.error && f.ahead_by !== null && <div className="muted small">{f.error}: this is what it last knew.</div>}
-        </dd>
-        <dt>VM</dt>
-        <dd>
-          <code>{t.vm_id}</code> {t.vm ? <>{t.vm.name}{!t.vm.template && <span className="muted"> (not a template)</span>}</>
-            : <span className="muted">{t.state ? "doesn't exist yet" : "unknown"}</span>}
-        </dd>
-        {rec && rec.built && <><dt>Built</dt><dd>{when(rec.built)}{rec.rev && rec.rev !== t.nixpkgs.rev &&
-          <span className="muted"> from <code>{rec.rev.slice(0, 7)}</code></span>}</dd></>}
-        {rec && rec.checked && <><dt>Checked</dt><dd>{when(rec.checked)}</dd></>}
       </dl>
       {t.state && state !== "checked" && <p className="muted small">{t.state.message}</p>}
       {t.error && <p className="card-note">{t.error}</p>}
@@ -319,8 +378,6 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
           <ul className="flush">{f.reasons.map((m, i) => <li key={i}>{m}</li>)}</ul>
         </div>
       )}
-      {t.pin_draft && <PinDraftNote t={t} isAdmin={isAdmin} starting={starting}
-                                    onReview={onReviewDraft} onDismiss={onDismissDraft} />}
       {t.drift.length > 0 && (
         <div className="notice warn small">
           Rebuild to apply: {t.drift.map((d, i) => (
@@ -329,109 +386,138 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
         </div>
       )}
 
-      <h3>Hosts on it</h3>
-      {!t.state ? <p className="muted small">Unknown without Proxmox.</p> : t.hosts_on.length === 0 ? (
-        <p className="muted small">None.</p>
-      ) : (
-        <ul className="template-hosts">
-          {t.hosts_on.map((h) => (
-            <li key={h.vmid}>
-              <code>{hostName(h)}</code> <span className="muted">({h.vmid})</span>
-              {h.asks && h.asks !== t.name && <> <span className="badge warn">move pending: {t.name} → {h.asks}</span></>}
-              {!h.asks && <span className="muted small"> not in the files</span>}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {waiting.length > 0 && (
-        <>
-          <h3>Hosts asking for it</h3>
-          <ul className="template-hosts">
-            {waiting.map((h) => (
-              <li key={h.id}>
-                <code>{h.id}</code>{" "}
-                {!t.state ? null : !h.deployed ? <span className="muted small">not deployed yet: its first deploy clones this template</span>
-                  : h.runs ? <span className="badge warn">move pending: {h.runs} → {t.name}</span>
-                  : <span className="muted small">not adopted yet</span>}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+      <div className="panel-columns">
+        <div>
+          <h3>Hosts running it</h3>
+          {!t.state ? <p className="muted small">Unknown without Proxmox.</p> : t.hosts_on.length === 0 ? (
+            <p className="muted small">None.</p>
+          ) : (
+            <ul className="template-hosts">
+              {t.hosts_on.map((h) => (
+                <li key={h.vmid}>
+                  <code>{hostName(h)}</code> <span className="muted">({h.vmid})</span>
+                  {h.asks && h.asks !== t.name && <> <span className="badge warn">move pending: {t.name} → {h.asks}</span></>}
+                  {!h.asks && <span className="muted small"> not in the files</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div>
+          <h3>Undeployed hosts that name it: {blockers.undeployed.length === 0 ? "none" : blockers.undeployed.length}</h3>
+          {blockers.undeployed.length > 0 && (
+            <ul className="template-hosts">{blockers.undeployed.map((h) => <li key={h.id}><code>{h.id}</code></li>)}</ul>
+          )}
+          <p className="muted small">
+            It can't be retired while a host that isn't created yet names it, while a VM runs it
+            {blockers.isDefault && ", or while it's the default"}. Hosts that only take the default don't count.
+          </p>
+        </div>
+      </div>
 
       <h3>Installer ISOs</h3>
       {t.isos.length === 0 ? <p className="muted small">None. Building the template makes one, or build one alone.</p>
         : <IsoList isos={t.isos} card={t} data={data} start={start} starting={starting}
                    onBuildFrom={(iso) => onRebuild(iso.name)} />}
-      <div className="actions">
-        <BuildIsoButton t={t} data={data} start={start} starting={starting} />
-      </div>
 
       {!isAdmin ? (
         <p className="muted small">Building and checking templates needs the admin role.</p>
-      ) : !state || state === "foreign" ? null : (
+      ) : !state || state === "foreign" ? (
+        <div className="actions"><BuildIsoButton t={t} data={data} start={start} starting={starting} /></div>
+      ) : (
         <div className="actions">
           {(state === "declared" || state === "failed") && (
-            <button disabled={buildBlocked || starting} title={buildTitle}
+            <button disabled={!!gate.build || starting} title={gate.build}
                     onClick={() => start({ action: "template-build", template: t.name })}>
               {state === "failed" ? "Build again" : "Build template"}
             </button>
           )}
           {exists && (
-            <button disabled={!!busyTitle || starting} title={busyTitle}
+            <button disabled={!!gate.busy || starting} title={gate.busy}
                     onClick={() => start({ action: "template-check", template: t.name,
                                            options: state === "unrecorded" ? { adopt: true } : {} })}>
               {state === "unrecorded" ? "Check and adopt" : "Check template"}
             </button>
           )}
-          {state && t.state?.usable && t.hosts_on.length > 0 && (
-            <button disabled={!!busyTitle || starting} title={busyTitle} onClick={onUpdate}>
+          <BuildIsoButton t={t} data={data} start={start} starting={starting} />
+          <button onClick={onPin} disabled={starting}>Update pin…</button>
+          {t.state?.usable && t.hosts_on.length > 0 && (
+            <button disabled={!!gate.busy || starting} title={gate.busy} onClick={onUpdate}>
               Update hosts on {t.name}…
             </button>
           )}
+          {!t.default && t.state?.usable && (
+            <a className="button-link" href={`#/templates/default/${encodeURIComponent(t.name)}`}>Make default…</a>
+          )}
           <button onClick={onEdit} disabled={starting}>Edit settings…</button>
-          <button onClick={onPin} disabled={starting}>Update pin…</button>
           {exists && (
-            <button className="danger" disabled={buildBlocked || starting || !armed}
-                    title={!armed ? DESTROY_OFF_TITLE : buildTitle} onClick={() => onRebuild()}>
-              Rebuild template…
-            </button>
+            <>
+              <button className="danger" disabled={!!gate.build || starting || !armed}
+                      title={!armed ? DESTROY_OFF_TITLE : gate.build} onClick={() => onRebuild()}>
+                Rebuild template…
+              </button>
+              {(!armed || gate.build) && (
+                <span className="muted small locked-reason">
+                  {!armed ? "Turn on Allow destroy to rebuild." : gate.build}
+                </span>
+              )}
+            </>
           )}
         </div>
       )}
-    </section>
+    </details>
   );
 }
 
-
-// The daily check's draft of a newer pin (ui/server/pindrafts.py): Review
-// opens Update pin... filled in from it; Dismiss removes it.
-function PinDraftNote({ t, isAdmin, starting, onReview, onDismiss }: {
-  t: TemplateCard;
-  isAdmin: boolean;
+/** Build…: each template with its build action as the panel has it (decision 3). */
+function BuildDialog({ data, starting, start, onRebuild, onClose }: {
+  data: TemplatesStatus;
   starting: boolean;
-  onReview: () => void;
-  onDismiss: () => void;
+  start: (r: RunRequest) => void;
+  onRebuild: (t: TemplateCard) => void;
+  onClose: () => void;
 }) {
-  const d = t.pin_draft!;
-  const day = (iso: string) => new Date(iso).toLocaleDateString();
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current?.showModal(); }, []);
+  const { armed } = useContext(DestroyArmed);
+  const gate = runGate(data);
   return (
-    <div className="notice pin-draft small" role="status">
-      <strong>A newer pin is ready to review:</strong>{" "}
-      <code title={d.to.rev}>{d.to.rev.slice(0, 12)}</code> <span className="muted">· {d.to.date}</span>
-      {d.ahead_by != null && <>, {d.compare_url
-        ? <a href={d.compare_url} target="_blank" rel="noreferrer">{d.ahead_by.toLocaleString()} commits</a>
-        : `${d.ahead_by.toLocaleString()} commits`} after the pin</>}.{" "}
-      <span className="muted">Found by the daily check {day(d.found)}{day(d.checked) !== day(d.found)
-        && `, still the branch's head ${day(d.checked)}`}.</span>
-      {isAdmin ? (
-        <div className="actions">
-          <button onClick={onReview} disabled={starting}>Review pin…</button>
-          <button onClick={onDismiss} disabled={starting}
-                  title="Removes the draft. The next daily check drafts it again while the pin is behind.">Dismiss</button>
-        </div>
-      ) : <div className="muted">Saving it needs the admin role.</div>}
-    </div>
+    <dialog ref={ref} className="confirm build-dialog" onClose={onClose} onCancel={onClose}>
+      <h2>Build</h2>
+      <p className="muted small">Building a template makes its installer ISO, installs NixOS on a new VM, converts it into
+        a template and checks it, as <code>./bootstrap.sh --template &lt;name&gt;</code> does.</p>
+      <ul className="build-list">
+        {data.templates.map((t) => {
+          const state = t.state?.state;
+          const exists = state !== undefined && state !== "declared" && state !== "failed" && state !== "foreign";
+          return (
+            <li key={t.name}>
+              <div><code>{t.name}</code> <span className="muted small">NixOS {t.release}</span></div>
+              <div className="actions flush">
+                {!state ? <span className="muted small">Unknown without Proxmox</span>
+                  : state === "foreign" ? <span className="muted small">VM {t.vm_id} isn't ours</span>
+                  : !exists ? (
+                    <button className="primary" disabled={!!gate.build || starting} title={gate.build}
+                            onClick={() => start({ action: "template-build", template: t.name })}>
+                      {state === "failed" ? "Build again" : "Build template"}
+                    </button>
+                  ) : (
+                    <>
+                      <button className="danger" disabled={!!gate.build || starting || !armed}
+                              title={!armed ? DESTROY_OFF_TITLE : gate.build} onClick={() => onRebuild(t)}>Rebuild template…</button>
+                      {!armed && <span className="muted small">Turn on Allow destroy to rebuild.</span>}
+                    </>
+                  )}
+                <BuildIsoButton t={t} data={data} start={start} starting={starting} />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {gate.build && <p className="muted small">{gate.build}</p>}
+      <div className="actions">
+        <button onClick={onClose}>Close</button>
+      </div>
+    </dialog>
   );
 }

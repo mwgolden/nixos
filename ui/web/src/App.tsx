@@ -12,6 +12,8 @@ import { ReleasesPage } from "./Releases";
 import { RepoStatus } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { TemplatesPage } from "./Template";
+import { MakeDefaultPage } from "./MakeDefault";
+import { MoveHostsPage } from "./MoveHosts";
 import { Workbench } from "./diagram/Workbench";
 import { HostPanel } from "./diagram/HostPanel";
 import { DeleteNetworkDialog, NewNetworkDialog } from "./Networks";
@@ -23,7 +25,9 @@ import { ReviewDrawer, type DeployTarget } from "./Review";
 import { edgeLabel } from "./diagram/layout";
 
 // Pages are picked from the URL hash: #/ for the list, #/networks/<name>
-// (and /host/<host> with that host selected, /edit, /edit/<host>), #/runs, #/runs/<id>, #/releases, #/templates (#/template too),
+// (and /host/<host> with that host selected, /edit, /edit/<host>), #/runs, #/runs/<id>, #/releases,
+// #/templates (#/template too) and its tabs /hosts (?filter=), /snapshots and /build,
+// #/templates/default/<name> (Make default), #/templates/move/<name>?hosts= (Move hosts),
 // #/ssh, and #/admin/<tab> (tests, repository, secrets, accounts; #/secrets,
 // #/accounts and #/remote still open their tab).
 function useRoute(): string[] {
@@ -104,8 +108,13 @@ export function App() {
           <AdminPage tab="repository" />
         ) : route[0] === "ssh" ? (
           <CertificatesPage />
+        ) : route[0] === "templates" && route[1] === "default" && route[2] ? (
+          <MakeDefaultPage name={decodeURIComponent(route[2])} />
+        ) : route[0] === "templates" && route[1] === "move" && route[2] ? (
+          <MoveHostsPage target={decodeURIComponent(route[2].split("?")[0])}
+                         query={new URLSearchParams(route[2].split("?")[1] ?? "")} />
         ) : route[0] === "templates" || route[0] === "template" ? (
-          <TemplatesPage />
+          <TemplatesPage route={route.slice(1)} />
         ) : (
           <NetworksPage />
         )}

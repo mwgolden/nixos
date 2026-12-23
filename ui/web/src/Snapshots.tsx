@@ -10,25 +10,43 @@ import { api, type MoveSnapshot, type MoveSnapshots } from "./api";
 import { DESTROY_OFF_TITLE, DestroyArmed } from "./Destroy";
 import { useCan } from "./Role";
 import { ConfirmDialog, useStartRun } from "./Runs";
+import { ago, groupSnapshots } from "./templates";
 
 const label = (s: MoveSnapshot) => (s.network ? `${s.network}.${s.host}` : s.host);
+/** Copies a command, and says so. */
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const copy = () => navigator.clipboard.writeText(text).then(() => setCopied(true), () => setCopied(false));
+  return (
+    <>
+      <button className="small-button" onClick={copy} title={text}>{copied ? "Copied" : "Copy remove command"}</button>
+      {copied === false && <div className="small"><code>{text}</code></div>}
+    </>
+  );
+}
+
 const days = (n: number | null) => (n === null ? "unknown" : n < 1 ? "less than a day" : `${Math.floor(n)} day${Math.floor(n) === 1 ? "" : "s"}`);
 
-export function SnapshotsSection() {
+/** The snapshots, loaded by the Templates page so its tab can show their count. */
+export function useSnapshots() {
   const [data, setData] = useState<MoveSnapshots | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(true);
-  const [rollingBack, setRollingBack] = useState<MoveSnapshot | null>(null);
-  const [pruning, setPruning] = useState(false);
-  const { start, error: startError, starting } = useStartRun();
-  const { armed, setArmed } = useContext(DestroyArmed);
-  const isAdmin = useCan("admin");
-
   const load = () => {
     setLoading(true);
     api.snapshots().then((d) => { setData(d); setError(null); }).catch(setError).finally(() => setLoading(false));
   };
   useEffect(load, []);
+  return { data, error, loading, load };
+}
+
+export function SnapshotsSection({ snapshots }: { snapshots: ReturnType<typeof useSnapshots> }) {
+  const { data, error, loading, load } = snapshots;
+  const [rollingBack, setRollingBack] = useState<MoveSnapshot | null>(null);
+  const [pruning, setPruning] = useState(false);
+  const { start, error: startError, starting } = useStartRun();
+  const { armed, setArmed } = useContext(DestroyArmed);
+  const isAdmin = useCan("admin");
 
   const remove = (s: MoveSnapshot) => {
     if (!window.confirm(`Remove ${s.name} from ${label(s)}? It can no longer be rolled back to that snapshot. The VM isn't changed.`)) return;
@@ -56,48 +74,62 @@ export function SnapshotsSection() {
       {!data && !error && <p className="muted">Loading…</p>}
       {data && !data.proxmox.available && <div className="notice warn">Proxmox can't be read: {data.proxmox.error}</div>}
       {data?.errors.map((m, i) => <div key={i} className="notice warn">{m}</div>)}
+      {data && data.proxmox.available && isAdmin && !armed && data.snapshots.some((s) => s.declared) && (
+        <p className="locked-note">Rolling back is locked. Turn on <strong>Allow destroy</strong>, at the top of the page, to
+          use it.</p>
+      )}
       {data && data.proxmox.available && (data.snapshots.length === 0 ? (
         <p>No move snapshots. A move or update takes one.</p>
       ) : (
         <div className="table-wrap">
-          <table>
-            <thead><tr><th>Host</th><th>Snapshot</th><th>Taken</th><th>Age</th><th /></tr></thead>
+          <table className="snapshots-table">
+            <thead><tr><th>Host</th><th>Move</th><th>Generation</th><th>Taken</th><th>Actions</th></tr></thead>
             <tbody>
-              {data.snapshots.map((s) => (
-                <tr key={`${s.vmid}-${s.name}`}>
-                  <td><code>{label(s)}</code> <span className="muted">({s.vmid})</span></td>
-                  <td className="wrap">
-                    <code>{s.name}</code>
-                    {s.description && <div className="muted small">{s.description}</div>}
-                    {isAdmin && !s.declared && (
-                      <div className="muted small">
-                        Not a host in the selected release's files, so it's removed from a terminal:{" "}
-                        <code>qm delsnapshot {s.vmid} {s.name}</code>
-                      </div>
-                    )}
-                  </td>
-                  <td>{s.taken ? new Date(s.taken * 1000).toLocaleString() : "—"}</td>
-                  <td>
-                    {days(s.age_days)}
-                    {s.old && <> <span className="badge warn" title={`Older than ${data.old_days} days`}>old</span></>}
-                  </td>
-                  <td>
-                    {isAdmin && s.declared && (
-                      <div className="snapshot-actions">
-                        <button className="small-button" onClick={() => remove(s)} disabled={starting}>Remove</button>
-                        <button className="small-button danger" onClick={() => setRollingBack(s)}
-                                disabled={starting || !armed} title={armed ? undefined : DESTROY_OFF_TITLE}>
-                          Roll back…
-                        </button>
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {groupSnapshots(data.snapshots, label).map((s, i, all) => {
+                const first = i === 0 || label(all[i - 1]) !== label(s);
+                return (
+                  <tr key={`${s.vmid}-${s.name}`} className={first ? "group-first" : "group-more"}>
+                    <td>{first && <><code>{label(s)}</code><div className="muted small">VM {s.vmid}</div></>}</td>
+                    <td className="wrap">
+                      {s.to ? <>{!s.from ? "what it ran" : s.from === "its channel" ? "its channel" : <code>{s.from}</code>} to <code>{s.to}</code></> : <span className="muted">a move</span>}
+                      <div className="muted small"><code>{s.name}</code></div>
+                    </td>
+                    <td className="num">{s.generation ?? <span className="muted">—</span>}</td>
+                    <td>
+                      {s.taken ? ago(s.taken * 1000, Date.now()) : "—"}
+                      {s.old && <> <span className="badge warn" title={`Older than ${data.old_days} days`}>old</span></>}
+                      {s.taken > 0 && <div className="muted small">{new Date(s.taken * 1000).toLocaleString()}</div>}
+                    </td>
+                    <td>
+                      {isAdmin && s.declared ? (
+                        <div className="snapshot-actions">
+                          <button className="small-button" onClick={() => remove(s)} disabled={starting}>Remove</button>
+                          <button className="small-button danger" onClick={() => setRollingBack(s)}
+                                  disabled={starting || !armed} title={armed ? undefined : DESTROY_OFF_TITLE}>
+                            Roll back…
+                          </button>
+                        </div>
+                      ) : isAdmin ? (
+                        <>
+                          <CopyButton text={`qm delsnapshot ${s.vmid} ${s.name}`} />
+                          <div className="muted small">Removed from a terminal</div>
+                        </>
+                      ) : null}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       ))}
+      {data && isAdmin && data.snapshots.some((s) => !s.declared) && (
+        <p className="muted small">
+          {[...new Set(data.snapshots.filter((s) => !s.declared).map(label))].map((n, i) => <span key={n}>{i > 0 && ", "}<code>{n}</code></span>)}{" "}
+          isn't a host in the selected release's files, so its snapshots can't be removed here. Copy the command and run it on
+          the Proxmox host.
+        </p>
+      )}
 
       {rollingBack && (
         <ConfirmDialog
@@ -115,7 +147,7 @@ export function SnapshotsSection() {
         >
           <p>
             This puts {rollingBack.host}'s disks back to <code>{rollingBack.name}</code>, taken{" "}
-            {new Date(rollingBack.taken * 1000).toLocaleString()} ({days(rollingBack.age_days)} ago).{" "}
+            {new Date(rollingBack.taken * 1000).toLocaleString()} ({ago(rollingBack.taken * 1000, Date.now())}).{" "}
             <strong>Everything it wrote since is lost</strong>, data included. Then its NixOS files and its record in
             Proxmox are put right, and it's checked. The snapshot is kept.
           </p>

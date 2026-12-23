@@ -4,7 +4,7 @@
 // the ISO"). Operators build, upload, delete and clean up (decision 16);
 // building a template from an ISO is an admin's.
 
-import { Fragment, useContext } from "react";
+import { useContext } from "react";
 import type { IsoInfo, RunRequest, TemplateCard, TemplatesStatus } from "./api";
 import { DESTROY_OFF_TITLE, DestroyArmed } from "./Destroy";
 import { useCan } from "./Role";
@@ -38,7 +38,7 @@ export function IsoList({ isos, card, data, start, starting, onBuildFrom }: {
   const state = card?.state?.state;
   const exists = state !== undefined && state !== "declared" && state !== "failed" && state !== "foreign";
   const buildBlocked = data.busy ?? (!data.proxmox.available ? "Proxmox can't be read." : undefined)
-    ?? (!data.prerequisites.ok ? "Fix the missing prerequisites below first." : undefined);
+    ?? (!data.prerequisites.ok ? "Fix the missing prerequisites on the Build environment tab first." : undefined);
 
   const remove = (iso: IsoInfo) => {
     const where = [iso.local && "build/", iso.uploaded && "Proxmox's ISO storage"].filter(Boolean).join(" and ");
@@ -84,11 +84,14 @@ export function IsoList({ isos, card, data, start, starting, onBuildFrom }: {
                     Build template from this ISO
                   </button>
                 ) : null)}
-                <button className="small-button" onClick={() => remove(iso)}
-                        disabled={starting || !!isoBusy || iso.built_from.length > 0}
-                        title={iso.built_from.length > 0 ? `Kept: ${iso.built_from.join(", ")} was built from it.` : isoBusy}>
-                  Delete
-                </button>
+                {iso.built_from.length > 0 ? (
+                  <span className="muted small">Kept: {iso.built_from.join(", ")} was built from it</span>
+                ) : (
+                  <button className="small-button" onClick={() => remove(iso)} disabled={starting || !!isoBusy}
+                          title={isoBusy ?? undefined}>
+                    Delete
+                  </button>
+                )}
               </div>
             )}
           </li>
@@ -110,7 +113,7 @@ export function BuildIsoButton({ t, data, start, starting }: {
   const low = data.space.filter((s) => !s.ok);
   const blocked = data.iso_busy
     ?? (low.length ? `Too little free space (${low.map((s) => `${s.what} ${s.free_gb} GB, needs ${s.min_gb}`).join("; ")}). Clean up first.` : null)
-    ?? (!data.prerequisites.ok ? "Fix the missing prerequisites below first." : null);
+    ?? (!data.prerequisites.ok ? "Fix the missing prerequisites on the Build environment tab first." : null);
   const has = t.isos.some((i) => i.local && i.state === "current");
   return (
     <button disabled={starting || !!blocked} title={blocked ?? undefined}
@@ -120,7 +123,7 @@ export function BuildIsoButton({ t, data, start, starting }: {
   );
 }
 
-/** The page's ISO section: free space, Clean up, and the ISOs on no card. */
+/** The Build environment tab's space and ISOs: free space, Clean up, and every ISO. */
 export function IsoSection({ data, start, starting }: {
   data: TemplatesStatus;
   start: (r: RunRequest) => void;
@@ -136,40 +139,43 @@ export function IsoSection({ data, start, starting }: {
     start({ action: "iso-clean" });
   };
   return (
-    <section>
-      <div className="section-head">
-        <h2>Installer ISOs</h2>
-        {canOperate && (
-          <div className="section-tools">
-            <button onClick={clean} disabled={starting || !!data.iso_busy} title={data.iso_busy ?? undefined}>Clean up</button>
-          </div>
-        )}
-      </div>
-      <p className="muted small">
-        Each template's ISOs are on its card. An ISO is current when it was built from its template's pin, and a
-        template build uses only a current one. Every successful ISO build cleans up afterwards: it keeps, for each
-        template, the newest current ISO and the one its VM was built from.
-      </p>
-      {data.iso_busy && <div className="notice warn">{data.iso_busy}</div>}
-      {data.iso_error && <div className="notice warn">{data.iso_error}</div>}
+    <>
       {data.space.length > 0 && (
-        <dl className="facts iso-space">
-          {data.space.map((s) => (
-            <Fragment key={s.what}>
-              <dt>Free in {s.what}</dt>
-              <dd>
-                {s.free_gb.toLocaleString()} GB{" "}
-                {s.ok ? <span className="muted small">(a build needs {s.min_gb})</span>
-                  : <span className="badge warn">below {s.min_gb} GB: Clean up</span>}
-                <span className="muted small"> · <code>{s.path}</code></span>
-              </dd>
-            </Fragment>
-          ))}
-        </dl>
+        <section>
+          <h2>Space for a build</h2>
+          <div className="space-cards">
+            {data.space.map((s) => (
+              <div key={s.what} className={`space-card${s.ok ? "" : " low"}`}>
+                <div>{s.what}</div>
+                <div className="space-free">{s.free_gb.toLocaleString()} GB free</div>
+                <div>{s.ok ? <>A build needs {s.min_gb} GB, which leaves {(s.free_gb - s.min_gb).toLocaleString()} GB.</>
+                  : <span className="warn-text">Too little: a build needs {s.min_gb} GB. Clean up first.</span>}</div>
+                <div className="muted small"><code>{s.path}</code></div>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
-      <h3>Not for a declared template</h3>
-      {others.length === 0 ? <p className="muted small">None: every ISO belongs to a template above.</p>
-        : <IsoList isos={others} data={data} start={start} starting={starting} />}
-    </section>
+      <section>
+        <div className="section-head">
+          <h2>Installer ISOs</h2>
+          {canOperate && (
+            <div className="section-tools">
+              <button onClick={clean} disabled={starting || !!data.iso_busy} title={data.iso_busy ?? undefined}>Clean up</button>
+            </div>
+          )}
+        </div>
+        <p className="lede">
+          A template build uses only a current ISO, one built from the template's pin. Each successful ISO build keeps, for
+          each template, the newest current ISO and the one its VM was built from.
+        </p>
+        {data.iso_busy && <div className="notice warn">{data.iso_busy}</div>}
+        {data.iso_error && <div className="notice warn">{data.iso_error}</div>}
+        {data.isos.length === 0 ? <p className="muted small">None. Building a template makes one; so does Build ISO.</p>
+          : <IsoList isos={[...data.isos].sort((x, y) => x.template.localeCompare(y.template))} data={data} start={start} starting={starting} />}
+        {others.length > 0 && <p className="muted small">{others.length === 1 ? "One belongs" : `${others.length} belong`} to no declared
+          template: {others.map((i) => i.name).join(", ")}.</p>}
+      </section>
+    </>
   );
 }

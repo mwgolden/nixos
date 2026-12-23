@@ -372,22 +372,54 @@ class Cards(TemplateTestCase):
         self.assertEqual(old["drift"], [{"key": "cores", "file": 4, "vm": 2}])
 
     def test_hosts_on_and_asking(self):
-        old, new = self.status(TAGGED)["templates"]
+        status = self.status(TAGGED)
+        old, new = status["templates"]
         # From the tpl- tags.
         self.assertEqual(old["hosts_on"], [{"vmid": 304, "name": "ws", "network": "lab", "asks": "nixos-2605"}])
         self.assertEqual(new["hosts_on"], [{"vmid": 305, "name": "db", "network": "lab", "asks": "nixos-2611"}])
         # From the files: the default, and a host's own template:.
-        self.assertEqual([(h["id"], h["deployed"], h["runs"]) for h in old["hosts_asking"]],
-                         [("lab.web", True, None), ("lab.ws", True, "nixos-2605")])
-        self.assertEqual([(h["id"], h["deployed"], h["runs"]) for h in new["hosts_asking"]],
-                         [("lab.db", True, "nixos-2611"), ("lab.new", False, None)])
+        asking = lambda name: sorted((h["id"], h["deployed"], h["runs"]) for h in status["hosts"] if h["template"] == name)
+        self.assertEqual(asking("nixos-2605"), [("lab.web", True, None), ("lab.ws", True, "nixos-2605")])
+        self.assertEqual(asking("nixos-2611"), [("lab.db", True, "nixos-2611"), ("lab.new", False, None)])
 
     def test_move_pending_shows_as_asking_for_another(self):
         vms = [dict(v, tags=v["tags"].replace("tpl-nixos-2611", "tpl-nixos-2605")) if v["vmid"] == 305 else v
                for v in TAGGED]
-        old, new = self.status(vms)["templates"]
+        status = self.status(vms)
+        old, _ = status["templates"]
         self.assertIn({"vmid": 305, "name": "db", "network": "lab", "asks": "nixos-2611"}, old["hosts_on"])
-        self.assertIn({"id": "lab.db", "vm_id": 305, "deployed": True, "runs": "nixos-2605"}, new["hosts_asking"])
+        db = next(h for h in status["hosts"] if h["id"] == "lab.db")
+        self.assertEqual((db["template"], db["deployed"], db["runs"]), ("nixos-2611", True, "nixos-2605"))
+
+    def test_hosts_with_their_templates_and_where_they_come_from(self):
+        files = {"lab": NETWORK_FILES["lab"],
+                 "dmz": {"network": {"name": "dmz", "template": "nixos-2611"},
+                         "hosts": [{"name": "proxy", "vm_id": 320}]}}
+        vms = TAGGED + [{"vmid": 306, "name": "someone-else"}]  # 306's ID, not its name: not deployed
+        proxmox, self.api = make_proxmox(self.repo, vms, configs=CONFIGS)
+        template = Template(self.repo, TWO_SETTINGS, proxmox, Locks(self.repo), network_configs=lambda: files)
+        with unittest.mock.patch.object(Template, "prerequisites", return_value={"ok": True, "items": []}):
+            status = template.status()
+        got = {h["id"]: (h["template"], h["source"], h["release"], h["deployed"], h["runs"]) for h in status["hosts"]}
+        self.assertEqual(got, {
+            "lab.ws": ("nixos-2605", "default", "26.05", True, "nixos-2605"),  # adopted
+            "lab.web": ("nixos-2605", "default", "26.05", True, None),  # deployed, not adopted
+            "lab.db": ("nixos-2611", "host", "26.11", True, "nixos-2611"),
+            "lab.new": ("nixos-2611", "host", "26.11", False, None),
+            "dmz.proxy": ("nixos-2611", "network", "26.11", False, None),
+        })
+        self.assertEqual(status["default_hosts"], {"total": 2, "deployed": 2, "undeployed": 0, "unknown": 0})
+        self.assertEqual({h["skip_release_check"] for h in status["hosts"]}, {False})
+
+    def test_hosts_without_proxmox_are_unknown(self):
+        (self.repo / "proxmox").mkdir(exist_ok=True)
+        template = self.template(ALL)
+        (self.repo / "proxmox" / ".env").unlink()
+        with unittest.mock.patch.dict("os.environ", {}, clear=True), \
+                unittest.mock.patch.object(Template, "prerequisites", return_value={"ok": True, "items": []}):
+            status = template.status()
+        self.assertEqual({h["deployed"] for h in status["hosts"]}, {None})
+        self.assertEqual(status["default_hosts"], {"total": 2, "deployed": 0, "undeployed": 0, "unknown": 2})
 
     def test_not_adopted_and_undeclared(self):
         vms = TAGGED + [{"vmid": 307, "name": "old", "tags": "nixlab;net-home;type-webserver"},
@@ -417,7 +449,7 @@ class Cards(TemplateTestCase):
         self.assertFalse(status["proxmox"]["available"])
         self.assertEqual([c["state"] for c in status["templates"]], [None, None])
         # The files still say who asks.
-        self.assertEqual(len(status["templates"][1]["hosts_asking"]), 2)
+        self.assertEqual(len([h for h in status["hosts"] if h["template"] == "nixos-2611"]), 2)
 
     def test_isos_by_template(self):
         build = self.repo / "build"
@@ -463,7 +495,9 @@ class Snapshots(TemplateTestCase):
     def template(self, vms):
         proxmox, self.api = make_proxmox(self.repo, vms)
         self.api.snapshots = {
-            304: [{"name": "nixlab-pre-nixos-2611-202612010000", "snaptime": NOW - 20 * DAY, "description": "a move"},
+            304: [{"name": "nixlab-pre-nixos-2611-202612010000", "snaptime": NOW - 20 * DAY,
+                   "description": "nixlab: before moving ws from nixos-2605\n(26.05) to nixos-2611 (26.11),\ngeneration 13. "
+                                  "Run 20261201-0000-abcd."},
                   {"name": "before-my-change", "snaptime": NOW - 30 * DAY}],  # someone else's
             305: [{"name": "nixlab-pre-nixos-2611-202612200000", "snaptime": NOW - 2 * DAY}],
             110: [{"name": "nixlab-pre-x-202601010000", "snaptime": NOW - 99 * DAY}],  # the template: never listed
@@ -477,6 +511,17 @@ class Snapshots(TemplateTestCase):
         self.assertEqual(out["old_days"], 14)
         self.assertNotIn(("snapshot", 110), self.api.calls)
         self.assertNotIn(("snapshot", 301), self.api.calls)  # not the project's
+
+    def test_the_move_from_its_description_or_name(self):
+        out = self.template(TAGGED).snapshots(now=NOW)
+        ws, db = out["snapshots"]
+        self.assertEqual((ws["from"], ws["to"], ws["generation"]), ("nixos-2605", "nixos-2611", 13))
+        self.assertEqual((db["from"], db["to"], db["generation"]), (None, "nixos-2611", None))  # no description
+
+    def test_a_host_on_its_channel(self):
+        from ui.server.template import _snapshot_move
+        self.assertEqual(_snapshot_move("x", "nixlab: before moving nixlab from its channel (26.05) to nixos-2605 (26.05), "
+                                             "generation 12. Run r.")["from"], "its channel")
 
     def test_a_vm_not_in_the_files(self):
         vms = [dict(v, name="renamed") if v["vmid"] == 305 else v for v in TAGGED]
@@ -533,6 +578,21 @@ class UpdatePlan(unittest.TestCase):
         template, files, _ = self.plan({113: "a" * 40, 112: self.PIN})
         self.assertIsNone(template.update_guard(files, "lab", "nixos-2605"))
         self.assertIn("no template 'nixos-9905'", template.update_guard(files, "lab", "nixos-9905"))
+
+
+class MoveOrder(unittest.TestCase):
+    def setUp(self):
+        self.repo = make_repo()
+        self.addCleanup(shutil.rmtree, self.repo)
+
+    def test_dependents_first_the_router_last(self):
+        proxmox, _ = make_proxmox(self.repo, [])
+        template = Template(self.repo, SETTINGS, proxmox, Locks(self.repo))
+        got = template.move_order({"networks": Networks(self.repo), "record": {"release": {"tag": "r1"}}})
+        self.assertIsNone(got["error"])
+        self.assertEqual(got["release"], "r1")
+        self.assertEqual(got["order"]["lab"], ["lab.postgres", "lab.router"])
+        self.assertEqual(set(got["order"]), {"home", "lab"})
 
 
 class SnapshotArguments(unittest.TestCase):

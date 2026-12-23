@@ -78,7 +78,7 @@ function TestsTab() {
   }, []);
   const ours = (runs ?? []).filter((r) => SUITES.some((s) => s.action === r.action));
   const last = (action: string) => ours.find((r) => r.action === action);
-  const runAll = () => SUITES.reduce((p, s) => p.then(() => start({ action: s.action })), Promise.resolve());
+  const runAll = () => SUITES.reduce<Promise<unknown>>((p, s) => p.then(() => start({ action: s.action })), Promise.resolve());
   return (
     <>
       <p className="lede">Checks that change nothing. They run like any other run: their output opens in the console below.</p>
