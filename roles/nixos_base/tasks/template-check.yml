@@ -1,0 +1,63 @@
+# What the VM runs against the template its file asks for
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.6): reads /etc/nixos/nixpkgs.json and
+# nixos-version, and branches only on template_deploy_action's answer
+# (plugins/filter/nixos_templates.py):
+#
+#   deploy, retag  carry on; the record after the switch names the template
+#   pin            carry on; nixos_base writes nixpkgs.json from the
+#                  template before common.nix, so the first build is pinned
+#                  (ui-host.yaml writes none: the UI machine is adopted)
+#   adopt          carry on, leaving the VM's nixpkgs alone; the record
+#                  after the switch says it runs its channel
+#   stop           fail this host before anything on it is written
+#
+# Runs on the VM, from identity.yml, right after the MAC check. Sets
+# nixos_base_template (the resolved template) and
+# nixos_base_template_action ({action, reason, message}).
+#
+#   nixos_base_template_wanted  the template to compare with; defaults to
+#                               the host's (vm.template, else the default)
+#   nixos_base_new_clone        whether this run cloned the VM
+#   nixos_base_state_version_dir  where /etc/nixos is (tests)
+
+- name: Note the template the file asks for
+  ansible.builtin.set_fact:
+    nixos_base_template: >-
+      {{ nixos_base_template_wanted | default(nixlab_settings_loaded
+                                               | nixlab_template(vm.template | default(none))) }}
+
+- name: Read what the VM records it runs
+  ansible.builtin.slurp:
+    src: "{{ nixos_base_state_version_dir | default('/etc/nixos') }}/nixpkgs.json"
+  register: nixos_base_nixpkgs_json
+  failed_when: false
+  become: true
+
+- name: Read the VM's NixOS version
+  ansible.builtin.command:
+    cmd: nixos-version
+  register: nixos_base_template_version
+  changed_when: false
+
+- name: Decide what the deploy does with the VM's NixOS
+  ansible.builtin.set_fact:
+    nixos_base_template_recorded: "{{ nixos_base_recorded }}"
+    nixos_base_template_action: >-
+      {{ nixos_base_recorded | template_deploy_action(nixos_base_template,
+                                                      nixos_base_template_version.stdout | trim,
+                                                      nixos_base_new_clone
+                                                      | default(proxmox_vm_new_clone | default(false)) | bool) }}
+  vars:
+    nixos_base_recorded: >-
+      {{ (nixos_base_nixpkgs_json.content | b64decode | from_json)
+         if nixos_base_nixpkgs_json.content is defined else {} }}
+
+- name: Stop for {{ vm.name }} if it doesn't run what its file asks for
+  ansible.builtin.fail:
+    msg: "{{ vm.name }}: {{ nixos_base_template_action.message }}"
+  when: nixos_base_template_action.action == 'stop'
+
+- name: Say what happens to {{ vm.name }}'s NixOS
+  ansible.builtin.debug:
+    msg: "{{ vm.name }}: {{ nixos_base_template_action.message }}"
+  when: nixos_base_template_action.message | length > 0

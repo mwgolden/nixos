@@ -19,7 +19,8 @@ Ask or work out:
 |---|---|
 | `name` | lowercase letters, digits and `-`; unique in its network. Its ID is `<network>.<name>`. On a home network it's also `<name>.home.arpa`, so it can't clash with another home host's name or alias. |
 | `type` | one of `HOST_TYPES` in `plugins/filter/network_config.py`. Not `router` (one per isolated network, made with the network). |
-| `vm_id` | free in Proxmox and in every network file, not the template's (110). The web UI suggests the next free one (`next_vm_id`). |
+| `vm_id` | free in Proxmox and in every network file, not a template's (`vm_id` in `site/templates.yaml`, 110 today) or a scratch ID (998, 999). The web UI suggests the next free one (`next_vm_id`). |
+| `template` | optional: a name from `site/templates.yaml`. Leave it out to use the network's `template:`, else the site's `default`. A new VM is cloned from it; on an existing host, changing it asks for a move, never a reclone (`networks/README.md#templates`). |
 | `ip` | in the zone's subnet, outside DHCP, not the gateway, not in the home file's `reserved`, unique across all networks. |
 | `zone` | `lan` (default) or `dmz`, only on an isolated network with a `dmz:` block. Published hosts belong in the DMZ; validation warns otherwise. |
 | `data_disk` | required for the types in `DATA_DISK_TYPES` (`size_gb`, `storage`). It can grow, never shrink. |
@@ -65,12 +66,13 @@ Ask first:
 - `HOST_TYPES`, and `DATA_DISK_TYPES` if it needs a disk, in `plugins/filter/network_config.py`.
 - `SECRET_TYPES` there too if its `prepare.yml` reads secrets with `host_secrets` (its hosts then use their network's OpenBao; `tests/test_host_relations.py` checks the list). If its settings name other hosts, consider an edge in `host_relations`, as the runner's gitea has, so deploy order and dependencies know about it.
 - `networks/schema/<type>.json`: `additionalProperties: false`, a `description` for every setting (the web UI shows them as help), `default`s matching `defaults/main.yml`, and `x-advanced: true` for rarely changed ones. The web UI's palette and forms come from it; nothing to add in `ui/web`.
+- A stub host in `scripts/check-eval/eval.yaml` (with a data disk if it needs one), and in `scripts/check-eval/facts.yml` any fact its templates use that `prepare.yml` or `configure.yml` works out from secrets or files. `tests/test_check_eval.py` requires one stub host per type. Then `scripts/check-eval.sh <type>` evaluates its Nix against each template's nixpkgs without a VM (needs Nix, or Docker and the `nixos-lab:nix` image).
 - The types-with-secrets list in `playbooks/destroy-host.yaml` (the warning when an OpenBao is destroyed), and the one in `ui/web/src/Secrets.tsx`'s empty-state text.
 
 **Application settings** (`roles/README.md#application-settings`, `docs/plans/completed/APP-SETTINGS.md`):
 - `app-settings.yml`: `option` (the module's settings option, as dotted names of letters, digits, `_` and `-`: a module whose settings are under an attribute that can't be written so, such as redis's default server `""`, needs a named one), `depth` (`2` for ini, `1` for flat, `any` for TOML/JSON), `docs`, `reserved`, `not_secret`, `refuse_values` if the application can read secrets into a setting.
 - What to **reserve**: what the role works out (ports, addresses, URLs, TLS; with `use:` naming the setting), what the module needs to run the service (paths, the data directory, users, sockets, daemon mode), anything that carries or reads a secret or another file (passwords, ACL files, `include`), and features the role can't support. **Not** what the module only gives a default (`mkDefault`), which people will want to tune: application settings override those anyway. Read the module in the pinned nixpkgs to tell them apart (its source path: `nix eval` of `inputs.nixpkgs.outPath` in the `nixos-lab:nix` container).
-- A catalogue: add the type to `scripts/app-settings-keys` and run it, or say why there's none with `no_catalogue:`.
+- A catalogue: add the type to `scripts/app-settings-keys` and run it for every template's release (`--template <name>`; it writes `roles/<type>/app-settings-keys.<release>.json`), or say why there's none with `no_catalogue:`.
 - The switch in `configure.yml` gets `nixos_base_app_settings_health` (`http(s)://…` answering 200, or `tcp://127.0.0.1:<port>`), so a deploy that breaks it is rolled back.
 - If the role writes its own config file instead of the module's option (as nats does), declare an option in `<type>.nix.j2` and add its values to that file; check the file at build time if the application can.
 - Not for the router or OpenBao, ever.

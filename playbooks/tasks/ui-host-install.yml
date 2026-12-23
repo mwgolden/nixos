@@ -11,7 +11,8 @@
 # machine's copies are the real ones:
 #   the network repository, from networks_from: a git repository (a
 #     clone's folder, or a URL, cloned on the workstation), installed with
-#     its branch, tags and remote; or a folder whose *.yaml files become
+#     its branch, tags and remote; or a folder whose *.yaml files (with
+#     app-settings/ and site/ beside them) become
 #     its first commit
 #   the bootstrap set, from bootstrap_from: a folder holding proxmox/.env
 #     (its key files are copied to keys/, and the copy names them there)
@@ -127,7 +128,9 @@
     argv: "{{ ui_host_as + ['sh', '-c', script] }}"
   vars:
     # Its scripts must run too: a virtualenv moved after it was made names
-    # its old place in them, which an older install step did.
+    # its old place in them, which an older install step did. Its Python
+    # is /run/current-system/sw/bin's, so it follows the system through a
+    # template move; configuration.nix keeps it on 3.13.
     script: >-
       {{ ui_host_venv }}/bin/ansible-playbook --version > /dev/null 2>&1 &&
       cat {{ ui_host_venv }}/.nixlab-requirements;
@@ -363,23 +366,28 @@
           loop_control:
             label: "{{ item.path | basename }}"
 
-        # Each host's application settings, beside the network files
-        # (docs/plans/completed/APP-SETTINGS.md).
-        - name: Look for application settings
+        # The folders beside the network files: each host's application
+        # settings (docs/plans/completed/APP-SETTINGS.md), and the site's
+        # settings and templates (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1).
+        - name: Look for application settings and site settings
           ansible.builtin.stat:
-            path: "{{ ui_host_networks_src }}/app-settings"
-          register: ui_host_app_settings_src
+            path: "{{ ui_host_networks_src }}/{{ item }}"
+          loop: [app-settings, site]
+          register: ui_host_networks_folders
           delegate_to: localhost
           become: false
 
-        - name: Copy the application settings
-          when: ui_host_app_settings_src.stat.isdir | default(false)
+        - name: Copy them
+          when: item.stat.isdir | default(false)
           ansible.builtin.copy:
-            src: "{{ ui_host_networks_src }}/app-settings"
+            src: "{{ ui_host_networks_src }}/{{ item.item }}"
             dest: "{{ ui_host_networks }}/"
             owner: "{{ ui_host_user }}"
             group: "{{ ui_host_user }}"
             mode: "u=rwX,go="
+          loop: "{{ ui_host_networks_folders.results }}"
+          loop_control:
+            label: "{{ item.item }}"
 
         - name: Make them the network repository's first commit
           ansible.builtin.command:
@@ -390,6 +398,7 @@
               git init -q -b main
               git add -- *.yaml
               if [ -d app-settings ]; then git add -- app-settings; fi
+              if [ -d site ]; then git add -- site; fi
               git -c user.name='nixlab web UI' -c user.email=nixlab@nixlab-ui \
                 commit -q -m "Network files from {{ ui_host_networks_from }}"
   always:

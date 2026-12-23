@@ -1,0 +1,16 @@
+# This site's NixOS templates (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1). A host
+# uses its own template:, else its network's, else default. Checked against
+# proxmox/schema/site-templates.json. scripts/template-pin prints a pin.
+# Written by scripts/site-settings-init from proxmox/vars.yaml and flake.lock.
+
+default: nixos-2605
+templates:
+  nixos-2605:
+    release: '26.05'
+    nixpkgs:
+      branch: nixos-26.05
+      rev: cf9d2fb3e50fa1cd5114c47505ea9177f7ff5f49
+      narHash: sha256-cFTsMQz8Hzn8MT49oaeLSHg62tE86NykugCWkeM2ypk=
+      date: '2026-09-18'
+    vm_id: 110
+    vm_name: nixos-template

@@ -1,12 +1,14 @@
 """Reading Proxmox, for which hosts are deployed and what was cloned from
 the template. Read-only: the calls are the node's VM list (GET
 /nodes/<node>/qemu) and, for the template page, each VM's configuration
-(GET /nodes/<node>/qemu/<vmid>/config). Nothing here changes anything in
-Proxmox.
+(GET /nodes/<node>/qemu/<vmid>/config), snapshots, and the ISO storage's
+list (GET /nodes/<node>/storage/<iso_storage>/content). Nothing here
+changes anything in Proxmox.
 
-The settings are the playbooks': proxmox/vars.yaml for the host, user,
-token ID and node, and PROXMOX_TOKEN_SECRET from the environment or, if
-it isn't set there, from proxmox/.env.
+The settings are the playbooks' (plugins/filter/nixlab_settings.py, under
+their old names): the API host, user, token ID and node, and
+PROXMOX_TOKEN_SECRET from the environment or, if it isn't set there, from
+proxmox/.env.
 """
 
 import os
@@ -92,7 +94,8 @@ class Proxmox:
         missing = [k for k in ("proxmox_api_host", "proxmox_api_user", "proxmox_api_token_id", "proxmox_node")
                    if not self.settings.get(k)]
         if missing:
-            return {"available": False, "vms": [], "error": f"proxmox/vars.yaml doesn't set {', '.join(missing)}."}
+            return {"available": False, "vms": [],
+                    "error": f"The settings (site/proxmox.yaml) don't set {', '.join(missing)}."}
         try:
             with warnings.catch_warnings():
                 # proxmox_validate_certs: false is the project's setting;
@@ -107,40 +110,93 @@ class Proxmox:
                 "template": bool(r.get("template")), "tags": r.get("tags") or ""} for r in rows]
         return {"available": True, "vms": sorted(vms, key=lambda v: v["vmid"]), "error": None}
 
-    def linked_clones(self, template_id):
-        """{"known": bool, "error": str or None, "clones": [{"vmid", "name", "why"}]}:
-        the VMs that are, or may be, linked clones of the template, which
-        Proxmox won't let the template be deleted under. Always read fresh:
-        it guards a rebuild.
+    def config(self, vmid):
+        """One VM's configuration (GET /nodes/<node>/qemu/<vmid>/config), read
+        fresh, with its notes as description. Raises if Proxmox can't be
+        read; the message never has the token in it."""
+        secret = token_secret(self.root)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                api = self.client(self.settings, secret)
+                return api.nodes(self.settings["proxmox_node"]).qemu(int(vmid)).config.get() or {}
+        except Exception as err:  # noqa: BLE001
+            raise RuntimeError(str(err).replace(secret, "…") if secret else str(err)) from None
+
+    def snapshots(self, vmid):
+        """One VM's snapshots (GET /nodes/<node>/qemu/<vmid>/snapshot), read
+        fresh: [{name, snaptime, description, ...}], without "current"."""
+        secret = token_secret(self.root)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                api = self.client(self.settings, secret)
+                rows = api.nodes(self.settings["proxmox_node"]).qemu(int(vmid)).snapshot.get() or []
+        except Exception as err:  # noqa: BLE001
+            raise RuntimeError(str(err).replace(secret, "…") if secret else str(err)) from None
+        return [r for r in rows if r.get("name") != "current"]
+
+    def isos(self):
+        """The file names in the ISO storage (iso_storage, default local),
+        read fresh (GET /nodes/<node>/storage/<storage>/content?content=iso).
+        Raises as config does."""
+        secret = token_secret(self.root)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                api = self.client(self.settings, secret)
+                rows = api.nodes(self.settings["proxmox_node"]).storage(
+                    self.settings.get("iso_storage") or "local").content.get(content="iso") or []
+        except Exception as err:  # noqa: BLE001
+            raise RuntimeError(str(err).replace(secret, "…") if secret else str(err)) from None
+        return sorted(str(r.get("volid", "")).rpartition("/")[2] for r in rows if r.get("volid"))
+
+    def linked_clones(self, template_id, template_name=None):
+        """{"known": bool, "error": str or None, "storage_type": str,
+        "clones": [{"vmid", "name", "why", "base_disk"}]}: the VMs that are,
+        or may be, linked clones of the template, and the type of the
+        storage its disk is on. Always read fresh: it guards a rebuild
+        (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11).
 
         On storage such as ZFS or a directory, a linked clone's disk is named
-        after the template's (base-110-disk-0/vm-301-disk-0). On LVM-thin
-        (local-lvm) it's a thin snapshot named like any other disk, and the
-        API doesn't say what it was cloned from. So every VM this project
-        deployed (tagged nixlab) counts too, unless it's known to be
-        something else."""
+        after the template's (base-110-disk-0/vm-301-disk-0), and Proxmox
+        won't delete the template under it (base_disk true). On LVM-thin
+        (local-lvm) it's a thin snapshot named like any other disk, which
+        keeps working without its template; there only the VMs tagged
+        tpl-<template_name> (which run it) are listed."""
         state = self.vms(refresh=True)
         if not state["available"]:
-            return {"known": False, "error": state["error"], "clones": []}
+            return {"known": False, "error": state["error"], "storage_type": "", "clones": []}
         secret = token_secret(self.root)
         base = re.compile(rf"(^|[:/])base-{int(template_id)}-disk-\d+/")
         disk_key = re.compile(r"^(scsi|virtio|sata|ide|efidisk|tpmstate)\d+$")
         clones = []
+        storage_type = ""
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 api = self.client(self.settings, secret)
                 node = api.nodes(self.settings["proxmox_node"])
+                template_config = node.qemu(int(template_id)).config.get()
+                storage = next((str(v).split(":", 1)[0] for k, v in sorted(template_config.items())
+                                if disk_key.match(k) and isinstance(v, str) and ":" in v and "cloudinit" not in v), "")
+                if storage:
+                    storage_type = str((api.storage(storage).get() or {}).get("type", ""))
                 for vm in state["vms"]:
-                    if vm["vmid"] == int(template_id) or vm["template"]:
+                    tags = set(re.split(r"[;, ]+", vm.get("tags") or ""))
+                    # Templates, template builds and check VMs are never hosts
+                    # (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11).
+                    if vm["vmid"] == int(template_id) or vm["template"] or tags & {"nixlab-template",
+                                                                                     "nixlab-template-check"}:
                         continue
                     config = node.qemu(vm["vmid"]).config.get()
                     if any(disk_key.match(k) and isinstance(v, str) and base.search(v) for k, v in config.items()):
-                        clones.append({"vmid": vm["vmid"], "name": vm["name"], "why": "its disk is on the template's"})
-                    elif "nixlab" in re.split(r"[;, ]+", vm.get("tags") or ""):
-                        clones.append({"vmid": vm["vmid"], "name": vm["name"],
-                                       "why": "deployed by this project, so possibly a linked clone"})
+                        clones.append({"vmid": vm["vmid"], "name": vm["name"], "base_disk": True,
+                                       "why": "its disk is on the template's"})
+                    elif template_name and f"tpl-{template_name}" in tags:
+                        clones.append({"vmid": vm["vmid"], "name": vm["name"], "base_disk": False,
+                                       "why": f"it runs {template_name}, so it may be a linked clone"})
         except Exception as err:  # noqa: BLE001
             message = str(err).replace(secret, "…") or type(err).__name__
-            return {"known": False, "error": f"Couldn't read Proxmox: {message}", "clones": []}
-        return {"known": True, "error": None, "clones": clones}
+            return {"known": False, "error": f"Couldn't read Proxmox: {message}", "storage_type": "", "clones": []}
+        return {"known": True, "error": None, "storage_type": storage_type, "clones": clones}

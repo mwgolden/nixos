@@ -41,3 +41,9 @@ garage_capacity: "{{ garage_data_disk_gb | int * 1000000000 }}"
 garage_api: "sh /run/current-system/sw/bin/garage json-api"
 
 garage_endpoint: "http://{{ final.ip }}:{{ garage_s3_port }}"
+
+# Services stopped while a template move takes its snapshot, so the
+# snapshot holds their data as they left it on disk, then started again
+# (playbooks/tasks/move-snapshot.yml; docs/plans/completed/NIXOS-TEMPLATES.md,
+# decision 5). Read from this file by the move, not from the role.
+garage_move_quiesce: [garage]

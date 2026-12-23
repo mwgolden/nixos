@@ -32,6 +32,8 @@ sys.path.insert(0, str(ROOT / "plugins" / "filter"))
 
 import network_config as nc  # noqa: E402
 import ui_host  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests"))
+from site_fixture import write_site  # noqa: E402
 
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq3x0b2uTzL7Wj9f0m1Jx8bJq2y1lY0y4Q0wJ7sX0aB nixlab admin\n"
 SETTINGS = {"vm_id": 101, "name": "nixlab", "ip": "192.168.1.2", "network": "home", "cores": 2,
@@ -101,6 +103,20 @@ class TestSettings(unittest.TestCase):
         self.assertTrue(any("unknown setting 'colour'" in x for x in e))
         self.assertEqual(ui_host.ui_host_errors([], [], 110, "x"), ["ui-host/settings.yaml must be a mapping of settings."])
 
+    def test_template(self):
+        # docs/plans/completed/NIXOS-TEMPLATES.md, 3.13: a declared name, else the default.
+        templates = {"default": "nixos-2605", "templates": {"nixos-2605": {"vm_id": 110}, "nixos-2611": {"vm_id": 9011}}}
+        files = network_files()
+        check = lambda s: ui_host.ui_host_errors(s, files, [110, 9011], "192.168.1.10", None, templates)
+        self.assertEqual(check(changed(template="nixos-2611")), [])
+        e = check(changed(template="nixos-2511"))
+        self.assertTrue(any("template 'nixos-2511' isn't a template in site/templates.yaml. "
+                            "Declared: nixos-2605, nixos-2611." in x for x in e), e)
+        self.assertTrue(any("template must be a template's name" in x for x in check(changed(template=5))))
+        vm = ui_host.ui_host_vm(changed(template="nixos-2611"), files, "vmbr0")["vm"]
+        self.assertEqual(vm["template"], "nixos-2611")
+        self.assertIsNone(ui_host.ui_host_vm(SETTINGS, files, "vmbr0")["vm"]["template"])
+
     def test_values(self):
         self.assertTrue(any("vm_id must be" in x for x in errors(changed(vm_id="101"))))
         self.assertTrue(any("cores must be" in x for x in errors(changed(cores=0))))
@@ -110,6 +126,73 @@ class TestSettings(unittest.TestCase):
         self.assertTrue(any("can't be read" in x for x in errors(keys={"~/.ssh/nixlab_admin.pub": None})))
         e = errors(keys={"~/.ssh/nixlab_admin.pub": "-----BEGIN OPENSSH PRIVATE KEY-----\n"})
         self.assertTrue(any("isn't an SSH public key" in x for x in e), e)
+
+
+class TestDataDisk(unittest.TestCase):
+    """The data disk for /var/lib/nixlab (docs/plans/completed/NIXOS-TEMPLATES.md, 3.12, F2.1)."""
+
+    def test_defaults(self):
+        self.assertEqual(ui_host.ui_host_data_disk(SETTINGS, "tpl-store"),
+                         {"size_gb": 60, "storage": "local-lvm", "serial": "nixlab-data",
+                          "setting": "data_disk.size_gb in ui-host/settings.yaml"})
+
+    def test_storage_falls_back_to_the_template_storage(self):
+        self.assertEqual(ui_host.ui_host_data_disk(changed(storage=None), "tpl-store")["storage"], "tpl-store")
+
+    def test_overrides(self):
+        disk = ui_host.ui_host_data_disk(changed(data_disk={"size_gb": 100, "storage": "fast"}), "x")
+        self.assertEqual((disk["size_gb"], disk["storage"]), (100, "fast"))
+
+    def test_one_override_keeps_the_other_default(self):
+        disk = ui_host.ui_host_data_disk(changed(data_disk={"size_gb": 80}), "x")
+        self.assertEqual((disk["size_gb"], disk["storage"]), (80, "local-lvm"))
+
+    def test_good_settings_have_no_errors(self):
+        self.assertEqual(errors(changed(data_disk={"size_gb": 80, "storage": "local-lvm"})), [])
+        self.assertEqual(errors(changed(data_disk={})), [])
+
+    def test_bad_values(self):
+        for disk, words in (({"size_gb": 0}, "size_gb must be"), ({"size_gb": "60"}, "size_gb must be"),
+                            ({"storage": ""}, "storage must be"), ({"serial": "x"}, "unknown setting 'serial'"),
+                            ("60", "must be a mapping")):
+            e = errors(changed(data_disk=disk))
+            self.assertTrue(any(words in x for x in e), (disk, e))
+
+
+class TestStateAction(unittest.TestCase):
+    """Where /var/lib/nixlab is, and what to do (3.12's table, F2.4)."""
+
+    def action(self, **found):
+        return ui_host.ui_host_state_action(found)
+
+    def test_on_the_data_disk(self):
+        a = self.action(device="/dev/sdb", target="/var/lib/nixlab", source="/dev/sdb", entries=["nixos"])
+        self.assertEqual(a["action"], "none")
+
+    def test_on_the_root_with_a_new_disk(self):
+        a = self.action(device="/dev/sdb", target="/", source="/dev/sda2", entries=None)
+        self.assertEqual(a["action"], "move")
+        self.assertIn("new", a["reason"])
+
+    def test_on_the_root_with_an_empty_disk(self):
+        a = self.action(device="/dev/sdb", target="/", source="/dev/sda2", entries=["lost+found"])
+        self.assertEqual(a["action"], "move")
+        self.assertIn("empty", a["reason"])
+
+    def test_on_the_root_with_a_disk_that_has_files(self):
+        a = self.action(device="/dev/sdb", target="/", source="/dev/sda2", entries=["runs", "lost+found", "nixos"])
+        self.assertEqual((a["action"], a["files"]), ("stop", ["nixos", "runs"]))
+        self.assertIn("never merged", a["reason"])
+
+    def test_disk_missing(self):
+        a = self.action(device="", target="/", source="/dev/sda2", entries=None)
+        self.assertEqual(a["action"], "stop")
+        self.assertIn("isn't attached", a["reason"])
+
+    def test_something_else_mounted_there(self):
+        a = self.action(device="/dev/sdb", target="/var/lib/nixlab", source="/dev/sdc", entries=[])
+        self.assertEqual(a["action"], "stop")
+        self.assertIn("/dev/sdc", a["reason"])
 
 
 class TestProxmox(unittest.TestCase):
@@ -150,7 +233,7 @@ class TestPlaces(unittest.TestCase):
 
     def test_final_place_from_the_home_network(self):
         place = ui_host.ui_host_vm(SETTINGS, network_files(), "vmbr0")
-        self.assertEqual(place["vm"], {"name": "nixlab", "vm_id": 101, "dns_name": "nixlab.home.arpa"})
+        self.assertEqual(place["vm"], {"name": "nixlab", "vm_id": 101, "dns_name": "nixlab.home.arpa", "template": None})
         final = place["final"]
         self.assertEqual((final["ip"], final["prefix_length"], final["gateway"], final["via_router"]),
                          ("192.168.1.2", 24, "192.168.1.1", ""))
@@ -166,6 +249,7 @@ class TestPlaybook(unittest.TestCase):
         self.nets.mkdir()
         for f in FIXTURES.glob("*.yaml"):
             shutil.copy(f, self.nets)
+        write_site(self.nets)
         self.key = self.dir / "admin.pub"
         self.key.write_text(KEY)
 
@@ -339,6 +423,17 @@ class TestInstall(unittest.TestCase):
         return subprocess.run([str(ANSIBLE_PLAYBOOK), str(self.play), "-e", json.dumps(extra)],
                               cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
 
+    def test_a_folders_site_files_come_too(self):
+        """site/ beside the network files is part of the first commit
+        (docs/plans/completed/NIXOS-TEMPLATES.md, F4.4)."""
+        (self.nets / "site").mkdir()
+        (self.nets / "site" / "proxmox.yaml").write_text("api_host: pve.example\n")
+        result = self.install(self.nets, self.boot)
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:])
+        networks = self.home / "networks"
+        self.assertEqual((networks / "site" / "proxmox.yaml").read_text(), "api_host: pve.example\n")
+        self.assertEqual(self.git("ls-files", cwd=networks).split(), ["home.yaml", "site/proxmox.yaml"])
+
     def test_installs_then_never_replaces(self):
         first = self.git("rev-parse", "HEAD")
         result = self.install(self.nets, self.boot)
@@ -493,7 +588,7 @@ TLS = {"url": "https://192.168.1.20:8200", "ca_file": "secrets/home/openbao-tls.
        "names": ["nixlab.home.arpa", "192.168.1.2"]}
 
 
-def render_configuration(out, tls):
+def render_configuration(out, tls, on_data_disk=False):
     """The files ui-host.yaml installs in /etc/nixos, with the same variables."""
     import jinja2
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
@@ -501,12 +596,13 @@ def render_configuration(out, tls):
     values = dict(ui_host_home="/var/lib/nixlab", ui_host_port=8470, ui_host_allow=["192.168.1.0/24"],
                   ui_host_admin_keys=[KEY.strip()], host_name="nixlab", host_ip="192.168.1.2",
                   host_prefix_length=24, host_gateway="192.168.1.1", host_nameserver="192.168.1.1",
-                  final={"ip": "192.168.1.2"}, ui_host_tls=tls)
+                  final={"ip": "192.168.1.2"}, ui_host_tls=tls, ui_host_state_on_data_disk=on_data_disk)
     for src, dst in (("ui-host/configuration.nix.j2", "configuration.nix"), ("modules/common.nix", "common.nix"),
                      ("modules/network.nix.j2", "network.nix")):
         (out / dst).write_text(env.from_string((ROOT / src).read_text()).render(**values))
     for name in ("ssh-trust.nix", "openbao-client.nix", "pki-trust.nix", "app-settings.nix"):
         (out / name).write_text("{ }\n")
+    (out / "state-version.nix").write_text('{ system.stateVersion = "26.11"; }\n')
     (out / "hardware-configuration.nix").write_text(
         '{ fileSystems."/" = { device = "/dev/sda1"; fsType = "ext4"; }; }\n')
     if tls:
@@ -545,8 +641,139 @@ class TestTls(unittest.TestCase):
         render_configuration(out, {})
         text = (out / "configuration.nix").read_text()
         self.assertIn('NIXLAB_UI_PORT = "8470";', text)
+        # The daily pin check, with or without a certificate (3.10).
+        for wanted in ("systemd.services.nixlab-pin-check", "systemd.timers.nixlab-pin-check",
+                       'ExecStart = "${home}/venv/bin/python -m ui.server.pindrafts";',
+                       'runsFrom ++ [ "${home}/nixos/ui/server/pindrafts.py" ]',
+                       '"d ${home}/pin-drafts 0700 nixlab nixlab -"'):
+            self.assertIn(wanted, text)
+        self.assertEqual(text.count('NIXLAB_PIN_DRAFTS = "${home}/pin-drafts";'), 2)  # the UI and the check
         for unwanted in ("NIXLAB_UI_LISTEN", "systemd.services.nixlab-ui-cert", "CAP_NET_BIND_SERVICE", "// tls", "openbao-ca"):
             self.assertNotIn(unwanted, text)
+
+
+class TestDataDiskConfiguration(unittest.TestCase):
+    """The data disk is mounted only once the state is on it (F2.2, F2.3)."""
+
+    def render(self, tls, on_data_disk):
+        out = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        render_configuration(out, tls, on_data_disk)
+        return (out / "configuration.nix").read_text()
+
+    def test_mounted_and_required_when_on_the_data_disk(self):
+        text = self.render(TLS, True)
+        self.assertIn('fileSystems.${home} = {', text)
+        self.assertIn('device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_nixlab-data";', text)
+        self.assertIn('options = [ "nofail" ];', text)
+        # The UI, its certificate renewal and the pin check all require the mount.
+        self.assertEqual(text.count("unitConfig.RequiresMountsFor = [ home ];"), 3)
+
+    def test_without_a_certificate_the_ui_and_the_pin_check_require_it(self):
+        self.assertEqual(self.render({}, True).count("unitConfig.RequiresMountsFor = [ home ];"), 2)
+
+    def test_not_mounted_while_the_state_is_on_the_root_disk(self):
+        text = self.render(TLS, False)
+        self.assertNotIn("fileSystems", text)
+        self.assertNotIn("RequiresMountsFor", text)
+
+    def test_state_tasks_parse(self):
+        tasks = yaml.safe_load((ROOT / "playbooks" / "tasks" / "ui-host-state.yml").read_text())
+        names = [t["name"] for t in tasks]
+        self.assertIn("Stop for a person to look", names)
+        fmt = next(t for t in tasks if t["name"].startswith("Format"))
+        # Only a disk with no file system is formatted.
+        self.assertIn("fstype | length == 0", fmt["when"])
+
+    def test_playbook_passes_the_disk_and_finds_the_state(self):
+        text = (ROOT / "playbooks" / "ui-host.yaml").read_text()
+        self.assertIn("proxmox_vm_data_disk: \"{{ ui_host | ui_host_data_disk(nixlab_site.disk_storage) }}\"", text)
+        configure = (ROOT / "playbooks" / "tasks" / "ui-host-configure.yml").read_text()
+        self.assertLess(configure.index("tasks/ui-host-state.yml"), configure.index("Install the UI machine's configuration"))
+
+
+def _task_names(tasks):
+    """Every task's name, inside blocks and rescues too, in order."""
+    names = []
+    for t in tasks:
+        names.append(t.get("name", ""))
+        for key in ("block", "rescue", "always"):
+            names += _task_names(t.get(key) or [])
+    return names
+
+
+class TestStateMove(unittest.TestCase):
+    """The move of /var/lib/nixlab to the data disk, its rollback and the
+    removal of the old copy (3.12, F2.5-F2.7)."""
+
+    def tasks(self, name):
+        return yaml.safe_load((ROOT / "playbooks" / "tasks" / name).read_text())
+
+    def test_order_in_the_playbook(self):
+        configure = (ROOT / "playbooks" / "tasks" / "ui-host-configure.yml").read_text()
+        order = [configure.index(x) for x in ("tasks/ui-host-state.yml", "Install the UI machine's configuration",
+                                               "tasks_from: switch")]
+        self.assertEqual(order, sorted(order))
+        text = (ROOT / "playbooks" / "ui-host.yaml").read_text()
+        text = text[text.index("- name: Configure the UI machine"):]
+        order = [text.index(x) for x in ("tasks/ui-host-configure.yml", "tasks/ui-host-move-state.yml",
+                                          "tasks/ui-host-old-state.yml", "tasks/ui-host-install.yml")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("when: ui_host_state.action == 'move'", text)
+
+    def test_refuses_while_a_run_holds_a_lock_before_stopping_anything(self):
+        names = _task_names(self.tasks("ui-host-move-state.yml"))
+        self.assertLess(names.index("Require no run in progress"), names.index("Stop the UI and its timers"))
+        self.assertLess(names.index("Require no old copy"), names.index("Stop the UI and its timers"))
+        text = (ROOT / "playbooks" / "tasks" / "ui-host-move-state.yml").read_text()
+        self.assertIn('flock -n -x "$f" true', text)
+
+    def test_copy_is_checked_by_content(self):
+        text = (ROOT / "playbooks" / "tasks" / "ui-host-move-state.yml").read_text()
+        self.assertIn("rsync -aHAX --numeric-ids {{ ui_host_home }}/ {{ ui_host_move_staging }}/", text)
+        self.assertIn("--dry-run --checksum --itemize-changes", text)
+
+    def test_both_failures_put_things_back(self):
+        tasks = self.tasks("ui-host-move-state.yml")
+        blocks = [t for t in tasks if "block" in t]
+        self.assertEqual(len(blocks), 2)
+        copy, switch = blocks
+        self.assertIn("Start the UI again", _task_names(copy["rescue"]))
+        rescue = _task_names(switch["rescue"])
+        for name in ("Unmount the data disk", "Put the old state back", "Install the configuration without the mount",
+                     "Switch back to the generation from before the move", "Start the UI again", "Report the rollback"):
+            self.assertIn(name, rescue)
+        # The rollback goes to the recorded generation, never --rollback.
+        text = (ROOT / "playbooks" / "tasks" / "ui-host-move-state.yml").read_text()
+        self.assertIn("--switch-generation", text)
+        self.assertNotIn("--rollback", text)
+
+    def test_checks_compare_before_and_after(self):
+        text = (ROOT / "playbooks" / "tasks" / "ui-host-move-state.yml").read_text()
+        self.assertIn("loop: [selected, runs, networks, head]", text)
+        self.assertIn("ui_host_move_test_fail", text)
+        # As root, git refuses nixlab's repository unless told it's safe; the
+        # check would then compare two empty values.
+        self.assertNotIn("git -C", text)
+        self.assertEqual(text.count("git -c safe.directory='*' -C"), 4)
+
+    def test_old_state_removed_only_from_the_data_disk(self):
+        tasks = self.tasks("ui-host-old-state.yml")
+        names = _task_names(tasks)
+        self.assertLess(names.index("Require the state to be on the data disk"), names.index("Remove the old state"))
+        require = next(t for t in tasks if t["name"] == "Require the state to be on the data disk")
+        self.assertIn("ui_host_state_found.source == ui_host_state_found.device", require["ansible.builtin.assert"]["that"])
+
+    def test_a_new_clone_keeps_no_old_copy(self):
+        tasks = self.tasks("ui-host-move-state.yml")
+        remove = next(t for t in tasks if t.get("name") == "Remove the old directory of a new clone")
+        self.assertEqual(remove["when"], ["ui_host_new_clone | default(false) | bool",
+                                          "ui_host_move_before.installed == 'no'"])
+        self.assertIn('ui_host_new_clone: "{{ proxmox_vm_new_clone }}"',
+                      (ROOT / "playbooks" / "ui-host.yaml").read_text())
+
+    def test_rsync_is_installed(self):
+        self.assertIn("pkgs.rsync", (ROOT / "ui-host" / "configuration.nix.j2").read_text())
 
 
 @unittest.skipUnless(os.environ.get("NIXLAB_TEST_NIX") == "1", "set NIXLAB_TEST_NIX=1 to evaluate with Nix")
@@ -555,10 +782,10 @@ class TestNixConfiguration(unittest.TestCase):
     variables, and evaluates the system they make, with and without a
     certificate to get."""
 
-    def evaluate(self, tls):
+    def evaluate(self, tls, on_data_disk=False):
         out = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, out)
-        render_configuration(out, tls)
+        render_configuration(out, tls, on_data_disk)
         system = ('(f.inputs.nixpkgs.lib.nixosSystem { system = "x86_64-linux"; '
                   'modules = [ /cfg/configuration.nix ]; }).config')
         expr = (f'let f = builtins.getFlake "path:/repo"; c = {system}; in {{ '
@@ -571,7 +798,14 @@ class TestNixConfiguration(unittest.TestCase):
                 'certExec = c.systemd.services.nixlab-ui-cert.serviceConfig.ExecStart or ""; '
                 'timer = c.systemd.timers.nixlab-ui-cert.wantedBy or []; '
                 'ca = builtins.hasAttr "nixlab/openbao-ca.crt" c.environment.etc; '
-                'rules = c.networking.firewall.extraInputRules; nixld = c.programs.nix-ld.enable; }')
+                'rules = c.networking.firewall.extraInputRules; nixld = c.programs.nix-ld.enable; '
+                'mount = c.fileSystems."/var/lib/nixlab".device or ""; '
+                'uiRequires = c.systemd.services.nixlab-ui.unitConfig.RequiresMountsFor or []; '
+                'certRequires = c.systemd.services.nixlab-ui-cert.unitConfig.RequiresMountsFor or []; '
+                'pinExec = c.systemd.services.nixlab-pin-check.serviceConfig.ExecStart; '
+                'pinEnv = c.systemd.services.nixlab-pin-check.environment; '
+                'pinTimer = c.systemd.timers.nixlab-pin-check.wantedBy; '
+                'pinRequires = c.systemd.services.nixlab-pin-check.unitConfig.RequiresMountsFor or []; }')
         result = subprocess.run(
             ["docker", "run", "--rm", "-v", f"{ROOT}:/repo:ro", "-v", f"{out}:/cfg:ro", "nixos-lab:nix",
              "nix", "--extra-experimental-features", "nix-command flakes", "eval", "--json", "--impure",
@@ -585,6 +819,10 @@ class TestNixConfiguration(unittest.TestCase):
         self.assertEqual(got["exec"], "/var/lib/nixlab/venv/bin/python -m ui.server")
         self.assertIn("ip saddr 192.168.1.0/24 tcp dport 443 accept", got["rules"])
         self.assertTrue(got["nixld"])
+        self.assertEqual(got["pinExec"], "/var/lib/nixlab/venv/bin/python -m ui.server.pindrafts")
+        self.assertEqual(got["pinEnv"]["NIXLAB_PIN_DRAFTS"], "/var/lib/nixlab/pin-drafts")
+        self.assertEqual(got["env"]["NIXLAB_PIN_DRAFTS"], "/var/lib/nixlab/pin-drafts")
+        self.assertEqual(got["pinTimer"], ["timers.target"])
         return got
 
     def test_evaluates(self):
@@ -592,6 +830,14 @@ class TestNixConfiguration(unittest.TestCase):
         self.assertEqual(got["env"]["NIXLAB_UI_PORT"], "8470")
         self.assertNotIn("NIXLAB_UI_LISTEN", got["env"])
         self.assertEqual((got["caps"], got["cert"], got["timer"], got["ca"]), ([], {}, [], False))
+        self.assertEqual((got["mount"], got["uiRequires"], got["pinRequires"]), ("", [], []))
+
+    def test_evaluates_with_the_state_on_the_data_disk(self):
+        got = self.evaluate(TLS, on_data_disk=True)
+        self.assertEqual(got["mount"], "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_nixlab-data")
+        self.assertEqual(got["uiRequires"], ["/var/lib/nixlab"])
+        self.assertEqual(got["certRequires"], ["/var/lib/nixlab"])
+        self.assertEqual(got["pinRequires"], ["/var/lib/nixlab"])
 
     def test_evaluates_with_a_certificate(self):
         got = self.evaluate(TLS)

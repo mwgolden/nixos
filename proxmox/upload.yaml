@@ -1,0 +1,15 @@
+# Uploads one installer ISO to Proxmox's ISO storage (bootstrap.sh
+# --upload-only build/<iso>), sharing the iso lock so a clean-up can't
+# remove it meanwhile (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11). Passes:
+#   installer_iso   local path of the ISO
+
+- name: Lock the ISOs (shared)
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab_lock: iso-upload
+  tasks:
+    - ansible.builtin.import_tasks: ../playbooks/tasks/lock.yml
+
+- name: Upload installer ISO
+  ansible.builtin.import_playbook: scripts/upload-iso.yaml

@@ -5,7 +5,7 @@
 # Runs in a play over hosts added by network_config's inventory.yml, for
 # one host or a batch of hosts at the same time (deploy-network's
 # deploy_parallel), so a task that writes something shared on localhost
-# needs throttle: 1. Needs proxmox/vars.yaml loaded.
+# needs throttle: 1. Needs the settings loaded (playbooks/tasks/settings.yml).
 #
 # Each host type is a role named after the type, with:
 #   tasks/prepare.yml    on localhost: read secrets, check settings
@@ -21,6 +21,12 @@
       delegate_to: localhost
       become: false
 
+# The host's template: its own template:, else its network's, else the
+# site's default (docs/plans/completed/NIXOS-TEMPLATES.md, 3.3 and 3.5).
+- name: Resolve the {{ vm.name }} VM's template
+  ansible.builtin.set_fact:
+    host_deploy_template: "{{ nixlab_settings_loaded | nixlab_template(vm.template | default(none)) }}"
+
 - name: Create or update the {{ vm.name }} VM
   ansible.builtin.include_role:
     name: proxmox_vm
@@ -30,6 +36,8 @@
   vars:
     proxmox_vm_id: "{{ vm.vm_id }}"
     proxmox_vm_name: "{{ vm.name }}"
+    # A new VM is cloned from it; an existing one is never recloned.
+    proxmox_vm_template: "{{ host_deploy_template }}"
     proxmox_vm_full_clone: "{{ vm.full_clone }}"
     proxmox_vm_data_disk: >-
       {{ vm.data_disk | combine({'setting': 'data_disk.size_gb of ' ~ vm.name ~ ' in networks/'
@@ -45,9 +53,11 @@
       {{ vm.attach | proxmox_cloudinit_wanted(vm.network.domain | default('')
                                               if vm.attach.via_router else '') }}
     proxmox_vm_tags: "{{ vm | nixlab_tags }}"
-    # The host's cpu: in its network file, or the project default.
-    proxmox_vm_cpu_type: "{{ vm.cpu or vm_cpu_type }}"
-    # 0 (not set) leaves the VM's own.
+    # The host's cpu: in its network file, else its template's, which is
+    # the site's cpu_type unless the template sets its own.
+    proxmox_vm_cpu_type: "{{ vm.cpu or host_deploy_template.cpu_type }}"
+    # 0 (not set) leaves the VM's own: a new clone has its template's,
+    # which the template was built with.
     proxmox_vm_cores: "{{ vm.cores }}"
     proxmox_vm_memory_mb: "{{ vm.memory_mb }}"
 

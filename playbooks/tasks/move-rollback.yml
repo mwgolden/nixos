@@ -1,0 +1,104 @@
+# A template move's step 7 (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3): something
+# failed once step 4 had started. Returns the VM to exactly the generation
+# step 2 recorded, puts /etc/nixos.pre-move back, reboots if the VM booted
+# the new system, runs the role's after-reboot steps, checks it again
+# (move-verify.yml, against the release and revision it ran before), and
+# fails the run with what broke. The snapshot is kept, and named as the
+# way back if the checks fail again. Rolling back to it is never automatic.
+# Runs on the VM, from the rescue in move-template.yaml.
+#
+# Never nixos-rebuild switch --rollback: it counts back from whatever is
+# current, so after a failure before the switch it would go one
+# generation too far.
+
+- name: Note what broke {{ vm.name }}'s move
+  ansible.builtin.set_fact:
+    move_failure: >-
+      {{ (move_problems | default([]) | join(' '))
+         if (move_problems | default([]) | length > 0) and ansible_failed_task.name | default('') is search('pass its checks')
+         else ('"' ~ (ansible_failed_task.name | default('?')) ~ '": ' ~ (ansible_failed_result.msg | default('') | string)) }}
+
+- name: Switch {{ vm.name }} back to generation {{ move_generation }}
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      profile=/nix/var/nix/profiles/system
+      old="$profile-$GEN-link"
+      if [ "$(readlink -f "$old")" != "$FROM" ]; then
+        echo "generation $GEN is $(readlink -f "$old"), not the system the move started from ($FROM)" >&2
+        exit 3
+      fi
+      if [ "$(readlink "$profile")" != "system-$GEN-link" ]; then
+        nix-env -p "$profile" --switch-generation "$GEN"
+      fi
+      "$old/bin/switch-to-configuration" switch
+  environment:
+    GEN: "{{ move_generation }}"
+    FROM: "{{ move_from_system }}"
+  register: move_switch_back
+  changed_when: true
+  # 4: switch-to-configuration switched, but some units failed to start;
+  # the checks below say which.
+  failed_when: move_switch_back.rc not in [0, 4]
+  become: true
+
+- name: Put {{ vm.name }}'s /etc/nixos back
+  ansible.builtin.include_tasks: move-restore-etc.yml
+
+- name: Read what {{ vm.name }} booted
+  ansible.builtin.command:
+    argv: [readlink, -f, /run/booted-system]
+  register: move_booted_back
+  changed_when: false
+
+# The kernel the VM runs is the one it booted; only the new system's needs
+# a reboot to go.
+- name: Reboot {{ vm.name }} into generation {{ move_generation }}
+  ansible.builtin.reboot:
+    msg: "nixlab: {{ vm.name }}'s move failed; back to generation {{ move_generation }}"
+    reboot_timeout: 900
+    search_paths: [/run/current-system/sw/bin]
+  become: true
+  when: move_booted_back.stdout | trim != move_from_system
+  register: move_rebooted_back
+
+- name: Look for {{ vm.type }}'s after-reboot steps
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../roles/{{ vm.type }}/tasks/after-reboot.yml"
+  register: move_after_reboot_back
+  delegate_to: localhost
+  become: false
+
+- name: Run {{ vm.type }}'s after-reboot steps
+  ansible.builtin.include_role:
+    name: "{{ vm.type }}"
+    tasks_from: after-reboot
+    apply:
+      become: true
+  when:
+    - move_rebooted_back is not skipped
+    - move_after_reboot_back.stat.exists
+
+- name: Check {{ vm.name }} after the rollback
+  ansible.builtin.include_tasks: move-verify.yml
+  vars:
+    move_verify_release: "{{ move.from_release }}"
+    move_verify_rev: "{{ move.from_rev }}"
+
+- name: Fail {{ vm.name }}'s move
+  ansible.builtin.fail:
+    msg: >-
+      {{ vm.name }}: the {{ 'update of' if move.kind in ['update', 'pin'] else 'move to' }} {{ move.to_template }}
+      failed: {{ move_failure }}
+      {% if move_problems | length == 0 -%}
+      It is back on generation {{ move_generation }} ({{ move.from_template or 'its channel' }},
+      {{ move.from_release }}){{ ', rebooted,' if move_rebooted_back is not skipped else '' }} and passes its checks.
+      /etc/nixos is as it was. The snapshot {{ move_snapshot }} is kept; remove it with
+      qm delsnapshot {{ vm.vm_id }} {{ move_snapshot }} once you're sure.
+      {%- else -%}
+      It was switched back to generation {{ move_generation }}, but still fails its checks:
+      {{ move_problems | join(' ') }} A service may have moved its data to a newer format before the
+      failure. The snapshot {{ move_snapshot }}, taken before the switch, brings back everything
+      (it loses anything written since){{ (': ' ~ move_rollback_command ~ move_snapshot) if move_rollback_command
+      else ': roll the VM back to it in Proxmox (qm rollback ' ~ vm.vm_id ~ ' ' ~ move_snapshot ~ ')' }}.
+      {%- endif %}

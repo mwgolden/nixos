@@ -1,0 +1,32 @@
+# Resolves the template to build or check (docs/plans/completed/NIXOS-TEMPLATES.md,
+# 3.1): -e template=<name>, else site/templates.yaml's default, with its
+# build settings filled in from the site's values and the code's defaults
+# (plugins/filter/nixos_templates.py). Import after tasks/settings.yml.
+# Sets nixlab_tpl: {name, release, nixpkgs, vm_id, vm_name, eol, cores,
+# memory_mb, disk_size_gb, disk_storage, cloudinit_storage, cpu_type}, plus
+# target_vm_id and target_vm_name for a rebuild.
+
+- name: Find the template
+  ansible.builtin.set_fact:
+    nixlab_tpl: "{{ nixlab_settings_loaded | nixlab_template(template | default(none, true)) }}"
+
+# A rebuild (proxmox/rebuild.yaml, -e template_rebuild=true) builds and
+# checks into the build scratch ID first; the template's own VM is replaced
+# only afterwards (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11). nixlab_tpl then
+# names the scratch VM, and target_vm_id / target_vm_name the template's.
+- name: Build into the scratch ID for a rebuild
+  ansible.builtin.set_fact:
+    nixlab_tpl: >-
+      {{ nixlab_tpl | combine({'vm_id': (nixlab_settings_loaded | nixlab_scratch_vm_ids).template_build_vm_id,
+                               'vm_name': 'build-' ~ nixlab_tpl.name,
+                               'target_vm_id': nixlab_tpl.vm_id, 'target_vm_name': nixlab_tpl.vm_name}) }}
+  when:
+    - template_rebuild | default(false) | bool
+    - nixlab_tpl.target_vm_id is not defined
+
+- name: Say which template
+  ansible.builtin.debug:
+    msg: >-
+      Template {{ nixlab_tpl.name }}: NixOS {{ nixlab_tpl.release }}, VM {{ nixlab_tpl.vm_id }}
+      ({{ nixlab_tpl.vm_name }}), nixpkgs {{ nixlab_tpl.nixpkgs.rev | default('?') | truncate(7, true, '') }}.
+  run_once: true

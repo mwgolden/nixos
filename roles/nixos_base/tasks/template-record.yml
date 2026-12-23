@@ -1,0 +1,80 @@
+# Records what the VM now runs, after a successful switch
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4, "The record"):
+#
+#   - a nixpkgs: line in its Proxmox notes: template=<name> release=<release>
+#     rev=<rev>, where rev is the pin's when /etc/nixos/nixpkgs.json exists,
+#     else channel:<the channel's revision> (an adopted host);
+#   - a tpl-<template> tag, replacing any other tpl- tag.
+#
+# The template's own record, which a clone copies from its template (the
+# nixlab-template tag and its build and check lines), is removed; other
+# lines in the notes and other tags are kept. The VM's configuration
+# is read again first: the tags were changed earlier in this run.
+#
+# Runs on the VM after switch.yml's switch. Needs nixos_base_template, set
+# by template-check.yml, vm_id, and PROXMOX_TOKEN_SECRET.
+
+- name: Read the pin the VM builds against
+  ansible.builtin.slurp:
+    src: /etc/nixos/nixpkgs.json
+  register: nixos_base_record_pin
+  failed_when: false
+  become: true
+
+- name: Read the revision of the VM's channel
+  ansible.builtin.command:
+    cmd: nixos-version --revision
+  register: nixos_base_record_revision
+  changed_when: false
+  when: nixos_base_record_pin.content is not defined
+
+- name: Read the {{ vm.name }} VM's notes and tags
+  community.proxmox.proxmox_vm_info:
+    node: "{{ proxmox_node }}"
+    vmid: "{{ vm_id }}"
+    config: current
+  register: nixos_base_record_vm
+  delegate_to: localhost
+  become: false
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+
+- name: Work out the record
+  ansible.builtin.set_fact:
+    nixos_base_record: >-
+      {{ {'notes_old': nixos_base_record_config.description | default(''),
+          'notes_new': nixos_base_record_config.description | default('')
+                       | template_notes_cleared
+                       | record_nixpkgs(nixos_base_template.name, nixos_base_template.release,
+                                        nixos_base_record_rev, nixos_base_record_pinned),
+          'tags_old': nixos_base_record_config.tags | default(''),
+          'tags_new': nixos_base_record_config.tags | default('')
+                      | template_tags_cleared
+                      | proxmox_tags_merge([nixos_base_template.name | template_tag])} }}
+  vars:
+    nixos_base_record_config: "{{ (nixos_base_record_vm.proxmox_vms | first).config }}"
+    nixos_base_record_pinned: "{{ nixos_base_record_pin.content is defined }}"
+    nixos_base_record_rev: >-
+      {{ (nixos_base_record_pin.content | b64decode | from_json).rev
+         if nixos_base_record_pin.content is defined
+         else nixos_base_record_revision.stdout | trim }}
+
+- name: Record what {{ vm.name }} runs in its Proxmox notes and tags
+  ansible.builtin.include_role:
+    name: proxmox_vm
+    tasks_from: api-set
+  vars:
+    proxmox_vm_api_vmid: "{{ vm_id }}"
+    proxmox_vm_api_config: >-
+      {{ ({'description': nixos_base_record.notes_new}
+          if nixos_base_record.notes_new != nixos_base_record.notes_old else {})
+         | combine({'tags': nixos_base_record.tags_new}
+                   if not (nixos_base_record.tags_new | proxmox_tags_same(nixos_base_record.tags_old)) else {}) }}
+  when: >-
+    nixos_base_record.notes_new != nixos_base_record.notes_old
+    or not (nixos_base_record.tags_new | proxmox_tags_same(nixos_base_record.tags_old))

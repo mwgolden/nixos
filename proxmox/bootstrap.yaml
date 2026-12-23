@@ -1,16 +1,20 @@
-# Uploads the installer ISO, creates VM 110, installs NixOS on it and
-# converts it into a template. Run through ../bootstrap.sh, which builds the
+# Uploads the installer ISO, creates the template's VM (-e template=<name>,
+# else the default; VM 110 for nixos-2605), installs NixOS on it and
+# converts it into a template, then checks it (../playbooks/check-template.yaml).
+# Run through ../bootstrap.sh, which builds the
 # ISO and passes:
 #   installer_iso   local path of the ISO to upload
-#   force_recreate  true to destroy an existing VM 110 first
+#   force_recreate  true to destroy the template's existing VM first
+#   template        the template to build (bootstrap.sh --template)
 
-# No network runs during a template build: deploys clone VM 110. The lock
-# lasts for the whole run; see ../playbooks/tasks/lock.yml.
+# No network runs during a template build: deploys clone templates. The ISO
+# in use is shared, so a clean-up can't remove it meanwhile. The lock lasts
+# for the whole run; see ../playbooks/tasks/lock.yml.
 - name: Lock the template
   hosts: localhost
   gather_facts: false
   vars:
-    nixlab_lock: template
+    nixlab_lock: template-build
   tasks:
     - ansible.builtin.import_tasks: ../playbooks/tasks/lock.yml
 
@@ -22,3 +26,8 @@
 
 - name: Install NixOS and convert to template
   ansible.builtin.import_playbook: scripts/install-nix.yaml
+
+# A new build is unchecked until a clone of it boots and builds against its
+# pin (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11, step 4).
+- name: Check the new template
+  ansible.builtin.import_playbook: ../playbooks/check-template.yaml

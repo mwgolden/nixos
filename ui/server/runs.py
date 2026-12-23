@@ -18,6 +18,7 @@ checks them first to say what's busy.
 """
 
 import datetime
+import importlib.util
 import json
 import os
 import pathlib
@@ -33,6 +34,12 @@ import time
 from .networks import NAME_RE
 
 RUNS_DIR = "ui-runs"
+# A move's snapshot (nixos_templates.move_snapshot_name).
+SNAPSHOT_RE = re.compile(r"^nixlab-pre-[A-Za-z0-9-]{1,40}$")
+# An installer ISO in build/ (nixos_templates.ISO_NAME_RE), by name alone.
+ISO_RE = re.compile(r"^nixos-installer-[A-Za-z0-9_-][A-Za-z0-9._-]*\.iso$")
+# bootstrap.sh's check of an ISO's pin, from this code's own checkout.
+ISO_TOOL = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "iso_tool.py"
 KEEP_RUNS = 100
 # Cancel: SIGINT (as Ctrl-C), then SIGTERM, then SIGKILL.
 GRACE_INT = 20
@@ -51,8 +58,17 @@ def _flag(value):
 
 # action -> (playbook or script, what it needs, options, lock kind)
 #   needs:   "network", "host", "confirm" (the network's or host's name,
-#            typed), "confirm-force" (the template's name, typed, when the
-#            force option is set)
+#            typed, for a destroy), "confirm-host" (the host's name, typed),
+#            "snapshot" (a move snapshot's name, as -e snapshot), "rollback-
+#            snapshot" (the same, as -e rollback_snapshot), "older_than_days"
+#            (that option given), "template" (a declared template's name), "template?"
+#            (one, or the default when none is given), "confirm-force" (the
+#            template's name, typed, when the force or rebuild option is set),
+#            "iso" (an ISO's name in build/: --upload-only build/<iso>), "iso?"
+#            (optional: --from-iso build/<iso>, which must record the
+#            template's pin), "iso-only" (bootstrap.sh --iso-only),
+#            "iso-clean" (bootstrap.sh --clean), "iso-remove" (an ISO's name,
+#            in build/ or only in Proxmox: -e iso_remove)
 #   options: name -> extra var (for a playbook) or flag (for a script), for
 #            booleans the UI may set; or name -> (extra var, lowest,
 #            highest) for a whole number
@@ -69,12 +85,48 @@ ACTIONS = {
     "destroy-host": ("playbooks/destroy-host.yaml", ("network", "host", "confirm"), {}, "network"),
     "destroy-network": ("playbooks/destroy-network.yaml", ("network", "confirm"),
                         {"remove_bridge": "remove_bridge"}, "network"),
+    # Moves a host to the template its file names (docs/plans/completed/NIXOS-TEMPLATES.md,
+    # 4.3): build, snapshot, switch, reboot, check, and back on failure.
+    "template-move": ("playbooks/move-template.yaml", ("network", "host", "confirm-host"), {}, "network"),
+    # A move's snapshot: removed (decision 8), and rolled back to, which
+    # throws away what the VM wrote since (move-template.yaml, 4.3 step 7).
+    # Every host on a network whose file asks for the template, updated to
+    # its pin one at a time (4.4): -e host=all -e nixos_update=true
+    # -e update_template=<template>. Typed: the template's name.
+    "template-update": ("playbooks/move-template.yaml", ("network", "update-template"), {}, "network"),
+    "snapshot-remove": ("playbooks/remove-snapshots.yaml", ("network", "host", "snapshot"), {}, "network"),
+    "snapshot-remove-old": ("playbooks/remove-snapshots.yaml", ("network", "older_than_days"),
+                            {"older_than_days": ("older_than_days", 1, 3650)}, "network"),
+    "snapshot-rollback": ("playbooks/move-template.yaml", ("network", "host", "confirm-host", "rollback-snapshot"), {},
+                          "network"),
     # Builds the ISO, then runs proxmox/bootstrap.yaml, which takes the
-    # template lock itself.
-    "template-build": ("bootstrap.sh", ("confirm-force",), {"force": "--force"}, "template"),
-    # The Tests tab: the unit tests, and an evaluation of flake.nix.
+    # template lock itself. rebuild builds and checks into the scratch ID
+    # before the template is replaced (3.11); force destroys it first.
+    # With an ISO from build/, the template is built from it (--from-iso)
+    # instead of building one.
+    "template-build": ("bootstrap.sh", ("template?", "confirm-force", "iso?"),
+                       {"force": "--force", "rebuild": "--rebuild"}, "template"),
+    # The ISO stages on their own (3.11, "Building the ISO"). Neither touches
+    # a VM or a template, so operators may run them (decision 16). A build
+    # holds the ISO lock alone; an upload shares it.
+    "iso-build": ("bootstrap.sh", ("template?", "iso-only"), {}, "iso"),
+    "iso-upload": ("bootstrap.sh", ("iso",), {}, "iso-upload"),
+    # Clean up: what no template needs, from build/ and Proxmox, then the
+    # Nix store's garbage (decision 18); and one ISO by hand. Both hold the
+    # ISO lock alone, so nothing is using what they remove.
+    "iso-clean": ("bootstrap.sh", ("iso-clean",), {}, "iso"),
+    "iso-delete": ("proxmox/clean-isos.yaml", ("iso-remove",), {}, "iso"),
+    # A linked clone at the check ID, checked, then removed; adopt records
+    # a template built before builds recorded themselves.
+    "template-check": ("playbooks/check-template.yaml", ("template",), {"adopt": "adopt"}, "template"),
+    # The Tests tab: the unit tests, an evaluation of flake.nix, and one of
+    # every host type against each template's nixpkgs.
     "test-unit": ("scripts/run-tests.sh", (), {}, None),
     "test-flake": ("scripts/check-flake.sh", (), {}, None),
+    "test-eval": ("scripts/check-eval.sh", (), {}, None),
+    # New template...: pins the branch and runs the evaluation check against
+    # a draft of site/ (ui/server/newtemplate.py). Touches no VM.
+    "template-declare": ("scripts/template-declare.sh", ("template-draft",), {}, None),
 }
 
 
@@ -154,7 +206,7 @@ def failure_hint(output):
 class Runs:
     def __init__(self, root, networks, locks, ansible_playbook=None, actions=None, keep=KEEP_RUNS,
                  env_file="proxmox/.env", grace=(GRACE_INT, GRACE_TERM), template_name="nixos-template",
-                 source=run_source):
+                 source=run_source, templates=None):
         self.root = pathlib.Path(root)
         self.dir = self.root / RUNS_DIR
         self.networks = networks
@@ -164,6 +216,10 @@ class Runs:
         self.env_file = self.root / env_file
         self.grace = grace
         self.template_name = template_name
+        # () -> (default name, {name: template}): the declared templates
+        # (Template.declared). Without it, only the default can be built,
+        # confirmed by typing template_name.
+        self.templates = templates
         self.source = source
         self.then = {}
         self.mutex = threading.Lock()
@@ -225,7 +281,41 @@ class Runs:
             return None
         return self.source(self.root, self.networks)
 
-    def check(self, action, network=None, host=None, confirm=None, options=None, files=None):
+    def _template(self, needs, template):
+        """The template a run is for: (its name, or None for the default
+        when none was given; what must be typed to force or rebuild it)."""
+        if template is None and "template?" in needs:
+            if self.templates is None:
+                return None, self.template_name
+            default, _ = self.templates()
+            return None, default or self.template_name
+        known = self.templates()[1] if self.templates else {}
+        if not isinstance(template, str) or template not in known:
+            raise RunError(f"There is no template '{template or ''}' in site/templates.yaml."
+                           + (f" Declared: {', '.join(sorted(known))}." if known else ""))
+        return template, template
+
+    def _iso(self, iso):
+        """build/<iso>, after checking the name and that it's there."""
+        if not isinstance(iso, str) or not ISO_RE.match(iso):
+            raise RunError(f"'{iso or ''}' isn't an installer ISO's name (nixos-installer-....iso).")
+        path = self.root / "build" / iso
+        if not path.is_file():
+            raise RunError(f"There is no {iso} in build/.", 404)
+        return path
+
+    def _iso_pin_problem(self, path, name):
+        """Why template name can't be built from the ISO at path, by
+        iso_tool.py's own rule (its record must hold the pin), or ""."""
+        known = self.templates()[1] if self.templates else {}
+        pin = (known.get(name) or {}).get("nixpkgs") or {}
+        spec = importlib.util.spec_from_file_location("iso_tool", ISO_TOOL)
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        return tool.from_iso_problem(str(path), {"name": name, "rev": pin.get("rev"), "narHash": pin.get("narHash")})
+
+    def check(self, action, network=None, host=None, confirm=None, options=None, files=None, template=None,
+              snapshot=None, iso=None):
         """The extra vars for a run, after checking its arguments against
         the files it will read (files_for)."""
         if action not in self.actions:
@@ -242,6 +332,16 @@ class Runs:
             if host not in hosts:
                 raise RunError(f"There is no host '{host or ''}' in {nets.label(network)}.")
             extra["host"] = host
+        if "snapshot" in needs or "rollback-snapshot" in needs:
+            if not isinstance(snapshot, str) or not SNAPSHOT_RE.match(snapshot):
+                raise RunError(f"'{snapshot or ''}' isn't a move snapshot's name (nixlab-pre-...).")
+            extra["snapshot" if "snapshot" in needs else "rollback_snapshot"] = snapshot
+        elif snapshot is not None:
+            raise RunError(f"{action} isn't for a snapshot.")
+        if "older_than_days" in needs and "older_than_days" not in (options or {}):
+            raise RunError("Give older_than_days, a number of days.")
+        if "confirm-host" in needs and confirm != host:
+            raise RunError(f"Type '{host}' to confirm.")
         core = nets.core_hosts(network) if network else []
         if action == "destroy-network" and core:
             raise RunError(f"{network} has core hosts ({', '.join(core)}), which destroy-network never deletes.", 409)
@@ -256,6 +356,46 @@ class Runs:
                 raise RunError(f"Type '{target}' to confirm.")
             extra["confirm_destroy"] = target
         flags = []
+        typed_name = self.template_name
+        if "template-draft" in needs:
+            if not isinstance(template, str) or not re.match(r"^[a-z][a-z0-9-]{0,30}$", template) or \
+                    not (self.root / "ui-state" / "template-drafts" / template / "request.json").is_file():
+                raise RunError(f"There's no draft of a template called '{template or ''}'.")
+            flags += ["--draft", template]
+        elif "update-template" in needs:
+            chosen, _ = self._template(("template",), template)
+            if confirm != chosen:
+                raise RunError(f"Type '{chosen}' to confirm.")
+            extra.update(host="all", nixos_update="true", update_template=chosen)
+        elif "template" in needs or "template?" in needs:
+            chosen, typed_name = self._template(needs, template)
+            if chosen and playbook.endswith(".sh"):
+                flags += ["--template", chosen]
+            elif chosen:
+                extra["template"] = chosen
+        elif template is not None:
+            raise RunError(f"{action} isn't for a template.")
+        if "iso-remove" in needs:
+            if not isinstance(iso, str) or not ISO_RE.match(iso):
+                raise RunError(f"'{iso or ''}' isn't an installer ISO's name (nixos-installer-....iso).")
+            extra["iso_remove"] = iso
+        elif "iso" in needs or ("iso?" in needs and iso is not None):
+            path = self._iso(iso)
+            if "iso" in needs:
+                flags += ["--upload-only", f"build/{iso}"]
+            else:
+                problem = self._iso_pin_problem(path, typed_name)
+                if problem:
+                    raise RunError(problem, 409)
+                flags += ["--from-iso", f"build/{iso}"]
+        elif iso is not None:
+            raise RunError(f"{action} isn't for an ISO.")
+        if "iso-only" in needs:
+            flags.append("--iso-only")
+        if "iso-clean" in needs:
+            flags.append("--clean")
+        if (options or {}).get("force") and (options or {}).get("rebuild"):
+            raise RunError("Choose force or rebuild, not both: a rebuild never destroys the template first.")
         for name, value in (options or {}).items():
             if name not in allowed:
                 raise RunError(f"'{name}' isn't an option of {action}.")
@@ -271,11 +411,13 @@ class Runs:
                 flags.append(allowed[name])
             elif value:
                 extra[allowed[name]] = _flag(value)
-        if "confirm-force" in needs and (options or {}).get("force") and confirm != self.template_name:
-            raise RunError(f"Type '{self.template_name}' to confirm.")
+        if "confirm-force" in needs and ((options or {}).get("force") or (options or {}).get("rebuild")) \
+                and confirm != typed_name:
+            raise RunError(f"Type '{typed_name}' to confirm.")
         return playbook, extra, flags
 
-    def start(self, action, network=None, host=None, confirm=None, options=None, user=None, then=None):
+    def start(self, action, network=None, host=None, confirm=None, options=None, user=None, then=None,
+              template=None, snapshot=None, iso=None):
         """then: (what, fn) to do once the run succeeds, such as deleting the
         network file after a destroy. what is recorded on the run; fn's
         result (a message) or its error is added when it's done. Lost if
@@ -283,7 +425,7 @@ class Runs:
         if action not in self.actions:
             raise RunError(f"Unknown action '{action}'.")
         files = self.files_for(action)
-        playbook, extra, flags = self.check(action, network, host, confirm, options, files)
+        playbook, extra, flags = self.check(action, network, host, confirm, options, files, template, snapshot, iso)
         if files and "release" in (files.get("record") or {}):
             # Pinned explicitly: it wins over releases/selected, which may change during the run.
             extra["network_config_dir"] = str(files["dir"])
@@ -305,6 +447,9 @@ class Runs:
                 shown = ["ansible-playbook"] + command[1:]
             run = {
                 "id": run_id, "action": action, "playbook": playbook, "network": network, "host": host,
+                **({"template": template} if template else {}),
+                **({"snapshot": snapshot} if snapshot else {}),
+                **({"iso": iso} if iso else {}),
                 "user": user,
                 "options": {k: v for k, v in (options or {}).items() if v},
                 "command": shown,
@@ -333,6 +478,8 @@ class Runs:
             # The run's own files (run_source), so the playbook reads what was checked.
             "NIXLAB_NETWORKS_DIR": str(networks_dir or self.networks.dir.resolve()),
             "NIXLAB_RUN_SOURCE": "the app",
+            # Recorded where a run leaves a mark, such as a template's notes.
+            "NIXLAB_UI_RUN": path.name,
             "ANSIBLE_FORCE_COLOR": "0",
             "ANSIBLE_NOCOLOR": "1",
             "PYTHONUNBUFFERED": "1",

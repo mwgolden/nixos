@@ -15,6 +15,17 @@ nixos_base_app_settings_health: ""
 nixos_base_app_settings_health_retries: 12
 nixos_base_app_settings_health_delay: 5
 
+# ---- A template move (playbooks/move-template.yaml) ----
+# true: the deploy renders and builds as usual, keeps the result as the
+# GC root /nix/var/nix/gcroots/nixlab-move, sets nixos_base_build_result
+# to its store path, and ends there for this host (tasks/switch.yml).
+# Nothing is switched.
+nixos_base_build_only: false
+# A store path built that way: the switch sets it as the system profile and
+# runs its own switch-to-configuration instead of building again, so the
+# system switched to is the one that built. '' builds and switches as usual.
+nixos_base_switch_result: ""
+
 # Where the NixOS configuration is. Only tests change it.
 nixos_base_etc_dir: /etc/nixos
 

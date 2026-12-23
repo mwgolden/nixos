@@ -1,0 +1,73 @@
+# move-template.yaml -e network=<n> -e host=all -e nixos_update=true
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 4.4): every host on the network still
+# behind its template's pin, one after another in network_config_move_order
+# (dependents first, the router last), each with the whole single-host run
+# (its own preflight, snapshot, checks and rollback), stopping at the
+# first failure. Only for revision updates within a release: a host whose
+# file asks for another release refuses the run.
+#
+# Runs on localhost in move-template.yaml's first play, which holds the
+# network's lock; each host's run is move-template.yaml again, with
+# -e nixlab_lock=false. Ends the play; the playbook's later plays have no
+# hosts then.
+
+- name: Require -e nixos_update=true with -e host=all
+  ansible.builtin.assert:
+    that: nixos_update | default(false) | bool
+    fail_msg: >-
+      -e host=all is for updating a network's hosts to their templates' pins
+      (-e nixos_update=true). A move to another release is one host at a time.
+    quiet: true
+
+# -e update_template=<name>: only the hosts whose file asks for that
+# template (the web UI's Update all hosts on <template>).
+- name: Require a declared template
+  ansible.builtin.assert:
+    that: update_template in (nixlab_settings_loaded.templates.templates | default({}))
+    fail_msg: "There is no template '{{ update_template }}' in site/templates.yaml. Nothing was changed."
+    quiet: true
+  when: update_template is defined
+
+- name: Work out which hosts on {{ network }} to update
+  ansible.builtin.set_fact:
+    move_all: >-
+      {{ network_configs | network_config_inventory
+         | move_update_plan(network, network_config_vms.proxmox_vms | default([]), nixlab_settings_loaded,
+                            update_template | default(none)) }}
+
+- name: Refuse a release move for a whole network
+  ansible.builtin.assert:
+    that: move_all.refused | length == 0
+    fail_msg: "{{ ['Nothing was changed. These hosts are asked to move to another release, which is one host at a time (-e host=<name>):'] + move_all.refused }}"
+    quiet: true
+
+- name: Say what happens to {{ network }}
+  ansible.builtin.debug:
+    msg: >-
+      {{ ('Updating, in this order: ' ~ (move_all.hosts | join(', ')) ~ '.') if move_all.hosts else 'Nothing to update.' }}
+      {{ ('Already on their pins: ' ~ (move_all.current | join(', ')) ~ '.') if move_all.current else '' }}
+      {{ move_all.skipped | join(' ') }}
+      {{ ('On other templates, left alone: ' ~ (move_all.others | join(', ')) ~ '.') if move_all.others else '' }}
+
+- name: Update each host
+  ansible.builtin.include_tasks: move-all-host.yml
+  loop: "{{ move_all.hosts }}"
+  loop_control:
+    loop_var: move_all_host
+    label: "{{ move_all_host }}"
+
+- name: Fail if a host's update failed
+  ansible.builtin.fail:
+    msg: >-
+      {{ move_all_failed }}'s update failed, so the run stopped there.
+      Updated: {{ move_all_done | default([]) | join(', ') or 'none' }}.
+      Not tried: {{ move_all.hosts | reject('in', (move_all_done | default([])) + [move_all_failed]) | join(', ') or 'none' }}.
+  when: move_all_failed is defined
+
+- name: Say what was updated on {{ network }}
+  ansible.builtin.debug:
+    msg: "Updated: {{ move_all_done | default([]) | join(', ') or 'none' }}."
+
+# The later plays are for one host, and no host was added to the inventory.
+- name: End the run
+  ansible.builtin.meta: end_play

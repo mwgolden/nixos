@@ -5,6 +5,7 @@ playbooks use, so the app and Ansible can't disagree about what's valid.
 Validation is read-only: nothing here writes a file or talks to Proxmox.
 """
 
+import collections.abc
 import importlib.util
 import ipaddress
 import os
@@ -35,15 +36,91 @@ def load_filter(root, name):
     return module
 
 
+def settings(root, directory):
+    """The project's settings, as the playbooks get them
+    (plugins/filter/nixlab_settings.py): proxmox/defaults.yaml, then
+    directory's site/proxmox.yaml and site/templates.yaml. {values, sources,
+    errors, names, templates, files}; names has the Proxmox client's names
+    (proxmox_api_host, proxmox_node...)."""
+    return load_filter(root, "nixlab_settings").load(str(pathlib.Path(root).resolve()),
+                                                     str(pathlib.Path(directory).resolve()))
+
+
+class LiveSettings(collections.abc.Mapping):
+    """The settings' Proxmox names (proxmox_api_host...), read again whenever the folder they
+    come from or its site files change: a release selected, a site file
+    saved. folder: a function giving the folder of network files to read.
+    errors: the problems found by the last read."""
+
+    def __init__(self, root, folder):
+        self.root = pathlib.Path(root)
+        self.folder = folder
+        self._key = None
+        self._loaded = {"names": {}, "errors": []}
+
+    def _current(self):
+        folder = pathlib.Path(self.folder()).resolve()
+        stamps = []
+        for name in ("proxmox.yaml", "templates.yaml"):
+            try:
+                stamps.append((folder / "site" / name).stat().st_mtime_ns)
+            except OSError:
+                stamps.append(None)
+        key = (str(folder), tuple(stamps))
+        if key != self._key:
+            self._loaded, self._key = settings(self.root, folder), key
+        return self._loaded
+
+    @property
+    def errors(self):
+        return self._current()["errors"]
+
+    @property
+    def loaded(self):
+        """Everything the last read gave: {values, templates, names, errors...}."""
+        return self._current()
+
+    def default_template(self):
+        """The default template, resolved (nixos_templates.nixlab_template),
+        or None when there are no templates."""
+        templates = load_filter(self.root, "nixos_templates")
+        try:
+            return templates.nixlab_template(self._current())
+        except templates.TemplateError:
+            return None
+
+    def __getitem__(self, key):
+        return self._current()["names"][key]
+
+    def __iter__(self):
+        return iter(self._current()["names"])
+
+    def __len__(self):
+        return len(self._current()["names"])
+
+
+def selected_dir(root, environ=os.environ):
+    """The folder deploys read: the release the UI selected
+    (<root>/releases/selected) when there is one, else the network folder."""
+    selected = pathlib.Path(root).resolve() / "releases" / "selected"
+    return selected if selected.exists() else networks_dir(root, environ)
+
+
 class Networks:
     """The network files in <root>/networks, and the checks on them."""
+
+    @staticmethod
+    def _build_address(loaded):
+        """The template build's address from loaded settings, or None."""
+        return ((loaded.get("values") or {}).get("template_build") or {}).get("address")
 
     def __init__(self, root, directory=None, environ=os.environ):
         self.root = pathlib.Path(root)
         self.dir = pathlib.Path(directory) if directory else networks_dir(root, environ)
         self.nc = load_filter(self.root, "network_config")
         self.nd = load_filter(self.root, "network_diagram")
-        self.vars = yaml.safe_load((self.root / "proxmox" / "vars.yaml").read_text()) or {}
+        # The editor's view: the branch's site settings, beside its files.
+        self.vars = LiveSettings(self.root, lambda: self.dir)
 
     # Files
 
@@ -174,7 +251,7 @@ class Networks:
         used = {str(v) for doc in configs.values() for h in doc.get("hosts") or [] if isinstance(h, dict)
                 for v in (h.get("ip"), h.get("wan_ip")) if v}
         used |= {str(v) for v in (up.get("gateway"), up.get("nameserver"), *(up.get("reserved") or []),
-                                  self.vars.get("template_ip")) if v}
+                                  self._build_address(self.vars.loaded)) if v}
         dhcp = up.get("dhcp") or {}
         def in_dhcp(a):
             try:
@@ -263,16 +340,26 @@ class Networks:
             return self.nc.app_settings_parse(app_texts)
         return self.nc.app_settings_load(self.dir)
 
-    def _check(self, texts, app_texts=None):
+    def _check(self, texts, app_texts=None, site_texts=None):
+        """site_texts: the site files' texts ({"proxmox.yaml": ..., "templates.yaml": ...}),
+        such as a commit's, to check against instead of the folder's."""
         files, parse_errors = self._parse(texts)
         app = self.app_settings(app_texts)
-        template_vm_id = self.vars.get("template_vm_id")
-        template_ip = self.vars.get("template_ip")
-        errors = self.nc.network_config_errors(files, template_vm_id, template_ip, app)
-        errors += self.nc.network_config_cpu_type_errors(self.vars.get("vm_cpu_type"))
+        settings_module = load_filter(self.root, "nixlab_settings")
+        if site_texts is None:
+            loaded = self.vars.loaded
+        else:
+            loaded = settings_module.load_texts(str(self.root.resolve()), site_texts)
+        templates = loaded.get("templates")
+        scratch = settings_module.scratch_vm_ids(loaded)
+        build_address = self._build_address(loaded)
+        # A problem in the settings is every file's problem, as for a deploy.
+        errors = list(loaded["errors"])
+        errors += self.nc.network_config_errors(files, templates, build_address, app, scratch)
+        errors += self.nc.network_config_cpu_type_errors((loaded.get("values") or {}).get("cpu_type"))
         # Warnings are only computed for valid files, as the playbooks do.
         warnings = [] if errors or parse_errors else \
-            self.nc.network_config_warnings(files, template_vm_id, template_ip, app)
+            self.nc.network_config_warnings(files, templates, build_address, app, scratch)
         return files, parse_errors, errors, warnings
 
     # How the checker names where a problem is (see _Checker in
@@ -365,13 +452,41 @@ class Networks:
         # reported on both) are shown too, so a save can't break them.
         others = sorted(m for n in names if n != name for m in errors_by[n] + (
             [parse_errors[n]] if n in parse_errors else []))
+        valid = not file_errors and not others and not errors_by[None]
+        moved_warnings, moved = self._template_changes(name, text) if valid else ([], [])
         return {
             "name": name,
-            "valid": not file_errors and not others and not errors_by[None],
+            "valid": valid,
             "errors": file_errors,
-            "warnings": warnings_by[name],
+            "warnings": warnings_by[name] + moved_warnings,
+            # The hosts whose template this text changes; each needs a move.
+            "template_changes": moved,
             "other_errors": others + errors_by[None],
         }
+
+    def _template_changes(self, name, text):
+        """(warnings, [{host, old, new}]) for the hosts whose template the
+        unsaved text changes from the file on disk: each needs a move
+        (docs/plans/completed/NIXOS-TEMPLATES.md, 3.3)."""
+        path = self.dir / f"{name}.yaml"
+        if not path.is_file():
+            return [], []
+        try:
+            old, new = yaml.safe_load(path.read_text()), yaml.safe_load(text)
+        except yaml.YAMLError:
+            return [], []
+        templates = self.vars.loaded.get("templates")
+        return (self.nc.template_change_warnings({name: old}, {name: new}, templates, templates),
+                self.nc.template_changes({name: old}, {name: new}, templates, templates))
+
+    def template_choices(self):
+        """{"templates": [{name, release}], "default_template": name}: what
+        the editor's template: fields offer, from the branch's site files."""
+        loaded = self.vars.loaded.get("templates") or {}
+        declared = loaded.get("templates") if isinstance(loaded.get("templates"), dict) else {}
+        return {"templates": [{"name": n, "release": str((t or {}).get("release") or "")}
+                              for n, t in sorted(declared.items())],
+                "default_template": loaded.get("default")}
 
     def inventory(self, drafts=None):
         """The playbooks' inventory of every network file
@@ -411,6 +526,14 @@ class Networks:
         deployed = self.nd.network_diagram_deployed(inventory, vms if known else None)
         model = self.nd.network_diagram_model(inventory, name, deployed)
         status = {(v["vmid"], v.get("name")): v.get("status") for v in vms or []}
+        runs = {(v["vmid"], v.get("name")): next((t[len("tpl-"):] for t in re.split(r"[;, ]+", str(v.get("tags") or ""))
+                                                  if t.startswith("tpl-")), None) for v in vms or []}
+        loaded = self.vars.loaded.get("templates") or {}
+        declared = loaded.get("templates") if isinstance(loaded.get("templates"), dict) else {}
+
+        def release(template):
+            return str((declared.get(template) or {}).get("release") or "") or None
+
         hosts = []
         for host in inventory["hosts"].values():
             if host["network"]["name"] != name:
@@ -421,6 +544,13 @@ class Networks:
                 "core": host.get("core", False),
                 "deployed": (host["id"] in deployed) if known else None,
                 "status": status.get((host["vm_id"], host["name"])) if known else None,
+                # The template its file asks for (its own, its network's or the
+                # site's default) and the one its VM's tpl- tag says it runs:
+                # None when it isn't adopted, deployed or known.
+                "template": (wanted := host.get("template") or loaded.get("default")),
+                "release": release(wanted),
+                "runs": runs.get((host["vm_id"], host["name"])) if known else None,
+                "runs_release": release(runs.get((host["vm_id"], host["name"]))) if known else None,
             })
         mine = {h["id"] for h in hosts}
         relations = self.nc.host_relations(inventory)

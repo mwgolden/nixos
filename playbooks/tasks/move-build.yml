@@ -1,0 +1,85 @@
+# A template move's step 2 (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3): build
+# exactly what will be switched to, without switching. Runs on the VM after
+# move-preflight.yml, which set move_template and move, and refused a VM
+# where an earlier move stopped partway.
+#
+#   1. Record the generation the VM runs now (step 7 returns to exactly it)
+#      and its system's store path.
+#   2. Copy /etc/nixos to /etc/nixos.pre-move.
+#   3. Write the target's nixpkgs.json, so common.nix pins as it will after
+#      the move (and the deploy's template check finds what it asks for).
+#   4. The host's normal deploy (or move_deploy_tasks, a tasks file, for a
+#      machine deployed by its own tasks) with nixos_base_build_only: it renders every
+#      file as a plain deploy does, builds against the target's nixpkgs,
+#      keeps the result as the GC root nixlab-move, and ends the host's play.
+#
+# If anything fails, /etc/nixos.pre-move is put back and the run stops. The
+# running system and its services are untouched.
+#
+# Sets move_generation, move_from_system and (through nixos_base)
+# nixos_base_build_result.
+
+- name: Record the generation {{ vm.name }} runs
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      link=$(readlink /nix/var/nix/profiles/system)
+      case "$link" in
+        system-*-link) ;;
+        *) echo "the system profile points at '$link', not a generation" >&2; exit 1 ;;
+      esac
+      n=${link#system-}; n=${n%-link}
+      printf '%s %s\n' "$n" "$(readlink -f /run/current-system)"
+  register: move_generation_read
+  changed_when: false
+  become: true
+
+- name: Note the generation {{ vm.name }} runs
+  ansible.builtin.set_fact:
+    move_generation: "{{ move_generation_read.stdout.split()[0] | int }}"
+    move_from_system: "{{ move_generation_read.stdout.split()[1] }}"
+
+- name: Build what {{ vm.name }} will run, without switching
+  become: true
+  block:
+    - name: Copy /etc/nixos aside
+      ansible.builtin.command:
+        argv: [cp, -a, /etc/nixos, /etc/nixos.pre-move]
+        creates: /etc/nixos.pre-move
+
+    - name: Pin /etc/nixos to {{ move_template.name }}
+      ansible.builtin.copy:
+        dest: /etc/nixos/nixpkgs.json
+        content: "{{ move_template | nixpkgs_record | to_nice_json }}\n"
+        mode: "0644"
+
+    - name: Deploy {{ vm.name }} up to the build
+      ansible.builtin.include_role:
+        name: host_deploy
+      vars:
+        nixos_base_build_only: true
+        # The deploy's template check compares with the target, which
+        # nixpkgs.json now names.
+        nixos_base_template_wanted: "{{ move_template }}"
+      when: move_deploy_tasks is not defined
+
+    # A machine deployed by its own tasks, not host_deploy (the UI machine).
+    - name: Configure {{ vm.name }} up to the build
+      ansible.builtin.include_tasks: "{{ move_deploy_tasks }}"
+      vars:
+        nixos_base_build_only: true
+        nixos_base_template_wanted: "{{ move_template }}"
+      when: move_deploy_tasks is defined
+
+  rescue:
+    - name: Put {{ vm.name }}'s /etc/nixos back
+      ansible.builtin.include_tasks: move-restore-etc.yml
+
+    - name: Stop {{ vm.name }}'s move
+      ansible.builtin.fail:
+        msg: >-
+          {{ vm.name }}: building for {{ move_template.name }} failed at
+          "{{ ansible_failed_task.name | default('?') }}":
+          {{ ansible_failed_result.msg | default('') }}
+          {{ (ansible_failed_result.stderr_lines | default([]) | select | list)[-8:] | join(' / ') | truncate(1500) }}
+          /etc/nixos is back as it was; the running system and its services were not touched.

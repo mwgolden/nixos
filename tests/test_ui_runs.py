@@ -49,6 +49,9 @@ PLAYBOOKS = {
         msg: "HELLO {{ network | default('none') }} {{ lookup('env', 'FAKE_SECRET') | length }}"
     - name: Change something
       ansible.builtin.command: "true"
+    - name: Say the run
+      ansible.builtin.debug:
+        msg: "RUN {{ lookup('env', 'NIXLAB_UI_RUN') }}"
 """,
     "fails.yaml": """
 - name: Fails
@@ -165,6 +168,7 @@ class Running(RunsTestCase):
         self.assertEqual((run["status"], run["rc"]), ("succeeded", 0))
         data = self.runs.read_from(run["id"])
         self.assertIn(f"HELLO lab {len(SECRET)}", data["output"])  # proxmox/.env was loaded
+        self.assertIn(f"RUN {run['id']}", data["output"])  # recorded in template notes, say
         results = [e for e in data["events"] if e["type"] == "result"]
         self.assertIn(("Say hello", "ok", False), [(e["task"], e["status"], e["changed"]) for e in results])
         self.assertIn(("Change something", "ok", True), [(e["task"], e["status"], e["changed"]) for e in results])
@@ -403,7 +407,7 @@ class TestActions(unittest.TestCase):
         from ui.server.access import ADMIN_ACTIONS
         from ui.server.runs import ACTIONS as REAL
         root = pathlib.Path(__file__).resolve().parents[1]
-        for action in ("test-unit", "test-flake"):
+        for action in ("test-unit", "test-flake", "test-eval"):
             script, needs, options, lock = REAL[action]
             self.assertTrue(script.endswith(".sh"), action)
             self.assertTrue(os.access(root / script, os.X_OK), f"{script} isn't executable")

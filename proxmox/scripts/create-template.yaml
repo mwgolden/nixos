@@ -1,8 +1,6 @@
 - name: Create the NixOS template VM
   hosts: localhost
   gather_facts: false
-  vars_files:
-    - ../vars.yaml
 
   vars:
     force_recreate: false
@@ -16,32 +14,60 @@
       validate_certs: "{{ proxmox_validate_certs }}"
 
   tasks:
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/template.yml
+
     - name: Look up VMs on the node
       community.proxmox.proxmox_vm_info:
         node: "{{ proxmox_node }}"
         type: qemu
+        config: current
       register: node_vms
 
     - name: Find existing template VM
       ansible.builtin.set_fact:
         existing_vm: >-
           {{ node_vms.proxmox_vms
-             | selectattr('vmid', 'equalto', template_vm_id | int)
+             | selectattr('vmid', 'equalto', nixlab_tpl.vm_id | int)
              | first | default(none) }}
 
-    - name: Refuse to replace an existing VM without --force
+    # What is at the template's ID (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11,
+    # "Failures"): nothing; a build that stopped partway (tagged
+    # nixlab-template, not a template), replaced without asking; a template
+    # build, replaced only with --force; or a VM without the tag, which
+    # might be someone else's and is never touched.
+    - name: Note what is at the template's ID
+      ansible.builtin.set_fact:
+        existing_state: "{{ (nixlab_tpl | template_state(node_vms.proxmox_vms)).state }}"
+
+    - name: Refuse a VM that isn't a template build
       ansible.builtin.fail:
         msg: >-
-          VM {{ template_vm_id }} ({{ existing_vm.name }}) already exists.
+          VM {{ nixlab_tpl.vm_id }} ({{ existing_vm.name }}) isn't tagged nixlab-template, so it
+          might be someone else's VM and is never replaced. Remove it yourself, or give the
+          template another vm_id in site/templates.yaml.
+          {{ 'If it is a template built before build records, check and adopt it first: '
+             ~ 'ansible-playbook playbooks/check-template.yaml -e template=' ~ nixlab_tpl.name ~ ' -e adopt=true.'
+             if existing_state == 'unrecorded' else '' }}
+      when:
+        - existing_vm is not none
+        - existing_state in ['foreign', 'unrecorded']
+
+    - name: Refuse to replace an existing template without --force
+      ansible.builtin.fail:
+        msg: >-
+          VM {{ nixlab_tpl.vm_id }} ({{ existing_vm.name }}) is template {{ nixlab_tpl.name }} already.
           Run bootstrap.sh with --force to destroy and recreate it.
       when:
         - existing_vm is not none
+        - existing_state != 'failed'
         - not (force_recreate | bool)
 
     - name: Stop existing VM
       community.proxmox.proxmox_kvm:
         node: "{{ proxmox_node }}"
-        vmid: "{{ template_vm_id }}"
+        vmid: "{{ nixlab_tpl.vm_id }}"
         state: stopped
         force: true
         timeout: 60
@@ -54,7 +80,7 @@
     - name: Destroy existing VM
       community.proxmox.proxmox_kvm:
         node: "{{ proxmox_node }}"
-        vmid: "{{ template_vm_id }}"
+        vmid: "{{ nixlab_tpl.vm_id }}"
         state: absent
         purge: true
         timeout: 120
@@ -63,29 +89,46 @@
     - name: Create NixOS VM
       community.proxmox.proxmox_kvm:
         node: "{{ proxmox_node }}"
-        vmid: "{{ template_vm_id }}"
-        name: "{{ template_vm_name }}"
-        cores: "{{ template_cores }}"
-        cpu: "{{ vm_cpu_type }}"
-        memory: "{{ template_memory_mb }}"
+        vmid: "{{ nixlab_tpl.vm_id }}"
+        name: "{{ nixlab_tpl.vm_name }}"
+        cores: "{{ nixlab_tpl.cores }}"
+        cpu: "{{ nixlab_tpl.cpu_type }}"
+        memory: "{{ nixlab_tpl.memory_mb }}"
         scsihw: "virtio-scsi-single"
         scsi:
-          scsi0: "{{ template_disk_storage }}:{{ template_disk_size_gb }},format=raw"
+          scsi0: "{{ nixlab_tpl.disk_storage }}:{{ nixlab_tpl.disk_size_gb }},format=raw"
         # ide0 is the cloud-init drive. Proxmox writes each clone's own
         # ipconfig0, nameserver and searchdomain to it at every start, and
         # proxmox/template/first-address.py sets that address at boot.
         ide:
-          ide0: "{{ template_cloudinit_storage }}:cloudinit"
+          ide0: "{{ nixlab_tpl.cloudinit_storage }}:cloudinit"
           ide2: "{{ iso_storage }}:iso/{{ installer_iso | basename }},media=cdrom"
         citype: nocloud
         net:
-          net0: "virtio,bridge={{ network_bridge }}"
+          net0: "virtio,bridge={{ nixlab_site.home_bridge }}"
         boot: "order=ide2;scsi0"
         bios: "seabios"
         state: present
 
+    # A build's VM is never treated as a host: never pruned, never counted
+    # as a linked clone; tpl-<name> says which template it is
+    # (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11).
+    - name: Tag the VM as template {{ nixlab_tpl.name }}
+      ansible.builtin.uri:
+        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ nixlab_tpl.vm_id }}/config"
+        method: PUT
+        headers:
+          Authorization: >-
+            PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
+        body_format: form-urlencoded
+        body:
+          tags: "{{ nixlab_tpl.name | template_vm_tags | join(';') }}"
+        validate_certs: "{{ proxmox_validate_certs }}"
+      no_log: true
+      changed_when: true
+
     - name: Start NixOS VM
       community.proxmox.proxmox_kvm:
         node: "{{ proxmox_node }}"
-        vmid: "{{ template_vm_id }}"
+        vmid: "{{ nixlab_tpl.vm_id }}"
         state: started

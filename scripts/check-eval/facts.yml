@@ -1,0 +1,44 @@
+# Stand-ins for the facts a deploy learns on its way to writing a host's
+# NixOS files: where it was placed, its network's SSH CA, OpenBao and TLS
+# root, and its certificates. Loaded by playbooks/check-eval.yaml after the
+# role's defaults. Each turns on what it stands for, so that the Nix behind
+# it is evaluated too. None is a real key or address.
+
+# roles/nixos_base/tasks/placement.yml
+final:
+  ip: "{{ vm.ip }}"
+  prefix_length: "{{ vm.network.cidr | ansible.utils.ipaddr('prefix') }}"
+  gateway: "{{ vm.network.gateway }}"
+  nameserver: "{{ vm.network.nameserver }}"
+nixos_base_hostname: "{{ vm.name }}"
+
+# roles/nixos_base/tasks/main.yml: the network's SSH user CA and a host
+# certificate.
+nixos_base_ssh_trust:
+  instance: eval.openbao
+  ca_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEvalStubKeyNotUsedAnywhere0000000000000000 check-eval"
+  principals:
+    admin: [admin]
+nixos_base_host_cert: true
+
+# Its TLS root and certificate (nixos_base's tls-cert.yml).
+nixos_base_pki:
+  instance: eval.openbao
+  root_file: public/eval/nixlab-root.crt
+nixos_base_pki_root: true
+nixos_base_tls_cert: true
+
+# Its read-only OpenBao token; routers and OpenBao itself have none.
+nixos_base_bao_store:
+  url: https://10.99.0.19:8200
+  ca_file: public/eval/openbao-ca.crt
+nixos_base_bao_client: "{{ vm.type not in ['router', 'openbao'] }}"
+
+# Per type, what its prepare.yml or configure.yml works out from secrets
+# or files on the machine running the deploy.
+# gitea_runner: trust the proxy's CA (only without the network's TLS root).
+gitea_runner_proxy_ca: false
+# workstation: a password hash (from its secrets) and the user's SSH keys.
+workstation_password_hash: "$6$evalstub$notarealhash"
+workstation_ssh_keys:
+  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEvalStubKeyNotUsedAnywhere0000000000000000 check-eval"

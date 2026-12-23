@@ -8,7 +8,8 @@
 # an isolated host can't reach the home LAN, Proxmox or other networks, that
 # on a network with a DMZ the LAN reaches the DMZ and the DMZ reaches only
 # its DMZ rules' ports on the LAN, that nothing listens on an unexpected
-# port, and on a proxy that every route answers.
+# port, on a proxy that every route answers, and that its stateVersion
+# isn't newer than its release.
 
 - name: Connect to {{ vm.name }} at its address
   ansible.builtin.set_fact:
@@ -199,6 +200,30 @@
       {{ (lookup('ansible.builtin.file', verify_ca_file, errors='ignore') or '') | trim
          if verify_ca_instance else '' }}
   block:
+    # stateVersion can't be newer than the release the VM runs
+    # (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4): that means the file was edited.
+    - name: Read the stateVersion and the release
+      ansible.builtin.shell:
+        cmd: |
+          nixos-version
+          cat /etc/nixos/state-version.nix 2>/dev/null || echo NIXLAB-MISSING
+      register: verify_state_version
+      changed_when: false
+      failed_when: false
+
+    - name: Note a stateVersion newer than the release
+      ansible.builtin.set_fact:
+        verify_problems: "{{ verify_problems + [verify_state_version_problem] }}"
+      vars:
+        verify_state_version_lines: "{{ verify_state_version.stdout_lines | default([]) }}"
+        verify_state_version_text: "{{ verify_state_version_lines[1:] | join('\n') }}"
+        verify_state_version_problem: >-
+          {{ (none if verify_state_version_text == 'NIXLAB-MISSING' else verify_state_version_text)
+             | state_version_problem(verify_state_version_lines | first | default('')) }}
+      when:
+        - verify_state_version.rc | default(1) == 0
+        - verify_state_version_problem | length > 0
+
     - name: Read the trusted SSH user CA
       ansible.builtin.command:
         cmd: cat /etc/ssh/trusted-user-ca.pub

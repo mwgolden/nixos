@@ -42,7 +42,7 @@ class DefaultCpu(unittest.TestCase):
     def test_default_checked(self):
         self.assertEqual(nc.network_config_cpu_type_errors("x86-64-v2-AES"), [])
         self.assertEqual(len(nc.network_config_cpu_type_errors("kvm64")), 1)
-        self.assertIn("proxmox/vars.yaml", nc.network_config_cpu_type_errors("x86-64-v3")[0])
+        self.assertIn("site/proxmox.yaml", nc.network_config_cpu_type_errors("x86-64-v3")[0])
 
 
 class Inventory(unittest.TestCase):

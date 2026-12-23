@@ -16,12 +16,13 @@
 - name: Check an OpenBao
   hosts: localhost
   gather_facts: false
-  vars_files:
-    - ../proxmox/vars.yaml
   vars:
     openbao_check_secrets: "{{ playbook_dir }}/../secrets"
 
   tasks:
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
     - name: Check the arguments
       ansible.builtin.assert:
         that:

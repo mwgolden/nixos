@@ -95,7 +95,6 @@ class SshCertTestCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.repo)
         shutil.copytree(ROOT / "tests" / "fixtures" / "repo-networks", self.repo / "networks")
         (self.repo / "proxmox").mkdir()
-        shutil.copy(ROOT / "proxmox" / "vars.yaml", self.repo / "proxmox" / "vars.yaml")
         (self.repo / "plugins").symlink_to(ROOT / "plugins")
         secrets = self.repo / "secrets" / "home"
         secrets.mkdir(parents=True)

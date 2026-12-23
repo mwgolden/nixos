@@ -218,13 +218,22 @@ class Releases:
         return {n[len(prefix):]: self.repo.git("show", f"{commit}:{n}", strip=False)
                 for n in names.splitlines() if n.startswith(prefix)}
 
+    def committed_site_texts(self, commit="HEAD"):
+        """name -> text of the site files at commit, site/proxmox.yaml and
+        site/templates.yaml (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1); None for
+        one the commit doesn't have."""
+        names = set((self.repo.git("ls-tree", "--name-only", commit, "--", "site/") or "").splitlines())
+        return {n: self.repo.git("show", f"{commit}:site/{n}", strip=False) if f"site/{n}" in names else None
+                for n in ("proxmox.yaml", "templates.yaml")}
+
     def check(self, commit="HEAD"):
-        """The checks on the files at commit, as validate-network does
-        them: (errors, warnings)."""
+        """The checks on the files at commit, with the site files at commit,
+        as validate-network does them on a release: (errors, warnings)."""
         texts = self.committed_texts(commit)
         if not texts:
             return ["There are no network files in this commit."], []
-        _, parse_errors, errors, warnings = self.networks._check(texts, self.committed_app_texts(commit))
+        _, parse_errors, errors, warnings = self.networks._check(texts, self.committed_app_texts(commit),
+                                                                 self.committed_site_texts(commit))
         return list(parse_errors.values()) + errors, warnings
 
     def make(self, code_name="", notes="", author=None):

@@ -1,0 +1,106 @@
+# A template move's step 3 (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3): a
+# disk-only Proxmox snapshot of the VM, after its build and before its
+# switch. Runs on the VM, after move-build.yml in an earlier play (facts
+# move_template, move, nixos_base_build_result carry over).
+#
+# The role's services in <type>_move_quiesce (its defaults/main.yml), or
+# move_quiesce_services when set (the UI machine has no role), are stopped
+# first, so the snapshot holds their data as they left it on disk
+# (decision 5); other hosts get a crash-consistent snapshot. Those
+# services are started again whether the snapshot worked or not. If it
+# failed, /etc/nixos is put back and the run stops: the running system was
+# never switched.
+#
+# Sets move_snapshot, the snapshot's name.
+
+- name: Require what {{ vm.name }}'s build made
+  ansible.builtin.assert:
+    that: nixos_base_build_result | default('') | length > 0
+    fail_msg: "{{ vm.name }}: the build step left no result, so there is nothing to switch to."
+    quiet: true
+
+- name: Read {{ vm.name }}'s services to stop for the snapshot
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/../roles/{{ vm.type }}/defaults/main.yml"
+    name: move_role_defaults
+  delegate_to: localhost
+  become: false
+  when: move_quiesce_services is not defined
+
+- name: Name {{ vm.name }}'s snapshot
+  ansible.builtin.set_fact:
+    move_snapshot: "{{ move_template.name | move_snapshot_name(now(utc=true).strftime('%Y%m%d%H%M')) }}"
+    move_quiesce: >-
+      {{ move_quiesce_services
+         if move_quiesce_services is defined
+         else move_role_defaults[vm.type ~ '_move_quiesce'] | default([]) }}
+    move_run: "{{ lookup('env', 'NIXLAB_UI_RUN') or 'terminal' }}"
+
+- name: Snapshot {{ vm.name }}
+  block:
+    - name: Stop {{ vm.name }}'s services for the snapshot
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+      loop: "{{ move_quiesce }}"
+      become: true
+
+    - name: Write {{ vm.name }}'s disks out
+      ansible.builtin.command:
+        cmd: sync
+      changed_when: false
+      become: true
+
+    - name: Take the snapshot {{ move_snapshot }}
+      community.proxmox.proxmox_snap:
+        vmid: "{{ vm.vm_id }}"
+        snapname: "{{ move_snapshot }}"
+        description: >-
+          nixlab: before moving {{ vm.name }} from {{ move.from_template or 'its channel' }}
+          ({{ move.from_release }}) to {{ move.to_template }} ({{ move.to_release }}),
+          generation {{ move_generation }}. Run {{ move_run }}.
+        vmstate: false
+        state: present
+        timeout: 600
+      delegate_to: localhost
+      become: false
+      module_defaults:
+        group/community.proxmox.proxmox:
+          api_host: "{{ proxmox_api_host }}"
+          api_user: "{{ proxmox_api_user }}"
+          api_token_id: "{{ proxmox_api_token_id }}"
+          api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+          validate_certs: "{{ proxmox_validate_certs }}"
+
+  rescue:
+    - name: Start {{ vm.name }}'s services again
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+      loop: "{{ move_quiesce }}"
+      become: true
+
+    - name: Put {{ vm.name }}'s /etc/nixos back
+      ansible.builtin.include_tasks: move-restore-etc.yml
+
+    - name: Stop {{ vm.name }}'s move
+      ansible.builtin.fail:
+        msg: >-
+          {{ vm.name }}: the snapshot {{ move_snapshot }} failed at
+          "{{ ansible_failed_task.name | default('?') }}": {{ ansible_failed_result.msg | default('') }}
+          Its services are started again and /etc/nixos is back as it was; the running system was not switched.
+
+- name: Start {{ vm.name }}'s services again
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+  loop: "{{ move_quiesce }}"
+  become: true
+
+- name: Say which snapshot {{ vm.name }} has
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }}: snapshot {{ move_snapshot }} taken
+      {{ '(with ' ~ (move_quiesce | join(', ')) ~ ' stopped)' if move_quiesce else '(crash-consistent)' }}.
+      It is kept after the move{{ (': rolling back to it is ' ~ move_rollback_command ~ move_snapshot ~ '.')
+                                   if move_rollback_command else '.' }}

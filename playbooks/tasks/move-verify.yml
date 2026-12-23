@@ -1,0 +1,128 @@
+# A template move's checks (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3, step 5),
+# after its reboot; also after a rollback's reboot (step 7), with
+# move_verify_release and move_verify_rev set to what the VM should run
+# then. Changes nothing. Runs on the VM.
+#
+# Sets move_problems: a list, empty when every check passed.
+#
+#   - no systemd unit has failed, once the system has finished starting;
+#   - nixos-version reports the expected release and revision;
+#   - stateVersion is what it was before the move (/etc/nixos.pre-move);
+#   - nothing listens on a port the type doesn't use (its tasks/ports.yml);
+#   - the role's own checks (its tasks/verify.yml) pass. They need the
+#     facts a deploy sets, so a snapshot rollback, which doesn't deploy,
+#     leaves them out (move_verify_role: false);
+#   - for a machine without a role (the UI machine): move_verify_more, a
+#     tasks file that sets move_more_problems, a list.
+
+- name: Wait for {{ vm.name }} to finish starting
+  ansible.builtin.command:
+    argv: [timeout, "300", systemctl, is-system-running, --wait]
+  register: move_running
+  changed_when: false
+  failed_when: false
+
+- name: List {{ vm.name }}'s failed units
+  ansible.builtin.command:
+    argv: [systemctl, list-units, --state=failed, --no-legend, --plain]
+  register: move_failed_units
+  changed_when: false
+
+- name: Read {{ vm.name }}'s NixOS version
+  ansible.builtin.shell:
+    cmd: nixos-version && nixos-version --revision
+  register: move_version
+  changed_when: false
+
+- name: Read {{ vm.name }}'s stateVersion, now and before the move
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop: [/etc/nixos/state-version.nix, /etc/nixos.pre-move/state-version.nix]
+  register: move_state_version
+  failed_when: false
+  become: true
+
+- name: List what listens on {{ vm.name }}
+  ansible.builtin.command:
+    cmd: ss -Htln
+  register: move_listening
+  changed_when: false
+
+- name: Look for {{ vm.name }}'s role
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../roles/{{ vm.type | default('none') }}/tasks/{{ item }}"
+  loop: [ports.yml, verify.yml]
+  register: move_role_files
+  delegate_to: localhost
+  become: false
+
+- name: Note the ports {{ vm.name }} may listen on
+  ansible.builtin.include_role:
+    name: "{{ vm.type }}"
+    tasks_from: ports
+  when: move_role_files.results[0].stat.exists
+
+- name: Note whether {{ vm.name }}'s role has its own checks
+  ansible.builtin.set_fact:
+    move_role_verify: "{{ move_role_files.results[1] }}"
+
+- name: Run {{ vm.type }}'s own checks
+  when:
+    - move_role_verify.stat.exists
+    - move_verify_role | default(true) | bool
+  block:
+    - name: Check {{ vm.name }} as a deploy does
+      ansible.builtin.include_role:
+        name: "{{ vm.type }}"
+        tasks_from: verify
+        apply:
+          delegate_to: localhost
+          become: false
+    - name: Note that {{ vm.type }}'s checks passed
+      ansible.builtin.set_fact:
+        move_role_problem: ""
+  rescue:
+    - name: Note that {{ vm.type }}'s checks failed
+      ansible.builtin.set_fact:
+        move_role_problem: >-
+          {{ vm.type }}'s checks (roles/{{ vm.type }}/tasks/verify.yml) failed at
+          "{{ ansible_failed_task.name | default('?') }}": {{ ansible_failed_result.msg | default('') }}
+
+- name: Run {{ vm.name }}'s own checks
+  ansible.builtin.include_tasks: "{{ move_verify_more }}"
+  when: move_verify_more is defined
+
+- name: Note what failed on {{ vm.name }}
+  ansible.builtin.set_fact:
+    move_problems: >-
+      {%- set p = [] -%}
+      {%- set lines = move_version.stdout_lines | default([]) -%}
+      {%- if move_failed_units.stdout | trim -%}
+        {%- set _ = p.append('failed units: ' ~ (move_failed_units.stdout_lines | map('split') | map('first') | join(', ')) ~ '.') -%}
+      {%- endif -%}
+      {%- if move_running.rc != 0 and not (move_failed_units.stdout | trim) -%}
+        {%- set _ = p.append('the system is ' ~ (move_running.stdout | trim or 'not running') ~ ' after 5 minutes.') -%}
+      {%- endif -%}
+      {%- if not (lines | first | default('')).startswith(move_verify_release ~ '.') -%}
+        {%- set _ = p.append('nixos-version says ' ~ (lines | first | default('nothing')) ~ ', not ' ~ move_verify_release ~ '.') -%}
+      {%- endif -%}
+      {%- if move_verify_rev and (lines | last | default('')) != move_verify_rev -%}
+        {%- set _ = p.append('it runs revision ' ~ (lines | last | default('?'))[:7] ~ ', not ' ~ move_verify_rev[:7] ~ '.') -%}
+      {%- endif -%}
+      {%- set sv = move_state_version.results | map(attribute='content', default='') | list -%}
+      {%- if sv[1] and sv[0] != sv[1] -%}
+        {%- set _ = p.append('stateVersion changed: ' ~ (sv[1] | b64decode | regex_search('"[^"]+"')) ~ ' before, '
+                             ~ (sv[0] | b64decode | regex_search('"[^"]+"') or 'none') ~ ' now.') -%}
+      {%- endif -%}
+      {%- set extra = move_listening.stdout | unexpected_listeners([22] + verify_expected_ports | default([]))
+                      if move_role_files.results[0].stat.exists else [] -%}
+      {%- if extra -%}
+        {%- set _ = p.append('unexpected services listening on ' ~ (extra | join(', ')) ~ ' (roles/' ~ vm.type ~ '/tasks/ports.yml).') -%}
+      {%- endif -%}
+      {%- if move_role_problem | default('') -%}
+        {%- set _ = p.append(move_role_problem | trim) -%}
+      {%- endif -%}
+      {%- for more in (move_more_problems | default([])) if move_verify_more is defined -%}
+        {%- set _ = p.append(more) -%}
+      {%- endfor -%}
+      {{ p }}

@@ -1,0 +1,210 @@
+# Moves one host to the template its file now asks for, in place
+# (docs/plans/completed/NIXOS-TEMPLATES.md, section 4):
+#
+#   source proxmox/.env
+#   ansible-playbook playbooks/move-template.yaml -e network=lab -e host=postgres
+#   ansible-playbook playbooks/move-template.yaml -e network=lab -e host=postgres -e nixos_update=true
+#
+# Set template: on the host or its network first, and commit; then this
+# run makes the VM match. -e nixos_update=true is a newer pin on the VM's
+# own release, or pinning an adopted host (section 5).
+#
+# Step 1, the preflight (tasks/move-preflight.yml), changes nothing: the VM
+# exists, stays at its address, is the VM its MAC address says, the move
+# goes forward within the release-skip rule, the host's type evaluates on
+# the target, and every disk is on storage that can snapshot, with room.
+#
+# Step 2 (tasks/move-build.yml) builds exactly what will be switched to,
+# without switching: /etc/nixos is copied aside, the target's nixpkgs.json
+# written, and the host's normal deploy runs up to its build. On failure
+# /etc/nixos is put back; the running system is untouched.
+#
+# Step 3 (tasks/move-snapshot.yml) takes a disk-only snapshot,
+# nixlab-pre-<template>-<time>, with the role's services in
+# <type>_move_quiesce stopped for it. It is kept after the move.
+#
+# Step 4 (tasks/move-switch.yml) switches to what step 2 built (the host's
+# deploy again, with nixos_base_switch_result), reboots, and runs the
+# role's tasks/after-reboot.yml if it has one.
+#
+# Step 5 (tasks/move-verify.yml) checks the VM. Step 6
+# (tasks/move-finish.yml) then records what it runs and the move in its
+# tag and notes. The snapshot is kept; the run says how to remove it.
+#
+# Step 7 (tasks/move-rollback.yml): if anything in steps 4 and 5 fails, the
+# VM goes back to the generation step 2 recorded, /etc/nixos is put back,
+# it reboots if it booted the new system, and it is checked again. The run
+# fails either way, naming the snapshot if the checks still fail. Rolling
+# back to the snapshot is its own run: -e rollback_snapshot=<name>.
+#
+# -e host=all -e nixos_update=true updates every host on the network still
+# behind its template's pin (tasks/move-all.yml): the single-host run for
+# each, one after another, dependents first and the router last, stopping
+# at the first failure. Never for a release move. (-e hosts=all works too,
+# with a warning from Ansible, which reserves that name.)
+#
+# With -e update_template=<name>, only the hosts whose file asks for that
+# template.
+#
+# -e rollback_snapshot=<name> rolls the host back to a move's snapshot
+# instead (tasks/move-snapshot-rollback.yml), throwing away what it wrote
+# since, then puts its /etc/nixos and record right and checks it.
+#
+# For testing the rollback: -e move_force_failure=before-switch fails step
+# 4 before its switch, and =after-switch fails it after the reboot.
+
+- name: Load the network files
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab_lock: network
+
+  tasks:
+    # One run at a time per network: see tasks/lock.yml.
+    - ansible.builtin.import_tasks: tasks/lock.yml
+
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Note a run for every host
+      ansible.builtin.set_fact:
+        host: all
+      when: hosts | default('') == 'all'
+
+    - name: Check the arguments
+      ansible.builtin.assert:
+        that:
+          - network | default('') | length > 0
+          - host | default('') | length > 0
+        fail_msg: "Run with -e network=<file in networks/> -e host=<host name> (or -e host=all -e nixos_update=true)."
+        quiet: true
+
+    - name: Load and check the network files
+      ansible.builtin.include_role:
+        name: network_config
+      vars:
+        network_config_name: "{{ network }}"
+
+    # -e host=all: the single-host run below, once per host
+    # (tasks/move-all.yml); nothing else in this playbook runs.
+    - name: Update every host on the network
+      ansible.builtin.include_tasks: tasks/move-all.yml
+      when: host == 'all'
+
+    - name: Require the host in that network
+      ansible.builtin.assert:
+        that:
+          - host in (network_config.hosts | default([]) | map(attribute='name'))
+        fail_msg: >-
+          networks/{{ network }}.yaml has no host named '{{ host }}'. Its hosts:
+          {{ network_config.hosts | default([]) | map(attribute='name') | join(', ') }}.
+        quiet: true
+
+    - name: Add the host to the inventory
+      ansible.builtin.include_role:
+        name: network_config
+        tasks_from: inventory
+      vars:
+        network_config_deploy: ["{{ network }}.{{ host }}"]
+
+    - name: Require nothing to block deploying {{ host | default('every host') }}
+      ansible.builtin.assert:
+        that:
+          - nixlab.hosts[network ~ '.' ~ host].deploy_blocked | length == 0
+        fail_msg: "{{ ['Nothing was changed. Fix these in the network files first:']
+                      + nixlab.hosts[network ~ '.' ~ host].deploy_blocked }}"
+        quiet: true
+
+# Ends for the host after the build (nixos_base_build_only).
+- name: Check {{ host | default('every host') }} can move, and build what it will run
+  hosts: nixlab_deploy
+  serial: 1
+  gather_facts: false
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Not for a rollback to a snapshot
+      ansible.builtin.meta: end_play
+      when: rollback_snapshot is defined
+
+    - name: Preflight
+      ansible.builtin.include_tasks: tasks/move-preflight.yml
+
+    - name: Build
+      ansible.builtin.include_tasks: tasks/move-build.yml
+
+- name: Snapshot {{ host | default('every host') }}
+  hosts: nixlab_deploy
+  serial: 1
+  gather_facts: false
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Not for a rollback to a snapshot
+      ansible.builtin.meta: end_play
+      when: rollback_snapshot is defined
+
+    - name: Snapshot
+      ansible.builtin.include_tasks: tasks/move-snapshot.yml
+
+- name: Switch {{ host | default('every host') }} and reboot it
+  hosts: nixlab_deploy
+  serial: 1
+  gather_facts: false
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Not for a rollback to a snapshot
+      ansible.builtin.meta: end_play
+      when: rollback_snapshot is defined
+
+    - name: Switch, reboot and check, or roll back
+      block:
+        - name: Fail before the switch, for testing
+          ansible.builtin.fail:
+            msg: "move_force_failure=before-switch: failing before the switch, for testing."
+          when: move_force_failure | default('') == 'before-switch'
+
+        - name: Switch
+          ansible.builtin.include_tasks: tasks/move-switch.yml
+
+        - name: Fail after the switch, for testing
+          ansible.builtin.fail:
+            msg: "move_force_failure=after-switch: failing after the switch and reboot, for testing."
+          when: move_force_failure | default('') == 'after-switch'
+
+        - name: Check
+          ansible.builtin.include_tasks: tasks/move-verify.yml
+          vars:
+            move_verify_release: "{{ move.to_release }}"
+            move_verify_rev: "{{ move_template.nixpkgs.rev }}"
+
+        - name: Stop if {{ vm.name }} doesn't pass its checks
+          ansible.builtin.fail:
+            msg: "{{ [vm.name ~ ' moved to ' ~ move.to_template ~ ' but fails its checks:'] + move_problems }}"
+          when: move_problems | length > 0
+
+      rescue:
+        - name: Roll back
+          ansible.builtin.include_tasks: tasks/move-rollback.yml
+
+    - name: Record
+      ansible.builtin.include_tasks: tasks/move-finish.yml
+
+- name: Roll {{ host | default('every host') }} back to {{ rollback_snapshot | default('a snapshot') }}
+  hosts: nixlab_deploy
+  serial: 1
+  gather_facts: false
+
+  tasks:
+    - name: Only for a rollback to a snapshot
+      ansible.builtin.meta: end_play
+      when: rollback_snapshot is not defined
+
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Roll back to the snapshot
+      ansible.builtin.include_tasks: tasks/move-snapshot-rollback.yml

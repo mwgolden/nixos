@@ -1,25 +1,64 @@
 #!/usr/bin/env bash
 # Builds the NixOS installer ISO with Nix and copies it to build/, named
-# after its store hash, so each build gets its own name. Prints that name
-# on the last line.
+# after its template and store hash (nixos-installer-<template>-<hash>.iso),
+# so each build gets its own name and the name says which template it is
+# for. Next to it, build/<iso>.json records {template, release, rev,
+# narHash, code_commit, built, run, size} (docs/plans/completed/NIXOS-TEMPLATES.md,
+# 3.11). The ISO is copied in only once complete. Prints its name on the
+# last line.
 #
-# Run from the repository root, with Nix and NIXOS_INSTALLER_AUTHORIZED_KEY
-# (the installer's public key, as text) set. bootstrap.sh runs it: directly
+# Run from the repository root, with Nix, NIXOS_INSTALLER_AUTHORIZED_KEY
+# (the installer's public key, as text) and the installer's address
+# (NIXOS_INSTALLER_ADDRESS, _PREFIX_LENGTH, _GATEWAY, _NAMESERVER) set. bootstrap.sh runs it: directly
 # with this machine's Nix (NIXLAB_NATIVE_NIX=1), otherwise in a container
 # of the project's image (its nix stage).
 set -euo pipefail
 
 [ -n "${NIXOS_INSTALLER_AUTHORIZED_KEY:-}" ] \
   || { echo "error: NIXOS_INSTALLER_AUTHORIZED_KEY is not set" >&2; exit 1; }
+# The template build's address: bootstrap.sh sets these from the settings.
+for v in NIXOS_INSTALLER_ADDRESS NIXOS_INSTALLER_PREFIX_LENGTH NIXOS_INSTALLER_GATEWAY NIXOS_INSTALLER_NAMESERVER; do
+  [ -n "${!v:-}" ] || { echo "error: $v is not set (eval \"\$(python3 plugins/filter/nixlab_settings.py installer-env)\")" >&2; exit 1; }
+done
+
+# A template's pin (NIXLAB_TEMPLATE_REV and NIXLAB_TEMPLATE_NARHASH, from
+# site/templates.yaml through bootstrap.sh) replaces flake.lock's nixpkgs
+# for this build only: the lock file is never rewritten
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.2). The source's NAR hash must be the
+# template's, or nothing is built.
+override=()
+if [ -n "${NIXLAB_TEMPLATE_REV:-}" ]; then
+  [ -n "${NIXLAB_TEMPLATE_NARHASH:-}" ] || { echo "error: NIXLAB_TEMPLATE_REV without NIXLAB_TEMPLATE_NARHASH" >&2; exit 1; }
+  # Nix checks the hash given in the reference, and stops on a mismatch.
+  hash="$(printf '%s' "$NIXLAB_TEMPLATE_NARHASH" | sed 's/+/%2B/g; s|/|%2F|g; s/=/%3D/g')"
+  override=(--override-input nixpkgs "github:NixOS/nixpkgs/$NIXLAB_TEMPLATE_REV?narHash=$hash" --no-write-lock-file)
+  echo "nixpkgs: $NIXLAB_TEMPLATE_REV, with the template's NAR hash" >&2
+fi
 
 mkdir -p build
-out="$(nix build --impure --no-link --print-out-paths \
+out="$(nix build --impure --no-link --print-out-paths "${override[@]}" \
   .#nixosConfigurations.installer.config.system.build.isoImage)"
 iso="$(find "$out/iso" -name "*.iso" | head -n 1)"
 [ -n "$iso" ] || { echo "error: no ISO found in $out/iso" >&2; exit 1; }
-name="nixos-installer-$(basename "$out" | cut -c1-12).iso"
+hash12="$(basename "$out" | cut -c1-12)"
+if [ -n "${NIXLAB_TEMPLATE_NAME:-}" ]; then
+  name="nixos-installer-$NIXLAB_TEMPLATE_NAME-$hash12.iso"
+else
+  name="nixos-installer-$hash12.iso"
+fi
 if [ ! -f "build/$name" ]; then
-  cp "$iso" "build/$name"
-  chmod 0644 "build/$name"
+  # A stopped build leaves no partly written ISO under its real name.
+  cp "$iso" "build/.$name.part"
+  chmod 0644 "build/.$name.part"
+  mv "build/.$name.part" "build/$name"
+fi
+if [ -n "${NIXLAB_TEMPLATE_NAME:-}" ]; then
+  # Plain printf: the build container has no Python or jq. None of these
+  # values can hold a quote or a backslash.
+  printf '{"template": "%s", "release": "%s", "rev": "%s", "narHash": "%s", "code_commit": "%s", "built": "%s", "run": "%s", "size": %s}\n' \
+    "$NIXLAB_TEMPLATE_NAME" "${NIXLAB_TEMPLATE_RELEASE:-}" "${NIXLAB_TEMPLATE_REV:-}" "${NIXLAB_TEMPLATE_NARHASH:-}" \
+    "${NIXLAB_CODE_COMMIT:-unknown}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${NIXLAB_UI_RUN:-terminal}" \
+    "$(stat -c %s "build/$name")" > "build/.$name.json.part"
+  mv "build/.$name.json.part" "build/$name.json"
 fi
 echo "$name"

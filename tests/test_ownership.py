@@ -51,6 +51,87 @@ class Tags(unittest.TestCase):
         self.assertFalse(nc.proxmox_tags_same(merged, ""))
 
 
+class ClonedFromATemplate(unittest.TestCase):
+    """F13.7: a clone copies its template's tags and notes. The template's
+    own record comes off it, so the host isn't taken for a template."""
+
+    TEMPLATE_NOTES = ("nixlab-template: nixos-2611 release=26.11 rev=1fbe61b built=2026-12-21 "
+                      "run=terminal iso=nixos-installer-nixos-2611-ggkff4xvkx1l.iso\n"
+                      "nixlab-template-checked: 2026-12-21 run=terminal")
+
+    def test_a_fresh_clone_loses_the_tag_and_the_notes(self):
+        self.assertEqual(nc.proxmox_template_record_cleared(
+            {"tags": "nixlab-template;tpl-nixos-2611", "description": self.TEMPLATE_NOTES}),
+            {"tags": "tpl-nixos-2611", "delete": "description"})
+
+    def test_other_tags_and_lines_are_kept(self):
+        notes = "backup nightly\n" + self.TEMPLATE_NOTES + "\nnixlab-address: 10.9.0.11 on vmbr2"
+        got = nc.proxmox_template_record_cleared(
+            {"tags": "backup;nixlab-template;tpl-nixos-2611", "description": notes})
+        self.assertEqual(got, {"tags": "backup;tpl-nixos-2611",
+                               "description": "backup nightly\nnixlab-address: 10.9.0.11 on vmbr2"})
+
+    def test_only_template_tags_removes_the_tags(self):
+        self.assertEqual(nc.proxmox_template_record_cleared({"tags": "nixlab-template"}), {"delete": "tags"})
+
+    def test_a_template_without_a_record_changes_nothing(self):
+        self.assertEqual(nc.proxmox_template_record_cleared({"tags": "", "description": ""}), {})
+        self.assertEqual(nc.proxmox_template_record_cleared({}), {})
+
+    def test_a_host_record_is_left_alone(self):
+        notes = "nixlab-address: 192.168.1.18 on vmbr0\nnixpkgs: template=nixos-2605 release=26.05 rev=channel:cf9d2fb"
+        self.assertEqual(nc.template_notes_cleared(notes), notes)
+        self.assertTrue(nc.proxmox_tags_same(nc.template_tags_cleared("net-home;nixlab;tpl-nixos-2605;type-nats"),
+                                             "net-home;nixlab;tpl-nixos-2605;type-nats"))
+
+    def test_the_record_after_a_switch(self):
+        # template-record.yml: cleared, then the host's own record.
+        tags = nc.proxmox_tags_merge(nc.template_tags_cleared("net-test;nixlab;nixlab-template;tpl-nixos-2611;type-web"),
+                                     ["tpl-nixos-2611"])
+        self.assertTrue(nc.proxmox_tags_same(tags, "net-test;nixlab;tpl-nixos-2611;type-web"))
+        self.assertFalse(nc._vm_summary({"vmid": 902, "name": "test-web", "config": {"tags": tags}}).get("template_vm"))
+
+
+class TemplateTags(unittest.TestCase):
+    """F8.3: tpl- is a project kind (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4)."""
+
+    def test_the_pre_switch_tags_keep_the_template_tag(self):
+        merged = nc.proxmox_tags_merge("backup;nixlab;net-home;tpl-nixos-2605;type-nats",
+                                       nc.nixlab_tags(inventory()["hosts"]["lab.postgres"]))
+        self.assertTrue(nc.proxmox_tags_same(merged, "backup;nixlab;net-lab;tpl-nixos-2605;type-postgres"))
+
+    def test_one_template_tag_at_a_time_and_other_tags_kept(self):
+        stored = "backup;nixlab;net-home;tpl-nixos-2605;tpl-stray;type-nats"
+        merged = nc.proxmox_tags_merge(stored, [nc.template_tag("nixos-2611")])
+        self.assertTrue(nc.proxmox_tags_same(merged, "backup;nixlab;net-home;tpl-nixos-2611;type-nats"), merged)
+
+    def test_the_template_tag_alone_on_an_untagged_vm(self):
+        self.assertEqual(nc.proxmox_tags_merge("", ["tpl-nixos-2605"]), "tpl-nixos-2605")
+
+    def test_summary_reads_it(self):
+        vm = {"vmid": 118, "name": "nats", "config": {"tags": "nixlab;net-home;tpl-nixos-2605;type-nats"}}
+        self.assertEqual(nc._vm_summary(vm)["template"], "nixos-2605")
+        self.assertEqual(nc._vm_summary({"vmid": 1, "name": "x"})["template"], "")
+
+    def test_it_is_a_project_tag(self):
+        self.assertTrue(nc._is_managed_tag("tpl-nixos-2605"))
+        self.assertFalse(nc._is_managed_tag("template"))
+
+
+class TemplateVmsAreNeverHosts(unittest.TestCase):
+    """F10.6: a template's VM, its build or its check VM is never pruned or
+    destroyed with a network, whatever else it is tagged."""
+
+    def test_not_an_orphan_or_destroyed(self):
+        vms = [{"vmid": 990, "name": "stray", "config": {"tags": "nixlab;net-lab;nixlab-template;tpl-x"}},
+               {"vmid": 999, "name": "check-x", "config": {"tags": "nixlab;net-lab;nixlab-template-check"}},
+               {"vmid": 991, "name": "gone", "config": {"tags": "nixlab;net-lab;type-webserver"}}]
+        found = nc.network_config_ownership(inventory(), "lab", vms)
+        self.assertEqual([v["vmid"] for v in found["orphans"]], [991])
+        self.assertEqual([v["vmid"] for v in nc.network_config_destroy_order(inventory(), "lab", vms)], [991])
+        self.assertTrue(nc._vm_summary(vms[0])["template_vm"])
+
+
 class Ownership(unittest.TestCase):
     def setUp(self):
         self.inv = inventory()

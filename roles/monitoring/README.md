@@ -144,7 +144,7 @@ users:
   org_role: Viewer
 ```
 
-[app-settings.yml](app-settings.yml) lists the keys the role or the NixOS module sets, which are refused: the server's port, root URL, address, protocol and socket (use `settings:` for the port and root URL), `[paths]`, `[database]`, and the admin login and secret key. Values with `$__file{`, `$__env{` or `$__vault{` are refused: Grafana would read a secret into the setting. Keys Grafana 13.0.7's `conf/defaults.ini` doesn't list are warned about ([app-settings-keys.json](app-settings-keys.json); `scripts/app-settings-keys monitoring` after a nixpkgs update). After a deploy that changes them, Grafana must answer `/api/health` within a minute, or the VM is rolled back to its previous generation and settings.
+[app-settings.yml](app-settings.yml) lists the keys the role or the NixOS module sets, which are refused: the server's port, root URL, address, protocol and socket (use `settings:` for the port and root URL), `[paths]`, `[database]`, and the admin login and secret key. Values with `$__file{`, `$__env{` or `$__vault{` are refused: Grafana would read a secret into the setting. Keys Grafana 13.0.7's `conf/defaults.ini` doesn't list are warned about (one catalogue per NixOS release, such as [app-settings-keys.26.05.json](app-settings-keys.26.05.json); `scripts/app-settings-keys --template <name> monitoring` after a template's pin changes). After a deploy that changes them, Grafana must answer `/api/health` within a minute, or the VM is rolled back to its previous generation and settings.
 
 ## Using it
 
@@ -207,7 +207,7 @@ Edit the host's entry or the files here and redeploy. An existing VM is updated 
 | `files/configuration.nix` | NixOS configuration: Prometheus, node_exporter, Grafana with its data sources and credentials, Loki and Alloy, the data disk mount |
 | `templates/monitoring.nix.j2` | Generated settings: Grafana's port and URL, retention, scrape jobs, the Pushgateway, turning on Loki with its port and retention, firewall |
 | `env.example` | Template for Grafana's secrets file |
-| `app-settings.yml` | How [application settings](#application-settings) are merged, and the keys the role sets. `app-settings-keys.json` is the catalogue of known keys |
+| `app-settings.yml` | How [application settings](#application-settings) are merged, and the keys the role sets. `app-settings-keys.<release>.json` is the catalogue of known keys, one per NixOS release, |
 | `tasks/` | `prepare.yml` (secrets, settings), `configure.yml` (disk, credentials, switch, readiness, login), `verify.yml`, `ports.yml` |
 
 ## Removing it

@@ -9,6 +9,17 @@ network: home             # the home network whose LAN it sits on
 cores: 2
 memory_mb: 4096
 storage: local-lvm        # for its disk, a full copy of the template's
+# A second disk holds /var/lib/nixlab, everything the UI keeps, so the
+# root disk stays the template's (docs/plans/completed/NIXOS-TEMPLATES.md, 3.12).
+# Both are optional: 60 GB, on storage: above. It can grow, never shrink.
+# data_disk:
+#   size_gb: 60
+#   storage: local-lvm
+
+# The NixOS template it is cloned from and should run: a name from
+# site/templates.yaml. Unset, the site's default (docs/plans/completed/NIXOS-TEMPLATES.md,
+# 3.13). Changing it on an existing machine asks for a move, never a reclone.
+template: nixos-2611
 
 # Public keys for admin SSH logins (setup, updates, terminal deploys,
 # account resets). Plain keys, so getting in never depends on OpenBao.

@@ -1,0 +1,38 @@
+# After a template move reboots the VM, or its rollback does
+# (playbooks/tasks/move-switch.yml, move-rollback.yml,
+# move-snapshot-rollback.yml): a release brings another glibc, whose
+# collation can sort text differently. PostgreSQL then warns that a
+# database was made with another collation version, and indexes on text
+# may give wrong results. For each such database, REINDEX it and record the
+# system's version (ALTER DATABASE ... REFRESH COLLATION VERSION), as
+# PostgreSQL's documentation says. Runs on the VM, as root.
+
+- name: Wait for PostgreSQL
+  ansible.builtin.command:
+    cmd: runuser -u postgres -- pg_isready -q -p {{ postgres_port }}
+  register: postgres_ready
+  until: postgres_ready.rc == 0
+  retries: 30
+  delay: 2
+  changed_when: false
+
+- name: Find databases made with another collation version
+  ansible.builtin.command:
+    argv: [runuser, -u, postgres, --, psql, -tA, -p, "{{ postgres_port }}", -d, postgres, -c,
+           "SELECT datname FROM pg_database WHERE datallowconn AND datcollversion IS DISTINCT FROM pg_database_collation_actual_version(oid)"]
+  register: postgres_collation_stale
+  changed_when: false
+
+- name: Reindex them and record the system's collation version
+  ansible.builtin.command:
+    argv: [runuser, -u, postgres, --, psql, -v, ON_ERROR_STOP=1, -q, -p, "{{ postgres_port }}", -d, "{{ item }}",
+           -c, 'REINDEX DATABASE "{{ item }}"', -c, 'ALTER DATABASE "{{ item }}" REFRESH COLLATION VERSION']
+  loop: "{{ postgres_collation_stale.stdout_lines | select | list }}"
+  changed_when: true
+
+- name: Say which databases were reindexed
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }}: reindexed {{ postgres_collation_stale.stdout_lines | select | join(', ') }} for the
+      system's collation version.
+  when: postgres_collation_stale.stdout_lines | select | list | length > 0

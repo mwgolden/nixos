@@ -9,13 +9,14 @@ import type { Change, Schemas } from "./api";
 import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
 import { AppSettings } from "./diagram/AppSettings";
 import { ReviewDrawer } from "./Review";
-import { DiffView, Field, HostFields, NETWORK_FIELDS, type Json } from "./forms";
+import { DiffView, Field, HostFields, NETWORK_FIELDS, templateSpec, type Json } from "./forms";
 import { SyncNotice } from "./Repo";
 import { useCan } from "./Role";
 
 function HostCard({
-  index, host, schemas, problems, warnings, onChange, onRemove, netType, focus, hosts, draft, network, canEdit,
+  index, host, schemas, problems, warnings, onChange, onRemove, netType, netTemplate, focus, hosts, draft, network, canEdit,
 }: {
+  netTemplate?: string;
   draft: Draft;
   network: string;
   canEdit: boolean;
@@ -47,7 +48,7 @@ function HostCard({
       </summary>
       {problems.length > 0 && <ul className="inline-messages error">{problems.map((m, i) => <li key={i}>{m}</li>)}</ul>}
       {warnings.length > 0 && <ul className="inline-messages warn">{warnings.map((m, i) => <li key={i}>{m}</li>)}</ul>}
-      <HostFields index={index} host={host} schemas={schemas} netType={netType} onChange={onChange}
+      <HostFields index={index} host={host} schemas={schemas} netType={netType} netTemplate={netTemplate} onChange={onChange}
                   problems={[...problems, ...warnings]} hosts={hosts} />
       <p className="muted small">expose:, proxy: and reach: are edited in the YAML tab.</p>
       {host?.name && (
@@ -135,12 +136,18 @@ export function EditorPage({ name }: { name: string }) {
                 <Field key={key} spec={{ label: `${key}`, kind: "text", help: label }} value={net[key]}
                        onCommit={(v) => change([v === undefined ? { op: "delete", path: ["network", key] } : { op: "set", path: ["network", key], value: v }])} />
               ))}
+              <Field spec={templateSpec(schemas, schemas.default_template,
+                       "The NixOS template for the network's hosts that don't name their own. Empty: site/templates.yaml's default. Changing it on hosts that exist needs a move for each.",
+                       net.template)}
+                     value={net.template ?? ""}
+                     onCommit={(v) => change([v === undefined || v === "" ? { op: "delete", path: ["network", "template"] } : { op: "set", path: ["network", "template"], value: v }])} />
             </div>
           </section>
           <section>
             <h2>hosts</h2>
             {hosts.map((h, i) => (
               <HostCard key={`${i}-${h?.name}`} index={i} host={h} schemas={schemas} netType={String(net.type ?? "")}
+                        netTemplate={typeof net.template === "string" ? net.template : undefined}
                         focus={!!focusHost && h?.name === focusHost} hosts={hosts}
                         problems={forHost(state.errors, h)} warnings={forHost(state.warnings, h)}
                         onChange={change} draft={draft} network={name} canEdit={canEdit}

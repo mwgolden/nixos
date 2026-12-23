@@ -14,6 +14,8 @@ import subprocess
 import tempfile
 import unittest
 
+from site_fixture import write_site
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures" / "networks"
 ANSIBLE_PLAYBOOK = ROOT / ".venv" / "bin" / "ansible-playbook"
@@ -41,6 +43,7 @@ class TestPlaybooks(NetworksDirTestCase):
     def test_reads_the_folder_named(self):
         for f in FIXTURES.glob("*.yaml"):
             shutil.copy(f, self.dir)
+        write_site(self.dir)
         result = self.validate(NIXLAB_NETWORKS_DIR=str(self.dir))
         self.assertEqual(result.returncode, 0, result.stdout[-3000:])
 
@@ -53,7 +56,8 @@ class TestPlaybooks(NetworksDirTestCase):
     def test_empty_folder_says_where(self):
         result = self.validate(NIXLAB_NETWORKS_DIR=str(self.dir))
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(f"No network files found in {self.dir.resolve()}", result.stdout)
+        # The site files are read first, and their message names the folder.
+        self.assertIn(f"{self.dir.resolve()}/site/proxmox.yaml is missing", result.stdout)
 
 
 @unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
@@ -71,6 +75,7 @@ class TestSelectedRelease(NetworksDirTestCase):
             folder.mkdir()
             for f in FIXTURES.glob("*.yaml"):
                 shutil.copy(f, folder)
+            write_site(folder)
         (ROOT / "releases").mkdir()
         self.addCleanup(shutil.rmtree, ROOT / "releases")
         (ROOT / "releases" / "selected").symlink_to(self.release)

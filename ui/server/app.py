@@ -7,7 +7,6 @@ import os
 import pathlib
 import re
 
-import yaml
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -16,7 +15,7 @@ from pydantic import BaseModel
 from . import editor
 from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role, step_up_needed
 from .locks import Locks
-from .networks import InvalidNetworks, Networks
+from .networks import InvalidNetworks, LiveSettings, Networks, selected_dir
 from .openbao import OpenBaoHealth, UnsealError
 from .backup import Backup
 from .remote import RemoteError, Remotes
@@ -26,6 +25,10 @@ from .releases import ReleaseError, Releases, Selection
 from .repo import GitError, Repo
 from .runs import RunError, Runs
 from .sshcert import CertError, Certificates
+from .newtemplate import NewTemplates, TemplateFormError
+from .site import SiteError, SiteSettings
+from .freshness import Freshness
+from .pindrafts import PinDrafts
 from .template import Template
 from . import totp
 from .users import ROLES, AccountError, Accounts
@@ -148,13 +151,30 @@ class RunRequest(BaseModel):
     network: str | None = None
     host: str | None = None
     confirm: str | None = None
+    template: str | None = None  # template-build and template-check
+    snapshot: str | None = None  # snapshot-remove and snapshot-rollback
+    iso: str | None = None  # iso-upload, and template-build from an ISO in build/
     options: dict[str, bool | int] = {}
     code: str = ""  # a fresh TOTP code, for actions that ask again
 
 
+class WebFiles(StaticFiles):
+    """The built front end. The page is checked with the server on every
+    load (no-cache), so a browser picks up a new build after a redeploy
+    rather than its cached copy, which would load the old bundle and call
+    endpoints the new server may not have. Vite names each asset after its
+    contents, so those never change and are kept."""
+
+    def file_response(self, full_path, *args, **kwargs):
+        response = super().file_response(full_path, *args, **kwargs)
+        assets = pathlib.PurePath(full_path).parent.name == "assets"
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if assets else "no-cache"
+        return response
+
+
 def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None, template=None,
                bao_session=None, secure=False, sessions=None, logins=None, plain_hosts=(), gitea_session=None,
-               home=None):
+               home=None, pin_drafts=None):
     """accounts: ui.server.users.Accounts. hosts: the Host headers served
     (access.local_hosts). secure: served over HTTPS, so cookies are too.
     plain_hosts: with secure, Host headers also served over plain HTTP
@@ -162,14 +182,26 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     sessions = sessions or Sessions()
     logins = logins or Logins(pathlib.Path(root) / "ui-state" / "logins.log")
     networks = Networks(root)
-    settings = yaml.safe_load((pathlib.Path(root) / "proxmox" / "vars.yaml").read_text()) or {}
+    # What acts on Proxmox uses the selected release's site settings, as
+    # the runs do (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1), read again when
+    # another release is selected.
+    settings = LiveSettings(root, lambda: selected_dir(root))
     if proxmox is None:
         proxmox = Proxmox(root, settings)
     locks = Locks(root)
     if template is None:
-        template = Template(root, settings, proxmox, locks)
+        template = Template(root, settings, proxmox, locks,
+                            network_configs=lambda: Networks(root, directory=selected_dir(root))._configs(),
+                            freshness=Freshness(root))
     if runs is None:
-        runs = Runs(root, networks, locks, template_name=template.name)
+        runs = Runs(root, networks, locks, templates=template.declared)
+    new_templates = NewTemplates(root, networks, proxmox)
+    # The daily check's drafts (ui/server/pindrafts.py), against the branch's
+    # pins, as Update pin... is.
+    if pin_drafts is None:
+        pin_drafts = PinDrafts(root, templates=lambda: (networks.vars.loaded.get("templates") or {}).get("templates")
+                               or {})
+    site_settings = SiteSettings(root, networks)
     certificates = Certificates(root, networks, session=bao_session)
     openbao = OpenBaoHealth(pathlib.Path(root), networks, session=bao_session)
     host_secrets = HostSecrets(pathlib.Path(root), networks, session=bao_session)
@@ -538,7 +570,9 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 # catalogue of known keys; types without them are left out.
                 "app_settings": {kind: spec for kind in networks.nc.HOST_TYPES
                                  if (spec := networks.nc.app_settings_spec(kind)) is not None},
-                "next_vm_id": networks.next_vm_id()}
+                "next_vm_id": networks.next_vm_id(),
+                # The branch's declared templates, for the template: fields.
+                **networks.template_choices()}
 
     @api.post("/api/networks/{name}/preview")
     def preview(name: str, request: PreviewRequest):
@@ -896,20 +930,274 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             if refused:
                 return refused
         try:
-            if request.action == "template-build":
+            if request.action == "template-update":
+                runs.check(request.action, request.network, request.host, request.confirm, request.options,
+                           template=request.template)
+                problem = template.update_guard(runs.files_for(request.action), request.network, request.template)
+                if problem:
+                    raise RunError(problem, 409)
+            if request.action in ("template-move", "snapshot-rollback"):
+                runs.check(request.action, request.network, request.host, request.confirm, request.options,
+                           snapshot=request.snapshot)
+                files = runs.files_for(request.action)
+                problem = template.move_guard(files, request.network, request.host) \
+                    if request.action == "template-move" else \
+                    template.rollback_guard(files, request.network, request.host, request.snapshot)
+                if problem:
+                    raise RunError(problem, 409)
+            if request.action in ("template-build", "template-check"):
                 # Arguments first, so a wrong name doesn't read Proxmox.
-                runs.check(request.action, request.network, request.host, request.confirm, request.options)
-                problem = template.guard(bool(request.options.get("force")))
+                runs.check(request.action, request.network, request.host, request.confirm, request.options,
+                           template=request.template, iso=request.iso)
+                problem = template.check_guard(request.template) if request.action == "template-check" else \
+                    template.guard(request.template, bool(request.options.get("force")),
+                                   bool(request.options.get("rebuild")))
                 if problem:
                     raise RunError(problem, 409)
             return runs.start(request.action, request.network, request.host, request.confirm, request.options,
-                              user=session["user"])
+                              user=session["user"], template=request.template, snapshot=request.snapshot,
+                              iso=request.iso)
         except RunError as err:
             return run_error(err)
 
-    @api.get("/api/template")
+    @api.get("/api/templates")
     def template_status(refresh: bool = False):
-        return template.status(refresh)
+        """The Templates page, with each card's pin draft from the daily
+        check (pin_draft: {from, to, compare_url, found, checked, ahead_by},
+        or None)."""
+        result = template.status(refresh)
+        try:
+            drafts, error = pin_drafts.drafts(), None
+        except OSError as err:
+            drafts, error = {}, f"The daily check's pin drafts couldn't be read: {err}"
+        for card in result.get("templates") or []:
+            draft = drafts.get(card.get("name"))
+            card["pin_draft"] = {k: draft.get(k) for k in ("from", "to", "compare_url", "found", "checked", "ahead_by")} \
+                if draft else None
+        result["pin_draft_error"] = error
+        return result
+
+    # New template... (ui/server/newtemplate.py). Admin only, even to read.
+
+    def form_error(err):
+        return JSONResponse({"detail": str(err), "errors": err.errors}, status_code=err.status)
+
+    @api.get("/api/templates/new")
+    def new_template_form():
+        return new_templates.form()
+
+    @api.post("/api/templates/new")
+    def new_template_check(request: dict, raw: Request):
+        """Checks the form, writes its draft, and starts the run that pins
+        the branch and runs the evaluation check against the draft."""
+        try:
+            name = new_templates.prepare(request)
+            run = runs.start("template-declare", template=name, user=raw.scope["state"]["session"]["user"])
+        except TemplateFormError as err:
+            return form_error(err)
+        except RunError as err:
+            return run_error(err)
+        return {"name": name, "run": run}
+
+    @api.get("/api/templates/new/{name}")
+    def new_template_draft(name: str):
+        found = new_templates.draft(name)
+        if found is None:
+            raise HTTPException(404, f"There's no draft of {name}.")
+        return found
+
+    @api.delete("/api/templates/new/{name}")
+    def new_template_discard(name: str):
+        new_templates.discard(name)
+        return {"discarded": name}
+
+    @api.put("/api/templates/new/{name}")
+    def new_template_save(name: str, raw: Request):
+        """Declares the drafted template: site/templates.yaml with it, checked
+        with every network file, written and committed."""
+        busy = locks.busy("template")
+        if busy:
+            return JSONResponse({"detail": f"Not saved while the template lock is held. {busy}"}, status_code=409)
+        try:
+            path, old, new = new_templates.saved_text(name)
+        except TemplateFormError as err:
+            return form_error(err)
+        release = new_templates.draft(name)["request"]["entry"]["release"]
+        result = save_site_templates(path, new, f"site: declare template {name} (NixOS {release})", raw)
+        if isinstance(result, dict):
+            new_templates.discard(name)
+            result["name"] = name
+        return result
+
+    def save_site_templates(path, new, message, raw):
+        """Writes site/templates.yaml after checking every network file with
+        it, and commits it: the result, or the refusal."""
+        problems = new_templates.check_saved(new)
+        if problems:
+            return JSONResponse({"detail": "Not saved: the network files would have problems with it.",
+                                 "errors": problems}, status_code=422)
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(new)
+        result = {"commit": None, "commit_error": None, "push_error": None}
+        repo = Repo(networks.dir)
+        if repo.why_not() is None:
+            try:
+                result["commit"] = repo.commit_files(["site/templates.yaml"], message, author=who(raw)[1])
+            except GitError as err:
+                result["commit_error"] = f"Saved, but not committed: {err}"
+            if result["commit"]:
+                result["push_error"] = repo.push()
+        return result
+
+    @api.post("/api/templates/{name}/pin")
+    def pin_template(name: str):
+        """Update pin...: pins the head of the template's branch, to show
+        before it's saved. Needs Nix; it can take a minute."""
+        try:
+            return new_templates.new_pin(name)
+        except TemplateFormError as err:
+            return form_error(err)
+
+    @api.put("/api/templates/{name}/pin")
+    def save_pin(name: str, raw: Request):
+        """Saves the pin Update pin... made: site/templates.yaml, checked
+        with every network file, committed. Hosts are unchanged."""
+        busy = locks.busy("template")
+        if busy:
+            return JSONResponse({"detail": f"Not saved while the template lock is held. {busy}"}, status_code=409)
+        try:
+            path, old, new, block = new_templates.pin_text(name)
+        except TemplateFormError as err:
+            return form_error(err)
+        result = save_site_templates(path, new, f"site: pin template {name} to {block['rev'][:12]} ({block['date']})",
+                                     raw)
+        if isinstance(result, dict):
+            new_templates.pending_pins.pop(name, None)
+            result.update(name=name, pin=block)
+            # Saving removes the template's draft, whichever pin was saved.
+            try:
+                pin_drafts.remove(name)
+            except (OSError, ValueError):
+                pass
+        return result
+
+    @api.post("/api/templates/{name}/pin-draft")
+    def review_pin_draft(name: str):
+        """Review: the daily check's draft, in Update pin...'s shape, ready
+        for PUT /api/templates/{name}/pin. No Nix: the check pinned it."""
+        try:
+            drafts = pin_drafts.drafts()
+        except OSError as err:
+            return JSONResponse({"detail": f"The daily check's pin drafts couldn't be read: {err}"}, status_code=500)
+        try:
+            return new_templates.draft_pin(name, drafts.get(name))
+        except TemplateFormError as err:
+            return form_error(err)
+
+    @api.delete("/api/templates/{name}/pin-draft")
+    def dismiss_pin_draft(name: str):
+        """Dismiss: removes the template's draft. The next daily check makes
+        it again while the pin is still behind."""
+        try:
+            removed = pin_drafts.remove(name)
+        except ValueError as err:
+            return JSONResponse({"detail": str(err)}, status_code=400)
+        return {"name": name, "removed": removed}
+
+    @api.put("/api/templates/{name}/settings")
+    def edit_template(name: str, request: dict, raw: Request):
+        """Changes a declared template's build settings in the branch's
+        site/templates.yaml. They apply to its next build."""
+        busy = locks.busy("template")
+        if busy:
+            return JSONResponse({"detail": f"Not saved while the template lock is held. {busy}"}, status_code=409)
+        try:
+            path, old, new = new_templates.edit_text(name, request.get("build") or {})
+        except TemplateFormError as err:
+            return form_error(err)
+        if new == old:
+            return {"name": name, "commit": None, "commit_error": None, "push_error": None, "unchanged": True}
+        keys = ", ".join(sorted(request.get("build") or {}))
+        result = save_site_templates(path, new, f"site: change template {name}'s {keys}", raw)
+        if isinstance(result, dict):
+            result["name"] = name
+        return result
+
+    # The Site settings page (ui/server/site.py). Admin only, even to read.
+
+    def site_error(err):
+        return JSONResponse({"detail": str(err), "errors": err.errors}, status_code=err.status)
+
+    @api.get("/api/site")
+    def site_state():
+        return site_settings.state()
+
+    @api.post("/api/site/preview")
+    def site_preview(request: dict):
+        try:
+            return site_settings.preview(request)
+        except SiteError as err:
+            return site_error(err)
+
+    @api.put("/api/site")
+    def site_save(request: dict, raw: Request):
+        """Saves the site settings (and, for Pin current hosts, the network
+        files it pins) in one commit, after checking every network file."""
+        texts = site_settings.texts()
+        for name, digest in (request.get("hashes") or {}).items():
+            if name in texts and editor.text_hash(texts[name]) != digest:
+                return JSONResponse({"detail": f"site/{name} changed since you opened it. Reload it, then make your "
+                                               "changes again."}, status_code=409)
+        try:
+            preview = site_settings.preview(request)
+            got = site_settings.changed(request)
+        except SiteError as err:
+            return site_error(err)
+        if preview["errors"]:
+            return JSONResponse({"detail": "Not saved: the network files would have problems with these settings.",
+                                 "errors": preview["errors"]}, status_code=422)
+        if not preview["changed"]:
+            return {"commit": None, "commit_error": None, "push_error": None, "unchanged": True}
+        for name in got["networks"]:
+            busy = locks.busy("network", name)
+            if busy:
+                return JSONResponse({"detail": f"Not saved while a run uses {name}. {busy}"}, status_code=409)
+        site_dir = networks.dir / "site"
+        site_dir.mkdir(exist_ok=True)
+        for file, text in got["texts"].items():
+            (site_dir / file).write_text(text)
+        for name, text in got["networks"].items():
+            networks.write_text(name, text)
+        result = {"commit": None, "commit_error": None, "push_error": None, "pinned": sorted(got["networks"])}
+        repo = Repo(networks.dir)
+        if repo.why_not() is None:
+            try:
+                result["commit"] = repo.commit_files(
+                    [f"site/{f}" for f in sorted(got["texts"])] + [f"{n}.yaml" for n in sorted(got["networks"])],
+                    site_settings.message(request, got), author=who(raw)[1])
+            except GitError as err:
+                result["commit_error"] = f"Saved, but not committed: {err}"
+            if result["commit"]:
+                result["push_error"] = repo.push()
+        return result
+
+    @api.get("/api/templates/{name}/update-plan")
+    def update_plan(name: str):
+        """What Update all hosts on <name> would do, network by network."""
+        try:
+            return template.update_plan(runs.files_for("template-update"), name)
+        except RunError as err:
+            return run_error(err)
+
+    @api.get("/api/templates-attention")
+    def templates_attention():
+        """The templates that need attention, for the navigation's badge."""
+        return template.attention()
+
+    @api.get("/api/snapshots")
+    def move_snapshots():
+        """The template moves' snapshots on the project's VMs."""
+        return template.snapshots()
 
     @api.get("/api/runs/{run_id}")
     def get_run(run_id: str):
@@ -986,7 +1274,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         raise HTTPException(404, "No such API endpoint.")
 
     if (web_dist / "index.html").is_file():
-        api.mount("/", StaticFiles(directory=web_dist, html=True), name="web")
+        api.mount("/", WebFiles(directory=web_dist, html=True), name="web")
     else:
         @api.get("/")
         def no_front_end():

@@ -92,7 +92,7 @@ class ReleaseTestCase(unittest.TestCase):
         self.root = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
         (self.root / "proxmox").mkdir()
-        shutil.copy(ROOT / "proxmox" / "vars.yaml", self.root / "proxmox" / "vars.yaml")
+        shutil.copy(ROOT / "proxmox" / "defaults.yaml", self.root / "proxmox" / "defaults.yaml")
         (self.root / "plugins").symlink_to(ROOT / "plugins")
         git(self.root, "init", "-q")
         for key, value in (("user.name", "Coder"), ("user.email", "coder@example.invalid")):
@@ -139,6 +139,31 @@ class TestMakeRelease(ReleaseTestCase):
             self.releases.make()
         self.assertIn("lab.yaml", str(caught.exception))
         self.assertEqual(self.releases.existing(), [])
+
+    def test_checks_the_commits_own_site_files(self):
+        """A release is checked with its own site/ files, not the folder's
+        (docs/plans/completed/NIXOS-TEMPLATES.md, F4.2)."""
+        site = self.nets / "site"
+        templates = (site / "templates.yaml").read_text()
+        (site / "proxmox.yaml").write_text("api_host: pve.example\nnode: pve1\n")
+        git(self.nets, "rm", "-q", "site/templates.yaml")
+        git(self.nets, "commit", "-q", "-am", "Site settings, without the templates")
+        # The folder's copy, put back but not committed, doesn't count.
+        (site / "templates.yaml").write_text(templates)
+        self.assertEqual(self.releases.committed_site_texts()["templates.yaml"], None)
+        self.assertIn("api_host: pve.example", self.releases.committed_site_texts()["proxmox.yaml"])
+        errors, _ = self.releases.check()
+        self.assertTrue(any("site/templates.yaml is missing" in e for e in errors), errors)
+        self.assertTrue(any("template_build.address is required" in e for e in errors), errors)
+
+    def test_a_commit_without_site_files_isnt_released(self):
+        self.assertEqual(self.releases.check()[0], [])  # the fixture's site files are committed
+        git(self.nets, "rm", "-q", "-r", "site")
+        git(self.nets, "commit", "-q", "-m", "No site files")
+        self.assertEqual(self.releases.committed_site_texts(), {"proxmox.yaml": None, "templates.yaml": None})
+        with self.assertRaises(ReleaseError) as caught:
+            self.releases.make()
+        self.assertIn("site/proxmox.yaml is missing", str(caught.exception))
 
     def test_refuses_committed_problems(self):
         text = (self.nets / "lab.yaml").read_text().replace("vm_id: 113", "vm_id: 111", 1)  # home.webserver's
@@ -307,8 +332,8 @@ class TestSelection(ReleaseTestCase):
         release = self.releases.make(code_name="one")
         # Today's code is stricter: a release that passed then fails now.
         original = self.releases.networks._check
-        def stricter(texts, app_texts=None):
-            files, parse_errors, errors, warnings = original(texts, app_texts)
+        def stricter(texts, app_texts=None, site_texts=None):
+            files, parse_errors, errors, warnings = original(texts, app_texts, site_texts)
             return files, parse_errors, errors + ["network lab: a new rule fails"], warnings
         self.releases.networks._check = stricter
         with self.assertRaises(ReleaseError) as caught:
@@ -419,7 +444,7 @@ class TestRunsUseTheRelease(ReleaseTestCase):
     def test_warns_when_the_code_changed(self):
         release = self.releases.make(code_name="one")
         self.selection.select(release["tag"])
-        (self.root / "proxmox" / "vars.yaml").write_text((self.root / "proxmox" / "vars.yaml").read_text() + "# x\n")
+        (self.root / "proxmox" / "defaults.yaml").write_text((self.root / "proxmox" / "defaults.yaml").read_text() + "# x\n")
         git(self.root, "commit", "-q", "-am", "Code change")
         run, _ = self.finish(self.runs.start("show", network="lab"))
         self.assertIn("The code has changed since", run["warnings"][0])

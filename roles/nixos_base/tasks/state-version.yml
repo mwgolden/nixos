@@ -1,0 +1,43 @@
+# Makes sure /etc/nixos/state-version.nix exists: the release the VM was
+# first installed with, which common.nix imports for system.stateVersion
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4). Written once, never overwritten,
+# like hardware-configuration.nix.
+#
+# A template writes it at install time (proxmox/scripts/install-nix.yaml),
+# so its clones have it. Only a VM built before that can lack it, and every
+# such build was 26.05: the file is written with that, if the VM runs 26.05.
+# Otherwise the host stops here, unchanged, rather than guess.
+#
+# Runs on the VM with become: true. Used by nixos_base and ui-host.yaml.
+# nixos_base_state_version_dir: where /etc/nixos is (tests).
+
+- name: Look for state-version.nix
+  ansible.builtin.stat:
+    path: "{{ nixos_base_state_version_dir | default('/etc/nixos') }}/state-version.nix"
+  register: nixos_base_state_version_file
+
+- name: Read the release the VM runs
+  ansible.builtin.command:
+    cmd: nixos-version
+  register: nixos_base_nixos_version
+  changed_when: false
+  when: not nixos_base_state_version_file.stat.exists
+
+- name: Decide about state-version.nix
+  ansible.builtin.set_fact:
+    nixos_base_state_version: >-
+      {{ nixos_base_state_version_file.stat.exists
+         | state_version_action(nixos_base_nixos_version.stdout | default('')) }}
+
+- name: Stop if the VM's stateVersion can't be known
+  ansible.builtin.fail:
+    msg: "{{ nixos_base_state_version.message }}"
+  when: nixos_base_state_version.action == 'stop'
+
+- name: Write state-version.nix
+  ansible.builtin.copy:
+    dest: "{{ nixos_base_state_version_dir | default('/etc/nixos') }}/state-version.nix"
+    content: "{{ nixos_base_state_version.value | state_version_nix }}"
+    mode: "0644"
+    force: false
+  when: nixos_base_state_version.action == 'write'

@@ -44,6 +44,21 @@ class RoundTrip(unittest.TestCase):
         new = editor.apply(LAB, [{"op": "set", "path": ["hosts", 1, "settings", "port"], "value": 5433}])
         self.assertEqual(changed_lines(LAB, new), ["-      port: 5432", "+      port: 5433"])
 
+    def test_a_new_key_goes_above_the_next_keys_comment(self):
+        # F15.2: network.template, added before dhcp, mustn't come between
+        # dhcp and the comment about it; removing it again gives the text back.
+        for line in ("  upstream: home\n", "  upstream: home  # its own note\n"):
+            text = f"network:\n  name: lab\n{line}\n  # Addresses by DHCP.\n  dhcp:\n    start: 1\n"
+            new = editor.apply(text, [{"op": "set", "path": ["network", "template"], "value": "nixos-2611"}])
+            self.assertEqual(new, f"network:\n  name: lab\n{line}  template: nixos-2611\n\n"
+                                  "  # Addresses by DHCP.\n  dhcp:\n    start: 1\n")
+            self.assertEqual(editor.apply(new, [{"op": "delete", "path": ["network", "template"]}]), text)
+
+    def test_deleting_a_key_keeps_the_next_keys_comment(self):
+        text = "network:\n  name: lab\n  domain: x\n\n  # Addresses by DHCP.\n  dhcp:\n    start: 1\n"
+        self.assertEqual(editor.apply(text, [{"op": "delete", "path": ["network", "domain"]}]),
+                         "network:\n  name: lab\n\n  # Addresses by DHCP.\n  dhcp:\n    start: 1\n")
+
     def test_comments_kept(self):
         new = editor.apply(LAB, [{"op": "set", "path": ["hosts", 1, "settings", "port"], "value": 5433}])
         self.assertEqual([l for l in LAB.splitlines() if l.strip().startswith("#")],
@@ -174,6 +189,9 @@ class EditorApi(UiTestCase):
         self.assertIn("postgres", data["host_types"])
         self.assertIn("port", data["settings"]["postgres"]["properties"])
         self.assertEqual(data["next_vm_id"], 116)
+        # F15.2: the template: fields' choices, from the branch's site files.
+        self.assertEqual(data["templates"], [{"name": "nixos-2605", "release": "26.05"}])
+        self.assertEqual(data["default_template"], "nixos-2605")
 
     def test_preview_writes_nothing(self):
         before = self.path.read_text()

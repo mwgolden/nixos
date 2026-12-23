@@ -2,7 +2,7 @@
 
 Used from roles/network_config:
 
-    {{ network_files | network_config_errors(template_vm_id, template_ip) }}
+    {{ network_files | network_config_errors(templates, template_ip) }}
 
 network_files is a list of {"file": <name without .yaml>, "config": <parsed
 YAML>}. The result is a list of error messages, empty when every file is
@@ -37,10 +37,10 @@ def host_id(network, name):
     return f"{network}.{name}"
 
 NETWORK_KEYS = {"name", "type", "bridge", "cidr", "gateway", "nameserver",
-                "upstream", "dhcp", "reserved", "domain", "dmz", "security"}
+                "upstream", "dhcp", "reserved", "domain", "dmz", "security", "template"}
 DMZ_KEYS = {"bridge", "cidr", "gateway", "dhcp", "reserved"}
-# Proxmox CPU types a VM may have (cpu: on a host, vm_cpu_type in
-# proxmox/vars.yaml). The node com has SSE4.2 and AES but no AVX2, so
+# Proxmox CPU types a VM may have (cpu: on a host, cpu_type in the settings:
+# site/proxmox.yaml or proxmox/defaults.yaml). The node com has SSE4.2 and AES but no AVX2, so
 # x86-64-v3 and v4 would stop a VM from starting. kvm64, Proxmox's default,
 # lacks SSE4.2, which much current software needs. See
 # docs/plans/completed/CPU-TYPE.md.
@@ -59,7 +59,7 @@ def cpu_type_error(value):
     return f"'{value}' isn't an allowed CPU type. Use one of {allowed}."
 
 
-def network_config_cpu_type_errors(value, where="vm_cpu_type in proxmox/vars.yaml"):
+def network_config_cpu_type_errors(value, where="cpu_type in site/proxmox.yaml"):
     """The project default CPU type checked like a host's cpu:, as a list
     of messages."""
     problem = cpu_type_error(value)
@@ -74,8 +74,10 @@ MEMORY_MB_RANGE = (512, 262144)
 
 HOST_KEYS = {"name", "type", "vm_id", "ip", "wan_ip", "full_clone", "cpu", "cores", "memory_mb",
              "data_disk", "settings", "expose", "proxy", "zone", "reach", "core", "aliases", "uses",
-             "uses_ignore"}
+             "uses_ignore", "template", "skip_release_check"}
 ZONES = ("lan", "dmz")
+# A template's name, as site/templates.yaml allows (nixos_templates.NAME_RE).
+TEMPLATE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 REACH_KEYS = {"host", "port", "proto"}
 # uses: entries (docs/plans/completed/HOST-DEPENDENCIES.md). port is optional.
 USES_KEYS = {"host", "port", "proto", "why"}
@@ -135,6 +137,12 @@ ADMIN_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 # The web UI's machine is nixlab.home.arpa (docs/plans/HOME-CORE.md, 2.2):
 # no network may be named nixlab, whose domain that would be, or use it.
 RESERVED_NETWORK_NAMES = {"nixlab"}
+# Folders beside the network files (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1;
+# docs/plans/completed/APP-SETTINGS.md). Only top-level *.yaml files are
+# network files, so neither is ever read as one; a network of the same
+# name would only be confusing.
+FOLDER_NAMES = {"site": "site/ beside the network files holds the site's settings and templates",
+                "app-settings": "app-settings/ beside the network files holds the hosts' application settings"}
 RESERVED_DOMAINS = {"nixlab.home.arpa"}
 TTL_RE = re.compile(r"^[1-9][0-9]*[smh]$")
 
@@ -215,8 +223,9 @@ def schema_problems(schema, value, where, skip=()):
 # Application settings (docs/plans/completed/APP-SETTINGS.md): per-host values for an
 # application's own configuration, in app-settings/<network>/<host>.yaml
 # beside the network files. A host type that supports them says how in
-# roles/<type>/app-settings.yml, and may have a catalogue of its
-# application's keys, roles/<type>/app-settings-keys.json, made by
+# roles/<type>/app-settings.yml, and may have catalogues of its
+# application's keys, one per NixOS release,
+# roles/<type>/app-settings-keys.<release>.json, made by
 # scripts/app-settings-keys.
 ROLES_DIR = pathlib.Path(__file__).resolve().parents[2] / "roles"
 APP_SETTINGS_DIR = "app-settings"
@@ -226,12 +235,44 @@ APP_SETTINGS_DIR = "app-settings"
 APP_SETTINGS_SECRET_WORDS = {"PASSWD", "PASSWORD", "PASS", "SECRET", "TOKEN", "KEY", "APIKEY"}
 APP_SETTINGS_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]*$")
 _APP_SPECS = {}
+_APP_CATALOGUES = {}
+APP_CATALOGUE_RE = re.compile(r"^app-settings-keys\.([0-9]{2}\.(?:05|11))\.json$")
+
+
+def app_settings_catalogues(kind):
+    """A host type's catalogues of known keys, {release: catalogue}, from
+    roles/<kind>/app-settings-keys.<release>.json; {} when it has none."""
+    if kind not in _APP_CATALOGUES:
+        found = {}
+        if isinstance(kind, str) and re.match(r"^[a-z_]+$", kind) and (ROLES_DIR / kind).is_dir():
+            for path in (ROLES_DIR / kind).iterdir():
+                match = APP_CATALOGUE_RE.match(path.name)
+                if match:
+                    found[match.group(1)] = json.loads(path.read_text())
+        _APP_CATALOGUES[kind] = found
+    return _APP_CATALOGUES[kind]
+
+
+def app_settings_catalogue(kind, release=None):
+    """(catalogue, release it is for, exact): the catalogue for a host on
+    release, else the newest one, which exact=False says
+    (docs/plans/completed/NIXOS-TEMPLATES.md, 3.9). (None, None, True) when the type
+    has none."""
+    catalogues = app_settings_catalogues(kind)
+    if not catalogues:
+        return None, None, True
+    if release in catalogues:
+        return catalogues[release], release, True
+    newest = max(catalogues, key=lambda r: _release_key(r) or -1)
+    return catalogues[newest], newest, release is None
 
 
 def app_settings_spec(kind):
     """How a host type takes application settings, from
-    roles/<kind>/app-settings.yml, with its catalogue of known keys under
-    "catalogue" when it has one; None when the type takes none."""
+    roles/<kind>/app-settings.yml, with its newest catalogue of known keys
+    under "catalogue" (and its release under "catalogue_release") when it
+    has one; None when the type takes none. A host is checked against its
+    own release's catalogue (app_settings_catalogue)."""
     if kind not in _APP_SPECS:
         spec = None
         if isinstance(kind, str) and re.match(r"^[a-z_]+$", kind):
@@ -241,8 +282,7 @@ def app_settings_spec(kind):
                 spec = yaml.safe_load(path.read_text()) or {}
                 spec["reserved"] = [dict(r, path=list(r["path"])) for r in spec.get("reserved") or []]
                 spec["not_secret"] = [list(p) for p in spec.get("not_secret") or []]
-                keys = ROLES_DIR / kind / "app-settings-keys.json"
-                spec["catalogue"] = json.loads(keys.read_text()) if keys.is_file() else None
+                spec["catalogue"], spec["catalogue_release"], _ = app_settings_catalogue(kind)
         _APP_SPECS[kind] = spec
     return _APP_SPECS[kind]
 
@@ -395,9 +435,9 @@ def _app_type_of(value):
     return "string"
 
 
-def app_settings_problems(spec, values, where, kind):
+def app_settings_problems(spec, values, where, kind, catalogue=None):
     """(errors, warnings) in one host's application settings, against its
-    type's spec."""
+    type's spec, and catalogue (default: the spec's, the newest)."""
     errors, warnings = [], []
     depth = spec.get("depth", 2)
     leaves, shape = _app_leaves(values, depth)
@@ -435,7 +475,7 @@ def app_settings_problems(spec, values, where, kind):
             continue
         if refuse_re and isinstance(value, str) and refuse_re.search(value):
             errors.append(f"{where}: {shown} can't contain {refuse_re.search(value).group(0)}: {refuse.get('why', '')}".rstrip(": "))
-    catalogue = spec.get("catalogue")
+    catalogue = catalogue or spec.get("catalogue")
     if catalogue and depth == 2 and not errors:
         warnings += _app_catalogue_warnings(catalogue, leaves, where, kind)
     elif catalogue and depth == 1 and not errors:
@@ -584,9 +624,29 @@ def _known_ports(host, hosts):
 
 
 class _Checker:
-    def __init__(self, template_vm_id, template_ip):
+    def __init__(self, templates, template_ip, scratch_vm_ids=None):
+        # templates: site/templates.yaml's data ({default, templates}), as
+        # nixlab_settings loads it, so template: names can be checked; or,
+        # where only IDs matter, one template's VM ID or a list of them.
+        # No host may have a template's ID or VM name, or a scratch ID:
+        # scratch_vm_ids, {setting name: VM ID} (docs/plans/completed/NIXOS-TEMPLATES.md,
+        # 3.7 and 3.11).
         self.errors = []
-        self.template_vm_id = _int(template_vm_id)
+        self.scratch_vm_ids = {v: k for k, v in sorted((scratch_vm_ids or {}).items(), reverse=True)
+                               if _int(v) is not None}
+        if isinstance(templates, dict) and isinstance(templates.get("templates"), dict):
+            self.declared_templates = {name: entry for name, entry in templates["templates"].items()
+                                       if isinstance(entry, dict)}
+            self.default_template = templates.get("default")
+            ids = [entry.get("vm_id") for entry in self.declared_templates.values()]
+        else:
+            # Names aren't known: template: is checked for its form only.
+            self.declared_templates = None
+            self.default_template = None
+            ids = templates if isinstance(templates, (list, tuple, set)) else [templates]
+        self.template_vm_ids = {i for i in map(_int, ids) if i is not None}
+        self.template_vm_names = {(entry.get("vm_name") or name): name
+                                  for name, entry in (self.declared_templates or {}).items()}
         self.template_ip = _addr(template_ip)
         # Per network: host name -> "where it was first seen".
         self.names = {}
@@ -615,6 +675,38 @@ class _Checker:
     def warn(self, where, message):
         self.warnings.append(f"{where}: {message}")
 
+    def check_template_name(self, where, key, value):
+        """template: on a network or a host names a declared template."""
+        if not isinstance(value, str) or not TEMPLATE_NAME_RE.match(value):
+            self.error(where, f"{key} must be a template's name (lower case letters, digits and '-'), not '{value}'.")
+        elif self.declared_templates is not None and value not in self.declared_templates:
+            self.error(where, f"{key} '{value}' isn't a template in site/templates.yaml. "
+                              f"Declared: {', '.join(sorted(self.declared_templates)) or 'none'}.")
+
+    def host_release(self, network, host):
+        """The NixOS release of the template a host resolves to (its own
+        template:, its network's, the default), or None when it isn't known."""
+        if not self.declared_templates:
+            return None
+        name = host.get("template") or (self.networks.get(network) or {}).get("template") or self.default_template
+        entry = self.declared_templates.get(name) if isinstance(name, str) else None
+        release = (entry or {}).get("release")
+        return str(release) if release is not None else None
+
+    def check_unused_templates(self, parsed):
+        """Warns about a declared template that no host resolves to."""
+        if not self.declared_templates:
+            return
+        used = set()
+        for net, config in parsed:
+            for host in self.hosts_by_network.get(net["name"], []):
+                name = host.get("template") or (config.get("network") or {}).get("template") or self.default_template
+                if isinstance(name, str):
+                    used.add(name)
+        for name in sorted(set(self.declared_templates) - used):
+            self.warn("site/templates.yaml", f"template {name} has no hosts. Nothing asks for it; "
+                                             "it can be retired once no VM runs it (docs/plans/completed/NIXOS-TEMPLATES.md, 6).")
+
     def unique(self, seen, value, where, what):
         if value in seen:
             self.error(where, f"{what} {value} is already used by {seen[value]}.")
@@ -631,6 +723,8 @@ class _Checker:
         net = config["network"]
         for key in sorted(set(net) - NETWORK_KEYS):
             self.error(where, f"unknown setting network.{key}.")
+        if "template" in net:
+            self.check_template_name(where, "network.template", net["template"])
         if "app_settings" in config:
             self.error(where, f"app_settings: doesn't go in a network file. Each host's application settings "
                               f"go in {APP_SETTINGS_DIR}/{file}/<host>.yaml.")
@@ -644,6 +738,8 @@ class _Checker:
         where = f"network {name}"
         if name in RESERVED_NETWORK_NAMES:
             self.error(where, f"'{name}' can't be a network's name: {name}.home.arpa is the web UI's machine.")
+        if name in FOLDER_NAMES:
+            self.error(where, f"'{name}' can't be a network's name: {FOLDER_NAMES[name]}.")
 
         kind = net.get("type")
         if kind not in NETWORK_TYPES:
@@ -812,8 +908,13 @@ class _Checker:
             self.error(net["where"], f"host name '{name}' must be lowercase letters, digits and '-', starting with a letter.")
             return
         self.unique(self.names.setdefault(net["name"], {}), name, where, "host name")
+        if name in self.template_vm_names:
+            self.error(where, f"'{name}' is template {self.template_vm_names[name]}'s VM name in Proxmox; "
+                              "a host can't share it.")
         for key in sorted(set(host) - HOST_KEYS):
             self.error(where, f"unknown setting {key}. Type-specific settings go under settings:.")
+        if "template" in host:
+            self.check_template_name(where, "template", host["template"])
 
         kind = host.get("type")
         if kind not in HOST_TYPES:
@@ -822,8 +923,11 @@ class _Checker:
         vm_id = _int(host.get("vm_id"))
         if vm_id is None or not 100 <= vm_id <= 999999999:
             self.error(where, f"vm_id must be a number from 100 to 999999999, not '{host.get('vm_id')}'.")
-        elif vm_id == self.template_vm_id:
-            self.error(where, f"vm_id {vm_id} is the template's ID.")
+        elif vm_id in self.template_vm_ids:
+            self.error(where, f"vm_id {vm_id} is the template's ID: a template's VM can't be a host.")
+        elif vm_id in self.scratch_vm_ids:
+            self.error(where, f"vm_id {vm_id} is {self.scratch_vm_ids[vm_id]} in the site's settings: "
+                              "template builds and checks reuse that VM ID.")
         else:
             self.unique(self.vm_ids, vm_id, where, "vm_id")
 
@@ -877,6 +981,8 @@ class _Checker:
 
         if "full_clone" in host and not isinstance(host["full_clone"], bool):
             self.error(where, "full_clone must be true or false.")
+        if "skip_release_check" in host and not isinstance(host["skip_release_check"], bool):
+            self.error(where, "skip_release_check must be true or false.")
 
         # The home core (docs/plans/HOME-CORE.md, 6.4): hosts destroy-network
         # refuses to delete, and destroy-host asks twice for.
@@ -951,7 +1057,7 @@ class _Checker:
         elif ip == net.get("gateway"):
             self.error(where, f"{key} {ip} is {net['name']}'s gateway.")
         if ip == self.template_ip:
-            self.error(where, f"{key} {ip} is the template build's address (template_ip in proxmox/vars.yaml), which the installer and the new template boot on while it is rebuilt.")
+            self.error(where, f"{key} {ip} is the template build's address (template_build.address in site/proxmox.yaml), which the installer and the new template boot on while it is rebuilt.")
         if ip in net["reserved"]:
             self.error(where, f"{key} {ip} is reserved in network {net['name']}.")
         if net["dhcp"] and net["dhcp"][0] <= ip <= net["dhcp"][1]:
@@ -1657,7 +1763,15 @@ class _Checker:
                     self.errors.append(f"{where}: {name} is a {kind} host, and {kind} hosts take no application "
                                        "settings. Delete the file.")
                     continue
-                errors, warnings = app_settings_problems(spec, values, where, kind)
+                release = self.host_release(network, host)
+                catalogue, used, exact = app_settings_catalogue(kind, release)
+                errors, warnings = app_settings_problems(spec, values, where, kind, catalogue)
+                if catalogue and not exact and values:
+                    warnings.append(f"{where}: there's no catalogue of {catalogue.get('application', kind)}'s "
+                                    f"settings for release {release} yet, so they were checked against release "
+                                    f"{used}'s ({catalogue.get('application', kind)} {catalogue.get('version', '')}). "
+                                    f"Make one with scripts/app-settings-keys --template <a {release} template> "
+                                    f"{kind}.")
                 self.errors += errors
                 self.warnings += warnings
         self.check_moved_settings(app_settings)
@@ -1763,36 +1877,213 @@ class _Checker:
             if upstream is not None:
                 self.check_address(upstream, where, "wan_ip", wan_ip)
         self.check_app_settings(app_settings)
+        self.check_unused_templates(parsed)
         if not self.errors:
             self.check_relations(parsed, app_settings)
         return self.errors
 
 
-def network_config_errors(network_files, template_vm_id=None, template_ip=None, app_settings=None):
-    """app_settings: what app_settings_load read beside the files."""
-    return _Checker(template_vm_id, template_ip).run(network_files, app_settings)
+def network_config_errors(network_files, templates=None, template_ip=None, app_settings=None,
+                          scratch_vm_ids=None):
+    """templates: site/templates.yaml's data, scratch_vm_ids the site's
+    scratch IDs (see _Checker). app_settings: what app_settings_load read
+    beside the files."""
+    return _Checker(templates, template_ip, scratch_vm_ids).run(network_files, app_settings)
 
 
-def network_config_warnings(network_files, template_vm_id=None, template_ip=None, app_settings=None):
+def network_config_warnings(network_files, templates=None, template_ip=None, app_settings=None,
+                            scratch_vm_ids=None):
     """Things in valid files that work but are likely mistakes."""
-    checker = _Checker(template_vm_id, template_ip)
+    checker = _Checker(templates, template_ip, scratch_vm_ids)
     checker.run(network_files, app_settings)
     return checker.warnings
 
 
-def network_config_proxmox_errors(network_configs, vms, ifaces, template_vm_id, node):
+def resolved_templates(network_configs, templates):
+    """Each host's template name, by host ID: its own template:, else its
+    network's, else templates' default (site/templates.yaml's data)."""
+    default = (templates or {}).get("default")
+    out = {}
+    for name, config in (network_configs or {}).items():
+        if not isinstance(config, dict):
+            continue
+        net = config.get("network") or {}
+        for host in config.get("hosts") or []:
+            if isinstance(host, dict) and isinstance(host.get("name"), str):
+                found = host.get("template") or net.get("template") or default
+                out[host_id(name, host["name"])] = found if isinstance(found, str) or found is None else str(found)
+    return out
+
+
+def template_changes(old_configs, new_configs, old_templates, new_templates):
+    """The hosts whose template a change of network files or of
+    site/templates.yaml changes: [{host, old, new}], sorted by host ID.
+    Hosts that are new, or removed, aren't changes. Each change needs a
+    move (docs/plans/completed/NIXOS-TEMPLATES.md, 3.3 and 4)."""
+    before = resolved_templates(old_configs, old_templates)
+    after = resolved_templates(new_configs, new_templates)
+    return [{"host": h, "old": before[h], "new": after[h]}
+            for h in sorted(set(before) & set(after)) if before[h] != after[h]]
+
+
+def template_change_warnings(old_configs, new_configs, old_templates, new_templates, limit=10):
+    """template_changes as messages: one for the hosts a new default moves,
+    then one per host whose own or network's template: changed."""
+    changes = template_changes(old_configs, new_configs, old_templates, new_templates)
+    old_default = (old_templates or {}).get("default")
+    new_default = (new_templates or {}).get("default")
+    by_default, others = [], []
+    if old_default != new_default:
+        # Hosts that took the default before and after.
+        unset_before = {h for h, t in resolved_templates(old_configs, {"default": None}).items() if t is None}
+        unset_after = {h for h, t in resolved_templates(new_configs, {"default": None}).items() if t is None}
+        for c in changes:
+            (by_default if c["host"] in unset_before & unset_after else others).append(c)
+    else:
+        others = changes
+    messages = []
+    if by_default:
+        shown = ", ".join(c["host"] for c in by_default[:limit])
+        more = f" and {len(by_default) - limit} more" if len(by_default) > limit else ""
+        count = f"{len(by_default)} host" + ("s" if len(by_default) != 1 else "")
+        messages.append(f"site/templates.yaml: changing the default from {old_default} to {new_default} changes "
+                        f"the template of {count} ({shown}{more}). Each needs a move "
+                        "(move-template.yaml) before its next deploy; set template: on a host or network "
+                        "to keep its current one.")
+    for c in others:
+        messages.append(f"host {c['host']}: its template changes from {c['old']} to {c['new']}. "
+                        "It needs a move (move-template.yaml) before its next deploy.")
+    return messages
+
+
+def _release_key(release):
+    """A NixOS release's place in order (nixos_templates.release_key), or
+    None for anything that isn't YY.05 or YY.11."""
+    match = re.match(r"^([0-9]{2})\.(05|11)$", str(release))
+    return int(match.group(1)) * 2 + (0 if match.group(2) == "05" else 1) if match else None
+
+
+def _templates_module():
+    """nixos_templates.py beside this file. Ansible loads each filter file
+    on its own, so it isn't importable by name."""
+    import importlib.util
+    path = pathlib.Path(__file__).resolve().parent / "nixos_templates.py"
+    spec = importlib.util.spec_from_file_location("nixlab_nixos_templates", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def template_proxmox_errors(network_configs, vms, templates, allow_unchecked=False):
+    """The template checks that need Proxmox (docs/plans/completed/NIXOS-TEMPLATES.md,
+    3.7 and 3.11). templates: site/templates.yaml's data.
+
+    - every template a host not created yet resolves to exists, is a
+      template and has a cloud-init drive; one used only by existing hosts
+      may be missing, which is what lets it be retired;
+    - a host's file may not ask for an older release than its VM's notes
+      say it runs;
+    - a move may skip at most one release, unless the host sets
+      skip_release_check: true;
+    - only a usable (checked or stale) template may be cloned for a new
+      host or be a move's target (decision 13). A change of default is
+      caught here too, as the moves it makes. allow_unchecked
+      (-e template_unchecked=true, from a terminal, for testing) turns
+      this rule off;
+    - a template's release can't change once it's built
+      (nixos_templates.template_release_errors).
+    """
+    declared = (templates or {}).get("templates") or {}
+    by_id = {int(vm["vmid"]): vm for vm in vms}
+    wanted_by = {}
+    moved_to = {}
+    errors = []
+    resolved = resolved_templates(network_configs, templates)
+    for name, config in network_configs.items():
+        for host in config.get("hosts") or []:
+            hid = host_id(name, host["name"])
+            template = resolved.get(hid)
+            entry = declared.get(template) or {}
+            vm = by_id.get(int(host["vm_id"]))
+            if vm is None:
+                wanted_by.setdefault(template, []).append(hid)
+                continue
+            runs = recorded_nixpkgs((vm.get("config") or {}).get("description"))
+            if runs.get("template") and template and runs["template"] != template:
+                moved_to.setdefault(template, []).append(hid)
+            have, want = _release_key(runs.get("release")), _release_key(entry.get("release"))
+            if have is None or want is None:
+                continue
+            if want < have:
+                errors.append(f"host {hid}: its template {template} is release {entry['release']}, but its VM runs "
+                              f"{runs['release']}. Releases only go forward: NixOS doesn't support going back "
+                              "once services have moved their data. Choose a template on "
+                              f"{runs['release']} or later.")
+            elif want - have > 1 and host.get("skip_release_check") is not True:
+                errors.append(f"host {hid}: moving from {runs['release']} to {entry['release']} skips a release. "
+                              "NixOS keeps renamed options for about one release, and services only promise "
+                              "migrations from the previous one; move through each release in turn, or set "
+                              "skip_release_check: true on the host.")
+    for template, hosts in sorted(wanted_by.items(), key=lambda item: str(item[0])):
+        entry = declared.get(template) or {}
+        vm_id = entry.get("vm_id")
+        shown = ", ".join(hosts[:5]) + (f" and {len(hosts) - 5} more" if len(hosts) > 5 else "")
+        vm = by_id.get(int(vm_id)) if isinstance(vm_id, int) else None
+        if vm is None:
+            errors.append(f"template {template}: VM {vm_id} does not exist, and new hosts ({shown}) are cloned "
+                          f"from it. Build it with ./bootstrap.sh --template {template}.")
+            continue
+        config = vm.get("config") or {}
+        if not (vm.get("template") or str(config.get("template", "")) in ("1", "True", "true")):
+            errors.append(f"template {template}: VM {vm_id} ({vm.get('name')}) isn't a Proxmox template, and new "
+                          f"hosts ({shown}) are cloned from it.")
+        elif config and not proxmox_has_cloudinit(config):
+            errors.append(f"template {template}: VM {vm_id} has no cloud-init drive, so new hosts ({shown}) "
+                          f"wouldn't get their own address. Rebuild it with ./bootstrap.sh --template {template} --force.")
+        elif not allow_unchecked:
+            errors += _unusable_template(template, entry, vms, f"new hosts ({shown}) are cloned from it")
+    if not allow_unchecked:
+        for template, hosts in sorted(moved_to.items(), key=lambda item: str(item[0])):
+            shown = ", ".join(hosts[:5]) + (f" and {len(hosts) - 5} more" if len(hosts) > 5 else "")
+            errors += _unusable_template(template, declared.get(template) or {}, vms,
+                                         f"hosts ({shown}) would move to it")
+    # A template's release can't change (3.8).
+    errors += _templates_module().template_release_errors(templates, vms)
+    return errors
+
+
+def _unusable_template(name, entry, vms, use):
+    """[message] when the template called name isn't checked or stale
+    (nixos_templates.template_state), else []."""
+    if not entry:
+        return []
+    state = _templates_module().template_state(
+        {"name": name, "vm_id": entry.get("vm_id"), "nixpkgs": entry.get("nixpkgs") or {}}, vms, True)
+    if state["usable"]:
+        return []
+    return [f"template {name}: it is {state['state']}, not checked, and {use}. Only a checked template "
+            f"can be used. {state['message']} (From a terminal, -e template_unchecked=true allows it, "
+            "for testing.)"]
+
+
+def network_config_proxmox_errors(network_configs, vms, ifaces, templates, node, allow_unchecked=False):
     """Compares valid network files with what exists in Proxmox.
 
     network_configs: network name -> parsed file.
-    vms: proxmox_vm_info's proxmox_vms. ifaces: proxmox_node_network_info's
-    proxmox_node_networks.
+    vms: proxmox_vm_info's proxmox_vms, with config. ifaces:
+    proxmox_node_network_info's proxmox_node_networks.
+    templates: site/templates.yaml's data (template_proxmox_errors), or,
+    where names don't matter, the one template's VM ID, which must exist.
+    allow_unchecked: -e template_unchecked=true (template_proxmox_errors).
     """
     errors = []
     by_id = {int(vm["vmid"]): vm.get("name") for vm in vms}
     nets_by_id = {s["vmid"]: s["networks"] for s in map(_vm_summary, vms)}
     by_iface = {i.get("iface"): i for i in ifaces}
-    if int(template_vm_id) not in by_id:
-        errors.append(f"The template, VM {template_vm_id}, does not exist. Run ./bootstrap.sh first.")
+    if isinstance(templates, dict):
+        errors += template_proxmox_errors(network_configs, vms, templates, allow_unchecked)
+    elif int(templates) not in by_id:
+        errors.append(f"The template, VM {templates}, does not exist. Run ./bootstrap.sh first.")
     for name, config in network_configs.items():
         net = config["network"]
         iface = by_iface.get(net["bridge"])
@@ -1982,6 +2273,9 @@ def network_config_inventory(network_configs):
     memory_mb are 0 when not set, which leaves the VM's own) plus:
       id       its host ID, also its name in the Ansible inventory
       network  the network it belongs to
+      template the template it asks for: its own template:, else its
+               network's, else None for the site's default
+               (nixos_templates.resolve, docs/plans/completed/NIXOS-TEMPLATES.md 3.3)
       zone     "lan" or "dmz": which of its network's bridges it is on.
                Routers are "lan".
       attach   where its first network card (net0, ens18) sits: the bridge,
@@ -2160,6 +2454,7 @@ def network_config_inventory(network_configs):
                 "name": h["name"],
                 "type": h["type"],
                 "vm_id": int(h["vm_id"]),
+                "template": h.get("template") or config["network"].get("template") or None,
                 "ip": str(h["ip"]),
                 "full_clone": bool(h.get("full_clone", False)),
                 "core": h.get("core") is True,
@@ -2368,6 +2663,21 @@ def recorded_address(description):
 
 
 DNS_RE = re.compile(r"^nixlab-dns: (\S+)$", re.M)
+# What a VM runs, as a deploy records it after each switch
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4): rev is channel:<rev> for a host
+# adopted but not pinned yet.
+NIXPKGS_RE = re.compile(r"^nixpkgs: template=(\S+) release=(\S+) rev=(\S+)$", re.M)
+
+
+def recorded_nixpkgs(description):
+    """What a VM's Proxmox notes say it runs: {template, release, rev,
+    pinned}, or {} when they don't say."""
+    match = NIXPKGS_RE.search(description or "")
+    if not match:
+        return {}
+    rev = match.group(3)
+    return {"template": match.group(1), "release": match.group(2),
+            "rev": rev.removeprefix("channel:"), "pinned": not rev.startswith("channel:")}
 
 
 def recorded_dns_name(description):
@@ -2386,6 +2696,45 @@ def _set_line(description, pattern, line):
     if not line:
         return description
     return (description.rstrip("\n") + "\n" + line) if description.strip() else line
+
+
+def record_nixpkgs(description, template, release, rev, pinned=True):
+    """The VM's notes with its nixpkgs: line set to what it now runs
+    (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4), keeping every other line. rev is
+    the pin's, or the channel's revision (written channel:<rev>) for a host
+    adopted but not pinned yet."""
+    shown = rev if pinned else f"channel:{rev}"
+    return _set_line(description or "", NIXPKGS_RE, f"nixpkgs: template={template} release={release} rev={shown}")
+
+
+# A host's last template move (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3, step 6).
+MOVED_RE = re.compile(r"^nixlab-moved: from=(\S+) to=(\S+) date=(\S+) snapshot=(\S+)$", re.M)
+
+
+def record_move(description, from_template, to_template, date, snapshot):
+    """Proxmox notes with the host's last move as one line, replacing any
+    earlier one: where from (a template, or channel), where to, when, and
+    the snapshot it kept. Other lines are kept."""
+    line = (f"nixlab-moved: from={from_template or 'channel'} to={to_template} date={date} "
+            f"snapshot={snapshot}")
+    return _set_line(description or "", MOVED_RE, line)
+
+
+def clear_move(description, snapshot):
+    """The notes without the nixlab-moved: line, when that move's snapshot
+    is the one the VM was just rolled back to: the move is undone. A line
+    for another snapshot is kept."""
+    if recorded_move(description).get("snapshot") != snapshot:
+        return description or ""
+    return _set_line(description or "", MOVED_RE, "")
+
+
+def recorded_move(description):
+    """The host's last move from its notes: {from, to, date, snapshot}, or {}."""
+    match = MOVED_RE.search(description or "")
+    if not match:
+        return {}
+    return dict(zip(("from", "to", "date", "snapshot"), match.groups()))
 
 
 def record_address(description, ip, bridge, dns_name=""):
@@ -2865,6 +3214,57 @@ def network_config_deploy_order(inventory, network, relations=None):
     return first + order
 
 
+def network_config_move_order(inventory, network, relations=None):
+    """IDs of a network's hosts in the order to move or update them
+    (docs/plans/completed/NIXOS-TEMPLATES.md, 4.4): the deploy order reversed, so
+    hosts nothing on the network depends on come first, then the hosts
+    they depend on, the network's openbao host late and its router last.
+    While the router reboots the whole network is cut off, the deploy's own
+    path to every other host included."""
+    return list(reversed(network_config_deploy_order(inventory, network, relations)))
+
+
+def move_update_plan(inventory, network, vms, settings_loaded, only_template=None):
+    """Which of a network's hosts -e hosts=all -e nixos_update=true updates,
+    in order (network_config_move_order), from what each VM's notes say it
+    runs. Each host's own preflight then judges from the VM itself.
+    only_template: only the hosts whose file asks for that template (-e
+    update_template=, the UI's Update all hosts on <template>); the others
+    are listed in others and don't refuse the run.
+
+    Returns {hosts, current, skipped, refused, others}: hosts to update, in
+    order; hosts already on their template's pin; hosts left out, with why;
+    hosts whose file asks for another release (a move, never done for a
+    whole network), which refuse the run; and hosts on other templates."""
+    nt = _templates_module()
+    by_id = {int(vm["vmid"]): vm for vm in vms or []}
+    plan = {"hosts": [], "current": [], "skipped": [], "refused": [], "others": []}
+    for hid in network_config_move_order(inventory, network):
+        host = inventory["hosts"][hid]
+        name = host.get("name", hid)
+        template = nt.nixlab_template(settings_loaded, host.get("template"))
+        if only_template and template["name"] != only_template:
+            plan["others"].append(name)
+            continue
+        vm = by_id.get(int(host["vm_id"]))
+        if vm is None:
+            plan["skipped"].append(f"{name}: VM {host['vm_id']} doesn't exist yet; deploy it.")
+            continue
+        runs = recorded_nixpkgs(((vm.get("config") or {}).get("description")) or "")
+        if not runs:
+            plan["skipped"].append(f"{name}: its notes don't say what it runs; deploy it first.")
+            continue
+        if str(runs["release"]) != str(template["release"]):
+            plan["refused"].append(f"{name} runs {runs['release']} and its file asks for {template['name']} "
+                                   f"({template['release']}): that's a move, one host at a time.")
+            continue
+        if runs["pinned"] and runs["rev"] == (template.get("nixpkgs") or {}).get("rev"):
+            plan["current"].append(name)
+            continue
+        plan["hosts"].append(name)
+    return plan
+
+
 def _resolve_security(network, sec, own_openbao):
     """A network's security: block with its strategy's preset filled in
     (docs/plans/completed/NETWORK-SECURITY.md, section 2.3). own_openbao is the name of
@@ -3084,6 +3484,10 @@ def openbao_read_tokens(inventory, network):
 # Ownership: tags the project puts on the VMs it deploys. Only these kinds
 # of tag are ever changed; any others on a VM are kept.
 OWNER_TAG = "nixlab"
+# A template's VM (or a build of one) and a template check's scratch VM
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11): never pruned or destroyed with a
+# network, whatever else they are tagged.
+TEMPLATE_VM_TAGS = {"nixlab-template", "nixlab-template-check"}
 
 
 def _tags(value):
@@ -3091,20 +3495,82 @@ def _tags(value):
     return [t for t in re.split(r"[;, ]+", value or "") if t]
 
 
+# The project's kinds of tag. tpl-<template> says which template a VM
+# runs, written after each switch (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4).
+TAG_PREFIXES = ("net-", "type-", "tpl-")
+
+
+def _tag_kind(tag):
+    """The project's kind of a tag ("nixlab", "net-", "type-", "tpl-"), or
+    None for anyone else's."""
+    if tag == OWNER_TAG:
+        return OWNER_TAG
+    return next((p for p in TAG_PREFIXES if tag.startswith(p)), None)
+
+
 def _is_managed_tag(tag):
-    return tag == OWNER_TAG or tag.startswith("net-") or tag.startswith("type-")
+    return _tag_kind(tag) is not None
 
 
 def nixlab_tags(vm):
-    """The tags a deployed VM should carry."""
+    """The tags a deployed VM should carry before its switch. Its tpl- tag
+    is written after the switch (template_tag), since it says what runs."""
     return [OWNER_TAG, f"net-{vm['network']['name']}", f"type-{vm['type']}"]
 
 
+def template_tag(template_name):
+    """The tag naming the template a VM runs."""
+    return f"tpl-{template_name}"
+
+
 def proxmox_tags_merge(existing, desired):
-    """existing (a Proxmox tags string) with the project's own tags replaced
-    by desired, keeping every other tag. Returns a Proxmox tags string."""
-    others = [t for t in _tags(existing) if not _is_managed_tag(t)]
+    """existing (a Proxmox tags string) with each of the project's kinds of
+    tag that desired has replaced by desired's, keeping every other tag:
+    anyone else's, and the project's kinds desired doesn't mention (so the
+    tpl- tag survives the pre-switch tags, and one tpl- tag replaces
+    another). Returns a Proxmox tags string."""
+    kinds = {_tag_kind(t) for t in desired} - {None}
+    others = [t for t in _tags(existing) if _tag_kind(t) not in kinds]
     return ";".join(others + [t for t in desired if t not in others])
+
+
+def template_tags_cleared(tags):
+    """A Proxmox tags string without a template VM's own tags
+    (nixlab-template, nixlab-template-check). A VM cloned from a template
+    gets its tags, which would make a host look like a template: never
+    pruned or destroyed with its network."""
+    return ";".join(t for t in _tags(tags) if t not in TEMPLATE_VM_TAGS)
+
+
+def template_notes_cleared(description):
+    """Proxmox notes without a template VM's own record (its
+    nixlab-template: and nixlab-template-checked: lines), which a clone
+    copies from its template. Other lines are kept."""
+    nt = _templates_module()
+    out = description or ""
+    for pattern in (nt.BUILT_RE, nt.CHECKED_RE):
+        out = nt._set_note(out, pattern, "")
+    return out
+
+
+def proxmox_template_record_cleared(config):
+    """The options to PUT on a VM just cloned from a template to take the
+    template's own record off it (its tags and notes, as above): tags,
+    description, and delete for either that ends up empty. {} when there's
+    nothing of the template's."""
+    config = config or {}
+    changes, delete = {}, []
+    tags, notes = config.get("tags") or "", config.get("description") or ""
+    cleared = {"tags": (template_tags_cleared(tags), not proxmox_tags_same(tags, template_tags_cleared(tags))),
+               "description": (template_notes_cleared(notes), template_notes_cleared(notes) != notes)}
+    for key, (value, changed) in cleared.items():
+        if changed and value:
+            changes[key] = value
+        elif changed:
+            delete.append(key)
+    if delete:
+        changes["delete"] = ",".join(delete)
+    return changes
 
 
 def proxmox_tags_same(a, b):
@@ -3118,8 +3584,11 @@ def _vm_summary(vm):
     tags = _tags(config.get("tags") or vm.get("tags"))
     kind = next((t[len("type-"):] for t in tags if t.startswith("type-")), "")
     nets = [t[len("net-"):] for t in tags if t.startswith("net-")]
+    template = next((t[len("tpl-"):] for t in tags if t.startswith("tpl-")), "")
     return {"vmid": int(vm["vmid"]), "name": vm.get("name"), "type": kind,
-            "owned": OWNER_TAG in tags, "networks": nets,
+            "owned": OWNER_TAG in tags, "networks": nets, "template": template,
+            # A template, its build or its check VM: never a host.
+            "template_vm": bool(set(tags) & TEMPLATE_VM_TAGS),
             "address": recorded_address(config.get("description"))}
 
 
@@ -3142,6 +3611,8 @@ def network_config_ownership(inventory, network, vms):
     result = {"orphans": [], "moved": [], "untagged": [], "conflicts": []}
     for raw in vms:
         vm = _vm_summary(raw)
+        if vm["template_vm"]:
+            continue
         host = declared.get((vm["vmid"], vm["name"]))
         if host and host["network"]["name"] == network and not vm["owned"]:
             result["untagged"].append(vm)
@@ -3165,7 +3636,7 @@ def network_config_destroy_order(inventory, network, vms):
     chosen = []
     for raw in vms:
         vm = _vm_summary(raw)
-        if not (vm["owned"] and network in vm["networks"]):
+        if vm["template_vm"] or not (vm["owned"] and network in vm["networks"]):
             continue
         host = declared.get((vm["vmid"], vm["name"]))
         if host and host["network"]["name"] != network:
@@ -3351,6 +3822,8 @@ class FilterModule:
             "network_config_errors": network_config_errors,
             "network_config_warnings": network_config_warnings,
             "network_config_proxmox_errors": network_config_proxmox_errors,
+            "network_config_template_changes": template_changes,
+            "network_config_template_change_warnings": template_change_warnings,
             "network_config_summary": network_config_summary,
             "network_config_inventory": network_config_inventory,
             "network_config_with_app_settings": network_config_with_app_settings,
@@ -3371,6 +3844,14 @@ class FilterModule:
             "recorded_address": recorded_address,
             "record_address": record_address,
             "recorded_dns_name": recorded_dns_name,
+            "recorded_nixpkgs": recorded_nixpkgs,
+            "record_nixpkgs": record_nixpkgs,
+            "record_move": record_move,
+            "recorded_move": recorded_move,
+            "clear_move": clear_move,
+            "network_config_move_order": network_config_move_order,
+            "move_update_plan": move_update_plan,
+            "template_tag": template_tag,
             "network_config_deploy_order": network_config_deploy_order,
             "network_config_deploy_batches": network_config_deploy_batches,
             "deploy_parallel_error": deploy_parallel_error,
@@ -3388,6 +3869,9 @@ class FilterModule:
             "openbao_deploy_token": openbao_deploy_token,
             "nixlab_tags": nixlab_tags,
             "proxmox_tags_merge": proxmox_tags_merge,
+            "proxmox_template_record_cleared": proxmox_template_record_cleared,
+            "template_notes_cleared": template_notes_cleared,
+            "template_tags_cleared": template_tags_cleared,
             "proxmox_tags_same": proxmox_tags_same,
             "proxmox_tags_list": _tags,
             "network_config_ownership": network_config_ownership,

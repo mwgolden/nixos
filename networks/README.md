@@ -36,9 +36,10 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `nameserver` | yes | DNS server for hosts. |
 | `upstream` | isolated only | The home network that the router's WAN side is on. |
 | `dhcp` | isolated: yes. home: optional | `start`, `end` and `lease_time` (such as `12h`). On an isolated network the router serves this range. On a home network it records the home router's pool, so that no host is given an address from it. |
-| `reserved` | no | Addresses no host may use. The gateway and the template build's address (`template_ip` in `proxmox/vars.yaml`, used by the installer and a template being rebuilt) are always reserved. |
+| `reserved` | no | Addresses no host may use. The gateway and the template build's address (`template_build.address` in `site/proxmox.yaml`, used by the installer and a template being rebuilt) are always reserved. |
 | `dmz` | no, isolated only | A second bridge behind the router, for hosts that are published. See [DMZ](#dmz). |
 | `security` | no | Which authorities the network uses for administrators' SSH certificates, its hosts' secrets and its TLS certificates. Leave it out to keep today's behaviour. See [Security](#security). |
+| `template` | no | The [NixOS template](#templates) this network's hosts use unless they name their own. Defaults to `default` in `site/templates.yaml`. |
 | `domain` | no | DNS domain, unique across networks. Defaults to `<name>.home.arpa`. `home.arpa` is reserved for home networks by [RFC 8375](https://www.rfc-editor.org/rfc/rfc8375), so it never clashes with a public domain. On an isolated network, the router's DNS server answers for each host as `<host>` and `<host>.<domain>`. A home network's DNS is the home router's, so there it is only recorded. |
 
 ## `hosts:`
@@ -47,7 +48,9 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 |---|---|---|
 | `name` | yes | VM name in Proxmox, and the host name. Unique within this network; other networks may use the same name. Across networks a host is identified as `<network>.<host>`, such as `lab.router`, which is also its name in the Ansible inventory. |
 | `type` | yes | Which kind of VM: `webserver`, `postgres`, `gitea`, `garage`, `router`, `proxy`, `ldap`, `nats`, `openbao`, `monitoring`, `workstation` or `gitea_runner`. |
-| `vm_id` | yes | Proxmox VM ID. Unique across all networks, and not the template's. An existing VM with this ID must have this name. |
+| `vm_id` | yes | Proxmox VM ID. Unique across all networks, and not a template's or a scratch ID (`template_build_vm_id` and `template_check_vm_id` in the settings, 998 and 999). An existing VM with this ID must have this name. |
+| `template` | no | The [NixOS template](#templates) a new VM is cloned from, and the release it should run. Defaults to its network's `template`, else `default` in `site/templates.yaml`. |
+| `skip_release_check` | no | `true` lets a move to another template skip a NixOS release (26.05 to 27.05). See [Templates](#templates). Defaults to `false`. |
 | `ip` | yes | Fixed address inside `cidr` (or `dmz.cidr` for a DMZ host), outside the DHCP range, and unique across all networks. A router's `ip` is its LAN address and must equal `gateway`. |
 | `zone` | no | `lan` (the default) or `dmz`, which puts the host on the network's [DMZ](#dmz) bridge. Not for routers. |
 | `reach` | no | Hosts this host may connect to through its router. Each entry has `host`, `port`, and optionally `proto` (`tcp` or `udp`, defaults to `tcp`). `host` is either a bare name, a LAN host on the same network, from a DMZ host only (see [DMZ](#dmz)); or a host ID, `<upstream>.<host>`, a host on the network's upstream, from any host of an isolated network but its router (see [Reaching upstream hosts](#reaching-upstream-hosts)). |
@@ -56,10 +59,10 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `wan_ip` | routers only | The router's address on the upstream network |
 | `full_clone` | no | `true` for a full copy of the template instead of a linked clone. Defaults to `false`. |
 | `core` | no | `true` for a host of the home core, such as `openbao` or the git server ([docs/plans/HOME-CORE.md](../docs/plans/HOME-CORE.md), 6.4): `destroy-network` refuses its network, and `destroy-host` asks twice (`-e confirm_core=<host>`, or typing `core <host>` in the web UI). Only on home networks. Defaults to `false`. |
-| `cpu` | no | The VM's [CPU type](#cpu-type-cores-and-memory): `x86-64-v2-AES`, `x86-64-v2` or `host`. Defaults to `vm_cpu_type` in `proxmox/vars.yaml`. |
+| `cpu` | no | The VM's [CPU type](#cpu-type-cores-and-memory): `x86-64-v2-AES`, `x86-64-v2` or `host`. Defaults to its template's `cpu_type`, else the settings' (`site/proxmox.yaml`, else `proxmox/defaults.yaml`). |
 | `aliases` | no | More names for a host on a home network, each `<alias>.home.arpa`, such as `[git]` for a gitea host. A home host is `<name>.home.arpa` in any case. Each name goes in its TLS and SSH host certificates; add a DNS record for each on your home router, which the deploy lists. Names and aliases are unique across home networks, and can't be a network's name (whose domain is `<network>.home.arpa`) or `nixlab` (the web UI's). A new or changed name needs the network's OpenBao deployed first, which signs home's intermediate for exactly these names. Only on home networks. |
-| `cores` | no | CPU cores, 1 to 64 and no more than the Proxmox node has. Not set: the VM keeps what it has; a new VM gets the template's (`template_cores`, 2). |
-| `memory_mb` | no | Memory in MB, 512 to 262144. Not set: the VM keeps what it has; a new VM gets the template's (`template_memory_mb`, 4096). |
+| `cores` | no | CPU cores, 1 to 64 and no more than the Proxmox node has. Not set: the VM keeps what it has; a new VM gets its template's (`cores` in `site/templates.yaml`, else the settings', 2). |
+| `memory_mb` | no | Memory in MB, 512 to 262144. Not set: the VM keeps what it has; a new VM gets its template's (`memory_mb` in `site/templates.yaml`, else the settings', 4096). |
 | `data_disk` | postgres, gitea, garage, nats, openbao, monitoring; optional for gitea_runner | `size_gb` and `storage`. It can grow but never shrink. |
 | `expose` | no, isolated networks only | Ports forwarded to this host from its router's WAN address. Each entry has `port` (on the host), and optionally `wan_port` (on the router, defaults to `port`), `proto` (`tcp` or `udp`, defaults to `tcp`) and `name` (needed when a host has more than one). Redeploy the router after changing these. |
 | `proxy` | no | Web services on this host for the network's `proxy` host to serve over HTTPS. Each entry has `name`, one DNS label, served as `<name>.<domain>`, and `port`, the port on this host. `external: true` also publishes it through the router's TCP 443 and 80 (isolated networks only; off by default). Needs a host of type `proxy` on the same network. See [roles/proxy](../roles/proxy/README.md). |
@@ -79,7 +82,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 
 `cores` and `memory_mb` are left as the VM has them unless set, so changes made by hand in Proxmox stay. Asking for more cores than the node has stops the deploy before anything changes. When all hosts together ask for more memory than the node has, the deploy warns but goes ahead: Proxmox allows it, but under load the node may swap or stop VMs. Keep services at 2048 MB or more unless you've checked they fit in less.
 
-Each VM gets the CPU type in its host's `cpu:`, or else `vm_cpu_type` in [proxmox/vars.yaml](../proxmox/vars.yaml) (`x86-64-v2-AES`). Proxmox's own default, `kvm64`, lacks SSE4.2, which software such as Claude Code needs.
+Each VM gets the CPU type in its host's `cpu:`, else its template's `cpu_type` in `site/templates.yaml`, else `cpu_type` in the settings: `site/proxmox.yaml` beside the network files, else [proxmox/defaults.yaml](../proxmox/defaults.yaml) (`x86-64-v2-AES`). Proxmox's own default, `kvm64`, lacks SSE4.2, which software such as Claude Code needs.
 
 | Type | What the VM gets | When to use it |
 |---|---|---|
@@ -96,6 +99,36 @@ ansible-playbook playbooks/deploy-host.yaml -e network=lab -e host=ws -e proxmox
 ```
 
 The VM is shut down cleanly (ACPI) and started again, once for all of its changes, so it's down for its boot time. If it doesn't shut down within 120 seconds, the deploy fails rather than forcing it off. `deploy-network.yaml` lists every VM still waiting at the end of its run.
+
+## Templates
+
+A template is a Proxmox VM image of one NixOS release with its nixpkgs pinned. They're declared in `site/templates.yaml` beside the network files, with the one hosts use by `default` ([docs/plans/completed/NIXOS-TEMPLATES.md](../docs/plans/completed/NIXOS-TEMPLATES.md), 3.1):
+
+```yaml
+# networks/lab.yaml
+network:
+  name: lab
+  template: nixos-2611     # optional: lab's hosts, unless they name their own
+
+hosts:
+  - name: postgres
+    type: postgres
+    vm_id: 112
+    ip: 10.1.0.12
+    template: nixos-2605   # optional: this host's
+```
+
+A host uses its own `template:`, else its network's, else the site's `default`. The name must be declared in `site/templates.yaml`.
+
+- **A new VM** is cloned from its template's VM, which must exist, be a Proxmox template and have a cloud-init drive. It gets the template's CPU type unless it sets `cpu:`, and starts with the cores and memory the template was built with unless it sets its own.
+- **An existing VM is never recloned.** For it, `template:` is the release it should run. Changing it, or changing the site's `default` for hosts that don't set their own, asks for a move to the other template (section 4 of the plan). The web UI's checks list every host a change moves before you save, and its review lists them again with their old and new templates. In the editor's form, `template` is a list of the declared templates on the network and, under "Show advanced settings", on each host; empty means the network's, else the default.
+
+Checked against what each VM runs (the `nixpkgs:` line a deploy writes in its Proxmox notes):
+
+- Releases only go forward: a host can't ask for an older release than its VM runs. NixOS doesn't support going back once services have moved their data.
+- A move may skip at most one release (26.05 to 26.11, not 26.05 to 27.05), because NixOS keeps renamed options for about one release and services such as gitea only promise migrations from the previous version. `skip_release_check: true` on the host allows a bigger step.
+
+A template no host uses is reported as a warning. It can be retired once no VM runs it.
 
 ## DMZ
 
@@ -229,7 +262,7 @@ repository:
 - **One file per host,** for hosts whose type takes them: `gitea`, `monitoring` (Grafana's `grafana.ini`), `postgres` (`postgresql.conf`), `ldap` (lldap's `lldap_config.toml`), `garage` (`garage.toml`) and `nats`. Each type's `roles/<type>/app-settings.yml` says which NixOS option they're merged into, how deep the file goes (a section then a key for ini files, one level for `postgresql.conf`, as deep as needed for TOML), and which keys the role sets itself. The router and `openbao` take none.
 - **Values** are text, numbers or true/false, as the application's file writes them. A comma-separated value is one string. A list, an empty value or a line break is refused; to unset a key, delete it, and the default applies again.
 - **Keys the role sets**, such as gitea's `[server] HTTP_PORT`, are refused, naming the `settings:` entry to use instead. So are keys whose last word looks like a secret (`PASSWD`, `PASSWORD`, `SECRET`, `TOKEN`, `KEY`): the files are in git and every UI user can read them, so secrets stay in `roles/<type>/secrets.yaml` and the host's secret store. Values that would read a secret into a setting, gitea's `#name#` and Grafana's `$__file{…}`, are refused too.
-- **Unknown keys** are warned about, with the closest known one, for gitea, Grafana and PostgreSQL, whose catalogues of keys (`roles/<type>/app-settings-keys.json`, made by `scripts/app-settings-keys <type>`) come from the version `flake.lock` pins. The others have no reference to check against. PostgreSQL and nats also check their configuration file when it's built, so a bad value stops the deploy before anything changes on the VM.
+- **Unknown keys** are warned about, with the closest known one, for gitea, Grafana and PostgreSQL, whose catalogues of keys (`roles/<type>/app-settings-keys.<release>.json`, made by `scripts/app-settings-keys <type>`) come from the version each template's pin has. A host is checked against its template's release's catalogue; until its release has one, against the newest, with a note. The others have no reference to check against. PostgreSQL and nats also check their configuration file when it's built, so a bad value stops the deploy before anything changes on the VM.
 - **They apply when the host is deployed.** Each deploy writes them to the VM (`/etc/nixos/app-settings.json`), says what changed, and switches. If the service then fails its health check, the deploy rolls the VM back to its previous NixOS generation and settings, and fails, naming the keys. Everything else that deploy changed on the VM goes back too.
 - **In the web UI,** the host's panel and the editor show and change them; a save commits them with the network file ([ui/README.md](../ui/README.md#topology)).
 
@@ -317,7 +350,8 @@ Checked in the files, by [plugins/filter/network_config.py](../plugins/filter/ne
 - A network's `security:` block, as in [Security](#security).
 - A network has at most one `openbao` host. With one, the network's name is also its secrets mount in OpenBao, so it can't be `sys`, `auth`, `identity` or `cubbyhole`, or appear in that host's `kv_mounts`.
 - Host names are unique within each network.
-- VM IDs, addresses (including routers' `wan_ip`) and bridges are unique across all networks.
+- VM IDs, addresses (including routers' `wan_ip`) and bridges are unique across all networks. No host has a template's VM ID or VM name, or a scratch ID.
+- `template:` on a network or a host names a template in `site/templates.yaml`. Templates don't share a VM ID or name, or sit on a scratch ID (checked with the settings).
 - Subnets don't overlap.
 - [Application settings](#application-settings): each file's network and host exist and its type takes them; the file's shape; no key the role sets, no secret-looking key, no value that reads a secret.
 - No `settings:` that moved to application settings (gitea's `migrations_*`).
@@ -331,12 +365,15 @@ Reported as warnings, which don't stop a deploy:
 - A `uses:` port the target isn't known to listen on.
 - A relationship detected but not declared, and a `uses_ignore` entry with nothing left to ignore ([Dependencies](#dependencies)).
 - Application settings keys their application's catalogue doesn't know, or of the wrong kind.
+- A template in `site/templates.yaml` that no host uses.
+- In the web UI's checks, before a save: each host whose template the change moves.
 
 - A host's `settings:` against its type's schema in [schema/](schema/) (`<type>.json`, JSON Schema): a setting the role doesn't know, which it would ignore (often a typo), or a value of the wrong type or outside its range. They're warnings because all the files are checked together, so an error in one would stop deploys of every network. Settings the checks above already validate, such as an `openbao` host's `tls` and `pki`, are reported there, as errors.
 
 Checked against Proxmox:
 
-- The template exists.
+- Each template a host not created yet will be cloned from exists, is a Proxmox template and has a cloud-init drive. A template only existing hosts use may be missing.
+- No host asks for an older release than its VM runs, or skips a release without `skip_release_check: true` ([Templates](#templates)).
 - No declared VM ID belongs to a VM with another name.
 - No declared name already exists under another ID, on a VM tagged for the same network or not tagged at all. Otherwise deploying would clone a second copy. A VM with the same name tagged for another network is that network's host.
 - Home bridges exist, and an existing isolated bridge (including a DMZ bridge) really is isolated.

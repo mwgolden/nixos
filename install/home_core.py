@@ -37,6 +37,11 @@ import sys
 from ruamel.yaml import YAML
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "plugins" / "filter"))
+sys.path.insert(0, str(ROOT / "scripts"))
+import nixlab_settings  # noqa: E402
+import nixos_templates  # noqa: E402
+import site_settings_init  # noqa: E402
 STATE_DIR = pathlib.Path("ui-state") / "install-home-core"
 EXAMPLE = pathlib.Path("networks") / "examples" / "home-core.yaml"
 GUIDE = "docs/MIGRATING-TO-HOME-CORE.md"
@@ -55,6 +60,9 @@ QUESTIONS = [
     ("nameserver", "DNS server"),
     ("bridge", "Proxmox bridge on the home LAN"),
     ("storage", "Proxmox storage for disks"),
+    ("proxmox_host", "Proxmox API host"),
+    ("proxmox_node", "Proxmox node"),
+    ("template_ip", "A free home address for template builds"),
     ("ui_name", "The UI's name (<name>.home.arpa)"),
     ("ui_vm_id", "UI machine's VM ID"),
     ("ui_ip", "UI machine's address"),
@@ -77,13 +85,36 @@ class Refused(Exception):
 
 # ---- Settings ----
 
+def code_settings():
+    """The settings this checkout's network folder gives, if it has site
+    files, for the questions' defaults: {proxmox_api_host, proxmox_node,
+    template_ip, template_vm_id, template_vm_name}, each missing when there
+    is none (a fresh checkout has no site/)."""
+    loaded = nixlab_settings.load(str(ROOT), nixlab_settings.site_dir(str(ROOT)))
+    out = {k: loaded["names"][k] for k in ("proxmox_api_host", "proxmox_node") if k in loaded["names"]}
+    build = ((loaded.get("values") or {}).get("template_build") or {}).get("address")
+    if build:
+        out["template_ip"] = build
+    try:
+        template = nixos_templates.nixlab_template(loaded)
+        out.update(template_vm_id=template["vm_id"], template_vm_name=template["vm_name"])
+    except nixos_templates.TemplateError:
+        pass
+    return out
+
+
 def defaults(cidr="192.168.1.0/24", gateway=None, home=pathlib.Path.home()):
     """Every setting's default, the addresses worked out from cidr."""
     net = ipaddress.IPv4Network(cidr, strict=False)
     gateway = gateway or str(net.network_address + 1)
     key = next((str(p) for p in (home / ".ssh" / "id_ed25519.pub", home / ".ssh" / "id_rsa.pub") if p.is_file()), "")
+    code = code_settings()
+    build = code.get("template_ip")
+    if not build or ipaddress.IPv4Address(build) not in net:
+        build = str(net.network_address + 10)
     out = {"cidr": str(net), "gateway": gateway, "nameserver": gateway, "bridge": "vmbr0", "storage": "local-lvm",
-           "ui_name": "nixlab", "admin_key": key, "account": "admin", "gitea": True}
+           "proxmox_host": code.get("proxmox_api_host", ""), "proxmox_node": code.get("proxmox_node", ""),
+           "template_ip": build, "ui_name": "nixlab", "admin_key": key, "account": "admin", "gitea": True}
     for part, (vm_id, host) in DEFAULT_PLACES.items():
         out[f"{part}_vm_id"] = vm_id
         out[f"{part}_ip"] = str(net.network_address + host)
@@ -97,8 +128,11 @@ def settings_errors(s):
         net = ipaddress.IPv4Network(str(s["cidr"]), strict=False)
     except ValueError:
         return [f"cidr: '{s['cidr']}' isn't a subnet such as 192.168.1.0/24."]
+    for key, what in (("proxmox_host", "the Proxmox API's host name or address"), ("proxmox_node", "a Proxmox node's name")):
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9.:-]*$", str(s.get(key) or "")):
+            errors.append(f"{key}: '{s.get(key) or ''}' must be {what}.")
     addresses = {}
-    for key in ("gateway", "nameserver", "ui_ip", "openbao_ip", "gitea_ip"):
+    for key in ("gateway", "nameserver", "template_ip", "ui_ip", "openbao_ip", "gitea_ip"):
         try:
             address = ipaddress.IPv4Address(str(s[key]))
         except ValueError:
@@ -106,7 +140,7 @@ def settings_errors(s):
             continue
         if key != "nameserver" and address not in net:
             errors.append(f"{key}: {address} isn't in {net}.")
-        if key.endswith("_ip"):
+        if key.endswith("_ip") or key == "template_ip":
             if address == ipaddress.IPv4Address(str(s["gateway"])):
                 errors.append(f"{key}: {address} is the gateway.")
             if str(address) in addresses:
@@ -144,7 +178,8 @@ def ask(current, read=input, write=print):
             if answer and answer != out[key]:
                 # The addresses follow the subnet, unless asked for one by one.
                 out.update({k: v for k, v in defaults(answer).items()
-                            if k not in ("admin_key", "account", "ui_name", "bridge", "storage")})
+                            if k not in ("admin_key", "account", "ui_name", "bridge", "storage",
+                                         "proxmox_host", "proxmox_node")})
             continue
         answer = read(f"{question} [{out[key]}]: ").strip()
         if answer:
@@ -178,6 +213,33 @@ def render_home(example_text, s):
     out = io.StringIO()
     yaml.dump(data, out)
     return out.getvalue()
+
+
+def site_texts(s):
+    """site/proxmox.yaml and site/templates.yaml for the network repository
+    (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1), as scripts/site-settings-init
+    writes them: the Proxmox and the template build address from the
+    settings, the default template pinned to flake.lock's nixpkgs."""
+    import yaml
+    code = code_settings()
+    net = ipaddress.IPv4Network(str(s["cidr"]), strict=False)
+    old = {"proxmox_api_host": s["proxmox_host"], "proxmox_node": s["proxmox_node"],
+           "network_bridge": s["bridge"], "template_disk_storage": s["storage"],
+           "template_cloudinit_storage": s["storage"], "template_ip": s["template_ip"],
+           "network_prefix_length": net.prefixlen, "network_gateway": s["gateway"],
+           "network_nameserver": s["nameserver"],
+           "template_vm_id": code.get("template_vm_id", 9000), "template_vm_name": code.get("template_vm_name")}
+    defaults_data = yaml.safe_load((ROOT / "proxmox" / "defaults.yaml").read_text())
+    lock = json.loads((ROOT / "flake.lock").read_text())
+    return {"proxmox.yaml": site_settings_init.render(site_settings_init.PROXMOX_HEADER,
+                                                      site_settings_init.site_proxmox(old, defaults_data)),
+            "templates.yaml": site_settings_init.render(site_settings_init.TEMPLATES_HEADER,
+                                                        site_settings_init.site_templates(old, lock))}
+
+
+def site_settings(s):
+    """The settings the install's site files give: nixlab_settings' result."""
+    return nixlab_settings.load_texts(str(ROOT), site_texts(s))
 
 
 def render_ui_settings(s):
@@ -296,12 +358,10 @@ class Install:
         self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         (self.state_dir / "settings.json").write_text(json.dumps(s, indent=2) + "\n")
 
-    def vms(self):
+    def vms(self, s):
         if self.proxmox is None:
-            import yaml
             from ui.server.proxmox import Proxmox
-            settings = yaml.safe_load((self.root / "proxmox" / "vars.yaml").read_text()) or {}
-            self.proxmox = Proxmox(self.root, settings)
+            self.proxmox = Proxmox(self.root, site_settings(s)["names"])
         listing = self.proxmox.vms(refresh=True)
         if not listing["available"]:
             raise Refused([listing["error"]])
@@ -311,7 +371,7 @@ class Install:
         """Stage 1. Raises Refused with every reason found."""
         reasons = [] if own else local_marks(self.root)
         reasons += settings_errors(s)
-        vms = self.vms()
+        vms = self.vms(s)
         reasons += proxmox_marks(vms, s, own=own)
         made = set()
         if own:
@@ -338,9 +398,7 @@ class Install:
 
     def stage_template(self, s, vms):
         """Stage 2: ./bootstrap.sh, unless the template exists."""
-        import yaml
-        settings = yaml.safe_load((self.root / "proxmox" / "vars.yaml").read_text()) or {}
-        template = int(settings.get("template_vm_id", 110))
+        template = int(nixos_templates.nixlab_template(site_settings(s))["vm_id"])
         if any(int(v["vmid"]) == template and v.get("template") for v in vms):
             self.out(f"ok: the template, VM {template}, exists.")
             return
@@ -437,10 +495,14 @@ class Install:
                 for n in [host, *aliases.get(host, [])]]
 
     def write_files(self, s):
-        """home.yaml for the network repository, and the UI machine's settings."""
+        """home.yaml and the site files for the network repository, and the
+        UI machine's settings."""
         networks = self.state_dir / "networks"
         networks.mkdir(parents=True, exist_ok=True, mode=0o700)
         (networks / "home.yaml").write_text(render_home((self.root / EXAMPLE).read_text(), s))
+        (networks / "site").mkdir(exist_ok=True)
+        for name, text in site_texts(s).items():
+            (networks / "site" / name).write_text(text)
         (self.root / "ui-host" / "settings.yaml").write_text(render_ui_settings(s))
         return networks
 

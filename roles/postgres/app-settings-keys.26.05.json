@@ -334,5 +334,6 @@
  },
  "made_by": "scripts/app-settings-keys",
  "package": "postgresql_17",
+ "release": "26.05",
  "version": "17.11"
 }

@@ -8,8 +8,12 @@ VM ID and address stay clear of the networks' hosts.
 import ipaddress
 import re
 
-KEYS = {"vm_id", "name", "ip", "network", "cores", "memory_mb", "storage", "admin_key_files",
-        "networks_from", "bootstrap_from"}
+KEYS = {"vm_id", "name", "ip", "network", "cores", "memory_mb", "storage", "data_disk", "admin_key_files",
+        "networks_from", "bootstrap_from", "template"}
+DATA_DISK_KEYS = {"size_gb", "storage"}
+# The data disk that holds /var/lib/nixlab (docs/plans/completed/NIXOS-TEMPLATES.md, 3.12).
+DATA_DISK_SIZE_GB = 60
+DATA_DISK_SERIAL = "nixlab-data"
 REQUIRED = ("vm_id", "name", "ip", "network", "admin_key_files")
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 PUBLIC_KEY = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com"
@@ -27,8 +31,12 @@ def _addr(value):
         return None
 
 
-def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=None):
+def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=None, templates=None):
     """Every problem with the settings, given every network file.
+
+    template_vm_id: a template's VM ID, or every template's (a list).
+    template_ip: the template build's address. templates: site/templates.yaml's
+    data, to check template: against (None skips that check).
 
     settings: the parsed settings file. network_files: network_config's
     network_config_files ([{file, config}]), already checked on their own.
@@ -49,8 +57,18 @@ def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=No
     vm_id = _int(settings["vm_id"])
     if vm_id is None or not 100 <= vm_id <= 999999999:
         errors.append(f"{where}: vm_id must be a whole number from 100 up.")
-    elif vm_id == int(template_vm_id):
+    elif vm_id in {int(i) for i in (template_vm_id if isinstance(template_vm_id, (list, tuple, set))
+                                      else [template_vm_id])}:
         errors.append(f"{where}: vm_id {vm_id} is the template's.")
+
+    if "template" in settings:
+        declared = sorted(((templates or {}).get("templates") or {}))
+        value = settings["template"]
+        if not isinstance(value, str) or not value:
+            errors.append(f"{where}: template must be a template's name.")
+        elif templates is not None and value not in declared:
+            errors.append(f"{where}: template '{value}' isn't a template in site/templates.yaml. "
+                          f"Declared: {', '.join(declared) or 'none'}.")
 
     name = settings["name"]
     if not isinstance(name, str) or not NAME.match(name):
@@ -61,6 +79,7 @@ def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=No
             errors.append(f"{where}: {key} must be a whole number above 0.")
     if "storage" in settings and not (isinstance(settings["storage"], str) and settings["storage"]):
         errors.append(f"{where}: storage must be the name of a Proxmox storage.")
+    errors += _data_disk_errors(settings.get("data_disk"), where)
 
     files = settings["admin_key_files"]
     if not isinstance(files, list) or not all(isinstance(f, str) and f for f in files):
@@ -82,7 +101,7 @@ def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=No
     if ip is None:
         errors.append(f"{where}: ip '{settings['ip']}' is not an IPv4 address.")
     elif str(ip) == str(template_ip):
-        errors.append(f"{where}: ip {ip} is the template build's address (template_ip in proxmox/vars.yaml), which the installer and the new template boot on while it is rebuilt.")
+        errors.append(f"{where}: ip {ip} is the template build's address (template_build.address in site/proxmox.yaml), which the installer and the new template boot on while it is rebuilt.")
 
     by_file = {f["file"]: f["config"] for f in network_files}
     home = by_file.get(settings["network"])
@@ -113,6 +132,75 @@ def ui_host_errors(settings, network_files, template_vm_id, template_ip, keys=No
             if ip is not None and str(host.get("ip")) == str(ip):
                 errors.append(f"{where}: ip {ip} is host {file}.{host.get('name')}'s.")
     return errors
+
+
+def _data_disk_errors(disk, where):
+    if disk is None:
+        return []
+    if not isinstance(disk, dict):
+        return [f"{where}: data_disk must be a mapping with size_gb and storage, both optional."]
+    errors = [f"{where}: data_disk: unknown setting '{key}'. Known: {', '.join(sorted(DATA_DISK_KEYS))}."
+              for key in sorted(set(disk) - DATA_DISK_KEYS)]
+    if "size_gb" in disk and (_int(disk["size_gb"]) is None or disk["size_gb"] < 1):
+        errors.append(f"{where}: data_disk.size_gb must be a whole number above 0.")
+    if "storage" in disk and not (isinstance(disk["storage"], str) and disk["storage"]):
+        errors.append(f"{where}: data_disk.storage must be the name of a Proxmox storage.")
+    return errors
+
+
+def ui_host_data_disk(settings, storage_default):
+    """The UI machine's data disk, for proxmox_vm_data_disk: {size_gb,
+    storage, serial, setting}. size_gb defaults to 60, storage to the
+    machine's own storage, then to storage_default (the template's disk
+    storage). Each can be set in data_disk: in the settings."""
+    disk = settings.get("data_disk") or {}
+    return {
+        "size_gb": int(disk.get("size_gb") or DATA_DISK_SIZE_GB),
+        "storage": disk.get("storage") or settings.get("storage") or storage_default,
+        "serial": DATA_DISK_SERIAL,
+        "setting": "data_disk.size_gb in ui-host/settings.yaml",
+    }
+
+
+def ui_host_state_action(found):
+    """Where the UI machine's state (/var/lib/nixlab) is, and what to do
+    about it (docs/plans/completed/NIXOS-TEMPLATES.md, 3.12): {action, reason, files}.
+
+    found: what the playbook found on the machine:
+      device   the data disk's device (the by-id link resolved), '' if
+               the disk isn't there
+      target   the mount point holding /var/lib/nixlab (findmnt --target)
+      source   the device mounted there
+      entries  the top-level names on the data disk's file system, except
+               lost+found; None if it has no file system yet
+
+    action is one of:
+      none     the state is on the data disk: nothing to move
+      move     it is on the root disk, and the data disk is new or empty
+      stop     anything else, which needs a person: the data disk is
+               missing, holds files already (two copies of the state are
+               never merged), or something else is mounted there
+    """
+    home = "/var/lib/nixlab"
+    device, target, source = found.get("device") or "", found.get("target") or "", found.get("source") or ""
+    entries = found.get("entries")
+    if not device:
+        return {"action": "stop", "files": [],
+                "reason": "The data disk (serial nixlab-data) isn't attached to the UI machine."}
+    if target == home:
+        if source == device:
+            return {"action": "none", "files": [], "reason": f"{home} is on the data disk."}
+        return {"action": "stop", "files": [],
+                "reason": f"{home} is mounted from {source or 'something'}, not the data disk ({device})."}
+    files = sorted(e for e in (entries or []) if e != "lost+found")
+    if files:
+        return {"action": "stop", "files": files,
+                "reason": f"{home} is on the root disk, and the data disk already has files. "
+                          "Two copies of the state are never merged: look at both, and empty the "
+                          "data disk if it holds nothing needed."}
+    return {"action": "move", "files": [],
+            "reason": f"{home} is on the root disk, and the data disk is "
+                      f"{'new' if entries is None else 'empty'}: the state moves there."}
 
 
 def ui_host_proxmox_errors(settings, vms):
@@ -162,7 +250,9 @@ def ui_host_vm(settings, network_files, bridge_default):
     prefix = ipaddress.IPv4Network(str(net["cidr"]), strict=False).prefixlen
     return {
         "vm": {"name": settings["name"], "vm_id": int(settings["vm_id"]),
-               "dns_name": f"{settings['name']}.home.arpa"},
+               "dns_name": f"{settings['name']}.home.arpa",
+               # None: the site's default (docs/plans/completed/NIXOS-TEMPLATES.md, 3.13).
+               "template": settings.get("template") or None},
         "final": {"ip": str(settings["ip"]), "bridge": net.get("bridge") or bridge_default,
                   "via_router": "", "network": settings["network"], "prefix_length": prefix,
                   "gateway": str(net["gateway"]), "nameserver": str(net.get("nameserver") or net["gateway"]),
@@ -252,5 +342,6 @@ def ui_host_tls(pki, endpoint):
 class FilterModule:
     def filters(self):
         return {"ui_host_errors": ui_host_errors, "ui_host_proxmox_errors": ui_host_proxmox_errors,
+                "ui_host_data_disk": ui_host_data_disk, "ui_host_state_action": ui_host_state_action,
                 "ui_host_places": ui_host_places, "ui_host_vm": ui_host_vm, "ui_host_env": ui_host_env,
                 "ui_host_is_url": ui_host_is_url, "ui_host_tls": ui_host_tls}

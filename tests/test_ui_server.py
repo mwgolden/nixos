@@ -13,6 +13,8 @@ import tempfile
 import unittest
 import unittest.mock
 
+import yaml
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures" / "networks"
 sys.path.insert(0, str(ROOT))
@@ -55,9 +57,93 @@ def make_repo():
     tmp = pathlib.Path(tempfile.mkdtemp())
     shutil.copytree(FIXTURES, tmp / "networks")
     (tmp / "proxmox").mkdir()
-    shutil.copy(ROOT / "proxmox" / "vars.yaml", tmp / "proxmox" / "vars.yaml")
     (tmp / "plugins").symlink_to(ROOT / "plugins")
     return tmp
+
+
+class SettingsTest(unittest.TestCase):
+    """The UI reads the playbooks' settings through nixlab_settings (F3.4)."""
+
+    def setUp(self):
+        self.root = make_repo()
+        self.addCleanup(shutil.rmtree, self.root)
+
+    def test_the_site_files_give_the_proxmox_names(self):
+        from ui.server.networks import settings
+        got = settings(self.root, self.root / "networks")
+        self.assertEqual(got["errors"], [])
+        self.assertEqual((got["names"]["proxmox_api_host"], got["names"]["proxmox_node"]), ("proxmox.home.lan", "com"))
+        self.assertEqual(got["values"]["template_build"]["address"], "192.168.1.10")
+
+    def test_no_site_files_is_a_problem(self):
+        from ui.server.networks import Networks
+        shutil.rmtree(self.root / "networks" / "site")
+        problems = " ".join(Networks(self.root).vars.errors)
+        self.assertIn("site/proxmox.yaml is missing", problems)
+
+    def test_site_files_win_and_problems_reach_the_editor(self):
+        from ui.server.networks import Networks
+        site = self.root / "networks" / "site"
+        (site / "templates.yaml").unlink()
+        (site / "proxmox.yaml").write_text("api_host: pve.example\nnode: pve1\n")
+        networks = Networks(self.root)
+        self.assertEqual(networks.vars["proxmox_api_host"], "pve.example")
+        problems = " ".join(networks.vars.errors)
+        self.assertIn("site/proxmox.yaml: template_build.address is required", problems)
+        self.assertIn("site/templates.yaml is missing", problems)
+
+
+class LiveSettingsTest(unittest.TestCase):
+    """The UI's settings follow the selected release and saved site files (F4.2)."""
+
+    def setUp(self):
+        self.root = make_repo()
+        self.addCleanup(shutil.rmtree, self.root)
+
+    def site(self, folder, host):
+        (folder / "site").mkdir(parents=True, exist_ok=True)
+        (folder / "site" / "proxmox.yaml").write_text(
+            f"api_host: {host}\nnode: pve1\ntemplate_build: {{address: 10.0.0.10, gateway: 10.0.0.1}}\n")
+        (folder / "site" / "templates.yaml").write_text(yaml.safe_dump({"default": "t", "templates": {"t": {
+            "release": "26.05", "vm_id": 110, "nixpkgs": {
+                "branch": "nixos-26.05", "rev": "cf9d2fb3e50fa1cd5114c47505ea9177f7ff5f49",
+                "narHash": "sha256-cFTsMQz8Hzn8MT49oaeLSHg62tE86NykugCWkeM2ypk=", "date": "2026-09-18"}}}}))
+
+    def test_follows_the_selected_release(self):
+        from ui.server.networks import LiveSettings, selected_dir
+        live = LiveSettings(self.root, lambda: selected_dir(self.root))
+        self.assertEqual(live["proxmox_api_host"], "proxmox.home.lan")  # the branch's site files
+        release = self.root / "releases" / "r1"
+        shutil.copytree(self.root / "networks", release)
+        self.site(release, "pve-release.example")
+        (self.root / "releases" / "selected").symlink_to("r1")
+        self.assertEqual(live["proxmox_api_host"], "pve-release.example")
+        self.assertEqual(live.errors, [])
+        self.assertEqual(live.default_template()["vm_id"], 110)
+
+    def test_default_template_for_the_template_page(self):
+        from ui.server.networks import LiveSettings, selected_dir
+        from ui.server.template import Template
+        live = LiveSettings(self.root, lambda: selected_dir(self.root))
+        template = Template(self.root, live, proxmox=None, locks=None)
+
+        def default():
+            name, known = template.declared()
+            return known[name]["vm_id"], known[name]["vm_name"]
+
+        self.assertEqual(default(), (110, "nixos-template"))  # the fixture's site files
+        self.site(self.root / "networks", "pve.example")
+        tpl = yaml.safe_load((self.root / "networks" / "site" / "templates.yaml").read_text())
+        tpl["templates"]["t"]["vm_id"] = 9000
+        (self.root / "networks" / "site" / "templates.yaml").write_text(yaml.safe_dump(tpl))
+        self.assertEqual(default(), (9000, "t"))
+
+    def test_follows_a_saved_site_file(self):
+        from ui.server.networks import Networks
+        networks = Networks(self.root)
+        self.assertEqual(networks.vars["proxmox_api_host"], "proxmox.home.lan")
+        self.site(self.root / "networks", "pve-branch.example")
+        self.assertEqual(networks.vars["proxmox_api_host"], "pve-branch.example")
 
 
 class FakeProxmox:
@@ -74,7 +160,7 @@ class FakeProxmox:
             return {"available": False, "error": "Couldn't read Proxmox: down", "age": 0, "vms": []}
         return {"available": True, "error": None, "age": 0, "vms": [
             {"vmid": 111, "name": "webserver", "status": "running"},
-            {"vmid": 113, "name": "router", "status": "stopped"},
+            {"vmid": 113, "name": "router", "status": "stopped", "tags": "nixlab;net-lab;tpl-nixos-2605;type-router"},
             {"vmid": 112, "name": "someone-else", "status": "running"},  # ID matches, name doesn't
         ]}
 
@@ -286,6 +372,55 @@ class NetworksApi(UiTestCase):
         self.assertTrue(any("111" in e for e in data["errors"] + data["other_errors"]))
         self.assertEqual(path.read_text(), before)
 
+    def test_validate_checks_template_names_against_the_site(self):
+        # docs/plans/completed/NIXOS-TEMPLATES.md, 3.3: template: names one in site/templates.yaml.
+        path = self.repo / "networks" / "lab.yaml"
+        text = path.read_text().replace("network:\n", "network:\n  template: nixos-2611\n", 1)
+        data = self.client.post("/api/validate", json={"name": "lab", "text": text}, headers=ORIGIN).json()
+        self.assertFalse(data["valid"])
+        self.assertTrue(any("'nixos-2611' isn't a template in site/templates.yaml" in e and "nixos-2605" in e
+                            for e in data["errors"]), data["errors"])
+        text = text.replace("template: nixos-2611", "template: nixos-2605")
+        data = self.client.post("/api/validate", json={"name": "lab", "text": text}, headers=ORIGIN).json()
+        self.assertTrue(data["valid"], data["errors"])
+
+    def test_validate_warns_when_a_hosts_template_changes(self):
+        # F6.3: the editor says a host needs a move before the save.
+        site = self.repo / "networks" / "site" / "templates.yaml"
+        data = yaml.safe_load(site.read_text())
+        data["templates"]["nixos-2611"] = dict(data["templates"]["nixos-2605"], release="26.11", vm_id=9011,
+                                               vm_name="nixos-2611",
+                                               nixpkgs=dict(data["templates"]["nixos-2605"]["nixpkgs"],
+                                                            branch="nixos-26.11"))
+        site.write_text(yaml.safe_dump(data))
+        path = self.repo / "networks" / "lab.yaml"
+        text = path.read_text().replace("network:\n", "network:\n  template: nixos-2611\n", 1)
+        result = self.client.post("/api/validate", json={"name": "lab", "text": text}, headers=ORIGIN).json()
+        self.assertTrue(result["valid"], result)
+        moved = [w for w in result["warnings"] if "its template changes from nixos-2605 to nixos-2611" in w]
+        self.assertTrue(moved, result["warnings"])
+        self.assertTrue(all(w.startswith("host lab.") for w in moved))
+        # F15.2: the same, as data for the review; the review hides the
+        # warnings that start "host <id>: its template changes".
+        changes = result["template_changes"]
+        self.assertEqual(len(changes), len(moved))
+        self.assertTrue(all(c["old"] == "nixos-2605" and c["new"] == "nixos-2611" for c in changes))
+        self.assertTrue(all(any(w.startswith(f"host {c['host']}: its template changes") for w in moved)
+                            for c in changes))
+        # A host naming its own template keeps it, so it isn't listed.
+        kept = text.replace("  - name: router\n", "  - name: router\n    template: nixos-2605\n", 1)
+        self.assertIn("template: nixos-2605", kept)
+        again = self.client.post("/api/validate", json={"name": "lab", "text": kept}, headers=ORIGIN).json()
+        self.assertEqual([c["host"] for c in again["template_changes"]],
+                         [c["host"] for c in changes if c["host"] != "lab.router"])
+        self.assertEqual(self.client.get("/api/schema").json()["templates"],
+                         [{"name": "nixos-2605", "release": "26.05"}, {"name": "nixos-2611", "release": "26.11"}])
+
+    def test_unchanged_file_has_no_template_changes(self):
+        text = (self.repo / "networks" / "lab.yaml").read_text()
+        result = self.client.post("/api/validate", json={"name": "lab", "text": text}, headers=ORIGIN).json()
+        self.assertEqual(result["template_changes"], [])
+
     def test_validate_new_file(self):
         data = self.client.post("/api/validate", json={"name": "fresh", "text": "network:\n  name: fresh\n"},
                                 headers=ORIGIN).json()
@@ -311,6 +446,16 @@ class DiagramApi(UiTestCase):
         self.assertEqual(hosts["router"]["zone"], "router")
         self.assertEqual(hosts["postgres"]["deployed"], False)
         self.assertIsNone(hosts["postgres"]["status"])
+
+    def test_hosts_with_their_templates(self):
+        # F15.3: what the file asks for, and what the VM's tpl- tag says it runs.
+        hosts = {h["name"]: h for h in self.client.get("/api/networks/lab/diagram").json()["hosts"]}
+        self.assertEqual({k: hosts["router"][k] for k in ("template", "release", "runs", "runs_release")},
+                         {"template": "nixos-2605", "release": "26.05", "runs": "nixos-2605", "runs_release": "26.05"})
+        self.assertEqual((hosts["postgres"]["template"], hosts["postgres"]["runs"]), ("nixos-2605", None))
+        self.proxmox.available = False
+        hosts = {h["name"]: h for h in self.client.get("/api/networks/lab/diagram").json()["hosts"]}
+        self.assertIsNone(hosts["router"]["runs"])
 
     def test_model(self):
         model = self.client.get("/api/networks/lab/diagram").json()["model"]
@@ -517,6 +662,74 @@ class SplitMessages(unittest.TestCase):
         self.assertEqual(by[None], [messages[4]])
 
 
+class WebCaching(UiTestCase):
+    """The page revalidates on every load, so a redeploy's new bundle is
+    picked up; the hashed assets are kept."""
+
+    def test_page_and_assets(self):
+        (self.web / "assets").mkdir()
+        (self.web / "assets" / "index-abc.js").write_text("x")
+        for path in ("/", "/index.html"):
+            self.assertEqual(self.client.get(path).headers["cache-control"], "no-cache", path)
+        self.assertIn("immutable", self.client.get("/assets/index-abc.js").headers["cache-control"])
+
+
+class MoveApi(UiTestCase):
+    """F15.3: the template-move run kind."""
+
+    def setUp(self):
+        super().setUp()
+        self.sign_in()
+        site = self.repo / "networks" / "site" / "templates.yaml"
+        data = yaml.safe_load(site.read_text())
+        data["templates"]["nixos-2611"] = dict(data["templates"]["nixos-2605"], release="26.11", vm_id=9011,
+                                               vm_name="nixos-2611",
+                                               nixpkgs=dict(data["templates"]["nixos-2605"]["nixpkgs"],
+                                                            branch="nixos-26.11"))
+        site.write_text(yaml.safe_dump(data))
+
+    def post(self, host="router", confirm="router", step=1):
+        code = totp.code_at(SECRET, totp.step_at() + step)
+        return self.client.post("/api/runs", json={"action": "template-move", "network": "lab", "host": host,
+                                                   "confirm": confirm, "code": code}, headers=ORIGIN)
+
+    def test_needs_the_typed_name(self):
+        response = self.post(confirm="lab")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Type 'router'", response.json()["detail"])
+
+    def test_needs_a_fresh_code(self):
+        response = self.client.post("/api/runs", json={"action": "template-move", "network": "lab", "host": "router",
+                                                       "confirm": "router"}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 403)
+
+    def test_refused_when_it_runs_its_template_already(self):
+        response = self.post()
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("which it runs already", response.json()["detail"])
+
+    def test_refused_for_a_host_not_deployed(self):
+        response = self.post(host="postgres", confirm="postgres")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("isn't deployed", response.json()["detail"])
+
+    def test_starts_when_the_files_ask_for_another(self):
+        path = self.repo / "networks" / "lab.yaml"
+        path.write_text(path.read_text().replace("network:\n", "network:\n  template: nixos-2611\n", 1))
+        with unittest.mock.patch("ui.server.runs.Runs.start", return_value={"id": "x"}) as start:
+            response = self.post()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(start.call_args.args[:4], ("template-move", "lab", "router", "router"))
+
+    def test_the_command(self):
+        from ui.server.locks import Locks
+        from ui.server.networks import Networks
+        from ui.server.runs import Runs
+        runs = Runs(self.repo, Networks(self.repo), Locks(self.repo))
+        self.assertEqual(runs.check("template-move", "lab", "router", "router"),
+                         ("playbooks/move-template.yaml", {"network": "lab", "host": "router"}, []))
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -581,7 +794,9 @@ class RepoEndpoint(UiTestCase):
         state = self.client.get("/api/repo").json()
         self.assertTrue(state["git"])
         self.assertEqual(state["branch"], "main")
-        self.assertEqual(len(state["changed"]), 2)  # home.yaml, lab.yaml: not committed yet
+        # home.yaml, lab.yaml and the two site files: not committed yet
+        self.assertEqual(sorted(c["path"] for c in state["changed"]),
+                         ["home.yaml", "lab.yaml", "site/proxmox.yaml", "site/templates.yaml"])
 
     def test_saving_commits(self):
         import subprocess

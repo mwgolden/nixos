@@ -5,7 +5,7 @@
 # Safe to re-run: an existing isolated bridge is left as it is.
 #
 #   source proxmox/.env
-#   ansible-playbook proxmox/scripts/isolated-bridge.yaml                   # isolated_bridge from ../vars.yaml
+#   ansible-playbook proxmox/scripts/isolated-bridge.yaml                   # isolated_bridge from the settings
 #   ansible-playbook proxmox/scripts/isolated-bridge.yaml -e bridge=vmbr2
 #
 # Applying network changes in Proxmox applies every staged change on the
@@ -16,10 +16,11 @@
 - name: Create an isolated bridge
   hosts: localhost
   gather_facts: false
-  vars_files:
-    - ../vars.yaml
 
   tasks:
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
+
     - name: Make sure the bridge exists
       ansible.builtin.include_role:
         name: isolated_bridge

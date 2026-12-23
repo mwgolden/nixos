@@ -1,0 +1,125 @@
+# Removes template moves' snapshots (nixlab-pre-*) from a network's VMs
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3 step 6 and decision 8). A move keeps
+# its snapshot; nothing removes one automatically. Only move snapshots are
+# ever touched, and only on VMs the network file declares under that name.
+#
+#   source proxmox/.env
+#   ansible-playbook playbooks/remove-snapshots.yaml -e network=lab -e host=postgres \
+#       -e snapshot=nixlab-pre-nixos-2611-202612221030
+#   ansible-playbook playbooks/remove-snapshots.yaml -e network=lab -e older_than_days=14
+#   ansible-playbook playbooks/remove-snapshots.yaml -e network=lab -e older_than_days=14 -e dry_run=true
+#
+# -e older_than_days=<n> removes every move snapshot on the network at
+# least that old (with -e host=<h>, only that host's). -e dry_run=true
+# lists what would go and removes nothing. It says what it removed.
+# Removing a snapshot gives up rolling back to it; the VM is unchanged.
+
+- name: Remove move snapshots
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab_lock: network
+    remove_dry_run: "{{ dry_run | default(false) | bool }}"
+
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+
+  tasks:
+    # One run at a time per network: see tasks/lock.yml.
+    - ansible.builtin.import_tasks: tasks/lock.yml
+
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Check the arguments
+      ansible.builtin.assert:
+        that:
+          - network | default('') | length > 0
+          - (snapshot | default('') | length > 0) != (older_than_days is defined)
+          - snapshot is not defined or (host | default('') | length > 0 and snapshot is match('^nixlab-pre-'))
+          - older_than_days is not defined or (older_than_days | string is match('^[0-9]+$') and older_than_days | int >= 1)
+        fail_msg: >-
+          Run with -e network=<n> and either -e host=<h> -e snapshot=nixlab-pre-<...>, or
+          -e older_than_days=<days, 1 or more> (and -e host=<h> for one host only).
+        quiet: true
+
+    - name: Load and check the network files
+      ansible.builtin.include_role:
+        name: network_config
+      vars:
+        network_config_name: "{{ network }}"
+
+    - name: Require the host in that network
+      ansible.builtin.assert:
+        that:
+          - host in (network_config.hosts | map(attribute='name'))
+        fail_msg: "networks/{{ network }}.yaml has no host named '{{ host }}'."
+        quiet: true
+      when: host is defined
+
+    - name: List the VMs
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+      register: remove_vms
+
+    # Only the declared hosts whose VM has its ID and name.
+    - name: Find the network's VMs
+      ansible.builtin.set_fact:
+        remove_hosts: "{{ network_config.hosts | move_snapshot_hosts(remove_vms.proxmox_vms, host | default(none)) }}"
+
+    - name: List the snapshots
+      ansible.builtin.uri:
+        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ item.vm_id }}/snapshot"
+        headers:
+          Authorization: >-
+            PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
+        validate_certs: "{{ proxmox_validate_certs }}"
+      loop: "{{ remove_hosts }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: remove_listings
+      no_log: true
+
+    - name: Choose the snapshots
+      ansible.builtin.set_fact:
+        remove_chosen: >-
+          {{ remove_listings.results | move_snapshot_listings
+             | move_snapshots(now().timestamp(), snapshot | default(none),
+                              older_than_days | default(none), host | default(none)) }}
+
+    - name: Require the snapshot named
+      ansible.builtin.assert:
+        that:
+          - remove_chosen | length == 1
+        fail_msg: "{{ host }} has no move snapshot named {{ snapshot }}. Nothing was removed."
+        quiet: true
+      when: snapshot is defined
+
+    - name: Say what goes
+      when: remove_chosen | length > 0
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'Would remove' if remove_dry_run else 'Removing' }}
+          {{ remove_chosen | length }} snapshot{{ '' if remove_chosen | length == 1 else 's' }}:
+          {% for s in remove_chosen %}{{ s.host }} ({{ s.vmid }}) {{ s.name }}, {{ s.age_days }} days old{{ '; ' if not loop.last }}{% endfor %}
+
+    - name: Remove them
+      community.proxmox.proxmox_snap:
+        vmid: "{{ item.vmid }}"
+        snapname: "{{ item.name }}"
+        state: absent
+        timeout: 600
+      loop: "{{ remove_chosen }}"
+      loop_control:
+        label: "{{ item.host }} {{ item.name }}"
+      when: not remove_dry_run
+
+    - name: Say what was removed
+      ansible.builtin.debug:
+        msg: >-
+          {% if not remove_chosen %}No move snapshot matched; nothing was removed.{% elif remove_dry_run %}Nothing was removed (dry_run).{% else %}Removed
+          {{ remove_chosen | map(attribute='name') | join(', ') }}. Their hosts can no longer be rolled back to them.{% endif %}

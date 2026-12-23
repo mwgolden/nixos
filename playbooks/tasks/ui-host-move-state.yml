@@ -1,0 +1,311 @@
+# Moves the UI machine's state (/var/lib/nixlab) from its root disk to its
+# data disk, once (docs/plans/completed/NIXOS-TEMPLATES.md, 3.12, stories F2.5 and
+# F2.6). Imported by playbooks/ui-host.yaml on the UI machine, with become:
+# true, after its configuration was switched to and only when
+# tasks/ui-host-state.yml decided on a move: the state is on the root disk
+# and the data disk is formatted and empty.
+#
+# The UI is down from step 3 until the checks in step 6 pass. The old
+# directory is kept as /var/lib/nixlab.pre-data-disk, and removed only by
+# ui-host.yaml -e ui_host_remove_old_state=true (tasks/ui-host-old-state.yml).
+# On a new clone (ui_host_new_clone), whose state is only what its first
+# switch just made, before anything was installed, it is removed at once
+# (story F2.8).
+#
+# -e ui_host_move_test_fail=true fails the checks on purpose, to try the
+# rollback on a throwaway UI machine.
+
+- name: Note what the move uses
+  ansible.builtin.set_fact:
+    ui_host_move_staging: /mnt/nixlab-data
+    ui_host_move_old: "{{ ui_host_home }}.pre-data-disk"
+    ui_host_move_units: [nixlab-ui.service, nixlab-ui-cert.timer, nixlab-ui-cert.service, nixlab-pin-check.timer,
+                         nixlab-pin-check.service]
+    # Installed, the UI starts and can be checked; on a new clone, before
+    # the install step, there is nothing to start yet. git runs as root on
+    # nixlab's repository, hence safe.directory.
+    ui_host_move_code: "{{ ui_host_home }}/nixos"
+
+# 1. Never while a run holds a lock: it writes to the state being copied.
+- name: Refuse while a run is in progress
+  ansible.builtin.shell: |
+    set -u
+    held=""
+    for f in {{ ui_host_move_code }}/.locks/*.lock; do
+      [ -e "$f" ] || continue
+      flock -n -x "$f" true || held="$held $(basename "$f")"
+    done
+    echo "$held"
+  register: ui_host_move_locks
+  changed_when: false
+  check_mode: false
+
+- name: Require no run in progress
+  ansible.builtin.assert:
+    that:
+      - ui_host_move_locks.stdout | trim | length == 0
+    fail_msg: >-
+      A run is in progress on the UI machine (held: {{ ui_host_move_locks.stdout | trim }}).
+      Moving its state now would copy it half-written. Wait for the run to finish, then run
+      ui-host.yaml again.
+    quiet: true
+
+- name: Look for an old copy from an earlier move
+  ansible.builtin.stat:
+    path: "{{ ui_host_move_old }}"
+  register: ui_host_move_old_stat
+
+- name: Require no old copy
+  ansible.builtin.assert:
+    that:
+      - not ui_host_move_old_stat.stat.exists
+    fail_msg: >-
+      {{ ui_host_move_old }} exists already, from an earlier move. Look at it and remove it
+      before moving the state again.
+    quiet: true
+
+- name: Note what to check afterwards
+  ansible.builtin.shell: |
+    set -u
+    c={{ ui_host_move_code }}
+    if [ -d "$c/.git" ]; then echo "installed=yes"; else echo "installed=no"; fi
+    echo "generation=$(readlink /nix/var/nix/profiles/system)"
+    echo "selected=$(readlink "$c/releases/selected" 2>/dev/null || true)"
+    echo "runs=$(find "$c/ui-runs" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)"
+    echo "networks=$(git -c safe.directory='*' -C {{ ui_host_home }}/networks status --porcelain 2>/dev/null | sha256sum | cut -c1-16)"
+    echo "head=$(git -c safe.directory='*' -C {{ ui_host_home }}/networks rev-parse HEAD 2>/dev/null || true)"
+    echo "size=$(du -sh {{ ui_host_home }} | cut -f1)"
+  register: ui_host_move_before_probe
+  changed_when: false
+  check_mode: false
+
+- name: Note the state before the move
+  ansible.builtin.set_fact:
+    ui_host_move_before: >-
+      {{ dict(ui_host_move_before_probe.stdout_lines | select('search', '=')
+              | map('split', '=', 1) | list) }}
+
+- name: Say what moves
+  ansible.builtin.debug:
+    msg: >-
+      Moving {{ ui_host_home }} ({{ ui_host_move_before.size }}) to the data disk. The UI is down
+      until it has been checked there.
+
+# 2. The disk was formatted by tasks/ui-host-state.yml.
+- name: Mount the data disk where the state is copied to
+  ansible.posix.mount:
+    path: "{{ ui_host_move_staging }}"
+    src: "{{ ui_host_data_disk_link }}"
+    fstype: ext4
+    state: ephemeral
+
+- name: Copy the state, with the UI stopped
+  block:
+    # 3. Nothing writes to the state while it is copied.
+    - name: Stop the UI and its timers
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+      loop: "{{ ui_host_move_units }}"
+      failed_when: false
+
+    # 4. Copied with everything (hard links, ACLs, attributes, numeric
+    # owners), then compared by content: the second pass must find nothing.
+    - name: Copy the state to the data disk
+      ansible.builtin.command:
+        cmd: rsync -aHAX --numeric-ids {{ ui_host_home }}/ {{ ui_host_move_staging }}/
+
+    - name: Check that the copy is complete
+      ansible.builtin.command:
+        cmd: >-
+          rsync -aHAX --numeric-ids --dry-run --checksum --itemize-changes
+          {{ ui_host_home }}/ {{ ui_host_move_staging }}/
+      register: ui_host_move_compare
+      changed_when: false
+      failed_when: ui_host_move_compare.rc != 0 or ui_host_move_compare.stdout | trim | length > 0
+
+  # Nothing was changed yet but the copy: start the UI again, as it was.
+  rescue:
+    - name: Unmount the data disk
+      ansible.posix.mount:
+        path: "{{ ui_host_move_staging }}"
+        state: unmounted
+
+    - name: Start the UI again
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+      loop: [nixlab-ui.service, nixlab-ui-cert.timer, nixlab-pin-check.timer]
+      when: ui_host_move_before.installed == 'yes'
+      failed_when: false
+
+    - name: Report the failed copy
+      ansible.builtin.fail:
+        msg: >-
+          Copying the state to the data disk failed at '{{ ansible_failed_task.name }}'.
+          {{ ui_host_home }} is untouched on the root disk, and the UI was started again. The data
+          disk has a partial copy; the next run stops until it is emptied.
+
+# 5. From here on, a failure puts everything back (rescue below).
+- name: Switch to the data disk, and check
+  block:
+    - name: Keep the old state aside
+      ansible.builtin.command:
+        cmd: mv {{ ui_host_home }} {{ ui_host_move_old }}
+
+    - name: Unmount the data disk from where it was copied to
+      ansible.posix.mount:
+        path: "{{ ui_host_move_staging }}"
+        state: unmounted
+
+    - name: Mount it from now on
+      ansible.builtin.set_fact:
+        ui_host_state_on_data_disk: true
+
+    - name: Install the configuration that mounts it
+      ansible.builtin.template:
+        src: ../ui-host/configuration.nix.j2
+        dest: /etc/nixos/configuration.nix
+        mode: "0644"
+
+    - name: Switch to it
+      ansible.builtin.command:
+        cmd: nixos-rebuild switch
+
+    - name: Make sure it is mounted
+      ansible.builtin.command:
+        cmd: findmnt -n -o SOURCE {{ ui_host_home }}
+      register: ui_host_move_mounted
+      changed_when: false
+      failed_when: >-
+        ui_host_move_mounted.rc != 0
+        or (ui_host_move_mounted.stdout | trim) != ui_host_state_found.device
+
+    # 6. The same state, and a UI that answers.
+    - name: Start the UI and its timers
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+      loop: [nixlab-ui.service, nixlab-ui-cert.timer, nixlab-pin-check.timer]
+      when: ui_host_move_before.installed == 'yes'
+      failed_when: false
+
+    - name: Wait for the UI to answer
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ ui_host_port }}/"
+        status_code: 200
+      register: ui_host_move_answer
+      retries: 30
+      delay: 2
+      until: ui_host_move_answer.status == 200
+      when: ui_host_move_before.installed == 'yes'
+
+    - name: Read the state after the move
+      ansible.builtin.shell: |
+        set -u
+        c={{ ui_host_move_code }}
+        echo "selected=$(readlink "$c/releases/selected" 2>/dev/null || true)"
+        echo "runs=$(find "$c/ui-runs" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)"
+        echo "networks=$(git -c safe.directory='*' -C {{ ui_host_home }}/networks status --porcelain 2>/dev/null | sha256sum | cut -c1-16)"
+        echo "head=$(git -c safe.directory='*' -C {{ ui_host_home }}/networks rev-parse HEAD 2>/dev/null || true)"
+      register: ui_host_move_after_probe
+      changed_when: false
+
+    - name: Check the state is the same
+      ansible.builtin.assert:
+        that:
+          - ui_host_move_after[item] == ui_host_move_before[item]
+          # Read at all: an installed UI has a network repository with a HEAD.
+          - item != 'head' or ui_host_move_before.installed != 'yes' or ui_host_move_before.head | length > 0
+          - not (ui_host_move_test_fail | default(false) | bool)
+        fail_msg: >-
+          {{ 'Failing on purpose (ui_host_move_test_fail).' if ui_host_move_test_fail | default(false) | bool
+             else item ~ ' differs after the move: ' ~ ui_host_move_before[item] ~ ' before, '
+                  ~ ui_host_move_after[item] ~ ' after.' }}
+        quiet: true
+      loop: [selected, runs, networks, head]
+      vars:
+        ui_host_move_after: >-
+          {{ dict(ui_host_move_after_probe.stdout_lines | select('search', '=')
+                  | map('split', '=', 1) | list) }}
+
+  # 7. Back to the root disk: the old directory, the previous generation and
+  # its configuration. The data disk is left as it is, to look at.
+  rescue:
+    - name: Stop the UI
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+      loop: "{{ ui_host_move_units }}"
+      failed_when: false
+
+    - name: Unmount the data disk
+      ansible.builtin.shell: |
+        set -u
+        for p in {{ ui_host_home }} {{ ui_host_move_staging }}; do
+          if [ "$(findmnt -n -o SOURCE "$p" 2>/dev/null)" = "{{ ui_host_state_found.device }}" ]; then umount "$p"; fi
+        done
+
+    - name: Put the old state back
+      ansible.builtin.shell: |
+        set -eu
+        if [ -d {{ ui_host_move_old }} ]; then
+          # Only the empty mount point (or a home the switch made) can be in the way.
+          if [ -e {{ ui_host_home }} ]; then rmdir {{ ui_host_home }}; fi
+          mv {{ ui_host_move_old }} {{ ui_host_home }}
+        fi
+
+    - name: Don't mount it
+      ansible.builtin.set_fact:
+        ui_host_state_on_data_disk: false
+
+    - name: Install the configuration without the mount
+      ansible.builtin.template:
+        src: ../ui-host/configuration.nix.j2
+        dest: /etc/nixos/configuration.nix
+        mode: "0644"
+
+    - name: Switch back to the generation from before the move
+      ansible.builtin.shell: |
+        set -eu
+        n=$(echo "{{ ui_host_move_before.generation }}" | sed -n 's/^system-\([0-9]*\)-link$/\1/p')
+        [ -n "$n" ]
+        nix-env -p /nix/var/nix/profiles/system --switch-generation "$n"
+        /nix/var/nix/profiles/system/bin/switch-to-configuration switch
+
+    - name: Start the UI again
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+      loop: [nixlab-ui.service, nixlab-ui-cert.timer, nixlab-pin-check.timer]
+      when: ui_host_move_before.installed == 'yes'
+      failed_when: false
+
+    - name: Report the rollback
+      ansible.builtin.fail:
+        msg: >-
+          Moving the state failed at '{{ ansible_failed_task.name }}': {{ ansible_failed_result.msg
+          | default(ansible_failed_result.stderr | default('')) }}. It was put back: {{ ui_host_home }}
+          is on the root disk again, on the previous generation, and the UI was started. The data disk
+          still has the copy, for inspection; the next run stops until it is emptied.
+
+- name: Remove the old directory of a new clone
+  ansible.builtin.file:
+    path: "{{ ui_host_move_old }}"
+    state: absent
+  when:
+    - ui_host_new_clone | default(false) | bool
+    - ui_host_move_before.installed == 'no'
+
+- name: Say that the state moved
+  ansible.builtin.debug:
+    msg: >-
+      {{ (ui_host_home ~ ' is on the data disk, before anything was installed in it.')
+         if (ui_host_new_clone | default(false) | bool) and ui_host_move_before.installed == 'no' else
+         (ui_host_home ~ ' is on the data disk now. The old copy (' ~ ui_host_move_before.size ~ ') is kept at '
+          ~ ui_host_move_old ~ '. Once the UI has been used for a while, remove it with '
+          ~ 'ansible-playbook playbooks/ui-host.yaml -e ui_host_remove_old_state=true.') }}
+
+- name: Note that the state is on the data disk
+  ansible.builtin.set_fact:
+    ui_host_state: "{{ ui_host_state | combine({'action': 'none'}) }}"

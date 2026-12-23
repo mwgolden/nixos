@@ -965,5 +965,6 @@
  },
  "made_by": "scripts/app-settings-keys",
  "package": "gitea",
+ "release": "26.05",
  "version": "1.27.3"
 }

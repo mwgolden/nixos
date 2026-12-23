@@ -2,7 +2,7 @@
 # and network cards, and is running. Safe to re-run: an existing VM is
 # checked and updated in place.
 #
-# Runs on localhost. Needs proxmox/vars.yaml loaded. Sets:
+# Runs on localhost. Needs the settings loaded (playbooks/tasks/settings.yml). Sets:
 #   proxmox_vm_existing   the VM as it was before this ran (with its
 #                         config), or none if it was just cloned
 #   proxmox_vm_new_clone  true if the VM was just cloned
@@ -54,7 +54,7 @@
     - name: Read the NixOS template's configuration
       community.proxmox.proxmox_vm_info:
         node: "{{ proxmox_node }}"
-        vmid: "{{ template_vm_id }}"
+        vmid: "{{ proxmox_vm_template.vm_id }}"
         config: current
       register: proxmox_vm_template_info
       when:
@@ -67,17 +67,18 @@
           - proxmox_vm_template_info.proxmox_vms | length > 0
           - (proxmox_vm_template_info.proxmox_vms | first).config | proxmox_has_cloudinit
         fail_msg: >-
-          The NixOS template (VM {{ template_vm_id }}) has no cloud-init drive, so a
+          The NixOS template {{ proxmox_vm_template.name }} (VM {{ proxmox_vm_template.vm_id }}) has no cloud-init drive, so a
           new clone would not get its own address. Rebuild the template with
-          ./bootstrap.sh --force, then deploy again. Nothing was created.
+          ./bootstrap.sh --template {{ proxmox_vm_template.name }} --force, then deploy again.
+          Nothing was created.
         quiet: true
       when: proxmox_vm_template_info is not skipped
 
     - name: Clone the {{ proxmox_vm_name }} VM from the NixOS template
       community.proxmox.proxmox_kvm:
         node: "{{ proxmox_node }}"
-        vmid: "{{ template_vm_id }}"
-        clone: "{{ template_vm_name }}"
+        vmid: "{{ proxmox_vm_template.vm_id }}"
+        clone: "{{ proxmox_vm_template.vm_name }}"
         newid: "{{ proxmox_vm_id }}"
         name: "{{ proxmox_vm_name }}"
         full: "{{ proxmox_vm_full_clone }}"
@@ -99,16 +100,28 @@
         - proxmox_vm_new_clone
         - proxmox_vm_net0_bridge | length > 0
 
-    # The cloud-init drive comes with the clone, with none of these set.
+    # The cloud-init drive comes with the clone, with none of these set,
+    # and so do the template's tags and notes.
     - name: Read the new VM's configuration
       community.proxmox.proxmox_vm_info:
         node: "{{ proxmox_node }}"
         vmid: "{{ proxmox_vm_id }}"
         config: current
       register: proxmox_vm_info_cloned
+      when: proxmox_vm_new_clone
+
+    # A template's own record (the nixlab-template tag, and its build and
+    # check lines in the notes) would make the new VM look like a template:
+    # never pruned or destroyed with its network. Its tpl- tag stays until
+    # the first switch records what the VM runs (nixos_base).
+    - name: Take the template's own record off the new VM
+      ansible.builtin.include_tasks: api-set.yml
+      vars:
+        proxmox_vm_api_vmid: "{{ proxmox_vm_id }}"
+        proxmox_vm_api_config: "{{ (proxmox_vm_info_cloned.proxmox_vms | first).config | proxmox_template_record_cleared }}"
       when:
         - proxmox_vm_new_clone
-        - proxmox_vm_cloudinit | length > 0
+        - (proxmox_vm_info_cloned.proxmox_vms | first).config | proxmox_template_record_cleared | length > 0
 
     - name: Note the cloud-init address to set
       ansible.builtin.set_fact:

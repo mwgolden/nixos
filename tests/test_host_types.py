@@ -124,8 +124,18 @@ class AppSettings(unittest.TestCase):
         for kind, spec in self.specs().items():
             with self.subTest(type=kind):
                 self.assertTrue(spec["catalogue"] or spec.get("no_catalogue"),
-                                f"roles/{kind} needs app-settings-keys.json (scripts/app-settings-keys) "
+                                f"roles/{kind} needs app-settings-keys.<release>.json (scripts/app-settings-keys) "
                                 "or no_catalogue: <why> in app-settings.yml")
+
+    def test_a_catalogue_for_the_default_template(self):
+        # Every catalogue type has one for the release the site's default
+        # template is on, so hosts there aren't checked against another's.
+        from site_fixture import TEMPLATES
+        release = TEMPLATES["templates"][TEMPLATES["default"]]["release"]
+        for kind, spec in self.specs().items():
+            if spec["catalogue"]:
+                with self.subTest(type=kind):
+                    self.assertIn(release, nc.app_settings_catalogues(kind))
 
     def test_health_check(self):
         """The switch gets a health check, so a deploy whose settings break the service is rolled back."""

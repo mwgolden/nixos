@@ -1,0 +1,97 @@
+# A network that is never deployed: one host of each type, so that
+# scripts/check-eval.sh can render every role's NixOS files without a VM
+# and evaluate them against a template's nixpkgs
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.9). Each host turns on what its type can
+# do, so that as much of its Nix as possible is evaluated.
+network:
+  name: eval
+  type: isolated
+  bridge: vmbr9
+  cidr: 10.99.0.0/24
+  gateway: 10.99.0.1
+  nameserver: 10.99.0.1
+  upstream: eval-upstream
+  dhcp:
+    start: 10.99.0.100
+    end: 10.99.0.199
+    lease_time: 12h
+  dmz:
+    bridge: vmbr19
+    cidr: 10.99.1.0/24
+    gateway: 10.99.1.1
+hosts:
+  - name: router
+    type: router
+    vm_id: 9901
+    ip: 10.99.0.1
+    wan_ip: 192.168.199.2
+  - name: proxy
+    type: proxy
+    zone: dmz
+    vm_id: 9902
+    ip: 10.99.1.10
+  - name: webserver
+    type: webserver
+    vm_id: 9903
+    ip: 10.99.0.11
+    proxy:
+      - name: web
+        port: 80
+        external: true
+  - name: postgres
+    type: postgres
+    vm_id: 9904
+    ip: 10.99.0.12
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+  - name: gitea
+    type: gitea
+    vm_id: 9905
+    ip: 10.99.0.13
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+  - name: gitea-runner
+    type: gitea_runner
+    vm_id: 9906
+    ip: 10.99.0.14
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+  - name: garage
+    type: garage
+    vm_id: 9907
+    ip: 10.99.0.15
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+  - name: ldap
+    type: ldap
+    vm_id: 9908
+    ip: 10.99.0.16
+  - name: monitoring
+    type: monitoring
+    vm_id: 9909
+    ip: 10.99.0.17
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+  - name: nats
+    type: nats
+    vm_id: 9910
+    ip: 10.99.0.18
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+  - name: openbao
+    type: openbao
+    vm_id: 9911
+    ip: 10.99.0.19
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+  - name: workstation
+    type: workstation
+    vm_id: 9912
+    ip: 10.99.0.20

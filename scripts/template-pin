@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Prints a template's nixpkgs: block, for site/templates.yaml
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.2): the branch head, or the commit given.
+#
+#   scripts/template-pin nixos-26.11
+#   scripts/template-pin nixos-26.05 <rev>
+#
+# Uses this machine's Nix, else the project's Nix image (nixos-lab:nix).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+python=".venv/bin/python"
+[ -x "$python" ] || python="python3"
+exec "$python" scripts/template_pin.py "$@"

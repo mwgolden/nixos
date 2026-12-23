@@ -1,8 +1,6 @@
 - name: Upload the NixOS installer ISO to Proxmox
   hosts: localhost
   gather_facts: false
-  vars_files:
-    - ../vars.yaml
 
   module_defaults:
     group/community.proxmox.proxmox:
@@ -13,6 +11,9 @@
       validate_certs: "{{ proxmox_validate_certs }}"
 
   tasks:
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
+
     - name: Check the installer ISO exists locally
       ansible.builtin.stat:
         path: "{{ installer_iso }}"

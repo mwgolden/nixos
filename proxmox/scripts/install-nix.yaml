@@ -1,23 +1,26 @@
-# Installs NixOS onto VM 110 from the running installer ISO, checks that the
+# Installs NixOS onto the template's VM (-e template=<name>, else the default;
+# VM 110 for nixos-2605) from the running installer ISO, checks that the
 # installed system boots, then converts the VM into a template.
 
 - name: Connect to the NixOS installer
   hosts: localhost
   gather_facts: false
-  vars_files:
-    - ../vars.yaml
 
   tasks:
     # The installer and the installed system share one IP but have different
     # host keys, so drop whatever key was recorded for it last time.
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/template.yml
+
     - name: Forget old SSH host key for the template IP
       ansible.builtin.known_hosts:
-        name: "{{ template_ip }}"
+        name: "{{ nixlab_site.template_build.address }}"
         state: absent
 
     - name: Wait for installer SSH
       ansible.builtin.wait_for:
-        host: "{{ template_ip }}"
+        host: "{{ nixlab_site.template_build.address }}"
         port: 22
         delay: 5
         timeout: 600
@@ -26,7 +29,7 @@
       ansible.builtin.add_host:
         name: nixos-installer
         groups: installer
-        ansible_host: "{{ template_ip }}"
+        ansible_host: "{{ nixlab_site.template_build.address }}"
         ansible_user: root
         ansible_ssh_private_key_file: "{{ lookup('env', 'NIXOS_INSTALLER_KEY') }}"
         ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new"
@@ -34,8 +37,6 @@
 - name: Install NixOS
   hosts: installer
   gather_facts: false
-  vars_files:
-    - ../vars.yaml
 
   module_defaults:
     group/community.proxmox.proxmox:
@@ -46,6 +47,10 @@
       validate_certs: "{{ proxmox_validate_certs }}"
 
   tasks:
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/template.yml
+
     - name: Wait for installer login
       ansible.builtin.wait_for_connection:
         timeout: 120
@@ -119,6 +124,14 @@
         mode: "0644"
       loop: [ssh-trust.nix, openbao-client.nix, pki-trust.nix, app-settings.nix]
 
+    # The template's release, which every clone keeps as its stateVersion
+    # (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4). common.nix imports it.
+    - name: Record the release as the stateVersion
+      ansible.builtin.copy:
+        dest: /mnt/etc/nixos/state-version.nix
+        content: "{{ nixlab_tpl.release | state_version_nix }}"
+        mode: "0644"
+
     - name: Create NixOS configuration
       ansible.builtin.copy:
         dest: /mnt/etc/nixos/configuration.nix
@@ -156,7 +169,7 @@
     - name: Stop VM
       community.proxmox.proxmox_kvm:
         node: "{{ proxmox_node }}"
-        vmid: "{{ template_vm_id }}"
+        vmid: "{{ nixlab_tpl.vm_id }}"
         state: stopped
         force: true
         timeout: 60
@@ -164,7 +177,7 @@
 
     - name: Remove installation media
       community.proxmox.proxmox_disk:
-        vmid: "{{ template_vm_id }}"
+        vmid: "{{ nixlab_tpl.vm_id }}"
         disk: ide2
         media: cdrom
         iso_image: none
@@ -176,15 +189,15 @@
     # find it there. This tests first-address.py on every template build.
     - name: Give the template VM the installer's address through cloud-init
       ansible.builtin.uri:
-        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ template_vm_id }}/config"
+        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ nixlab_tpl.vm_id }}/config"
         method: PUT
         headers:
           Authorization: >-
             PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
         body_format: form-urlencoded
         body:
-          ipconfig0: "ip={{ template_ip }}/{{ network_prefix_length }},gw={{ network_gateway }}"
-          nameserver: "{{ network_nameserver }}"
+          ipconfig0: "ip={{ nixlab_site.template_build.address }}/{{ nixlab_site.template_build.prefix_length }},gw={{ nixlab_site.template_build.gateway }}"
+          nameserver: "{{ nixlab_site.template_build.nameserver }}"
         validate_certs: "{{ proxmox_validate_certs }}"
       delegate_to: localhost
       no_log: true
@@ -193,25 +206,27 @@
     - name: Boot installed system
       community.proxmox.proxmox_kvm:
         node: "{{ proxmox_node }}"
-        vmid: "{{ template_vm_id }}"
+        vmid: "{{ nixlab_tpl.vm_id }}"
         state: started
       delegate_to: localhost
 
 - name: Connect to the installed system
   hosts: localhost
   gather_facts: false
-  vars_files:
-    - ../vars.yaml
 
   tasks:
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/template.yml
+
     - name: Forget installer SSH host key
       ansible.builtin.known_hosts:
-        name: "{{ template_ip }}"
+        name: "{{ nixlab_site.template_build.address }}"
         state: absent
 
     - name: Wait for installed system SSH
       ansible.builtin.wait_for:
-        host: "{{ template_ip }}"
+        host: "{{ nixlab_site.template_build.address }}"
         port: 22
         delay: 5
         timeout: 300
@@ -220,7 +235,7 @@
       ansible.builtin.add_host:
         name: nixos-template
         groups: new_template
-        ansible_host: "{{ template_ip }}"
+        ansible_host: "{{ nixlab_site.template_build.address }}"
         ansible_user: admin
         ansible_ssh_private_key_file: "{{ lookup('env', 'NIXOS_DEPLOYMENT_PRIVATE_KEY') }}"
         ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new"
@@ -228,8 +243,6 @@
 - name: Verify the installed system and convert it to a template
   hosts: new_template
   gather_facts: false
-  vars_files:
-    - ../vars.yaml
 
   module_defaults:
     group/community.proxmox.proxmox:
@@ -243,6 +256,10 @@
     # Only the installed system has the admin user with the deployment key,
     # so logging in proves the VM booted from disk and not the installer ISO,
     # and that first-address.py gave it its cloud-init address.
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/settings.yml
+    - ansible.builtin.import_tasks: ../../playbooks/tasks/template.yml
+
     - name: Log in to installed system as admin
       ansible.builtin.wait_for_connection:
         timeout: 300
@@ -257,6 +274,25 @@
       ansible.builtin.debug:
         msg: "Installed system is up: NixOS {{ nixos_version.stdout }}"
 
+    # The ISO was built from the template's pin, so the installed system
+    # must report it (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11, step 5).
+    - name: Read the installed nixpkgs revision
+      ansible.builtin.command:
+        cmd: nixos-version --revision
+      register: nixos_revision
+      changed_when: false
+
+    - name: Require the pinned release and revision
+      ansible.builtin.assert:
+        that:
+          - nixos_version.stdout is match(nixlab_tpl.release | regex_escape ~ '\\.')
+          - nixos_revision.stdout | trim == nixlab_tpl.nixpkgs.rev
+        fail_msg: >-
+          The installed system reports NixOS {{ nixos_version.stdout }} at
+          {{ nixos_revision.stdout | trim }}, not {{ nixlab_tpl.release }} at the pin
+          {{ nixlab_tpl.nixpkgs.rev }}. The ISO wasn't built from this template's pin.
+        quiet: true
+
     - name: Read what the first-boot address service did
       ansible.builtin.command:
         cmd: journalctl -b -u nixlab-first-address -o cat --no-pager
@@ -267,16 +303,16 @@
     - name: Require the first-boot address service to have set the address
       ansible.builtin.assert:
         that:
-          - first_address_log.stdout is search('ens18 is ' ~ template_ip ~ '/')
+          - first_address_log.stdout is search('ens18 is ' ~ nixlab_site.template_build.address ~ '/')
         fail_msg: >-
-          nixlab-first-address didn't set {{ template_ip }} on ens18:
+          nixlab-first-address didn't set {{ nixlab_site.template_build.address }} on ens18:
           {{ first_address_log.stdout_lines | last | default('no output') }}
         quiet: true
 
     - name: Shut down VM
       community.proxmox.proxmox_kvm:
         node: "{{ proxmox_node }}"
-        vmid: "{{ template_vm_id }}"
+        vmid: "{{ nixlab_tpl.vm_id }}"
         state: stopped
         force: true
         timeout: 120
@@ -287,7 +323,7 @@
     # rather than the template's.
     - name: Remove the installer's address from the template's cloud-init
       ansible.builtin.uri:
-        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ template_vm_id }}/config"
+        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ nixlab_tpl.vm_id }}/config"
         method: PUT
         headers:
           Authorization: >-
@@ -300,9 +336,38 @@
       no_log: true
       changed_when: true
 
+    # What was built, from which pin and ISO, by which run: the template's
+    # state is read from here (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11).
+    - name: Read the template VM's notes
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ nixlab_tpl.vm_id }}"
+        config: current
+      register: template_vm_info
+      delegate_to: localhost
+
+    - name: Record the build in the template VM's notes
+      ansible.builtin.uri:
+        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ nixlab_tpl.vm_id }}/config"
+        method: PUT
+        headers:
+          Authorization: >-
+            PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
+        body_format: form-urlencoded
+        body:
+          description: >-
+            {{ (template_vm_info.proxmox_vms | first).config.description | default('')
+               | record_template_build(nixlab_tpl, now(utc=true, fmt='%Y-%m-%d'),
+                                       lookup('env', 'NIXLAB_UI_RUN') | default('terminal', true),
+                                       installer_iso | default('') | basename) }}
+        validate_certs: "{{ proxmox_validate_certs }}"
+      delegate_to: localhost
+      no_log: true
+      changed_when: true
+
     - name: Convert VM to template
       community.proxmox.proxmox_kvm:
         node: "{{ proxmox_node }}"
-        vmid: "{{ template_vm_id }}"
+        vmid: "{{ nixlab_tpl.vm_id }}"
         state: template
       delegate_to: localhost

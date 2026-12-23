@@ -1,0 +1,97 @@
+# The UI machine's move or update, before its build (docs/plans/completed/
+# NIXOS-TEMPLATES.md, 3.13 and 4.3, step 1, on the machine): the MAC check,
+# no unfinished move, and what the run does, judged from the machine's own
+# record against the template in its settings. The checks that need only
+# Proxmox ran in ui-host.yaml's first play. Changes nothing. Runs on the UI
+# machine, with move_template set.
+#
+# -e template_move=true must be a move to another release, and
+# -e nixos_update=true an update or a pin on its own.
+
+- name: Make sure this is VM {{ vm_id }}
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: mac-check
+
+- name: Read whether a move of the UI machine stopped partway
+  ansible.builtin.stat:
+    path: /etc/nixos.pre-move
+  register: move_pre_move
+
+- name: Require no unfinished move on the UI machine
+  ansible.builtin.assert:
+    that: not move_pre_move.stat.exists
+    fail_msg: >-
+      /etc/nixos.pre-move exists on the UI machine, so a move stopped partway. It holds the configuration from
+      before that move. Look at what the machine runs (nixos-version, /etc/nixos/nixpkgs.json) and put it back
+      by hand (or remove it, if it runs what /etc/nixos says) before moving again. Nothing was changed.
+    quiet: true
+
+- name: Read what the UI machine records it runs
+  ansible.builtin.slurp:
+    src: /etc/nixos/nixpkgs.json
+  register: move_nixpkgs_json
+  failed_when: false
+
+- name: Read the UI machine's NixOS version
+  ansible.builtin.command:
+    cmd: nixos-version
+  register: move_nixos_version
+  changed_when: false
+
+- name: Work out the move
+  ansible.builtin.set_fact:
+    move: >-
+      {{ move_recorded | move_plan(move_template, move_nixos_version.stdout | trim,
+                                   nixos_update | default(false) | bool,
+                                   ui_host.skip_release_check | default(false) | bool) }}
+  vars:
+    move_recorded: >-
+      {{ (move_nixpkgs_json.content | b64decode | from_json)
+         if move_nixpkgs_json.content is defined else {} }}
+
+- name: Require a move the UI machine can make
+  ansible.builtin.assert:
+    that:
+      - move.errors | length == 0
+      - (move.kind == 'move') == (template_move | default(false) | bool)
+    fail_msg: >-
+      The UI machine: {{ move.errors | join(' ') if move.errors else
+      ('this is ' ~ ('a move to another release: run with -e template_move=true' if move.kind == 'move'
+                     else 'an update on its own release: run with -e nixos_update=true')) ~ '.' }}
+      Nothing was changed.
+    quiet: true
+
+- name: Evaluate the UI machine on {{ move_template.name }}
+  ansible.builtin.command:
+    argv: [scripts/check-eval.sh, --template, "{{ move_template.name }}", ui-host]
+    chdir: "{{ playbook_dir }}/.."
+  register: move_eval
+  changed_when: false
+  failed_when: false
+  delegate_to: localhost
+  become: false
+  when: move_check_eval | default(true) | bool
+
+- name: Require the UI machine to evaluate on {{ move_template.name }}
+  ansible.builtin.assert:
+    that: move_eval.rc == 0
+    fail_msg: >-
+      The UI machine's configuration doesn't evaluate on {{ move_template.name }}
+      (scripts/check-eval.sh --template {{ move_template.name }} ui-host):
+      {{ ((move_eval.stdout_lines + move_eval.stderr_lines) | select | list)[-20:] | join(' / ') }}
+      Nothing was changed.
+    quiet: true
+  when: move_eval is not skipped
+
+- name: Say what the move does
+  ansible.builtin.debug:
+    msg: >-
+      The UI machine (VM {{ vm_id }}): preflight passed.
+      {{ {'move': 'Move from ' ~ (move.from_template or 'its channel') ~ ' (' ~ move.from_release ~ ') to '
+                  ~ move.to_template ~ ' (' ~ move.to_release ~ ').',
+          'update': 'Update ' ~ move.to_template ~ ' (' ~ move.to_release ~ ') to its pin '
+                    ~ (move_template.nixpkgs.rev | default(''))[:7] ~ '.',
+          'pin': 'Pin it to ' ~ move.to_template ~ ' (' ~ move.to_release ~ ', '
+                 ~ (move_template.nixpkgs.rev | default(''))[:7] ~ ').'}[move.kind] }}
+      The UI is down from the switch until its checks pass.

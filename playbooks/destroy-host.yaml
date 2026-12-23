@@ -26,8 +26,6 @@
   gather_facts: false
   vars:
     nixlab_lock: network
-  vars_files:
-    - ../proxmox/vars.yaml
 
   vars_prompt:
     - name: confirm_destroy
@@ -37,6 +35,9 @@
   tasks:
     # One run at a time per network: see tasks/lock.yml.
     - ansible.builtin.import_tasks: tasks/lock.yml
+
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: tasks/settings.yml
 
     - name: Check the arguments
       ansible.builtin.assert:

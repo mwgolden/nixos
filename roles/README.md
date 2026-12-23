@@ -46,7 +46,7 @@ roles/<type>/
   files/configuration.nix   the VM's NixOS configuration
   templates/<type>.nix.j2   parts of the configuration made from settings, if any
   app-settings.yml          how it takes application settings, if it does (see below)
-  app-settings-keys.json    its application's known keys, made by scripts/app-settings-keys, if there's a reference
+  app-settings-keys.<release>.json  its application's known keys on each NixOS release, made by scripts/app-settings-keys, if there's a reference
   tasks/prepare.yml         required
   tasks/configure.yml       required
   tasks/verify.yml          required
@@ -65,6 +65,13 @@ roles/<type>/
 | `tasks/ports.yml` | localhost, from `network_verify` | Set `verify_expected_ports` to the TCP ports the VM may listen on, other than SSH. Anything else listening is reported as a problem. Ports bound only to loopback don't count. |
 
 Between `prepare` and `configure`, the shared roles create or update the VM and find it, so `configure` always starts on a running VM that's been checked to be the right one.
+
+### For template moves
+
+A template move (`playbooks/move-template.yaml`, [docs/plans/completed/NIXOS-TEMPLATES.md](../docs/plans/completed/NIXOS-TEMPLATES.md), 4.3) runs the four files as a deploy does, around a snapshot and a reboot. Two things are optional:
+
+- `<type>_move_quiesce` in `defaults/main.yml`: the systemd services stopped while the snapshot is taken, so it holds their data as they left it on disk, such as `postgres_move_quiesce: [postgresql]`. Only where stopping is safe; without it the snapshot is crash-consistent.
+- `tasks/after-reboot.yml`: runs on the VM, as root, after the move's reboot and after a rollback's, for what a reboot undoes or a new release needs. OpenBao unseals; postgres reindexes databases made with another glibc's collation.
 
 ### configure.yml
 
@@ -110,7 +117,7 @@ A type whose service has a free-form NixOS `settings` option can take [applicati
 - `not_secret`: keys whose last word looks secret (`KEY`, `TOKEN`, …) but whose value isn't.
 - `refuse_values`: a pattern for values that would read a secret into a setting, such as gitea's `#name#`.
 
-Give the switch a health check, as above. Where the application lists its keys (an example config file, or a command such as `postgres --describe-config`), add the type to `scripts/app-settings-keys` for its catalogue. A type that writes its own configuration file, as nats does, declares its own option and adds the values to that file.
+Give the switch a health check, as above. Where the application lists its keys (an example config file, or a command such as `postgres --describe-config`), add the type to `scripts/app-settings-keys` for its catalogues: one per NixOS release, made from a template's pin (`--template <name>`). A host's settings are checked against its template's release's catalogue, or the newest one, with a note, until its release has one; `scripts/check-eval.sh` warns when a catalogue's version differs from its release's template. A type that writes its own configuration file, as nats does, declares its own option and adds the values to that file.
 
 ### configuration.nix
 

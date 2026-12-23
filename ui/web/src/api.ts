@@ -35,6 +35,8 @@ export interface Validation {
   errors: string[];
   warnings: string[];
   other_errors: string[];
+  // The hosts whose template the text changes from the file on disk; each needs a move.
+  template_changes?: { host: string; old: string | null; new: string | null }[];
 }
 
 export interface NetworkFile extends Validation {
@@ -117,6 +119,8 @@ export interface Schemas {
   settings: Record<string, { description: string; properties: Record<string, SchemaProp> }>;
   app_settings?: Record<string, AppSettingsSpec>; // the types that take application settings
   next_vm_id: number;
+  templates?: { name: string; release: string }[]; // the branch's site/templates.yaml
+  default_template?: string | null;
 }
 
 export interface FileCommit {
@@ -172,6 +176,10 @@ export interface HostState {
   deployed: boolean | null;
   status: string | null;
   core?: boolean; // core: true, on the home network: never deleted with its network
+  template?: string | null; // what its file asks for: its own, its network's or the default
+  release?: string | null;
+  runs?: string | null; // what its VM's tpl- tag says it runs; null if not deployed, adopted or known
+  runs_release?: string | null;
 }
 
 export interface ProxmoxState {
@@ -225,6 +233,9 @@ export interface Run {
   playbook: string;
   network: string | null;
   host: string | null;
+  template?: string | null;
+  snapshot?: string | null;
+  iso?: string | null;
   options: Record<string, boolean | number>;
   command: string[];
   started: string;
@@ -287,20 +298,204 @@ export interface RunRequest {
   network?: string;
   host?: string;
   confirm?: string;
+  template?: string; // template-build and template-check
+  snapshot?: string; // snapshot-remove and snapshot-rollback
+  iso?: string; // iso-upload, and template-build from an ISO in build/
   options?: Record<string, boolean | number>; // on/off options, and deploy-network's parallel (1 to 8)
   code?: string; // a fresh code from the authenticator app, for destroys and rebuilds
 }
 
-export interface TemplateStatus {
-  vm_id: number;
+export type TemplateStateName = "declared" | "failed" | "foreign" | "unrecorded" | "built" | "checked" | "stale";
+
+export interface TemplateCard {
   name: string;
+  default: boolean;
+  release: string;
+  eol: string | null;
+  vm_id: number;
+  vm_name: string;
+  nixpkgs: { rev?: string; date?: string; branch?: string };
+  vm: { vmid: number; name: string; status: string; template: boolean; tags: string } | null;
+  // null when Proxmox can't be read.
+  state: {
+    state: TemplateStateName;
+    usable: boolean;
+    in_use: boolean;
+    message: string;
+    record: { built: string; checked: string; rev: string; iso: string; run: string };
+  } | null;
+  error?: string;
+  // Hosts whose VMs carry tpl-<name>, and what their files ask for.
+  hosts_on: { vmid: number; name: string; network: string | null; asks: string | null }[];
+  // Hosts whose files resolve to this template, and what their VMs run.
+  hosts_asking: { id: string; vm_id: number | null; deployed: boolean; runs: string | null }[];
+  // Build settings: its own (set in its entry) or inherited, and where from.
+  build: Record<string, { value: string | number | null; own: boolean; inherited: string | number | null; from: string }>;
+  // Settings the file has now that its VM wasn't built with: they apply at its next build.
+  drift: { key: string; file: string | number; vm: string | number }[];
+  freshness: TemplateFreshness | null;
+  // Its installer ISOs, in build/ or Proxmox's ISO storage.
+  isos: IsoInfo[];
+  // The daily check's draft of a newer pin (ui/server/pindrafts.py), or null.
+  pin_draft?: PinDraft | null;
+}
+
+/** An installer ISO (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11, "ISO states"). */
+export interface IsoInfo {
+  name: string;
+  template: string; // from its record or its name; "" when neither says
+  local: boolean; // in build/
+  uploaded: boolean | null; // in Proxmox's ISO storage; null when that couldn't be read
+  state: "current" | "stale" | "unknown"; // its pin against its template's; unknown: no record
+  rev: string | null;
+  built: string | null;
+  size_mb: number | null;
+  built_from: string[]; // templates whose VM was built from it
+  kept: string | null; // why a clean-up keeps it
+}
+
+/** How current a template is (docs/plans/completed/NIXOS-TEMPLATES.md, 3.10). */
+export interface TemplateFreshness {
+  pin_date: string | null;
+  pin_age_days: number | null;
+  ahead_by: number | null; // commits on the branch since the pin; null when GitHub was never read
+  days_behind: number | null;
+  compare_url: string | null;
+  checked: string | null; // when GitHub was last read
+  error: string | null; // GitHub couldn't be read: the rest is what it last knew
+  eol: string | null;
+  eol_days: number | null;
+  hosts_behind: string[];
+  attention: boolean;
+  reasons: string[];
+}
+
+export interface PinBlock { branch: string; rev: string; narHash: string; date: string }
+
+// A draft the daily pin check wrote: from the pin it was made against to the
+// branch's head when it was found (found, then checked, ISO times).
+export interface PinDraft {
+  from: Partial<PinBlock>;
+  to: PinBlock;
+  compare_url: string | null;
+  found: string;
+  checked: string;
+  ahead_by: number | null;
+}
+
+// Update pin...'s answer: from POST .../pin, or from .../pin-draft (Review).
+export interface PinOffer {
+  old: Partial<PinBlock>;
+  new: PinBlock;
+  unchanged: boolean;
+  compare_url: string | null;
+  draft?: { found: string; checked: string; ahead_by: number | null };
+}
+
+export interface MoveSnapshot {
+  vmid: number;
+  host: string; // the VM's name
+  network: string | null;
+  declared: boolean; // the selected release's files declare this VM: it can be removed or rolled back here
+  name: string;
+  taken: number; // seconds since the epoch
+  age_days: number | null;
+  old: boolean;
+  description: string;
+}
+
+export interface MoveSnapshots {
   proxmox: { available: boolean; error: string | null };
-  vm: { vmid: number; name: string; status: string; template: boolean } | null;
-  state: "missing" | "vm" | "template" | null;
-  clones: { known: boolean; error: string | null; clones: { vmid: number; name: string; why: string }[] };
-  isos: { name: string; size_mb: number; built: string }[];
+  snapshots: MoveSnapshot[];
+  errors: string[];
+  old_days: number;
+}
+
+export interface UpdatePlan {
+  template: string;
+  release: string | null; // the selected release the runs read
+  error: string | null;
+  networks: {
+    network: string;
+    hosts: string[]; // to update, in this order
+    current: string[]; // on the pin already
+    skipped: string[]; // left out, with why
+    refused: string[]; // asked to move to another release: the network's run would refuse
+    others: string[]; // on other templates, left alone
+  }[];
+}
+
+export interface TemplateDraft {
+  name: string;
+  request: { name: string; branch: string; entry: Record<string, string | number>; form: Record<string, unknown> };
+  // Written by the check run: the pin, and whether every host type evaluates on it. null until it finishes.
+  result: { pin: { branch: string; rev: string; narHash: string; date: string }; eval_ok: boolean; checked: string;
+            run: string; types_ok?: string[]; types_failed?: string[] } | null;
+}
+
+export interface NewTemplateForm {
+  branches: { branch: string; release: string; checked: boolean; declared: string[] }[];
+  error: string | null; // GitHub couldn't be read
+  templates: string[];
+  vm_id_range: [number, number];
+  vm_id: number | null; // suggested
+  build: Record<string, { value: string | number | null; from: string }>;
+  drafts: TemplateDraft[];
+}
+
+export interface SiteField {
+  key: string; // dotted for nested settings: template_build.address
+  type: string;
+  description: string;
+  enum?: string[];
+  minimum?: number;
+  maximum?: number;
+  value: unknown; // what deploys get
+  site: unknown; // set in site/proxmox.yaml, or null
+  default: unknown; // proxmox/defaults.yaml's, or null
+  from: string; // "site", "default" or "unset"
+}
+
+export interface SiteState {
+  fields: SiteField[];
+  default_template: string | null;
+  templates: { name: string; release: string }[];
+  errors: string[];
+  hashes: Record<string, string>;
+  folder: string;
+}
+
+export interface SiteRequest {
+  values?: Record<string, unknown>;
+  default_template?: string;
+  pin_hosts?: boolean;
+  hashes?: Record<string, string>;
+}
+
+export interface SitePreview {
+  diffs: Record<string, string>;
+  errors: string[];
+  warnings: string[];
+  template_changes: { host: string; old: string | null; new: string | null }[];
+  pinned: string[]; // network files Pin current hosts sets template: in
+  old_default: string | null;
+  new_default: string | null;
+  changed: boolean;
+}
+
+export interface TemplatesStatus {
+  proxmox: { available: boolean; error: string | null };
+  default: string | null;
+  templates: TemplateCard[];
+  not_adopted: { vmid: number; name: string; network: string | null }[];
+  undeclared: { name: string; hosts: { vmid: number; name: string }[] }[];
+  isos: IsoInfo[];
+  iso_error: string | null; // Proxmox's ISO storage couldn't be read
+  space: { what: string; path: string; free_gb: number; min_gb: number; ok: boolean }[];
   prerequisites: { ok: boolean; items: { ok: boolean; text: string }[] };
   busy: string | null;
+  iso_busy: string | null; // an ISO build or clean-up is going
+  pin_draft_error?: string | null; // the drafts' folder couldn't be read
 }
 
 export interface SshNetwork {
@@ -613,7 +808,42 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ base_hash: baseHash, text, app_settings: appSettings }),
     }),
-  template: (refresh = false) => call<TemplateStatus>(`/api/template${refresh ? "?refresh=true" : ""}`),
+  templates: (refresh = false) => call<TemplatesStatus>(`/api/templates${refresh ? "?refresh=true" : ""}`),
+  snapshots: () => call<MoveSnapshots>("/api/snapshots"),
+  templatesAttention: () => call<{ count: number; templates: { name: string; reasons: string[] }[] }>("/api/templates-attention"),
+  pinTemplate: (name: string) =>
+    call<PinOffer>(`/api/templates/${encodeURIComponent(name)}/pin`, { method: "POST" }),
+  reviewPinDraft: (name: string) =>
+    call<PinOffer>(`/api/templates/${encodeURIComponent(name)}/pin-draft`, { method: "POST" }),
+  dismissPinDraft: (name: string) =>
+    call<{ name: string; removed: boolean }>(`/api/templates/${encodeURIComponent(name)}/pin-draft`, { method: "DELETE" }),
+  savePin: (name: string) =>
+    call<{ name: string; pin: PinBlock; commit: string | null; commit_error: string | null; push_error: string | null }>(
+      `/api/templates/${encodeURIComponent(name)}/pin`, { method: "PUT" }),
+  site: () => call<SiteState>("/api/site"),
+  sitePreview: (body: SiteRequest) => call<SitePreview>("/api/site/preview", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }),
+  siteSave: (body: SiteRequest) =>
+    call<{ commit: string | null; commit_error: string | null; push_error: string | null; pinned?: string[]; unchanged?: boolean }>(
+      "/api/site", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  newTemplateForm: () => call<NewTemplateForm>("/api/templates/new"),
+  newTemplateCheck: (body: Record<string, unknown>) =>
+    call<{ name: string; run: Run }>("/api/templates/new", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }),
+  newTemplateDraft: (name: string) => call<TemplateDraft>(`/api/templates/new/${encodeURIComponent(name)}`),
+  newTemplateSave: (name: string) =>
+    call<{ name: string; commit: string | null; commit_error: string | null; push_error: string | null }>(
+      `/api/templates/new/${encodeURIComponent(name)}`, { method: "PUT" }),
+  editTemplate: (name: string, build: Record<string, string | number | null>) =>
+    call<{ name: string; commit: string | null; commit_error: string | null; push_error: string | null; unchanged?: boolean }>(
+      `/api/templates/${encodeURIComponent(name)}/settings`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ build }),
+      }),
+  newTemplateDiscard: (name: string) =>
+    call<{ discarded: string }>(`/api/templates/new/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  updatePlan: (name: string) => call<UpdatePlan>(`/api/templates/${encodeURIComponent(name)}/update-plan`),
   locks: () => call<LockStatus>("/api/locks"),
   runs: (network?: string) =>
     call<{ runs: Run[] }>(`/api/runs${network ? `?network=${encodeURIComponent(network)}` : ""}`),

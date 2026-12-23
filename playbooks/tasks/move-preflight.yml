@@ -1,0 +1,207 @@
+# A template move's preflight (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3, step 1).
+# Changes nothing: it reads Proxmox and the VM, and fails the host with
+# what's wrong. Runs for one host added by network_config's inventory.yml,
+# from playbooks/move-template.yaml, with the settings loaded.
+#
+# Sets:
+#   move_template  the template the host's file resolves to: the target
+#   move           move_plan's answer: kind (move, update, pin), from_* and to_*
+#   proxmox_vm_config, connect, final, vm_mac, ansible_host  as a deploy does
+#
+# Variables:
+#   nixos_update        true: a newer pin on the VM's own release
+#   template_unchecked  true: allow a target template that isn't checked (terminal only)
+#   move_check_eval     false: skip the evaluation of the host's type on the
+#                       target (scripts/check-eval.sh); for testing
+
+- name: Note the template {{ vm.name }}'s file asks for
+  ansible.builtin.set_fact:
+    move_template: "{{ nixlab_settings_loaded | nixlab_template(vm.template | default(none)) }}"
+    move_vm_id: "{{ vm.vm_id }}"
+    # What the messages offer for a rollback to the snapshot; the snapshot's
+    # name goes after it.
+    move_rollback_command: >-
+      move-template.yaml -e network={{ vm.network.name }} -e host={{ vm.name }} -e rollback_snapshot=
+
+- name: Read Proxmox for {{ vm.name }}'s move
+  delegate_to: localhost
+  become: false
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+  block:
+    - name: Look up the {{ vm.name }} VM
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ vm.vm_id }}"
+        config: current
+      register: move_vm_info
+
+    # This playbook never creates a VM: a missing one is an error, not a clone.
+    - name: Require the {{ vm.name }} VM
+      ansible.builtin.assert:
+        that:
+          - move_vm_info.proxmox_vms | length == 1
+          - (move_vm_info.proxmox_vms | first).name == vm.name
+        fail_msg: >-
+          {{ vm.name }}: VM {{ vm.vm_id }}
+          {{ 'is ' ~ (move_vm_info.proxmox_vms | first).name ~ ', not ' ~ vm.name
+             if move_vm_info.proxmox_vms else "doesn't exist" }}.
+          A move only upgrades an existing VM in place; deploy a new host with deploy-host.yaml.
+          Nothing was changed.
+        quiet: true
+
+    - name: Look up the {{ move_template.name }} template's VM
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ move_template.vm_id }}"
+        config: current
+      register: move_template_info
+
+    - name: List the node's storage
+      ansible.builtin.uri:
+        url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/storage"
+        headers:
+          Authorization: >-
+            PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
+        validate_certs: "{{ proxmox_validate_certs }}"
+      register: move_storage
+      no_log: true
+
+- name: Note the {{ vm.name }} VM's configuration
+  ansible.builtin.set_fact:
+    proxmox_vm_config: "{{ (move_vm_info.proxmox_vms | first).config }}"
+    proxmox_vm_new_clone: false
+    move_template_state: "{{ move_template | template_state(move_template_info.proxmox_vms, true) }}"
+
+# Decision 13: only a checked template is a move's target.
+- name: Require a checked target template
+  ansible.builtin.assert:
+    that: move_template_state.usable or (template_unchecked | default(false) | bool)
+    fail_msg: >-
+      {{ vm.name }}: template {{ move_template.name }} is {{ move_template_state.state }}, not checked.
+      Only a checked template can be moved to. {{ move_template_state.message }}
+      (From a terminal, -e template_unchecked=true allows it, for testing.) Nothing was changed.
+    quiet: true
+
+- name: Require {{ vm.name }}'s disks to be ones that can be snapshotted
+  ansible.builtin.assert:
+    that: move_disk_problems | length == 0
+    fail_msg: "{{ [vm.name ~ ': the snapshot a move takes first is not possible. Nothing was changed.']
+                  + move_disk_problems }}"
+    quiet: true
+  vars:
+    move_disk_problems: "{{ proxmox_vm_config | move_disk_problems(move_storage.json.data) }}"
+
+- name: Find the {{ vm.name }} VM
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: placement
+    apply:
+      delegate_to: localhost
+      become: false
+
+# A move and a change of address are separate runs.
+- name: Require {{ vm.name }} to stay where it is
+  ansible.builtin.assert:
+    that:
+      - connect.ip == final.ip
+      - connect.bridge == final.bridge
+    fail_msg: >-
+      {{ vm.name }} is at {{ connect.ip }} on {{ connect.bridge }}, and its file puts it at
+      {{ final.ip }} on {{ final.bridge }}. A move doesn't change a host's address: deploy the
+      new address with deploy-host.yaml first, then move. Nothing was changed.
+    quiet: true
+
+- name: Make sure this is VM {{ vm.vm_id }}
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: mac-check
+
+# Left by a move that stopped partway, which still needs it: it's the
+# only copy of the configuration before that move. Checked before the
+# record is read, since that move may have written the target's
+# nixpkgs.json already.
+- name: Read whether a move of {{ vm.name }} stopped partway
+  ansible.builtin.stat:
+    path: /etc/nixos.pre-move
+  register: move_pre_move
+  become: true
+
+- name: Require no unfinished move on {{ vm.name }}
+  ansible.builtin.assert:
+    that: not move_pre_move.stat.exists
+    fail_msg: >-
+      {{ vm.name }}: /etc/nixos.pre-move exists, so a move stopped partway. It holds the configuration from
+      before that move. Look at what the VM runs (nixos-version, /etc/nixos/nixpkgs.json) and put it back
+      by hand (or remove it, if the VM runs what /etc/nixos says) before moving again. Nothing was changed.
+    quiet: true
+
+- name: Read what {{ vm.name }} records it runs
+  ansible.builtin.slurp:
+    src: /etc/nixos/nixpkgs.json
+  register: move_nixpkgs_json
+  failed_when: false
+  become: true
+
+- name: Read {{ vm.name }}'s NixOS version
+  ansible.builtin.command:
+    cmd: nixos-version
+  register: move_nixos_version
+  changed_when: false
+
+- name: Work out the move
+  ansible.builtin.set_fact:
+    move: >-
+      {{ move_recorded | move_plan(move_template, move_nixos_version.stdout | trim,
+                                   nixos_update | default(false) | bool,
+                                   vm.skip_release_check | default(false) | bool) }}
+  vars:
+    move_recorded: >-
+      {{ (move_nixpkgs_json.content | b64decode | from_json)
+         if move_nixpkgs_json.content is defined else {} }}
+
+- name: Require a move {{ vm.name }} can make
+  ansible.builtin.assert:
+    that: move.errors | length == 0
+    fail_msg: "{{ vm.name }}: {{ move.errors | join(' ') }} Nothing was changed."
+    quiet: true
+
+# The host's type must evaluate on the target's nixpkgs before the VM
+# builds anything (section 3.9).
+- name: Evaluate a {{ vm.type }} host on {{ move_template.name }}
+  ansible.builtin.command:
+    argv: [scripts/check-eval.sh, --template, "{{ move_template.name }}", "{{ vm.type }}"]
+    chdir: "{{ playbook_dir }}/.."
+  register: move_eval
+  changed_when: false
+  failed_when: false
+  delegate_to: localhost
+  become: false
+  when: move_check_eval | default(true) | bool
+
+- name: Require a {{ vm.type }} host to evaluate on {{ move_template.name }}
+  ansible.builtin.assert:
+    that: move_eval.rc == 0
+    fail_msg: >-
+      {{ vm.name }}: a {{ vm.type }} host doesn't evaluate on {{ move_template.name }}
+      (scripts/check-eval.sh --template {{ move_template.name }} {{ vm.type }}):
+      {{ ((move_eval.stdout_lines + move_eval.stderr_lines) | select | list)[-20:] | join(' / ') }}
+      Nothing was changed.
+    quiet: true
+  when: move_eval is not skipped
+
+- name: Say what the move does
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }} (VM {{ vm.vm_id }}): preflight passed.
+      {{ {'move': 'Move from ' ~ (move.from_template or 'its channel') ~ ' (' ~ move.from_release ~ ') to '
+                  ~ move.to_template ~ ' (' ~ move.to_release ~ ').',
+          'update': 'Update ' ~ move.to_template ~ ' (' ~ move.to_release ~ ') to its pin '
+                    ~ (move_template.nixpkgs.rev | default(''))[:7] ~ '.',
+          'pin': 'Pin it to ' ~ move.to_template ~ ' (' ~ move.to_release ~ ', '
+                 ~ (move_template.nixpkgs.rev | default(''))[:7] ~ ').'}[move.kind] }}

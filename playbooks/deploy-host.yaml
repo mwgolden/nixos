@@ -27,12 +27,13 @@
   gather_facts: false
   vars:
     nixlab_lock: network
-  vars_files:
-    - ../proxmox/vars.yaml
 
   tasks:
     # One run at a time per network: see tasks/lock.yml.
     - ansible.builtin.import_tasks: tasks/lock.yml
+
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: tasks/settings.yml
 
     - name: Check the arguments
       ansible.builtin.assert:
@@ -79,10 +80,11 @@
   hosts: nixlab_deploy
   serial: 1
   gather_facts: false
-  vars_files:
-    - ../proxmox/vars.yaml
 
   tasks:
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
     - name: Deploy the host
       ansible.builtin.include_role:
         name: host_deploy
@@ -90,12 +92,13 @@
 - name: Draw the network of {{ host }}
   hosts: localhost
   gather_facts: false
-  vars_files:
-    - ../proxmox/vars.yaml
 
   tasks:
     # The VM's tags, read before the deploy, still name the network it
     # was on.
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
     - name: Write the diagrams
       ansible.builtin.include_role:
         name: network_config

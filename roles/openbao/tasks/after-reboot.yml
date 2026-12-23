@@ -1,0 +1,15 @@
+# After a template move reboots the VM (playbooks/tasks/move-switch.yml),
+# or its rollback does: a reboot seals OpenBao, and the role's own restart
+# handling ran before the reboot. Unseals it with the keys in secrets/
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3, step 4). Runs on the VM.
+
+# Usually read by prepare.yml earlier in the run. A rollback may come
+# without it.
+- name: Read the unseal keys
+  ansible.builtin.set_fact:
+    openbao_init: "{{ lookup('ansible.builtin.file', openbao_init_file) | from_json }}"
+  when: openbao_init is not defined
+  no_log: true
+
+- name: Unseal OpenBao after the reboot
+  ansible.builtin.include_tasks: unseal.yml

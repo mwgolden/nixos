@@ -1,0 +1,387 @@
+# Checks a built template (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11, step 4): a
+# linked clone of it at the check scratch ID (template_check_vm_id, 999)
+# boots at the template build address, runs the pinned release and
+# revision with its stateVersion and nothing failed, then builds a first
+# deploy's shared configuration against the pin. Nothing is switched. The
+# scratch VM is destroyed afterwards, also when a step fails (unless
+# -e keep=true). On success the template's notes get its
+# nixlab-template-checked: line.
+#
+#   source proxmox/.env
+#   ansible-playbook playbooks/check-template.yaml -e template=nixos-2605
+#   ansible-playbook playbooks/check-template.yaml -e template=nixos-2605 -e adopt=true
+#
+# -e adopt=true is for a template built before builds recorded themselves
+# (state unrecorded, such as VM 110): the clone must have no
+# state-version.nix, which such builds lack, and on success the template
+# gets its tags and a build line (built=unknown) as well, without being
+# rebuilt (section 5, step 2).
+#
+# Runs under the template lock, so no network deploys meanwhile and the
+# template build address is free. bootstrap.sh runs it after each build.
+
+- name: Lock the template
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab_lock: template
+  tasks:
+    - ansible.builtin.import_tasks: tasks/lock.yml
+
+- name: Clone the template to the check VM
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    check_adopt: "{{ adopt | default(false) | bool }}"
+
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yml
+    - ansible.builtin.import_tasks: tasks/template.yml
+
+    - name: Note the check VM
+      ansible.builtin.set_fact:
+        check_vm_id: "{{ (nixlab_settings_loaded | nixlab_scratch_vm_ids).template_check_vm_id }}"
+        check_build: "{{ nixlab_site.template_build }}"
+
+    - name: Read the VMs on the node
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        type: qemu
+        config: current
+      register: check_vms
+
+    - name: Note the template's state
+      ansible.builtin.set_fact:
+        check_state: "{{ nixlab_tpl | template_state(check_vms.proxmox_vms) }}"
+        check_existing: >-
+          {{ check_vms.proxmox_vms | selectattr('vmid', 'equalto', check_vm_id | int) | first | default(none) }}
+
+    - name: Require a built template
+      ansible.builtin.assert:
+        that:
+          - check_state.state in (['unrecorded'] if check_adopt else ['built', 'checked', 'stale'])
+        fail_msg: >-
+          Template {{ nixlab_tpl.name }} is {{ check_state.state }}: {{ check_state.message }}
+          {{ '' if check_adopt else
+             (' -e adopt=true checks a template from before build records.' if check_state.state == 'unrecorded' else '') }}
+          {{ (' -e adopt=true is only for an unrecorded template.') if check_adopt else '' }}
+        quiet: true
+
+    # A leftover check VM (tagged nixlab-template-check) is replaced; any
+    # other VM at the scratch ID is someone else's and stops the check.
+    - name: Require the check VM's ID to be free
+      ansible.builtin.assert:
+        that:
+          - check_existing is none or 'nixlab-template-check' in (check_existing.config.tags | default(''))
+        fail_msg: >-
+          VM {{ check_vm_id }} ({{ check_existing.name | default('') }}) exists and isn't a template check's VM.
+          Remove it, or set template_check_vm_id in site/proxmox.yaml to a free ID.
+        quiet: true
+
+    - name: Remove a leftover check VM
+      when: check_existing is not none
+      block:
+        - name: Stop the leftover check VM
+          community.proxmox.proxmox_kvm:
+            node: "{{ proxmox_node }}"
+            vmid: "{{ check_vm_id }}"
+            state: stopped
+            force: true
+            timeout: 60
+
+        - name: Destroy the leftover check VM
+          community.proxmox.proxmox_kvm:
+            node: "{{ proxmox_node }}"
+            vmid: "{{ check_vm_id }}"
+            state: absent
+            purge: true
+            timeout: 120
+
+    - name: Clone, address and start the check VM
+      block:
+        - name: Linked-clone template {{ nixlab_tpl.name }} to VM {{ check_vm_id }}
+          community.proxmox.proxmox_kvm:
+            node: "{{ proxmox_node }}"
+            vmid: "{{ nixlab_tpl.vm_id }}"
+            clone: "{{ nixlab_tpl.vm_name }}"
+            newid: "{{ check_vm_id }}"
+            name: "check-{{ nixlab_tpl.name }}"
+            full: false
+            format: unspecified
+            timeout: 300
+
+        # The template build address, on the home bridge (the template's
+        # net0 is there already), through the clone's cloud-init drive.
+        - name: Tag and address the check VM
+          ansible.builtin.uri:
+            url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ check_vm_id }}/config"
+            method: PUT
+            headers:
+              Authorization: >-
+                PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
+            body_format: form-urlencoded
+            body:
+              tags: nixlab-template-check
+              ipconfig0: "ip={{ check_build.address }}/{{ check_build.prefix_length }},gw={{ check_build.gateway }}"
+              nameserver: "{{ check_build.nameserver }}"
+            validate_certs: "{{ proxmox_validate_certs }}"
+          no_log: true
+          changed_when: true
+
+        - name: Start the check VM
+          community.proxmox.proxmox_kvm:
+            node: "{{ proxmox_node }}"
+            vmid: "{{ check_vm_id }}"
+            state: started
+            timeout: 60
+
+        - name: Forget the build address's old SSH host key
+          ansible.builtin.known_hosts:
+            name: "{{ check_build.address }}"
+            state: absent
+
+        - name: Wait for SSH on {{ check_build.address }}
+          ansible.builtin.wait_for:
+            host: "{{ check_build.address }}"
+            port: 22
+            delay: 5
+            timeout: 300
+
+        - name: Add the check VM to the inventory
+          ansible.builtin.add_host:
+            name: template-check
+            groups: template_check
+            ansible_host: "{{ check_build.address }}"
+            ansible_user: admin
+            ansible_ssh_private_key_file: "{{ lookup('env', 'NIXOS_DEPLOYMENT_PRIVATE_KEY') }}"
+            ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new"
+            ansible_python_interpreter: auto_silent
+      rescue:
+        - name: Note why the check VM didn't come up
+          ansible.builtin.set_fact:
+            check_failed: >-
+              {{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('failed') }}
+
+- name: Check the clone
+  hosts: template_check
+  gather_facts: false
+  become: true
+
+  vars:
+    check_adopt: "{{ adopt | default(false) | bool }}"
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yml
+    - ansible.builtin.import_tasks: tasks/template.yml
+
+    - name: Check the clone
+      block:
+        - name: Log in
+          ansible.builtin.wait_for_connection:
+            timeout: 120
+
+        - name: Read the release, the revision and the stateVersion
+          ansible.builtin.shell:
+            cmd: |
+              nixos-version
+              nixos-version --revision
+              cat /etc/nixos/state-version.nix 2>/dev/null || echo NIXLAB-MISSING
+          register: check_versions
+          changed_when: false
+
+        - name: Require the pinned release and revision
+          ansible.builtin.assert:
+            that:
+              - check_versions.stdout_lines[0] is match(nixlab_tpl.release | regex_escape ~ '\\.')
+              - check_versions.stdout_lines[1] | trim == nixlab_tpl.nixpkgs.rev
+            fail_msg: >-
+              The clone runs NixOS {{ check_versions.stdout_lines[0] }} at {{ check_versions.stdout_lines[1] }},
+              not {{ nixlab_tpl.release }} at the pin {{ nixlab_tpl.nixpkgs.rev }}.
+            quiet: true
+
+        # A build from before this plan has no state-version.nix; a newer one
+        # has the template's release in it.
+        - name: Require the template's stateVersion
+          ansible.builtin.assert:
+            that:
+              - (check_state_version == 'NIXLAB-MISSING') if check_adopt else (check_state_version is search(check_wanted))
+            fail_msg: >-
+              {{ 'An unrecorded template should have no state-version.nix (builds from before it had none): '
+                 if check_adopt else 'state-version.nix should hold ' ~ nixlab_tpl.release ~ ': ' }}
+              {{ check_state_version }}
+            quiet: true
+          vars:
+            check_state_version: "{{ check_versions.stdout_lines[2:] | join(' ') }}"
+            check_wanted: "{{ ('system.stateVersion = \"' ~ nixlab_tpl.release ~ '\"') | regex_escape }}"
+
+        - name: Read failed units
+          ansible.builtin.command:
+            cmd: systemctl --failed --no-legend --plain
+          register: check_failed_units
+          changed_when: false
+
+        - name: Require no failed units
+          ansible.builtin.assert:
+            that:
+              - check_failed_units.stdout | trim | length == 0
+            fail_msg: "Failed units on the clone: {{ check_failed_units.stdout_lines | join('; ') }}"
+            quiet: true
+
+        # What a first deploy writes, so the build below is a first deploy's
+        # build of the shared configuration on this pin.
+        - name: Write state-version.nix as a first deploy would
+          ansible.builtin.copy:
+            dest: /etc/nixos/state-version.nix
+            content: "{{ nixlab_tpl.release | state_version_nix }}"
+            mode: "0644"
+            force: false
+
+        - name: Write the pin as a first deploy would
+          ansible.builtin.copy:
+            dest: /etc/nixos/nixpkgs.json
+            content: "{{ nixlab_tpl | nixpkgs_record | to_nice_json }}\n"
+            mode: "0644"
+
+        - name: Write common.nix
+          ansible.builtin.template:
+            src: ../modules/common.nix
+            dest: /etc/nixos/common.nix
+            mode: "0644"
+
+        - name: Fetch and check the pinned nixpkgs
+          ansible.builtin.command:
+            argv: [nix-instantiate, --eval, --read-write-mode, --json, --expr,
+                   "{{ nixlab_tpl | nixpkgs_record | nixpkgs_fetch_expr }}"]
+          register: check_pin
+          changed_when: false
+
+        - name: Build the configuration against the pin
+          ansible.builtin.command:
+            argv: [nixos-rebuild, build, -I, "nixpkgs={{ check_pin.stdout | from_json }}"]
+            chdir: /tmp
+          changed_when: false
+      rescue:
+        - name: Note the failed check
+          ansible.builtin.set_fact:
+            check_failed: >-
+              {{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('')
+                 or (ansible_failed_result.stderr | default('') | trim | split('\n') | last) }}
+
+- name: Clean up and record the check
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    check_adopt: "{{ adopt | default(false) | bool }}"
+    check_keep: "{{ keep | default(false) | bool }}"
+
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yml
+    - ansible.builtin.import_tasks: tasks/template.yml
+
+    # The check VM's play may not have run at all (it didn't come up), or
+    # its host may have become unreachable: that is a failure too.
+    - name: Note the outcome
+      ansible.builtin.set_fact:
+        check_problem: >-
+          {{ check_failed | default('')
+             or (hostvars.get('template-check') or {}).check_failed | default('')
+             or ('' if ((hostvars.get('template-check') or {}).check_pin | default({})).stdout is defined
+                 else 'the check VM did not finish its checks (unreachable?)') }}
+
+    - name: Destroy the check VM
+      when: not check_keep
+      block:
+        - name: Read the check VM
+          community.proxmox.proxmox_vm_info:
+            node: "{{ proxmox_node }}"
+            vmid: "{{ check_vm_id }}"
+          register: check_vm_left
+
+        - name: Stop the check VM
+          community.proxmox.proxmox_kvm:
+            node: "{{ proxmox_node }}"
+            vmid: "{{ check_vm_id }}"
+            state: stopped
+            force: true
+            timeout: 60
+          when: check_vm_left.proxmox_vms | length > 0
+
+        - name: Destroy the check VM
+          community.proxmox.proxmox_kvm:
+            node: "{{ proxmox_node }}"
+            vmid: "{{ check_vm_id }}"
+            state: absent
+            purge: true
+            timeout: 120
+          when: check_vm_left.proxmox_vms | length > 0
+
+        - name: Forget the check VM's SSH host key
+          ansible.builtin.known_hosts:
+            name: "{{ check_build.address }}"
+            state: absent
+
+    - name: Record the check in template {{ nixlab_tpl.name }}'s notes
+      when: check_problem | length == 0
+      block:
+        - name: Read the template's notes and tags
+          community.proxmox.proxmox_vm_info:
+            node: "{{ proxmox_node }}"
+            vmid: "{{ nixlab_tpl.vm_id }}"
+            config: current
+          register: check_template_vm
+
+        - name: Write the check (and, adopting, the tags and build line)
+          ansible.builtin.uri:
+            url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ nixlab_tpl.vm_id }}/config"
+            method: PUT
+            headers:
+              Authorization: >-
+                PVEAPIToken={{ proxmox_api_user }}!{{ proxmox_api_token_id }}={{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}
+            body_format: form-urlencoded
+            body: >-
+              {{ {'description': (check_notes | record_template_build(nixlab_tpl, 'unknown', check_run, 'unknown')
+                                  if check_adopt else check_notes)
+                                 | record_template_check(now(utc=true, fmt='%Y-%m-%d'), check_run)}
+                 | combine({'tags': check_tags | proxmox_tags_merge(nixlab_tpl.name | template_vm_tags)}
+                           if check_adopt else {}) }}
+            validate_certs: "{{ proxmox_validate_certs }}"
+          vars:
+            check_config: "{{ (check_template_vm.proxmox_vms | first).config }}"
+            check_notes: "{{ check_config.description | default('') }}"
+            check_tags: "{{ check_config.tags | default('') }}"
+            check_run: "{{ lookup('env', 'NIXLAB_UI_RUN') | default('terminal', true) }}"
+          no_log: true
+          changed_when: true
+
+    - name: Report the check
+      ansible.builtin.fail:
+        msg: >-
+          Template {{ nixlab_tpl.name }} failed its check at {{ check_problem | trim | regex_replace('\\.+$', '') }}.
+          It stays unchecked, so it can't be used.
+          {{ ('The check VM ' ~ check_vm_id ~ ' was kept (-e keep=true).') if check_keep
+             else 'The check VM was destroyed.' }}
+      when: check_problem | length > 0
+
+    - name: Say the template is checked
+      ansible.builtin.debug:
+        msg: >-
+          Template {{ nixlab_tpl.name }} (VM {{ nixlab_tpl.vm_id }}) is checked
+          {{- ' and adopted' if check_adopt else '' }}.
