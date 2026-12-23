@@ -6,7 +6,7 @@
 // and the routers of isolated networks on it.
 
 import type { DiagramEdge, DiagramModel, DiagramNode } from "../api";
-import { cardHeight, cardOf } from "./card";
+import { cardHeight, cardOf, type Level } from "./card";
 
 export { LINE_H } from "./card";
 export const NODE_W = 230;
@@ -16,14 +16,13 @@ const PAD = 18;
 const GROUP_HEAD = 50;
 const ROW_GAP = 80;
 
-/** A node's height: its card's (card.ts), so the layout and the drawing agree. */
-export const nodeHeight = (n: DiagramNode) => cardHeight(cardOf(n));
-
 export interface Box { x: number; y: number; w: number; h: number }
 export type Side = "top" | "bottom" | "left" | "right";
 
-/** Positions for every node and group, absolute. */
-export function layout(model: DiagramModel): Map<string, Box> {
+/** Positions for every node and group, absolute, with the cards' heights at a level of detail. */
+export function layout(model: DiagramModel, level: Level = 3): Map<string, Box> {
+  // A node's height is its card's (card.ts), so the layout and the drawing agree.
+  const nodeHeight = (n: DiagramNode) => cardHeight(cardOf(n), level);
   const boxes = new Map<string, Box>();
   const members = (g: string) => model.nodes.filter((n) => n.group === g);
   const loose = (kind: DiagramNode["kind"]) => model.nodes.find((n) => n.kind === kind && n.group === null);

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { DiagramNode } from "../api";
-import { bandPath, cardHeight, cardOf, cloudPath, CLOUD_TOP, fitHeader, LINE_H, zoneOf, type Fit } from "./card";
+import { bandPath, cardHeight, cardOf, cloudPath, CLOUD_TOP, fitHeader, levelFor, LINE_H, rowsAt, zoneOf, type Fit } from "./card";
 
 const node = (n: Partial<DiagramNode> & Pick<DiagramNode, "kind" | "lines">): DiagramNode =>
   ({ id: n.kind, group: null, shape: "box", pending: false, ...n });
@@ -114,5 +114,40 @@ describe("paths", () => {
   });
   it("runs the band down the card's whole left edge", () => {
     expect(bandPath(80)).toContain("V72");
+  });
+});
+
+describe("levelFor", () => {
+  it("starts each level at its threshold, past the slack", () => {
+    expect(levelFor(0.5, 2)).toBe(1);
+    expect(levelFor(0.9, 1)).toBe(2);
+    expect(levelFor(1.3, 2)).toBe(3);
+  });
+  it("doesn't flicker around a threshold", () => {
+    // Just over 0.6 from level 1 stays 1; just under from level 2 stays 2.
+    expect(levelFor(0.62, 1)).toBe(1);
+    expect(levelFor(0.58, 2)).toBe(2);
+    expect(levelFor(1.22, 2)).toBe(2);
+    expect(levelFor(1.18, 3)).toBe(3);
+  });
+  it("jumps straight across both thresholds", () => {
+    expect(levelFor(2, 1)).toBe(3);
+    expect(levelFor(0.3, 3)).toBe(1);
+  });
+});
+
+describe("rowsAt", () => {
+  const host = cardOf(node({ kind: "host", group: "lan", name: "proxy", type: "proxy",
+                             lines: ["proxy, VM 116", "proxy, 10.1.1.10", "tcp 443, tcp 80", "not deployed"] }));
+  it("shows the header only at level 1", () => {
+    expect(rowsAt(host, 1)).toEqual({ mono: [], lines: [] });
+    expect(cardHeight(host, 1)).toBe(22 + LINE_H);
+  });
+  it("adds the addresses and ports at level 2", () => {
+    expect(rowsAt(host, 2)).toEqual({ mono: ["10.1.1.10"], lines: ["tcp 443, tcp 80"] });
+  });
+  it("shows everything at level 3", () => {
+    expect(rowsAt(host, 3).lines).toEqual(["tcp 443, tcp 80", "not deployed"]);
+    expect(cardHeight(host, 3)).toBe(22 + 4 * LINE_H);
   });
 });

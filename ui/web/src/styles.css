@@ -255,6 +255,10 @@ td.wrap { white-space: normal; }
 
 .graph-controls { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 4px; }
 .graph-controls button { min-width: 32px; padding: 4px 8px; background: var(--surface); }
+.graph-detail { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 8px; color: var(--muted); font-size: 0.85em; }
+.graph-detail select {
+  font: inherit; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text);
+}
 .graph-minimap {
   position: absolute; right: 10px; bottom: 10px; background: var(--surface);
   border: 1px solid var(--border); border-radius: 6px; cursor: pointer;

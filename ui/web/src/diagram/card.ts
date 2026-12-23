@@ -91,11 +91,53 @@ export function cardOf(n: DiagramNode): Card {
   }
 }
 
-export const cardRows = (c: Card) => 1 + c.mono.length + c.lines.length;
+/**
+ * How much a card shows (docs/plans/NETWORK-MAP-LOOK.md 2.2): 1, the header
+ * only; 2, with its addresses and its ports; 3, everything (and, from M5,
+ * the SERVICES and HARDWARE tiles).
+ */
+export type Level = 1 | 2 | 3;
+export const LEVELS: Level[] = [1, 2, 3];
+/** The zoom (d3-zoom's k) where level 2 and level 3 start. */
+export const LEVEL_AT: [number, number] = [0.6, 1.2];
+/** How far past a threshold the zoom must go before the level changes back, so it doesn't flicker. */
+export const LEVEL_SLACK = 0.05;
 
-/** The height of a node's card. */
-export function cardHeight(c: Card): number {
-  return 22 + cardRows(c) * LINE_H + (c.shape === "cloud" ? CLOUD_TOP : 0);
+/** The level for zoom k, given the level shown now. */
+export function levelFor(k: number, now: Level): Level {
+  const [two, three] = LEVEL_AT;
+  // A threshold is crossed upwards at t + slack and downwards at t - slack.
+  const up = (t: number) => k >= t + LEVEL_SLACK;
+  const down = (t: number) => k < t - LEVEL_SLACK;
+  let level = now;
+  if (level === 1 && up(two)) level = 2;
+  if (level === 2 && up(three)) level = 3;
+  if (level === 3 && down(three)) level = 2;
+  if (level === 2 && down(two)) level = 1;
+  // A jump across both thresholds at once (Fit, the buttons) lands where k says.
+  if (k >= three + LEVEL_SLACK) return 3;
+  if (k < two - LEVEL_SLACK) return 1;
+  return level;
+}
+
+/** A line of ports, which level 2 shows: "tcp 443, tcp 80". */
+const PORTS = /^(tcp|udp) \d+(, (tcp|udp) \d+)*$/;
+
+/** The rows a card shows below its header at a level. */
+export function rowsAt(c: Card, level: Level): { mono: string[]; lines: string[] } {
+  if (level === 1) return { mono: [], lines: [] };
+  if (level === 2) return { mono: c.mono, lines: c.lines.filter((l) => PORTS.test(l)) };
+  return { mono: c.mono, lines: c.lines };
+}
+
+export const cardRows = (c: Card, level: Level = 3) => {
+  const r = rowsAt(c, level);
+  return 1 + r.mono.length + r.lines.length;
+};
+
+/** The height of a node's card at a level. */
+export function cardHeight(c: Card, level: Level = 3): number {
+  return 22 + cardRows(c, level) * LINE_H + (c.shape === "cloud" ? CLOUD_TOP : 0);
 }
 
 /** Text width in a font, and cutting text to a width: measure.ts's Measurer, or a stub in tests. */

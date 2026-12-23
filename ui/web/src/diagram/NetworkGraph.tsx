@@ -7,13 +7,13 @@
 // opens a host's menu. uses: edges (docs/plans/completed/HOST-DEPENDENCIES.md) can be
 // hidden, and a host whose deploy would stop on one carries a badge.
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { select } from "d3-selection";
 import { zoom as d3zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from "d3-zoom";
 import { linkHorizontal, linkVertical } from "d3-shape";
 import type { DiagramEdge, DiagramModel, DiagramNode, HostState } from "../api";
 import { anchor, applyPins, bounds, edgeLabel, layout, LINE_H, sides, type Box, type Pins } from "./layout";
-import { bandPath, cardOf, cloudPath, CLOUD_TOP, fitHeader, HEAD_Y, TYPE_SEP, zoneOf, type Card } from "./card";
+import { bandPath, cardOf, cloudPath, CLOUD_TOP, fitHeader, HEAD_Y, levelFor, LEVELS, rowsAt, TYPE_SEP, zoneOf, type Card, type Level } from "./card";
 import { FONTS, loadMapFonts, measure } from "./measure";
 import { STATE_LABEL, stateOf } from "./state";
 import type { HostActivity } from "../RunConsole";
@@ -23,6 +23,9 @@ const FIT_PAD = 24;
 const MINI_W = 180;
 const MINI_H = 120;
 const GRID = 24;
+const DETAIL_KEY = "nixlab.detail";
+/** The Detail setting under the canvas: auto follows the zoom; compact and full lock level 1 or 3. */
+type Detail = "auto" | "compact" | "full";
 const vertical = linkVertical();
 const horizontal = linkHorizontal();
 
@@ -76,6 +79,15 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   const [transform, setTransform] = useState<ZoomTransform>(zoomIdentity);
   const transformRef = useRef<ZoomTransform>(zoomIdentity);
   transformRef.current = transform;
+  // Detail by zoom (card.ts): the level the zoom asks for, unless a level is locked.
+  const [autoLevel, setAutoLevel] = useState<Level>(2);
+  const [detail, setDetail] = useState<Detail>(() => {
+    const v = localStorage.getItem(DETAIL_KEY);
+    return v === "compact" || v === "full" ? v : "auto";
+  });
+  const level: Level = detail === "compact" ? 1 : detail === "full" ? 3 : autoLevel;
+  // Where the user last zoomed, on the screen: the level change keeps the card there in place.
+  const focusRef = useRef<[number, number] | null>(null);
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   // Counts font loads: the text is measured once the map's fonts are in (or
   // their wait times out), and measured again if they arrive late.
@@ -96,7 +108,9 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   const hasMenu = !!menuFor;
 
   const placed = useMemo(() => (dragPin ? { ...pins, [dragPin.id]: { x: dragPin.x, y: dragPin.y } } : pins), [pins, dragPin]);
-  const boxes = useMemo(() => applyPins(layout(model), model, placed), [model, placed]);
+  // One layout for each level; pins keep their x and y at every level.
+  const boxesAt = useMemo(() => new Map(LEVELS.map((l) => [l, applyPins(layout(model, l), model, placed)])), [model, placed]);
+  const boxes = boxesAt.get(level)!;
   const all = useMemo(() => bounds(boxes.values()), [boxes]);
   const byHost = useMemo(() => new Map(hosts.map((h) => [h.id, h])), [hosts]);
 
@@ -145,8 +159,16 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
       .filter((e: MouseEvent) => (!e.ctrlKey || e.type === "wheel") && !e.button
         && !(e.type !== "wheel" && movable.current && (e.target as Element | null)?.closest?.(".g-node")))
       .on("zoom", (e: { transform: ZoomTransform; sourceEvent: unknown }) => {
-        if (e.sourceEvent) moved.current = true;
+        const src = e.sourceEvent as { clientX?: number; clientY?: number } | null;
+        if (src) moved.current = true;
+        if (src && typeof src.clientX === "number") {
+          const r = svg.getBoundingClientRect();
+          focusRef.current = [src.clientX - r.left, src.clientY! - r.top];
+        } else if (!src) {
+          focusRef.current = null; // the buttons, keys and Fit zoom about the centre
+        }
         setTransform(e.transform);
+        setAutoLevel((now) => levelFor(e.transform.k, now));
       });
     select(svg).call(z).on("dblclick.zoom", null);
     zoomRef.current = z;
@@ -156,15 +178,54 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
     };
   }, []);
 
+  // The level last drawn, and whether Fit is changing it (Fit places the view itself).
+  const shownLevel = useRef(level);
+  const skipAnchor = useRef(false);
+
+  // Fit sizes the view from level 2, then centres the level that zoom shows.
   const fit = useCallback(() => {
     const z = zoomRef.current;
-    if (!z || !all || !size) return;
-    const k = Math.max(SCALE[0], Math.min(1.25, (size.w - 2 * FIT_PAD) / all.w, (size.h - 2 * FIT_PAD) / all.h));
-    const x = (size.w - all.w * k) / 2 - all.x * k;
-    const y = (size.h - all.h * k) / 2 - all.y * k;
+    const mid = bounds(boxesAt.get(2)!.values());
+    if (!z || !mid || !size) return;
+    const k = Math.max(SCALE[0], Math.min(1.25, (size.w - 2 * FIT_PAD) / mid.w, (size.h - 2 * FIT_PAD) / mid.h));
+    const shown = detail === "compact" ? 1 : detail === "full" ? 3 : levelFor(k, 2);
+    const b = bounds(boxesAt.get(shown)!.values())!;
+    const x = (size.w - b.w * k) / 2 - b.x * k;
+    const y = (size.h - b.h * k) / 2 - b.y * k;
     moved.current = false;
+    skipAnchor.current = shown !== level;
     select(svgRef.current!).call(z.transform, zoomIdentity.translate(x, y).scale(k));
-  }, [all, size]);
+  }, [boxesAt, size, detail, level]);
+
+  // When the level changes, the cards change height and the rows move. Keep
+  // the card nearest where the user zoomed (or the middle of the view) where
+  // it was on the screen, so the view doesn't jump.
+  useLayoutEffect(() => {
+    const from = shownLevel.current;
+    shownLevel.current = level;
+    const skip = skipAnchor.current;
+    skipAnchor.current = false;
+    const z = zoomRef.current;
+    if (from === level || skip || !z || !size) return;
+    const t = transformRef.current;
+    const [fx, fy] = t.invert(focusRef.current ?? [size.w / 2, size.h / 2]);
+    const before = boxesAt.get(from)!;
+    let id: string | null = null;
+    let best = Infinity;
+    for (const n of model.nodes) {
+      const b = before.get(n.id);
+      if (!b) continue;
+      const d = Math.hypot(b.x + b.w / 2 - fx, b.y + b.h / 2 - fy);
+      if (d < best) { best = d; id = n.id; }
+    }
+    const a = id && before.get(id);
+    const b = id && boxes.get(id);
+    if (!a || !b) return;
+    const dx = b.x + b.w / 2 - (a.x + a.w / 2);
+    const dy = b.y + b.h / 2 - (a.y + a.h / 2);
+    if (dx || dy) select(svgRef.current!).call(z.translateBy, -dx, -dy);
+    // Only the level matters here; the boxes are read as they are when it changes.
+  }, [level]);
 
   // Fit on a new network, and when the box changes size (a panel opening
   // beside it) unless the user has moved the view; not on every reload of
@@ -337,7 +398,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
                        last={n.host ? lastDeploy?.get(n.host) : undefined}
                        onDragStart={onPinsChange ? startNodeDrag : undefined}
                        onMenu={hasMenu && n.host && selectable(n) ? (x, y) => openMenu(n.host!, x, y) : undefined}
-                       selected={!!n.host && n.host === selected} dim={(!!near && !near.nodes.has(n.id)) || (!!matches && !matches.has(n.id))}
+                       level={level} selected={!!n.host && n.host === selected} dim={(!!near && !near.nodes.has(n.id)) || (!!matches && !matches.has(n.id))}
                        onActivate={activate} onHover={setHoverNode} />
           );
         })}
@@ -358,7 +419,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
       </>
     );
     // activate only closes over onSelect, a state setter on the page.
-  }, [model, boxes, byHost, known, selected, near, hoverEdge, uid, activity, marks, drop, matches, dragPin, overlay, lastDeploy, hasMenu, onPinsChange, pins, showUses, fonts]);
+  }, [model, boxes, byHost, known, selected, near, hoverEdge, uid, activity, marks, drop, matches, dragPin, overlay, lastDeploy, hasMenu, onPinsChange, pins, showUses, fonts, level]);
 
   return (
     <div className="graph network-graph" ref={boxRef}>
@@ -387,7 +448,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
         </defs>
         <rect width="100%" height="100%" fill={`url(#${uid}-grid)`} aria-hidden="true" />
         {/* Nothing is drawn until the text can be measured in the map's fonts. */}
-        <g transform={transform.toString()}>{fonts > 0 && content}</g>
+        <g className={`g-level-${level}`} transform={transform.toString()}>{fonts > 0 && content}</g>
       </svg>
       <div className="graph-controls">
         <button type="button" onClick={() => zoomBy(1.25)} title="Zoom in (+)" aria-label="Zoom in">+</button>
@@ -402,6 +463,19 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
                   onClick={() => setShowUses((s) => { localStorage.setItem("nixlab.showUses", s ? "hidden" : "shown"); return !s; })}
                   title="Show or hide what each host uses (its uses: entries)">Uses</button>
         )}
+        <label className="graph-detail" title="How much each card shows. Auto changes it with the zoom.">
+          <span>Detail</span>
+          <select value={detail} onChange={(e) => {
+            const v = e.target.value as Detail;
+            localStorage.setItem(DETAIL_KEY, v);
+            focusRef.current = null;
+            setDetail(v);
+          }}>
+            <option value="auto">Auto</option>
+            <option value="compact">Compact</option>
+            <option value="full">Full</option>
+          </select>
+        </label>
         {onPinsChange && Object.keys(pins).length > 0 && (
           <button type="button" onClick={() => { onPinsChange({}); moved.current = false; }}
                   title="Put every host back in its place in the grid">Re-layout</button>
@@ -434,7 +508,8 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   );
 }
 
-function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover, activity, mark, extra = "", last, onDragStart, onMenu }: {
+function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover, activity, mark, extra = "", last, onDragStart, onMenu, level }: {
+  level: Level;
   last?: LastDeploy;
   onDragStart?: (n: DiagramNode, e: React.PointerEvent) => void;
   onMenu?: (clientX: number, clientY: number) => void;
@@ -482,7 +557,7 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
         ? <path className="g-body" d={cloudPath(box.w, box.h)} />
         : <rect className="g-body" width={box.w} height={box.h} rx={card.shape === "pill" ? box.h / 2 : 8} />}
       {card.shape === "card" && <path className="g-band" d={bandPath(box.h)} />}
-      <CardText card={card} w={box.w} state={state} dot={node.deployed !== undefined} />
+      <CardText card={card} w={box.w} state={state} dot={node.deployed !== undefined} level={level} />
       {mark && (
         <g className={`g-mark mark-${mark}`} transform={`translate(${box.w - 8},${-8})`}>
           <rect x={-MARK_W[mark]} width={MARK_W[mark]} height={16} rx={8} />
@@ -500,7 +575,8 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
 }
 
 /** A card's text (card.ts): the header, then the mono lines, then the rest. Centred in a pill or the cloud. */
-function CardText({ card, w, state, dot }: { card: Card; w: number; state: string; dot: boolean }) {
+function CardText({ card, w, state, dot, level }: { card: Card; w: number; state: string; dot: boolean; level: Level }) {
+  const rows = rowsAt(card, level);
   const centred = card.shape !== "card" && card.shape !== "plain";
   const top = card.shape === "cloud" ? CLOUD_TOP : 0;
   const pad = 14;
@@ -524,11 +600,11 @@ function CardText({ card, w, state, dot }: { card: Card; w: number; state: strin
         {head.type && <tspan className="g-type">{TYPE_SEP}{head.type}</tspan>}
       </text>
       {card.vm && !centred && <text className="g-vm" x={w - pad} y={y(0)} textAnchor="end">{card.vm}</text>}
-      {card.mono.map((l, i) => (
+      {rows.mono.map((l, i) => (
         <text key={`m${i}`} className="g-mono" x={x} y={y(1 + i)} textAnchor={anchor}>{cut(l, inner, FONTS.mono)}</text>
       ))}
-      {card.lines.map((l, i) => (
-        <text key={`l${i}`} className="g-line" x={x} y={y(1 + card.mono.length + i)} textAnchor={anchor}>{cut(l, inner)}</text>
+      {rows.lines.map((l, i) => (
+        <text key={`l${i}`} className="g-line" x={x} y={y(1 + rows.mono.length + i)} textAnchor={anchor}>{cut(l, inner)}</text>
       ))}
     </>
   );
