@@ -149,6 +149,11 @@ td.wrap { white-space: normal; }
 .dot.state-missing { background: transparent; border: 1.5px dashed var(--missing); }
 .dot.state-unknown { background: var(--missing); opacity: 0.5; }
 
+/* The map's fonts, bundled under public/fonts (see its README for sources and licences). */
+@font-face { font-family: "Fira Sans"; font-weight: 400; font-style: normal; font-display: swap; src: url("/fonts/FiraSans-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Fira Sans"; font-weight: 600; font-style: normal; font-display: swap; src: url("/fonts/FiraSans-SemiBold.woff2") format("woff2"); }
+@font-face { font-family: "Fira Code"; font-weight: 400; font-style: normal; font-display: swap; src: url("/fonts/FiraCode-Regular.woff2") format("woff2"); }
+
 /* Topology (diagram/NetworkGraph.tsx) */
 /* The map's palette (docs/plans/NETWORK-MAP-LOOK.md 2.1), one set per mode. Inside the map the
    general tokens point at it, so the .g-* rules, the buttons, search, minimap and menu over the
@@ -175,7 +180,9 @@ td.wrap { white-space: normal; }
 .network-graph {
   --bg: var(--map-bg); --surface: var(--map-panel); --code-bg: var(--map-chip); --border: var(--map-border);
   --text: var(--map-text); --muted: var(--map-muted); --accent: var(--map-selection);
-  color: var(--text);
+  --map-font: "Fira Sans", system-ui, sans-serif;
+  --mono: "Fira Code", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color: var(--text); font-family: var(--map-font);
 }
 .graph {
   position: relative; height: min(72vh, 760px); min-height: 420px;
