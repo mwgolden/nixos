@@ -56,7 +56,9 @@ Reuse these before writing new CSS:
 | Tables | `.table-wrap` > `table`. `td.num`, `td.wrap`, `td.row-actions`, `tr.selected` |
 | Forms | `.field-grid` > `.field` (a `label` in mono with the setting's name, then the input, then a `small` hint) |
 | Buttons | plain `button`; `button.danger` for anything destructive; `.small-button` in tables; `a.button-link` for a link that looks like a button; `.actions` for a row of them |
-| Tabs | `.tabs` with `button[aria-selected]` |
+| Tabs | `.tabs` with `button[aria-selected]`, or `a.tab-link[aria-selected]` when each tab has its own route (Admin, Templates) |
+| A step page (a change shown in groups before it's written, then a release) | `.step-page` with `.group-card` (`.warn-group` for the group that needs a choice, `.group-head`, `.group-row`, `.choices` > `.choice` radios), `.step-actions` for its buttons, and `ReleaseSteps` from `ReleaseSteps.tsx` after the save (Templates: `MakeDefault.tsx`, `MoveHosts.tsx`) |
+| What needs attention, in order | `.attention` (`.attention-head`, `.attention-steps` > `.attention-step` with `.step-number`, `.step-text`, `.step-action`), and `.quiet-card` for a lesser notice with its own buttons |
 | Code and output | `pre.yaml`, `pre.snippet`, `pre.output`, `pre.diff` (`.add`, `.del`, `.hunk`) |
 | Modal | the native `<dialog className="confirm">` with `showModal()`, or `.overlay` > `.dialog-box` for big content |
 
@@ -88,7 +90,7 @@ Write in the same voice as the READMEs: short, plain sentences that say what is 
 
 - **Buttons** are verbs with their object: "Deploy host", "Make release", "Unseal".
 - **Errors** say what happened, why if it's known, and what to do: "nats.yaml changed on disk since you opened it. Reload to see the new version." Show the server's message, not just the status code.
-- **Disabled controls** carry a `title` saying how to enable them.
+- **Disabled controls** carry a `title` saying how to enable them. Where a control is locked as a rule rather than for a moment (Allow destroy off, a kept ISO), also say why in `.muted.small` text beside it, or put that text in its place.
 - **Don't** use exclamation marks, "Oops", "Successfully", or jargon the user didn't write. Name hosts as `<network>.<host>` when it could be ambiguous.
 
 ## Accessibility
