@@ -435,6 +435,9 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
               Update hosts on {t.name}…
             </button>
           )}
+          {!t.default && t.state?.usable && (
+            <a className="button-link" href={`#/templates/default/${encodeURIComponent(t.name)}`}>Make default…</a>
+          )}
           <button onClick={onEdit} disabled={starting}>Edit settings…</button>
           <button onClick={onPin} disabled={starting}>Update pin…</button>
           {exists && (
