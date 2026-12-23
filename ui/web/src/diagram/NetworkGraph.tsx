@@ -19,6 +19,8 @@ import type { DiagramEdge, DiagramModel, DiagramNode, HostState } from "../api";
 import { anchor, applyPins, bounds, edgeLabel, layout, LINE_H, sides, type Box, type Pins } from "./layout";
 import { bandPath, cardOf, cloudPath, CLOUD_TOP, fitHeader, HEAD_Y, levelFor, LEVELS, rowsAt, TYPE_SEP, zoneOf, type Card, type Level } from "./card";
 import { FONTS, loadMapFonts, measure } from "./measure";
+import { longestSegment, pathOf } from "./route";
+import { linkTraces } from "./traces";
 import { STATE_LABEL, stateOf } from "./state";
 import type { HostActivity } from "../RunConsole";
 
@@ -117,6 +119,8 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   const boxesAt = useMemo(() => new Map(LEVELS.map((l) => [l, applyPins(layout(model, l), model, placed)])), [model, placed]);
   const boxes = boxesAt.get(level)!;
   const all = useMemo(() => bounds(boxes.values()), [boxes]);
+  // The network's links as traces between ports (traces.ts); a dragged node's fall back to elbows.
+  const net = useMemo(() => linkTraces(model, boxes, new Set(Object.keys(placed))), [model, boxes, placed]);
   const byHost = useMemo(() => new Map(hosts.map((h) => [h.id, h])), [hosts]);
 
   // Drop targets are found in the layout's boxes under the zoom, not in the DOM.
@@ -354,6 +358,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   const content = useMemo(() => {
     const paths = model.edges.map((e, i) => {
       if (e.kind === "uses" && !showUses) return null;
+      if (e.kind === "link") return null; // drawn as traces
       const a = boxes.get(e.from);
       const b = boxes.get(e.to);
       if (!a || !b) return null;
@@ -366,6 +371,23 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
     const edgeClass = (e: DiagramEdge, i: number) =>
       `g-edge edge-${e.kind}${hoverEdge === i || near?.edges.has(i) ? " hot" : ""}${near && !near.edges.has(i) ? " dim" : ""}`;
     const marker = (e: DiagramEdge) => (e.kind === "link" ? undefined : `url(#${uid}-${e.kind})`);
+    const traceClass = (zone: string, edge: number, node?: string) => {
+      const hot = (edge >= 0 && (hoverEdge === edge || !!near?.edges.has(edge))) || (!!node && hoverNode === node);
+      return `g-trace zone-${zone}${hot ? " hot" : ""}${near && !hot ? " dim" : ""}`;
+    };
+    const hoverTrace = (edge: number) => edge >= 0 ? {
+      onMouseEnter: () => setHoverEdge(edge), onMouseLeave: () => setHoverEdge(null),
+    } : {};
+    // A link edge's label sits on the longest run of its traces.
+    const linkLabelAt = new Map<number, [number, number]>();
+    for (const t of net.traces) {
+      const seg = t.edge >= 0 && !t.node ? longestSegment(t.route.points) : null;
+      if (seg && !linkLabelAt.has(t.edge)) linkLabelAt.set(t.edge, [(seg[0][0] + seg[1][0]) / 2, (seg[0][1] + seg[1][1]) / 2]);
+    }
+    const labelled = [
+      ...paths.filter((p) => !!p).map((p) => ({ e: p!.e, i: p!.i, mid: p!.mid })),
+      ...[...linkLabelAt].map(([i, mid]) => ({ e: model.edges[i], i, mid })),
+    ];
 
     return (
       <>
@@ -380,6 +402,28 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
                   {cut(l, b.w - 28, i === 0 ? FONTS.group : FONTS.line)}
                 </text>
               ))}
+            </g>
+          );
+        })}
+        {net.buses.map((bus) => {
+          const d = `M${bus.x1},${bus.y} H${bus.x2}`;
+          return (
+            <g key={`bus${bus.group}`} className={`${traceClass(bus.zone, bus.edge)} g-bus`} {...hoverTrace(bus.edge)}>
+              {bus.edge >= 0 && <title>{edgeLabel(model.edges[bus.edge])}</title>}
+              <path className="g-edge-hit" d={d} />
+              <path className="g-trace-under" d={d} />
+              <path className="g-trace-line" d={d} />
+            </g>
+          );
+        })}
+        {net.traces.map((t) => {
+          const d = pathOf(t.route.points);
+          return (
+            <g key={t.id} className={traceClass(t.zone, t.edge, t.node)} {...hoverTrace(t.edge)}>
+              {t.edge >= 0 && model.edges[t.edge].lines.length > 0 && <title>{edgeLabel(model.edges[t.edge])}</title>}
+              <path className="g-edge-hit" d={d} />
+              <path className="g-trace-under" d={d} />
+              <path className="g-trace-line" d={d} />
             </g>
           );
         })}
@@ -407,8 +451,17 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
                        onActivate={activate} onHover={setHoverNode} />
           );
         })}
-        {paths.map((p) => {
-          if (!p || !p.e.lines.length) return null;
+        {net.ports.map((p) => {
+          const label = (p.role === "nic" ? level === 3 : level >= 2) && p.label;
+          return (
+            <g key={p.id} className={`g-port zone-${p.zone}${near && !near.nodes.has(p.node) ? " dim" : ""}`} aria-hidden="true">
+              <rect className="g-jack" x={p.x - 6} y={p.y - 3} width={12} height={6} rx={1.5} />
+              {label && <text className="g-port-label" x={p.x + 9} y={p.side === "top" ? p.y - 6 : p.y + 13}>{label}</text>}
+            </g>
+          );
+        })}
+        {labelled.map((p) => {
+          if (!p.e.lines.length) return null;
           const show = p.e.kind === "link" || hoverEdge === p.i || near?.edges.has(p.i);
           if (!show) return null;
           const text = edgeLabel(p.e);
@@ -424,7 +477,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
       </>
     );
     // activate only closes over onSelect, a state setter on the page.
-  }, [model, boxes, byHost, known, selected, near, hoverEdge, uid, activity, marks, drop, matches, dragPin, overlay, lastDeploy, hasMenu, onPinsChange, pins, showUses, fonts, level]);
+  }, [model, boxes, byHost, known, selected, near, hoverEdge, hoverNode, uid, activity, marks, drop, matches, dragPin, overlay, lastDeploy, hasMenu, onPinsChange, pins, showUses, fonts, level, net]);
 
   return (
     <div className="graph network-graph" ref={boxRef}>

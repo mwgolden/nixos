@@ -19,6 +19,7 @@ const PAD = 18;
 const GROUP_HEAD = 62; // the title, its line, and the bus under them
 /** A group's bus, from the group's top: under the title and its line, 12px above the first row. */
 export const BUS_Y = GROUP_HEAD - 12;
+const BUS_INSET = 8;
 const ROW_GAP = 80;
 
 export interface Box { x: number; y: number; w: number; h: number }
@@ -230,7 +231,8 @@ export function portsOf(model: DiagramModel, boxes: Map<string, Box>): { ports: 
       if (gb && below.length) y = Math.round((gb.y + gb.h + Math.min(...below)) / 2);
       feed = gw ? `${gw.id}:out` : null;
     }
-    buses.push({ group: g.id, zone, y, x1: b.x + PAD, x2: b.x + b.w - PAD, feed });
+    // Inset less than the cards, so a drop can run in the margin beside the first or last column.
+    buses.push({ group: g.id, zone, y, x1: b.x + BUS_INSET, x2: b.x + b.w - BUS_INSET, feed });
   }
   return { ports, buses };
 }

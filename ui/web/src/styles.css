@@ -211,11 +211,11 @@ td.wrap { white-space: normal; }
 
 .g-node .g-body { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
 /* Cards (card.ts): the zone band on the left edge, name · type, the VM ID, mono addresses. */
-.g-node { --zone: var(--zone-other); }
-.g-node.zone-upstream { --zone: var(--zone-upstream); }
-.g-node.zone-lan { --zone: var(--zone-lan); }
-.g-node.zone-dmz { --zone: var(--zone-dmz); }
-.g-node.zone-vpn { --zone: var(--zone-vpn); }
+.g-node, .g-trace, .g-port { --zone: var(--zone-other); }
+.network-graph .zone-upstream { --zone: var(--zone-upstream); }
+.network-graph .zone-lan { --zone: var(--zone-lan); }
+.network-graph .zone-dmz { --zone: var(--zone-dmz); }
+.network-graph .zone-vpn { --zone: var(--zone-vpn); }
 .g-band { fill: none; stroke: var(--zone); stroke-width: 3; stroke-linecap: round; }
 .g-node .g-title { font-weight: 600; }
 .g-node .g-type { font-weight: 400; fill: var(--muted); }
@@ -240,6 +240,19 @@ td.wrap { white-space: normal; }
 .g-dot.state-missing { fill: none; stroke: var(--missing); stroke-width: 1.5; stroke-dasharray: 2 2; }
 .g-dot.state-unknown { fill: var(--missing); opacity: 0.5; }
 
+/* Links as traces (traces.ts): solid, in the zone's colour, over a knock-out stroke of the canvas, so crossings read as gaps. */
+.g-trace-line, .g-trace-under { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.g-trace-under { stroke: var(--map-bg); stroke-width: 9; }
+.g-trace-line { stroke: var(--zone); stroke-width: 3; }
+.g-bus .g-trace-line { stroke-width: 3.5; }
+.g-trace.hot .g-trace-line { stroke-width: 4.5; }
+.g-trace.dim, .g-port.dim { opacity: 0.25; }
+/* Ports: a jack on the card's edge in its zone's colour, and its interface name beside it. */
+.g-jack { fill: var(--zone); stroke: var(--map-bg); stroke-width: 1.5; }
+.graph-svg .g-port-label { font-family: var(--mono); font-size: 9.5px; fill: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .g-trace, .g-port { transition: opacity 0.12s; }
+}
 .g-edge-line { fill: none; }
 .g-edge-hit { fill: none; stroke: transparent; stroke-width: 12; }
 .g-edge.edge-link .g-edge-line { stroke: var(--edge-link); stroke-width: 2; }
