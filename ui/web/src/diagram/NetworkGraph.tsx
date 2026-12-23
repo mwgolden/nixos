@@ -17,6 +17,7 @@ import { zoom as d3zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } f
 import type { DiagramEdge, DiagramModel, DiagramNode, HostState } from "../api";
 import { applyPins, bounds, edgeLabel, layout, LINE_H, type Box, type Pins } from "./layout";
 import { bandPath, cardOf, cloudPath, CLOUD_TOP, fitHeader, HEAD_Y, levelFor, LEVELS, rowsAt, TYPE_SEP, zoneOf, type Card, type Level } from "./card";
+import { iconFor, type Icon } from "./icons";
 import { FONTS, loadMapFonts, measure } from "./measure";
 import { layoutLabels } from "./labels";
 import { pathOf } from "./route";
@@ -610,7 +611,7 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
         ? <path className="g-body" d={cloudPath(box.w, box.h)} />
         : <rect className="g-body" width={box.w} height={box.h} rx={card.shape === "pill" ? box.h / 2 : 8} />}
       {card.shape === "card" && <path className="g-band" d={bandPath(box.h)} />}
-      <CardText card={card} w={box.w} state={state} dot={node.deployed !== undefined} level={level} />
+      <CardText card={card} w={box.w} state={state} dot={node.deployed !== undefined} level={level} icon={iconFor(node)} />
       {mark && (
         <g className={`g-mark mark-${mark}`} transform={`translate(${box.w - 8},${-8})`}>
           <rect x={-pillW(MARK_TEXT[mark])} width={pillW(MARK_TEXT[mark])} height={16} rx={8} />
@@ -628,38 +629,77 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
 }
 
 /** A card's text (card.ts): the header, then the mono lines, then the rest. Centred in a pill or the cloud. */
-function CardText({ card, w, state, dot, level }: { card: Card; w: number; state: string; dot: boolean; level: Level }) {
+/**
+ * A card's text (card.ts): the header — its icon (icons.ts) on a tile, name · type, then the state dot
+ * and VM ID on the right — then the mono lines and the rest, under the name. A pill centres its icon and
+ * name; the cloud, whose shape is its icon, centres its text.
+ */
+function CardText({ card, w, state, dot, level, icon }: { card: Card; w: number; state: string; dot: boolean; level: Level; icon: Icon }) {
   const rows = rowsAt(card, level);
-  const centred = card.shape !== "card" && card.shape !== "plain";
+  const centred = card.shape === "pill" || card.shape === "cloud";
   const top = card.shape === "cloud" ? CLOUD_TOP : 0;
   const pad = 14;
-  // The cloud's lobes leave less room for text than its box.
-  const inner = card.shape === "cloud" ? w * 0.8 : w - 2 * pad;
-  const x = centred ? w / 2 : pad;
-  const anchor = centred ? "middle" : undefined;
   const y = (row: number) => top + HEAD_Y + row * LINE_H;
+  const anchor = centred ? "middle" : undefined;
 
-  const vmW = card.vm ? measure.width(card.vm, FONTS.vm) + 8 : 0;
-  const titleX = dot && !centred ? 27 : x;
-  const head = fitHeader(measure, card.name, centred ? undefined : card.type,
-                         centred ? inner : w - titleX - pad - vmW, FONTS.title, FONTS.line);
+  if (centred) {
+    // The cloud's lobes leave less room for text than its box.
+    const inner = card.shape === "cloud" ? w * 0.8 : w - 2 * pad;
+    const withIcon = card.shape === "pill";
+    const name = fitHeader(measure, card.name, undefined, inner - (withIcon ? ICON_GAP : 0), FONTS.title, FONTS.line).name;
+    const nameW = measure.width(name, FONTS.title);
+    const start = w / 2 - (nameW + (withIcon ? ICON_GAP : 0)) / 2;
+    return (
+      <>
+        {withIcon && <CardIcon icon={icon} x={start} y={y(0) - 12} />}
+        <text className="g-title" x={withIcon ? start + ICON_GAP : w / 2} y={y(0)} textAnchor={withIcon ? undefined : "middle"}>{name}</text>
+        {rows.mono.map((l, i) => <text key={`m${i}`} className="g-mono" x={w / 2} y={y(1 + i)} textAnchor={anchor}>{cut(l, inner, FONTS.mono)}</text>)}
+        {rows.lines.map((l, i) => (
+          <text key={`l${i}`} className="g-line" x={w / 2} y={y(1 + rows.mono.length + i)} textAnchor={anchor}>{cut(l, inner)}</text>
+        ))}
+      </>
+    );
+  }
+
+  const x = TEXT_X;
+  const inner = w - x - pad;
+  const vmW = card.vm ? measure.width(card.vm, FONTS.vm) : 0;
+  const dotX = w - pad - (card.vm ? vmW + 10 : 4);
+  const right = (card.vm ? vmW + 8 : 0) + (dot ? 14 : 0);
+  const head = fitHeader(measure, card.name, card.type, w - x - pad - right, FONTS.title, FONTS.line);
   return (
     <>
-      {dot && !centred && (state === "stopped"
-        ? <rect className={`g-dot state-${state}`} x={11.5} y={14.5} width={9} height={9} rx={1.5} />
-        : <circle className={`g-dot state-${state}`} cx={16} cy={19} r={4.5} />)}
-      <text className="g-title" x={titleX} y={y(0)} textAnchor={anchor}>
+      <rect className="g-icon-tile" x={8} y={y(0) - 16} width={22} height={22} rx={5} />
+      <CardIcon icon={icon} x={11} y={y(0) - 13} />
+      <text className="g-title" x={x} y={y(0)}>
         {head.name}
         {head.type && <tspan className="g-type">{TYPE_SEP}{head.type}</tspan>}
       </text>
-      {card.vm && !centred && <text className="g-vm" x={w - pad} y={y(0)} textAnchor="end">{card.vm}</text>}
+      {dot && (state === "stopped"
+        ? <rect className={`g-dot state-${state}`} x={dotX - 4.5} y={y(0) - 8.5} width={9} height={9} rx={1.5} />
+        : <circle className={`g-dot state-${state}`} cx={dotX} cy={y(0) - 4} r={4.5} />)}
+      {card.vm && <text className="g-vm" x={w - pad} y={y(0)} textAnchor="end">{card.vm}</text>}
       {rows.mono.map((l, i) => (
-        <text key={`m${i}`} className="g-mono" x={x} y={y(1 + i)} textAnchor={anchor}>{cut(l, inner, FONTS.mono)}</text>
+        <text key={`m${i}`} className="g-mono" x={x} y={y(1 + i)}>{cut(l, inner, FONTS.mono)}</text>
       ))}
       {rows.lines.map((l, i) => (
-        <text key={`l${i}`} className="g-line" x={x} y={y(1 + rows.mono.length + i)} textAnchor={anchor}>{cut(l, inner)}</text>
+        <text key={`l${i}`} className="g-line" x={x} y={y(1 + rows.mono.length + i)}>{cut(l, inner)}</text>
       ))}
     </>
+  );
+}
+
+/** Where a card's text starts: past its icon tile. */
+const TEXT_X = 38;
+/** An icon and the gap after it, before a pill's name. */
+const ICON_GAP = 22;
+
+/** A node's icon, 16 × 16 at x, y: a glyph stroked in the zone's colour. */
+function CardIcon({ icon, x, y }: { icon: Icon; x: number; y: number }) {
+  return (
+    <g className="g-icon" transform={`translate(${x},${y})`} aria-hidden="true">
+      <path d={icon.d} />
+    </g>
   );
 }
 
