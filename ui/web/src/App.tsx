@@ -53,7 +53,7 @@ export function App() {
   if (!session.signed_in) {
     return (
       <div className="shell">
-        <header className="top"><span className="brand">nixlab</span><span className="switch" /><ThemeSwitch /></header>
+        <header className="top"><span className="brand">nixlab</span><div className="top-tools"><ThemeSwitch /></div></header>
         <main><LoginPage session={session} onSignedIn={setSession} /></main>
       </div>
     );
@@ -77,13 +77,15 @@ export function App() {
           <a href="#/ssh" aria-current={route[0] === "ssh" ? "page" : undefined}>SSH certificates</a>
           <a href="#/admin" aria-current={["admin", "secrets", "accounts", "remote"].includes(route[0]) ? "page" : undefined}>Admin</a>
         </nav>
-        <OpenBaoStatus />
-        {session.role === "admin" ? <DestroySwitch /> : <span className="switch" />}
-        <ThemeSwitch />
-        <span className="who">
-          {session.user} <span className="muted small">{session.role}</span>
-          <button className="small-button" onClick={logout}>Log out</button>
-        </span>
+        <div className="top-tools">
+          <OpenBaoStatus />
+          {session.role === "admin" && <DestroySwitch />}
+          <ThemeSwitch />
+          <span className="who">
+            {session.user} <span className="muted small">{session.role}</span>
+            <button className="small-button" onClick={logout}>Log out</button>
+          </span>
+        </div>
       </header>
       <main>
         {route[0] === "networks" && route[1] && route[2] === "edit" ? (
