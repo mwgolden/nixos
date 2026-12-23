@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { adopted, card, host, sample } from "./templates.fixture";
 import {
-  ago, attention, buildEnvironment, canMove, daysText, defaultSplit, filterHosts, hostFilters, hostNextStep, hostState, moveTarget,
+  ago, attention, buildEnvironment, groupSnapshots, canMove, daysText, defaultSplit, filterHosts, hostFilters, hostNextStep, hostState, moveTarget,
   newerTemplate, outsideHosts, releaseKey, retireBlockers, selectionActions, templateNextStep,
 } from "./templates";
 
@@ -187,5 +187,12 @@ describe("build environment", () => {
     expect(buildEnvironment(d).text).toBe("low space");
     d.prerequisites = { ok: false, items: [{ ok: false, text: "nix" }, { ok: false, text: "qemu" }] };
     expect(buildEnvironment(d).text).toBe("2 missing");
+  });
+});
+
+describe("snapshots", () => {
+  it("keeps a host's snapshots together, oldest first", () => {
+    const rows = [{ h: "home.ws", taken: 3 }, { h: "nixlab", taken: 1 }, { h: "home.ws", taken: 2 }, { h: "nixlab", taken: 4 }];
+    expect(groupSnapshots(rows, (r) => r.h).map((r) => `${r.h}@${r.taken}`)).toEqual(["nixlab@1", "nixlab@4", "home.ws@2", "home.ws@3"]);
   });
 });

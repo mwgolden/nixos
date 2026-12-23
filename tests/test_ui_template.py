@@ -495,7 +495,9 @@ class Snapshots(TemplateTestCase):
     def template(self, vms):
         proxmox, self.api = make_proxmox(self.repo, vms)
         self.api.snapshots = {
-            304: [{"name": "nixlab-pre-nixos-2611-202612010000", "snaptime": NOW - 20 * DAY, "description": "a move"},
+            304: [{"name": "nixlab-pre-nixos-2611-202612010000", "snaptime": NOW - 20 * DAY,
+                   "description": "nixlab: before moving ws from nixos-2605\n(26.05) to nixos-2611 (26.11),\ngeneration 13. "
+                                  "Run 20261201-0000-abcd."},
                   {"name": "before-my-change", "snaptime": NOW - 30 * DAY}],  # someone else's
             305: [{"name": "nixlab-pre-nixos-2611-202612200000", "snaptime": NOW - 2 * DAY}],
             110: [{"name": "nixlab-pre-x-202601010000", "snaptime": NOW - 99 * DAY}],  # the template: never listed
@@ -509,6 +511,17 @@ class Snapshots(TemplateTestCase):
         self.assertEqual(out["old_days"], 14)
         self.assertNotIn(("snapshot", 110), self.api.calls)
         self.assertNotIn(("snapshot", 301), self.api.calls)  # not the project's
+
+    def test_the_move_from_its_description_or_name(self):
+        out = self.template(TAGGED).snapshots(now=NOW)
+        ws, db = out["snapshots"]
+        self.assertEqual((ws["from"], ws["to"], ws["generation"]), ("nixos-2605", "nixos-2611", 13))
+        self.assertEqual((db["from"], db["to"], db["generation"]), (None, "nixos-2611", None))  # no description
+
+    def test_a_host_on_its_channel(self):
+        from ui.server.template import _snapshot_move
+        self.assertEqual(_snapshot_move("x", "nixlab: before moving nixlab from its channel (26.05) to nixos-2605 (26.05), "
+                                             "generation 12. Run r.")["from"], "its channel")
 
     def test_a_vm_not_in_the_files(self):
         vms = [dict(v, name="renamed") if v["vmid"] == 305 else v for v in TAGGED]

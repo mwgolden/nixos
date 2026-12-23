@@ -28,6 +28,24 @@ def _tags(vm):
     return [t for t in re.split(r"[;, ]+", str(vm.get("tags") or "")) if t]
 
 
+_MOVE_DESCRIPTION = re.compile(r"from (?P<from>.+?) \((?P<from_release>[^)]*)\) to (?P<to>\S+) "
+                               r"\((?P<to_release>[^)]*)\), generation (?P<generation>\d+)")
+_MOVE_NAME = re.compile(r"^nixlab-pre-(?P<to>.+)-\d{12}$")
+
+
+def _snapshot_move(name, description):
+    """{from, to, generation} of a move's snapshot, from the description
+    move-snapshot.yml writes ("before moving gitea from nixos-2605 (26.05)
+    to nixos-2611 (26.11), generation 13"), else to from its name; None
+    where neither says. from is "its channel" for a host that had no
+    template."""
+    found = _MOVE_DESCRIPTION.search(" ".join(str(description or "").split()))
+    if found:
+        return {"from": found["from"], "to": found["to"], "generation": int(found["generation"])}
+    named = _MOVE_NAME.match(str(name or ""))
+    return {"from": None, "to": named["to"] if named else None, "generation": None}
+
+
 def _tagged(vm, prefix):
     return next((t[len(prefix):] for t in _tags(vm) if t.startswith(prefix)), None)
 
@@ -431,7 +449,8 @@ class Template:
         for snap in found:
             vm = by_id[snap["vmid"]]
             network = declared.get((snap["vmid"], snap["host"]))
-            out["snapshots"].append({**snap, "network": network or _tagged(vm, "net-"), "declared": network is not None})
+            out["snapshots"].append({**snap, "network": network or _tagged(vm, "net-"), "declared": network is not None,
+                                     **_snapshot_move(snap.get("name"), snap.get("description"))})
         return out
 
     def rollback_guard(self, files, network, host, snapshot):

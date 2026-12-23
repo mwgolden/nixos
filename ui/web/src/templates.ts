@@ -275,3 +275,11 @@ export function outsideHosts(data: TemplatesStatus): { label: string; vmid: numb
   for (const v of data.not_adopted) if (!inFiles.has(label(v))) out.set(v.vmid, { label: label(v), vmid: v.vmid, runs: null });
   return [...out.values()].sort((a, b) => a.vmid - b.vmid);
 }
+
+/** Snapshots of the same host together: hosts in order of their oldest snapshot, each host's oldest first. */
+export function groupSnapshots<T extends { taken: number }>(snapshots: T[], key: (s: T) => string): T[] {
+  const by = new Map<string, T[]>();
+  for (const s of snapshots) by.set(key(s), [...(by.get(key(s)) ?? []), s]);
+  return [...by.values()].map((g) => [...g].sort((a, b) => a.taken - b.taken))
+    .sort((a, b) => a[0].taken - b[0].taken).flat();
+}

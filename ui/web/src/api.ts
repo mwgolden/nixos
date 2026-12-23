@@ -436,6 +436,10 @@ export interface MoveSnapshot {
   age_days: number | null;
   old: boolean;
   description: string;
+  // The move it was taken before, from its description (or, for to, its name); null where neither says.
+  from: string | null; // "its channel" for a host that had no template
+  to: string | null;
+  generation: number | null;
 }
 
 export interface MoveSnapshots {

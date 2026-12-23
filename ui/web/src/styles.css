@@ -489,6 +489,12 @@ pre.output { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break
 .templates-tabs a.tab-link { white-space: nowrap; }
 .ok-text { color: var(--ok); }
 .warn-text { color: var(--warn); }
+/* The Snapshots tab */
+.locked-note { margin: 8px 0 12px; }
+.snapshots-table td { vertical-align: top; }
+.snapshots-table td { border-bottom: 0; }
+.snapshots-table .snapshot-actions { justify-content: flex-start; }
+.snapshots-table tr.group-first td { border-top: 1px solid var(--border); }
 /* The Hosts tab */
 .host-filter-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
 .host-filters, .host-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
