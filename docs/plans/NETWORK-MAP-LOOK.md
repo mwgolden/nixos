@@ -20,6 +20,7 @@ In progress. All decisions in [section 4](#4-decisions) are made: decision 1 on 
 | Story | State | Notes |
 |---|---|---|
 | M1.1 | Done | Tokens under `:root[data-theme=…]`, pre-paint script in `index.html`, `ThemeSwitch` (`Theme.tsx`) in the header and on the login page, kept as `nixlab.theme`. Checked headless: System follows the OS scheme both ways, and a stored Light/Dark choice overrides it. The live OS-change listener wasn't exercised headless. |
+| M1.2 | Done | Map and zone tokens on `.network-graph`, which also points the general tokens (`--surface`, `--border`, `--text`, `--accent`…) at the map palette so the overlay controls follow. Groups and nodes take their zone colour; the dot grid is a `<pattern>` moved by the zoom. `scripts/contrast.mjs` runs first in `npm run build`; it made the light `--stop` and `--missing` slightly darker (both were under 3:1). `--group-*` tokens removed. Light `--map-grid` is `#d5dbe3`, darker than the first pass, so the dots show. Checked headless on all four networks in both modes, with marks and drop targets. |
 
 ## 1. What exists
 

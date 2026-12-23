@@ -17,9 +17,8 @@
   --warn-bg: #fbf0d9; --warn: #7a5200;
   --bad-bg: #fbe4e1; --bad: #9b2216;
   --code-bg: #f0f0ec;
-  --run: #2e8b4a; --stop: #c98a12; --missing: #9a9a92;
+  --run: #2e8b4a; --stop: #b47b0e; --missing: #8a8a83;
   --edge-link: #6f6f68; --edge-flow: #2f5fb3; --edge-blocked: #b3372a; --edge-uses: #7a4bb0;
-  --group-lan: rgba(47, 95, 179, 0.05); --group-dmz: rgba(201, 138, 18, 0.07);
 }
 
 :root[data-theme="dark"] {
@@ -36,7 +35,6 @@
   --code-bg: #262623;
   --run: #5cc27a; --stop: #e0ad45; --missing: #77776f;
   --edge-link: #9a9a92; --edge-flow: #86a9ec; --edge-blocked: #ef8a7b; --edge-uses: #c3a3ee;
-  --group-lan: rgba(134, 169, 236, 0.07); --group-dmz: rgba(224, 173, 69, 0.08);
 }
 
 * { box-sizing: border-box; }
@@ -152,25 +150,59 @@ td.wrap { white-space: normal; }
 .dot.state-unknown { background: var(--missing); opacity: 0.5; }
 
 /* Topology (diagram/NetworkGraph.tsx) */
+/* The map's palette (docs/plans/NETWORK-MAP-LOOK.md 2.1), one set per mode. Inside the map the
+   general tokens point at it, so the .g-* rules, the buttons, search, minimap and menu over the
+   canvas all take it. scripts/contrast.mjs checks these pairs; run it after changing a value.
+   Zone colours: upstream (the home network), LAN, DMZ, VPN, and other (router, CA). */
+.network-graph {
+  --map-bg: #f6f8fa; --map-grid: #d5dbe3;
+  --map-panel: #ffffff; --map-panel2: #f0f3f7; --map-chip: #e8edf3; --map-border: #c9d1db;
+  --map-text: #1f2328; --map-muted: #57606a; --map-faint: #6e7781;
+  --map-section: #bc4c00; --map-mono: #0969da; --map-selection: #0969da;
+  --zone-upstream: #1a7f37; --zone-lan: #0550ae; --zone-dmz: #9a6700; --zone-vpn: #8250df; --zone-other: #59636e;
+  --run: #1a7f37; --stop: #9a6700; --missing: #818b98;
+  --edge-link: #59636e; --edge-flow: #0969da; --edge-blocked: #cf222e; --edge-uses: #8250df;
+}
+:root[data-theme="dark"] .network-graph {
+  --map-bg: #0b0f15; --map-grid: #1c2533;
+  --map-panel: #111821; --map-panel2: #161f2b; --map-chip: #19222e; --map-border: #253042;
+  --map-text: #e6edf3; --map-muted: #8d9aab; --map-faint: #6e7b8d;
+  --map-section: #f0883e; --map-mono: #79c0ff; --map-selection: #58a6ff;
+  --zone-upstream: #3fb950; --zone-lan: #4493f8; --zone-dmz: #d29922; --zone-vpn: #a371f7; --zone-other: #7d8a9b;
+  --run: #3fb950; --stop: #d29922; --missing: #6e7681;
+  --edge-link: #7d8a9b; --edge-flow: #58a6ff; --edge-blocked: #f85149; --edge-uses: #d2a8ff;
+}
+.network-graph {
+  --bg: var(--map-bg); --surface: var(--map-panel); --code-bg: var(--map-chip); --border: var(--map-border);
+  --text: var(--map-text); --muted: var(--map-muted); --accent: var(--map-selection);
+  color: var(--text);
+}
 .graph {
   position: relative; height: min(72vh, 760px); min-height: 420px;
-  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--map-bg); overflow: hidden;
 }
 .graph-svg { display: block; width: 100%; height: 100%; cursor: grab; font-size: 12px; touch-action: none; }
 .graph-svg:active { cursor: grabbing; }
 .graph-svg:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .graph-svg text { fill: var(--text); }
+.g-grid-dot { fill: var(--map-grid); }
 
-.g-group rect { fill: var(--group-lan); stroke: var(--border); stroke-width: 1.5; }
-.g-group.group-dmz rect { fill: var(--group-dmz); stroke: var(--stop); }
-.g-group .g-group-title { font-weight: 600; font-size: 13px; }
+/* Groups: a border, a faint wash and the title in the zone's colour. */
+.g-group { --zone: var(--zone-other); }
+.g-group.group-net { --zone: var(--zone-upstream); }
+.g-group.group-lan { --zone: var(--zone-lan); }
+.g-group.group-dmz { --zone: var(--zone-dmz); }
+.g-group > rect { fill: color-mix(in srgb, var(--zone) 6%, transparent); stroke: var(--zone); stroke-width: 1.5; }
+.g-group .g-group-title { font-weight: 600; font-size: 13px; fill: var(--zone); }
 .g-group .g-line, .g-node .g-line { fill: var(--muted); }
 
 .g-node rect { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
 .g-node .g-title { font-weight: 600; }
 .g-node.live { cursor: pointer; }
-.g-node.kind-router rect { stroke: var(--accent); }
-.g-node.kind-upstream rect, .g-node.kind-upstream_host rect, .g-node.kind-gateway rect { fill: var(--code-bg); }
+.g-node.kind-router rect { stroke: var(--zone-other); }
+.g-node.kind-upstream rect, .g-node.kind-upstream_host rect, .g-node.kind-gateway rect { fill: var(--map-panel2); stroke: var(--zone-upstream); }
+.g-node.kind-vpn rect { stroke: var(--zone-vpn); stroke-dasharray: 2 3; }
+.g-node.kind-ca rect { stroke: var(--zone-other); }
 .g-node.state-missing rect { stroke-dasharray: 5 3; stroke: var(--missing); }
 .g-node.state-missing .g-title { fill: var(--muted); }
 .g-node.state-stopped rect { stroke: var(--stop); }
@@ -210,8 +242,10 @@ td.wrap { white-space: normal; }
   position: absolute; right: 10px; bottom: 10px; background: var(--surface);
   border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
 }
-.graph-minimap .mini-group { fill: var(--group-lan); stroke: var(--border); }
-.graph-minimap .mini-group.group-dmz { fill: var(--group-dmz); stroke: var(--stop); }
+.graph-minimap .mini-group { --zone: var(--zone-other); fill: color-mix(in srgb, var(--zone) 10%, transparent); stroke: var(--zone); }
+.graph-minimap .mini-group.group-net { --zone: var(--zone-upstream); }
+.graph-minimap .mini-group.group-lan { --zone: var(--zone-lan); }
+.graph-minimap .mini-group.group-dmz { --zone: var(--zone-dmz); }
 .graph-minimap .mini-node { fill: var(--muted); opacity: 0.5; }
 .graph-minimap .mini-view { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 @media (max-width: 600px) { .graph-minimap { display: none; } }

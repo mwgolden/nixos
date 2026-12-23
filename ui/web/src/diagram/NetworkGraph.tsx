@@ -20,6 +20,7 @@ const SCALE: [number, number] = [0.25, 3];
 const FIT_PAD = 24;
 const MINI_W = 180;
 const MINI_H = 120;
+const GRID = 24;
 const CHAR_W = 6.6; // about one character at 12px, to cut labels without measuring
 const vertical = linkVertical();
 const horizontal = linkHorizontal();
@@ -355,7 +356,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   }, [model, boxes, byHost, known, selected, near, hoverEdge, uid, activity, marks, drop, matches, dragPin, overlay, lastDeploy, hasMenu, onPinsChange, pins, showUses]);
 
   return (
-    <div className="graph" ref={boxRef}>
+    <div className="graph network-graph" ref={boxRef}>
       <svg ref={svgRef} className="graph-svg" role="group" tabIndex={0}
            aria-label={`Topology of ${model.network}. Arrow keys pan, plus and minus zoom, 0 fits.`}
            onKeyDown={onKey} onClick={() => onSelect(null)}>
@@ -373,7 +374,13 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
                   markerWidth={8} markerHeight={8} orient="auto-start-reverse">
             <path d="M0,0 L10,5 L0,10" />
           </marker>
+          {/* The canvas grid: a dot every GRID diagram units, moved and scaled with the zoom. */}
+          <pattern id={`${uid}-grid`} width={GRID} height={GRID} patternUnits="userSpaceOnUse"
+                   patternTransform={transform.toString()}>
+            <circle className="g-grid-dot" cx={GRID / 2} cy={GRID / 2} r={1.1} />
+          </pattern>
         </defs>
+        <rect width="100%" height="100%" fill={`url(#${uid}-grid)`} aria-hidden="true" />
         <g transform={transform.toString()}>{content}</g>
       </svg>
       <div className="graph-controls">

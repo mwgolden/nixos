@@ -4,8 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit"
+    "build": "node scripts/contrast.mjs && tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "contrast": "node scripts/contrast.mjs"
   },
   "dependencies": {
     "d3-selection": "^3.0.1",
