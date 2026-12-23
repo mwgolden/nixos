@@ -18,7 +18,8 @@ import type { DiagramEdge, DiagramModel, DiagramNode, HostState } from "../api";
 import { applyPins, bounds, edgeLabel, layout, LINE_H, type Box, type Pins } from "./layout";
 import { bandPath, cardOf, cloudPath, CLOUD_TOP, fitHeader, HEAD_Y, levelFor, LEVELS, rowsAt, TYPE_SEP, zoneOf, type Card, type Level } from "./card";
 import { FONTS, loadMapFonts, measure } from "./measure";
-import { longestSegment, pathOf } from "./route";
+import { layoutLabels } from "./labels";
+import { pathOf } from "./route";
 import { networkTraces, type Trace } from "./traces";
 import { STATE_LABEL, stateOf } from "./state";
 import type { HostActivity } from "../RunConsole";
@@ -366,18 +367,12 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
     // What a trace says: its edge's lines, or for merged edges how many.
     const textOf = (t: { edges: number[]; kind: DiagramEdge["kind"] }) =>
       t.edges.length > 1 ? `${t.edges.length} ${t.kind === "blocked" ? "blocked" : t.kind === "uses" ? "uses" : "flows"}` : edgeLabel(model.edges[t.edges[0]]);
-    // Each edge's label sits on the longest run of its traces (a drop's belongs to its host, not the label).
-    const labelAt = new Map<string, { edges: number[]; kind: DiagramEdge["kind"]; mid: [number, number]; len: number }>();
-    for (const t of net.traces) {
-      if (t.edge < 0 || t.node) continue;
-      const seg = longestSegment(t.route.points);
-      if (!seg) continue;
-      const len = Math.abs(seg[1][0] - seg[0][0]) + Math.abs(seg[1][1] - seg[0][1]);
-      const key = t.edges.join(",");
-      if ((labelAt.get(key)?.len ?? -1) < len) {
-        labelAt.set(key, { edges: t.edges, kind: t.kind, len, mid: [(seg[0][0] + seg[1][0]) / 2, (seg[0][1] + seg[1][1]) / 2] });
-      }
-    }
+    // Edge labels (labels.ts): links' always (not at level 1), a flow's while it's lit.
+    const { shown, at: labelAt } = layoutLabels(model, net.traces, boxes, {
+      level, hot: isHot,
+      width: (l) => measure.width(textOf(l), FONTS.label) + 12,
+      titleWidth: (text) => measure.width(text, FONTS.group),
+    });
 
     return (
       <>
@@ -387,11 +382,6 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
           return (
             <g key={g.id} className={`g-group group-${g.id}${dropClass(g.id)}`} transform={`translate(${b.x},${b.y})`}>
               <rect width={b.w} height={b.h} rx={10} />
-              {g.lines.map((l, i) => (
-                <text key={i} x={14} y={24 + i * LINE_H} className={i === 0 ? "g-group-title" : "g-line"}>
-                  {cut(l, b.w - 28, i === 0 ? FONTS.group : FONTS.line)}
-                </text>
-              ))}
             </g>
           );
         })}
@@ -419,6 +409,21 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
             </g>
           );
         })}
+        {/* Group titles above the traces that cross them, with a halo of the canvas. */}
+        {model.groups.map((g) => {
+          const b = boxes.get(g.id);
+          if (!b) return null;
+          return (
+            <g key={`t${g.id}`} className={`g-group-text group-${g.id}${dropClass(g.id)}`}
+               transform={`translate(${b.x},${b.y})`} aria-hidden="true">
+              {g.lines.map((l, i) => (
+                <text key={i} x={14} y={24 + i * LINE_H} className={i === 0 ? "g-group-title" : "g-line"}>
+                  {cut(l, b.w - 28, i === 0 ? FONTS.group : FONTS.line)}
+                </text>
+              ))}
+            </g>
+          );
+        })}
         {model.nodes.map((n) => {
           const b = boxes.get(n.id);
           if (!b) return null;
@@ -436,7 +441,8 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
           );
         })}
         {net.ports.map((p) => {
-          const label = (p.role === "nic" ? level === 3 : level >= 2) && p.label;
+          // The router's interfaces are named on their links' labels; hosts' NICs only at full detail.
+          const label = (p.role === "nic" ? level === 3 : p.role === "out" && level >= 2) && p.label;
           return (
             <g key={p.id} className={`g-port zone-${p.zone}${near && !near.nodes.has(p.node) ? " dim" : ""}`} aria-hidden="true">
               <rect className="g-jack" x={p.x - 6} y={p.y - 3} width={12} height={6} rx={1.5} />
@@ -444,15 +450,14 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
             </g>
           );
         })}
-        {[...labelAt].map(([key, l]) => {
-          if (!model.edges[l.edges[0]].lines.length) return null;
-          const show = l.kind === "link" || isHot(l.edges);
-          if (!show) return null;
+        {shown.map(([key, l]) => {
+          const at = labelAt.get(key);
+          if (!at) return null;
           const text = textOf(l);
           const w = measure.width(text, FONTS.label) + 12;
           return (
-            <g key={`l${key}`} className={`g-edge-label${near && !isHot(l.edges) ? " dim" : ""}`}
-               transform={`translate(${l.mid[0]},${l.mid[1]})`} aria-hidden="true">
+            <g key={`l${key}`} className={`g-edge-label kind-${l.kind}${near && !isHot(l.edges) ? " dim" : ""}`}
+               transform={`translate(${at[0]},${at[1]})`} aria-hidden="true">
               <rect x={-w / 2} y={-10} width={w} height={20} rx={4} />
               <text textAnchor="middle" y={4}>{text}</text>
             </g>

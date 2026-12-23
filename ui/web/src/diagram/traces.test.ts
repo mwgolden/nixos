@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { DiagramModel, DiagramNode } from "../api";
 import { applyPins, layout, type Box } from "./layout";
 import type { Point } from "./route";
+import { layoutLabels, type EdgeLabel } from "./labels";
 import { linkTraces, networkTraces } from "./traces";
 
 const n = (id: string, kind: DiagramNode["kind"], group: string | null, lines: string[]): DiagramNode =>
@@ -111,9 +112,9 @@ describe("linkTraces", () => {
   });
 });
 
-describe("networkTraces: flows and the rest", () => {
-  // The lab network's edges (routes, a port forward, certificates, outbound NAT, a block, a VPN).
-  const lab: DiagramModel = {
+// The lab network's edges (routes, a port forward, certificates, outbound NAT, a block, a VPN).
+function labModel(): DiagramModel {
+  return {
     network: "lab", type: "isolated",
     groups: [{ id: "lan", lines: ["LAN 10.1.0.0/24 on vmbr1", "DHCP"] }, { id: "dmz", lines: ["DMZ 10.1.1.0/24 on vmbr4", "no DHCP"] }],
     nodes: [
@@ -143,6 +144,21 @@ describe("networkTraces: flows and the rest", () => {
     ],
     pending: [],
   };
+}
+
+/** An isolated network with no DMZ: its router has one jack below. */
+function noDmz(): DiagramModel {
+  const m = labModel();
+  return {
+    ...m,
+    groups: m.groups.filter((g) => g.id === "lan"),
+    nodes: m.nodes.filter((x) => x.group !== "dmz"),
+    edges: m.edges.filter((e) => !["dmz", "px"].includes(e.from) && !["dmz", "px"].includes(e.to)),
+  };
+}
+
+describe("networkTraces: flows and the rest", () => {
+  const lab = labModel();
 
   /** Two segments on one line (same x, or same y) that overlap by more than a point. */
   function overlap([a, b]: [Point, Point], [c, d]: [Point, Point]) {
@@ -209,5 +225,36 @@ describe("networkTraces: flows and the rest", () => {
     expect(off.some((t) => t.kind === "uses")).toBe(false);
     expect(off.find((t) => t.edges.includes(11))!.vpn).toBe(true);
     expect(networkTraces(withUses, boxes, { uses: true }).traces.some((t) => t.kind === "uses")).toBe(true);
+  });
+});
+
+describe("edge labels on the traces", () => {
+  const width = (l: EdgeLabel) => 12 + 6 * (l.edges.length > 1 ? 8 : Math.max(...l.edges.map((i) => edgeLabelText(i, l))));
+  let current: DiagramModel;
+  const edgeLabelText = (i: number, _l: EdgeLabel) => current.edges[i].lines.join(" · ").length;
+  const boxOf = ([x, y]: [number, number], w: number): Box => ({ x: x - w / 2, y: y - 10, w, h: 20 });
+  const meets = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+  for (const [name, model] of [["lab", labModel()], ["isolated", isolated], ["home", home], ["no DMZ", noDmz()]] as const) {
+    it(`places no two labels over each other at level 2 (${name}), even with a flow lit`, () => {
+      current = model;
+      const boxes = layout(model, 2);
+      const { traces } = networkTraces(model, boxes, { level: 2 });
+      const flows = [-1, ...model.edges.map((e, i) => (e.kind === "link" ? -1 : i)).filter((i) => i >= 0)];
+      for (const lit of flows) {
+        const { shown, at } = layoutLabels(model, traces, boxes, { level: 2, hot: (es) => es.includes(lit), width, titleWidth: (t) => t.length * 7 });
+        const placed = shown.map(([k, l]) => boxOf(at.get(k)!, width(l)));
+        for (let i = 0; i < placed.length; i++) for (let j = i + 1; j < placed.length; j++) {
+          expect(meets(placed[i], placed[j]), `${shown[i][0]} on ${shown[j][0]} (lit ${lit})`).toBe(false);
+        }
+      }
+    });
+  }
+
+  it("shows no labels at level 1", () => {
+    const m = labModel();
+    const boxes = layout(m, 1);
+    const { shown } = layoutLabels(m, networkTraces(m, boxes, { level: 1 }).traces, boxes, { level: 1, hot: () => true, width: () => 50, titleWidth: () => 50 });
+    expect(shown).toHaveLength(0);
   });
 });

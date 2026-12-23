@@ -201,13 +201,14 @@ td.wrap { white-space: normal; }
 .g-grid-dot { fill: var(--map-grid); }
 
 /* Groups: a border, a faint wash and the title in the zone's colour. */
-.g-group { --zone: var(--zone-other); }
-.g-group.group-net { --zone: var(--zone-upstream); }
-.g-group.group-lan { --zone: var(--zone-lan); }
-.g-group.group-dmz { --zone: var(--zone-dmz); }
+/* A group's box, and its title in a layer of its own above the traces (.g-group-text). */
+.g-group, .g-group-text { --zone: var(--zone-other); }
+.g-group.group-net, .g-group-text.group-net { --zone: var(--zone-upstream); }
+.g-group.group-lan, .g-group-text.group-lan { --zone: var(--zone-lan); }
+.g-group.group-dmz, .g-group-text.group-dmz { --zone: var(--zone-dmz); }
 .g-group > rect { fill: color-mix(in srgb, var(--zone) 6%, transparent); stroke: var(--zone); stroke-width: 1.5; }
-.g-group .g-group-title { font-weight: 600; font-size: 13px; fill: var(--zone); }
-.g-group .g-line, .g-node .g-line { fill: var(--muted); }
+.g-group-text .g-group-title { font-weight: 600; font-size: 13px; fill: var(--zone); }
+.g-group-text .g-line, .g-node .g-line { fill: var(--muted); }
 
 .g-node .g-body { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
 /* Cards (card.ts): the zone band on the left edge, name · type, the VM ID, mono addresses. */
@@ -266,8 +267,13 @@ td.wrap { white-space: normal; }
 .g-marker-blocked path { fill: none; stroke: var(--edge-blocked); stroke-width: 1.6; }
 /* uses: entries, what a host depends on: dash-dot, an open arrow. */
 .g-marker-uses path { fill: none; stroke: var(--edge-uses); stroke-width: 1.6; }
-.g-edge-label rect { fill: var(--surface); stroke: var(--border); }
-.g-edge-label text { font-size: 11px; }
+/* Edge labels (labels.ts): 11px on a pill of the canvas, so they read over traces. */
+.g-edge-label rect { fill: var(--map-bg); stroke: var(--border); }
+.g-edge-label text { font-size: 11px; fill: var(--muted); }
+.g-edge-label.kind-link text { fill: var(--text); }
+/* Group titles and port labels sit above the traces: a halo of the canvas keeps them legible. */
+.g-group-text text, .graph-svg .g-port-label { paint-order: stroke; stroke: var(--map-bg); stroke-width: 4px; stroke-linejoin: round; }
+.g-group-text.drop-no { opacity: 0.35; }
 
 .g-node.dim, .g-edge-label.dim { opacity: 0.25; }
 @media (prefers-reduced-motion: no-preference) {
