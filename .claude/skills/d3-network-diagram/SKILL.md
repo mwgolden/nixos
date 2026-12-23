@@ -222,7 +222,7 @@ These are small graphs, usually tens of nodes and at most a few hundred across e
 
 ## Checking your work
 
-1. `cd ui/web && npm run typecheck && npm run build`
+1. `cd ui/web && npm run typecheck && npm test && npm run build`
 2. If the model changed: `.venv/bin/python -m unittest tests.test_diagram`, then the full suite.
 3. In the dev server (`./ui.sh`, then `npm run dev` in `ui/web`), check:
    - a home network, an isolated network with a DMZ, an empty network, and one with undeployed hosts
@@ -240,4 +240,4 @@ These are small graphs, usually tens of nodes and at most a few hundred across e
    Use a throwaway network file, such as a copy of `networks/examples/test.yaml`. **Don't deploy from these tests** unless the user says to.
 4. Server tests if any endpoint changed (`tests/test_ui_editor.py` and `tests/test_ui_server.py`): `.venv/bin/python -m unittest discover -s tests`.
    - two diagrams on one page: markers stay correct
-5. There's no JavaScript test runner in `ui/web`. If layout logic grows, ask the user before adding one (Vitest fits Vite), and test `layout.ts` first.
+5. Pure modules in `src/diagram/` (`measure.ts` now, `layout.ts` and `route.ts` next) have Vitest tests beside them (`*.test.ts`), run with `npm test`. They run in Node, without a DOM: pass stubs (a `TextContext`, a `FontFaceSet`) rather than reaching for jsdom.

@@ -13,6 +13,7 @@ import { zoom as d3zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } f
 import { linkHorizontal, linkVertical } from "d3-shape";
 import type { DiagramEdge, DiagramModel, DiagramNode, HostState } from "../api";
 import { anchor, applyPins, bounds, edgeLabel, layout, LINE_H, sides, type Box, type Pins } from "./layout";
+import { FONTS, loadMapFonts, measure } from "./measure";
 import { STATE_LABEL, stateOf } from "./state";
 import type { HostActivity } from "../RunConsole";
 
@@ -21,14 +22,11 @@ const FIT_PAD = 24;
 const MINI_W = 180;
 const MINI_H = 120;
 const GRID = 24;
-const CHAR_W = 6.6; // about one character at 12px, to cut labels without measuring
 const vertical = linkVertical();
 const horizontal = linkHorizontal();
 
-const cut = (text: string, width: number) => {
-  const max = Math.floor(width / CHAR_W);
-  return text.length > max ? text.slice(0, Math.max(1, max - 1)) + "…" : text;
-};
+/** text cut to fit width pixels in font, with "…" (measure.ts). */
+const cut = (text: string, width: number, font: string = FONTS.line) => measure.cut(text, width, font);
 
 /** Another network's router, the upstream network or a host on it opens that network's page. */
 const opensNetwork = (n: DiagramNode) =>
@@ -78,6 +76,10 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   const transformRef = useRef<ZoomTransform>(zoomIdentity);
   transformRef.current = transform;
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  // Counts font loads: the text is measured once the map's fonts are in (or
+  // their wait times out), and measured again if they arrive late.
+  const [fonts, setFonts] = useState(0);
+  useEffect(() => loadMapFonts(() => setFonts((n) => n + 1)), []);
   const [hoverNode, setHoverNode] = useState<string | null>(null);
   const [hoverEdge, setHoverEdge] = useState<number | null>(null);
   const [dragPin, setDragPin] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -307,7 +309,9 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
             <g key={g.id} className={`g-group group-${g.id}${dropClass(g.id)}`} transform={`translate(${b.x},${b.y})`}>
               <rect width={b.w} height={b.h} rx={10} />
               {g.lines.map((l, i) => (
-                <text key={i} x={14} y={24 + i * LINE_H} className={i === 0 ? "g-group-title" : "g-line"}>{cut(l, b.w - 28)}</text>
+                <text key={i} x={14} y={24 + i * LINE_H} className={i === 0 ? "g-group-title" : "g-line"}>
+                  {cut(l, b.w - 28, i === 0 ? FONTS.group : FONTS.line)}
+                </text>
               ))}
             </g>
           );
@@ -341,7 +345,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
           const show = p.e.kind === "link" || hoverEdge === p.i || near?.edges.has(p.i);
           if (!show) return null;
           const text = edgeLabel(p.e);
-          const w = text.length * CHAR_W + 12;
+          const w = measure.width(text, FONTS.label) + 12;
           return (
             <g key={`l${p.i}`} className={`g-edge-label${near && !near.edges.has(p.i) ? " dim" : ""}`}
                transform={`translate(${p.mid[0]},${p.mid[1]})`} aria-hidden="true">
@@ -353,7 +357,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
       </>
     );
     // activate only closes over onSelect, a state setter on the page.
-  }, [model, boxes, byHost, known, selected, near, hoverEdge, uid, activity, marks, drop, matches, dragPin, overlay, lastDeploy, hasMenu, onPinsChange, pins, showUses]);
+  }, [model, boxes, byHost, known, selected, near, hoverEdge, uid, activity, marks, drop, matches, dragPin, overlay, lastDeploy, hasMenu, onPinsChange, pins, showUses, fonts]);
 
   return (
     <div className="graph network-graph" ref={boxRef}>
@@ -381,7 +385,8 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
           </pattern>
         </defs>
         <rect width="100%" height="100%" fill={`url(#${uid}-grid)`} aria-hidden="true" />
-        <g transform={transform.toString()}>{content}</g>
+        {/* Nothing is drawn until the text can be measured in the map's fonts. */}
+        <g transform={transform.toString()}>{fonts > 0 && content}</g>
       </svg>
       <div className="graph-controls">
         <button type="button" onClick={() => zoomBy(1.25)} title="Zoom in (+)" aria-label="Zoom in">+</button>
@@ -491,7 +496,7 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
       )}
       {hasDot && !centre && <circle className={`g-dot state-${state}`} cx={16} cy={19} r={4.5} />}
       <text className="g-title" x={hasDot && !centre ? 27 : textX} y={23} textAnchor={centre ? "middle" : undefined}>
-        {cut(title ?? "", box.w - (hasDot ? 40 : 24))}
+        {cut(title ?? "", box.w - (hasDot ? 40 : 24), FONTS.title)}
       </text>
       {rest.map((l, i) => (
         <text key={i} className="g-line" x={textX} y={23 + (i + 1) * LINE_H} textAnchor={centre ? "middle" : undefined}>

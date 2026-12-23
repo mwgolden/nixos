@@ -108,7 +108,7 @@ Write in the same voice as the READMEs: short, plain sentences that say what is 
 
 ## Checking your work
 
-1. `cd ui/web && npm run typecheck`, then `npm run build`. Without npm, run the same commands in the `node:22` image, as `ui.sh` does.
+1. `cd ui/web && npm run typecheck`, `npm test` (Vitest, the `*.test.ts` files) and `npm run build`, which runs the contrast check (`scripts/contrast.mjs`) first. Without npm, run the same commands in the `node:22` image, as `ui.sh` does.
 2. Server and API tests: `.venv/bin/python -m unittest discover -s tests`. The tests whose names start `test_ui_` cover the server side of the UI.
 3. See it. Start `./ui.sh` and run `npm run dev` in `ui/web`, then open `http://127.0.0.1:5173/`. The `run` skill can help. Check:
    - light and dark mode
