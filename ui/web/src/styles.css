@@ -246,6 +246,14 @@ td.wrap { white-space: normal; }
 .g-trace-line { stroke: var(--zone); stroke-width: 3; }
 .g-bus .g-trace-line { stroke-width: 3.5; }
 .g-trace.hot .g-trace-line { stroke-width: 4.5; }
+/* The other edges as traces, styled by kind so colour is never the only signal: a flow solid with an arrow, a
+   blocked one dotted with a cross, a use dash-dot with an open arrow, the VPN's dotted in its zone's colour. */
+.g-trace:not(.kind-link) .g-trace-under { stroke-width: 7.5; }
+.g-trace.kind-flow .g-trace-line { stroke: var(--edge-flow); stroke-width: 1.6; }
+.g-trace.kind-blocked .g-trace-line { stroke: var(--edge-blocked); stroke-width: 1.6; stroke-dasharray: 0.1 4; }
+.g-trace.kind-uses .g-trace-line { stroke: var(--edge-uses); stroke-width: 1.6; stroke-dasharray: 8 3 2 3; stroke-linecap: butt; }
+.g-trace.vpn .g-trace-line { stroke: var(--zone-vpn); stroke-dasharray: 0.1 3.5; stroke-width: 2; }
+.g-trace:not(.kind-link).hot .g-trace-line { stroke-width: 2.6; }
 .g-trace.dim, .g-port.dim { opacity: 0.25; }
 /* Ports: a jack on the card's edge in its zone's colour, and its interface name beside it. */
 .g-jack { fill: var(--zone); stroke: var(--map-bg); stroke-width: 1.5; }
@@ -253,23 +261,17 @@ td.wrap { white-space: normal; }
 @media (prefers-reduced-motion: no-preference) {
   .g-trace, .g-port { transition: opacity 0.12s; }
 }
-.g-edge-line { fill: none; }
 .g-edge-hit { fill: none; stroke: transparent; stroke-width: 12; }
-.g-edge.edge-link .g-edge-line { stroke: var(--edge-link); stroke-width: 2; }
-.g-edge.edge-flow .g-edge-line { stroke: var(--edge-flow); stroke-width: 1.4; stroke-dasharray: 5 4; }
-.g-edge.edge-blocked .g-edge-line { stroke: var(--edge-blocked); stroke-width: 1.4; stroke-dasharray: 2 4; }
-.g-edge.hot .g-edge-line { stroke-width: 2.6; }
 .g-marker-flow path { fill: var(--edge-flow); }
 .g-marker-blocked path { fill: none; stroke: var(--edge-blocked); stroke-width: 1.6; }
 /* uses: entries, what a host depends on: dash-dot, an open arrow. */
-.g-edge.edge-uses .g-edge-line { stroke: var(--edge-uses); stroke-width: 1.6; stroke-dasharray: 8 3 2 3; }
 .g-marker-uses path { fill: none; stroke: var(--edge-uses); stroke-width: 1.6; }
 .g-edge-label rect { fill: var(--surface); stroke: var(--border); }
 .g-edge-label text { font-size: 11px; }
 
-.g-node.dim, .g-edge.dim, .g-edge-label.dim { opacity: 0.25; }
+.g-node.dim, .g-edge-label.dim { opacity: 0.25; }
 @media (prefers-reduced-motion: no-preference) {
-  .g-node, .g-edge, .g-edge-label { transition: opacity 0.12s; }
+  .g-node, .g-edge-label { transition: opacity 0.12s; }
 }
 
 .graph-controls { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 4px; }

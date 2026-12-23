@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { DiagramModel, DiagramNode } from "../api";
 import { applyPins, layout, type Box } from "./layout";
 import type { Point } from "./route";
-import { linkTraces } from "./traces";
+import { linkTraces, networkTraces } from "./traces";
 
 const n = (id: string, kind: DiagramNode["kind"], group: string | null, lines: string[]): DiagramNode =>
   ({ id, kind, group, shape: "box", pending: false, lines });
@@ -108,5 +108,106 @@ describe("linkTraces", () => {
     const drop = traces.find((t) => t.id === "drop:lan4")!;
     expect(drop.route.fallback).toBe(true);
     expect(drop.route.points[drop.route.points.length - 1]).toEqual([40 + 115, -300]);
+  });
+});
+
+describe("networkTraces: flows and the rest", () => {
+  // The lab network's edges (routes, a port forward, certificates, outbound NAT, a block, a VPN).
+  const lab: DiagramModel = {
+    network: "lab", type: "isolated",
+    groups: [{ id: "lan", lines: ["LAN 10.1.0.0/24 on vmbr1", "DHCP"] }, { id: "dmz", lines: ["DMZ 10.1.1.0/24 on vmbr4", "no DHCP"] }],
+    nodes: [
+      n("up", "upstream", null, ["home 192.168.1.0/24 on vmbr0", "gateway 192.168.1.1"]),
+      n("r", "router", null, ["router, VM 113", "WAN 192.168.1.13", "LAN 10.1.0.1", "DMZ 10.1.1.1", "NAT"]),
+      n("pg", "host", "lan", ["postgres, VM 112", "postgres, 10.1.0.12", "tcp 5432"]),
+      n("gt", "host", "lan", ["gitea, VM 114", "gitea, 10.1.0.14", "tcp 3000"]),
+      n("ws", "host", "lan", ["webserver-lab, VM 111", "webserver, 10.1.0.11", "tcp 80"]),
+      n("px", "host", "dmz", ["proxy, VM 116", "proxy, 10.1.1.10", "tcp 443, tcp 80"]),
+      n("ca", "ca", null, ["TLS root home.openbao", "intermediate pki-lab"]),
+      n("vpn", "vpn", null, ["VPN clients", "10.201.0.0/24", "desktop"]),
+    ],
+    edges: [
+      { from: "up", to: "r", kind: "link", lines: ["ens18 WAN 192.168.1.13"] },
+      { from: "r", to: "lan", kind: "link", lines: ["ens19 LAN 10.1.0.1"] },
+      { from: "r", to: "dmz", kind: "link", lines: ["ens20 DMZ 10.1.1.1"] },
+      { from: "up", to: "px", kind: "flow", lines: ["external routes 192.168.1.13:443"] },
+      { from: "up", to: "pg", kind: "flow", lines: ["port forward tcp 192.168.1.13:5432"] },
+      { from: "px", to: "gt", kind: "flow", lines: ["route git (external), tcp 3000"] },
+      { from: "px", to: "ws", kind: "flow", lines: ["route www (external), tcp 80"] },
+      { from: "ca", to: "lan", kind: "flow", lines: ["certificates"] },
+      { from: "ca", to: "dmz", kind: "flow", lines: ["certificates"] },
+      { from: "lan", to: "up", kind: "flow", lines: ["outbound, NAT through 192.168.1.13"] },
+      { from: "lan", to: "up", kind: "blocked", lines: ["blocked: 10.0.0.0/8"] },
+      { from: "vpn", to: "r", kind: "flow", lines: ["udp 192.168.1.13:51820"] },
+      { from: "px", to: "gt", kind: "flow", lines: ["route code (external), tcp 3000"] },
+    ],
+    pending: [],
+  };
+
+  /** Two segments on one line (same x, or same y) that overlap by more than a point. */
+  function overlap([a, b]: [Point, Point], [c, d]: [Point, Point]) {
+    if (a[0] === b[0] && c[0] === d[0] && a[0] === c[0]) {
+      return Math.min(Math.max(a[1], b[1]), Math.max(c[1], d[1])) - Math.max(Math.min(a[1], b[1]), Math.min(c[1], d[1])) > 1;
+    }
+    if (a[1] === b[1] && c[1] === d[1] && a[1] === c[1]) {
+      return Math.min(Math.max(a[0], b[0]), Math.max(c[0], d[0])) - Math.max(Math.min(a[0], b[0]), Math.min(c[0], d[0])) > 1;
+    }
+    return false;
+  }
+  const segs = (pts: Point[]) => pts.slice(1).map((p, i) => [pts[i], p] as [Point, Point]);
+
+  for (const level of [2, 3] as const) {
+    it(`draws no two edges on the same line (level ${level})`, () => {
+      const boxes = layout(lab, level);
+      const { traces } = networkTraces(lab, boxes, { level });
+      for (let i = 0; i < traces.length; i++) {
+        for (let j = i + 1; j < traces.length; j++) {
+          const [t, u] = [traces[i], traces[j]];
+          if (t.kind === "link" && u.kind === "link") continue; // a bus's drops share it by design
+          for (const p of segs(t.route.points)) {
+            for (const q of segs(u.route.points)) expect(overlap(p, q), `${t.id} on ${u.id}`).toBe(false);
+          }
+        }
+      }
+    });
+
+    it(`runs no flow through a card (level ${level})`, () => {
+      const boxes = layout(lab, level);
+      for (const t of networkTraces(lab, boxes, { level }).traces) {
+        for (const s of segs(t.route.points)) {
+          for (const node of lab.nodes) expect(through(s, boxes.get(node.id)!), `${t.id} through ${node.id}`).toBe(false);
+        }
+      }
+    });
+  }
+
+  it("takes upstream ↔ LAN and DMZ edges through the router, with the arrow on the last piece", () => {
+    const boxes = layout(lab);
+    const { traces } = networkTraces(lab, boxes);
+    const pieces = traces.filter((t) => t.edges.includes(3)); // up → proxy
+    expect(pieces).toHaveLength(2);
+    const r = boxes.get("r")!;
+    expect(pieces[0].route.points[pieces[0].route.points.length - 1][1]).toBe(r.y);
+    expect(pieces[1].route.points[0][1]).toBe(r.y + r.h);
+    expect(pieces.map((p) => p.last)).toEqual([false, true]);
+  });
+
+  it("merges edges of a kind between the same pair below level 3", () => {
+    const merged = networkTraces(lab, layout(lab, 2), { level: 2 }).traces.filter((t) => t.edges.includes(5));
+    expect(merged).toHaveLength(1);
+    expect(merged[0].edges).toEqual([5, 12]);
+    const apart = networkTraces(lab, layout(lab, 3), { level: 3 }).traces.filter((t) => t.edges.includes(5) || t.edges.includes(12));
+    expect(apart).toHaveLength(2);
+    // The outbound flow and the block share a pair but not a kind: never merged.
+    expect(networkTraces(lab, layout(lab, 2), { level: 2 }).traces.filter((t) => t.edges.includes(9) && t.edges.includes(10))).toHaveLength(0);
+  });
+
+  it("marks the VPN's edges and hides uses unless asked", () => {
+    const withUses: DiagramModel = { ...lab, edges: [...lab.edges, { from: "gt", to: "pg", kind: "uses", lines: ["postgres"] }] };
+    const boxes = layout(withUses);
+    const off = networkTraces(withUses, boxes).traces;
+    expect(off.some((t) => t.kind === "uses")).toBe(false);
+    expect(off.find((t) => t.edges.includes(11))!.vpn).toBe(true);
+    expect(networkTraces(withUses, boxes, { uses: true }).traces.some((t) => t.kind === "uses")).toBe(true);
   });
 });
