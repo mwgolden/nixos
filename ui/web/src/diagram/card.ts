@@ -3,11 +3,13 @@
 // other lines, in its zone's colour. Pure functions, no DOM.
 //
 // The model gives each node pre-formatted lines, written for the Markdown
-// and Mermaid diagrams too ("gitea, VM 114", "gitea, 10.1.0.14", "tcp 3000").
-// Until the model has structured fields (M5), cardOf reads those lines, and
-// leaves any line it doesn't recognise as it is.
+// and Mermaid diagrams too ("gitea, VM 114", "gitea, 10.1.0.14", "tcp 3000"),
+// and, from M5, the fields they're written from (vm_id, ip, fqdn, services,
+// hardware). cardOf reads the lines, leaving any it doesn't recognise as they
+// are, then takes the fields where the model has them. At level 3 a card adds
+// its FQDN and its SERVICES and HARDWARE sections.
 
-import type { DiagramNode } from "../api";
+import type { DiagramHardware, DiagramNode, DiagramService } from "../api";
 
 /** Height of one line of text in a card or group. */
 export const LINE_H = 17;
@@ -26,7 +28,20 @@ export interface Card {
   vm?: string; // "VM 114"
   mono: string[]; // addresses, drawn in Fira Code
   lines: string[]; // the rest
+  fqdn?: string; // level 3, under the addresses
+  services?: ServiceTile[]; // level 3: the SERVICES section
+  hardware?: string; // level 3: the HARDWARE line
 }
+
+/** A service tile: what reaches the host, a line about it, and its protocol and port. */
+export interface ServiceTile { kind: DiagramService["kind"]; name: string; sub: string; tag: string }
+
+/** The sections at level 3: a label, then a tile a row; and the hardware line. */
+export const SECTION_H = 16;
+export const TILE_H = 30;
+export const TILE_GAP = 4;
+export const HARDWARE_H = 20;
+const SECTIONS_TOP = 6;
 
 /** The zone a node's colour comes from. A home network is the upstream zone, for the networks on it. */
 export function zoneOf(n: DiagramNode): Zone {
@@ -49,7 +64,37 @@ const afterType = (line: string) => line.slice(line.lastIndexOf(", ") + 2);
 const present = (lines: string[]) => lines.filter((l) => l.trim() !== "");
 const IFACE = /^(WAN|LAN|DMZ) /;
 
+/** A service as its tile shows it. */
+export function tileOf(s: DiagramService): ServiceTile {
+  const tag = `${s.proto} ${s.port}`;
+  if (s.kind === "route") return { kind: s.kind, name: s.name, sub: `${s.fqdn}${s.external ? "" : " (internal)"}`, tag };
+  if (s.kind === "forward") return { kind: s.kind, name: s.name, sub: `forwarded from WAN :${s.wan_port}`, tag };
+  return { kind: s.kind, name: s.name, sub: `DMZ access from ${s.from}`, tag };
+}
+
+/** A VM's size in a few words; what the file leaves unset is the template's. */
+export function hardwareText(hw: DiagramHardware): string {
+  const memory = hw.memory_mb ? (hw.memory_mb % 1024 === 0 ? `${hw.memory_mb / 1024} GB` : `${hw.memory_mb} MB`) : null;
+  const size = hw.cores || memory
+    ? [hw.cores && `${hw.cores} core${hw.cores === 1 ? "" : "s"}`, memory].filter(Boolean).join(" · ")
+    : "template size";
+  return [size, hw.cpu && `cpu ${hw.cpu}`, hw.data_disk_gb && `data ${hw.data_disk_gb} GB`].filter(Boolean).join(" · ");
+}
+
 export function cardOf(n: DiagramNode): Card {
+  const card = linesCard(n);
+  // The model's fields, where it has them, over what was read from the lines.
+  if (n.vm_id === undefined) return card;
+  card.vm = `VM ${n.vm_id}`;
+  if ((n.kind === "host" || n.kind === "upstream_host") && n.ip) card.mono = [n.ip];
+  if (n.fqdn && n.kind !== "router_ref") card.fqdn = n.fqdn;
+  if (n.services?.length) card.services = n.services.map(tileOf);
+  if (n.hardware && n.kind !== "router_ref") card.hardware = hardwareText(n.hardware);
+  return card;
+}
+
+/** The card as the node's lines describe it. */
+function linesCard(n: DiagramNode): Card {
   const [first = "", ...rest] = n.lines;
   switch (n.kind) {
     case "host": {
@@ -127,7 +172,15 @@ const PORTS = /^(tcp|udp) \d+(, (tcp|udp) \d+)*$/;
 export function rowsAt(c: Card, level: Level): { mono: string[]; lines: string[] } {
   if (level === 1) return { mono: [], lines: [] };
   if (level === 2) return { mono: c.mono, lines: c.lines.filter((l) => PORTS.test(l)) };
-  return { mono: c.mono, lines: c.lines };
+  return { mono: c.fqdn ? [...c.mono, c.fqdn] : c.mono, lines: c.lines };
+}
+
+/** The height of a card's SERVICES and HARDWARE sections at a level (only level 3 has them). */
+export function sectionsHeight(c: Card, level: Level): number {
+  if (level !== 3 || c.shape !== "card") return 0;
+  const services = c.services?.length ? SECTION_H + c.services.length * (TILE_H + TILE_GAP) : 0;
+  const hardware = c.hardware ? HARDWARE_H : 0;
+  return services || hardware ? SECTIONS_TOP + services + hardware : 0;
 }
 
 export const cardRows = (c: Card, level: Level = 3) => {
@@ -137,8 +190,11 @@ export const cardRows = (c: Card, level: Level = 3) => {
 
 /** The height of a node's card at a level. */
 export function cardHeight(c: Card, level: Level = 3): number {
-  return 22 + cardRows(c, level) * LINE_H + (c.shape === "cloud" ? CLOUD_TOP : 0);
+  return 22 + cardRows(c, level) * LINE_H + (c.shape === "cloud" ? CLOUD_TOP : 0) + sectionsHeight(c, level);
 }
+
+/** Where a card's sections start, from its top. */
+export const sectionsTop = (c: Card, level: Level) => 22 + cardRows(c, level) * LINE_H - 8 + SECTIONS_TOP;
 
 /** Text width in a font, and cutting text to a width: measure.ts's Measurer, or a stub in tests. */
 export interface Fit {

@@ -222,6 +222,12 @@ td.wrap { white-space: normal; }
 .g-node .g-type { font-weight: 400; fill: var(--muted); }
 .g-node .g-vm { font-family: var(--mono); font-size: 11px; fill: var(--muted); }
 .g-node .g-mono { font-family: var(--mono); fill: var(--map-mono); }
+/* Level 3: a card's SERVICES tiles and HARDWARE line (NetworkGraph's CardSections). */
+.graph-svg .g-section { font-size: 9.5px; font-weight: 600; letter-spacing: 0.05em; fill: var(--map-section); }
+.g-tile rect { fill: var(--map-panel2); stroke: var(--border); stroke-width: 1; }
+.graph-svg .g-tile-name { font-size: 11px; font-weight: 600; }
+.graph-svg .g-tile-sub, .graph-svg .g-hardware { font-size: 10px; fill: var(--muted); }
+.graph-svg .g-tile-tag { font-family: var(--mono); font-size: 10px; fill: var(--map-mono); }
 /* A card's icon (icons.ts): a glyph in the zone's colour on a chip tile. */
 .g-icon-tile { fill: var(--map-chip); stroke: none; }
 .g-icon path { fill: none; stroke: var(--zone); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

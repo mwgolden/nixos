@@ -15,6 +15,10 @@ export const FONTS = {
   mono: '400 12px "Fira Code", ui-monospace, monospace', // .g-mono: IPs and FQDNs
   vm: '400 11px "Fira Code", ui-monospace, monospace', // .g-vm: the VM ID in a card's header
   mark: '600 9.5px "Fira Sans", system-ui, sans-serif', // .g-mark text: the pills on a card's corner
+  section: '600 9.5px "Fira Sans", system-ui, sans-serif', // .g-section: SERVICES, HARDWARE
+  tile: '600 11px "Fira Sans", system-ui, sans-serif', // .g-tile-name
+  tileSub: '400 10px "Fira Sans", system-ui, sans-serif', // .g-tile-sub, .g-hardware
+  tag: '400 10px "Fira Code", ui-monospace, monospace', // .g-tile-tag
 } as const;
 
 /** The part of CanvasRenderingContext2D measuring needs, so tests can pass a stub. */

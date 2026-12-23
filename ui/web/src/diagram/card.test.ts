@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { DiagramNode } from "../api";
-import { bandPath, cardHeight, cardOf, cloudPath, CLOUD_TOP, fitHeader, levelFor, LINE_H, rowsAt, zoneOf, type Fit } from "./card";
+import { bandPath, cardHeight, cardOf, cloudPath, CLOUD_TOP, fitHeader, HARDWARE_H, hardwareText, levelFor, LINE_H, rowsAt, SECTION_H, sectionsHeight, TILE_GAP, TILE_H, tileOf, zoneOf, type Fit } from "./card";
 
 const node = (n: Partial<DiagramNode> & Pick<DiagramNode, "kind" | "lines">): DiagramNode =>
   ({ id: n.kind, group: null, shape: "box", pending: false, ...n });
@@ -149,5 +149,56 @@ describe("rowsAt", () => {
   it("shows everything at level 3", () => {
     expect(rowsAt(host, 3).lines).toEqual(["tcp 443, tcp 80", "not deployed"]);
     expect(cardHeight(host, 3)).toBe(22 + 4 * LINE_H);
+  });
+});
+
+describe("cards from the model's fields", () => {
+  const withFields = (extra: Partial<DiagramNode> = {}) => node({
+    kind: "host", group: "lan", name: "gitea", type: "gitea",
+    lines: ["gitea, VM 114", "gitea, 10.1.0.14", "tcp 3000", "not deployed"],
+    vm_id: 114, ip: "10.1.0.14", fqdn: "gitea.lab.home.arpa", zone: "lan", ports: [{ proto: "tcp", port: 3000 }],
+    services: [
+      { kind: "route", name: "git", proto: "tcp", port: 3000, fqdn: "git.lab.home.arpa", external: true },
+      { kind: "forward", name: "ssh", proto: "tcp", port: 22, wan_port: 2222 },
+      { kind: "reach", name: "from proxy", proto: "tcp", port: 3000, from: "proxy" },
+    ],
+    hardware: { cpu: null, cores: 2, memory_mb: 4096, data_disk_gb: 40, template: null },
+    ...extra,
+  });
+
+  it("takes the fields over the lines, and keeps the lines' notes", () => {
+    const c = cardOf(withFields());
+    expect(c).toMatchObject({ name: "gitea", vm: "VM 114", mono: ["10.1.0.14"], fqdn: "gitea.lab.home.arpa",
+                              lines: ["tcp 3000", "not deployed"], hardware: "2 cores · 4 GB · data 40 GB" });
+    expect(c.services!.map((t) => [t.name, t.sub, t.tag])).toEqual([
+      ["git", "git.lab.home.arpa", "tcp 3000"],
+      ["ssh", "forwarded from WAN :2222", "tcp 22"],
+      ["from proxy", "DMZ access from proxy", "tcp 3000"],
+    ]);
+  });
+
+  it("shows the FQDN and the sections only at level 3", () => {
+    const c = cardOf(withFields());
+    expect(rowsAt(c, 2).mono).toEqual(["10.1.0.14"]);
+    expect(rowsAt(c, 3).mono).toEqual(["10.1.0.14", "gitea.lab.home.arpa"]);
+    expect(sectionsHeight(c, 2)).toBe(0);
+    expect(sectionsHeight(c, 3)).toBe(6 + SECTION_H + 3 * (TILE_H + TILE_GAP) + HARDWARE_H);
+    expect(cardHeight(c, 3)).toBe(22 + 5 * LINE_H + sectionsHeight(c, 3));
+  });
+
+  it("falls back to the lines without fields", () => {
+    const c = cardOf(withFields({ vm_id: undefined }));
+    expect(c.fqdn).toBeUndefined();
+    expect(c.services).toBeUndefined();
+    expect(c.mono).toEqual(["10.1.0.14"]);
+  });
+
+  it("says when a size is the template's", () => {
+    expect(hardwareText({ cpu: null, cores: null, memory_mb: null, data_disk_gb: null, template: null })).toBe("template size");
+    expect(hardwareText({ cpu: "host", cores: 1, memory_mb: 1536, data_disk_gb: null, template: null })).toBe("1 core · 1536 MB · cpu host");
+  });
+
+  it("marks an internal route", () => {
+    expect(tileOf({ kind: "route", name: "api", proto: "tcp", port: 8080, fqdn: "api.lab", external: false }).sub).toBe("api.lab (internal)");
   });
 });

@@ -173,11 +173,15 @@ export const HOST_NIC = "ens18";
 const ROLE_ZONE: Record<"wan" | "lan" | "dmz", Zone> = { wan: "upstream", lan: "lan", dmz: "dmz" };
 
 /**
- * The router's interface names, from its link edges' labels ("ens19 LAN 10.1.0.1").
- * Until the model has the router's interfaces (M5.3); a role without one is named by its role.
+ * The router's interface names: from its interfaces field, or in an older model from its link
+ * edges' labels ("ens19 LAN 10.1.0.1"). A role without one is named by its role.
  */
 function interfaceNames(model: DiagramModel, router: DiagramNode): Record<"wan" | "lan" | "dmz", string> {
   const names = { wan: "WAN", lan: "LAN", dmz: "DMZ" };
+  if (router.interfaces?.length) {
+    for (const i of router.interfaces) names[i.role] = `${i.name} ${i.role.toUpperCase()}`;
+    return names;
+  }
   for (const e of model.edges) {
     if (e.kind !== "link" || (e.from !== router.id && e.to !== router.id)) continue;
     const m = e.lines[0]?.match(/^(\S+) (WAN|LAN|DMZ)\b/);

@@ -39,3 +39,15 @@ describe("networkRows", () => {
     expect(networkRows(model)[0]).toMatchObject({ name: "something else", cidr: undefined });
   });
 });
+
+describe("networkRows with the model's fields", () => {
+  it("takes the groups' CIDR, bridge and gateway", () => {
+    const model: DiagramModel = {
+      network: "lab", type: "isolated", pending: [], nodes: [], edges: [],
+      groups: [{ id: "lan", lines: ["LAN 10.1.0.0/24 on vmbr1", "DHCP .100 to .199"], zone: "lan", cidr: "10.1.0.0/24",
+                 bridge: "vmbr1", gateway: "10.1.0.1", dhcp: { start: "10.1.0.100", end: "10.1.0.199" } }],
+    };
+    expect(networkRows(model)[0]).toEqual({ zone: "lan", name: "LAN", cidr: "10.1.0.0/24", bridge: "vmbr1",
+                                            details: ["gateway 10.1.0.1", "DHCP .100 to .199"] });
+  });
+});

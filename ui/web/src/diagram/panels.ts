@@ -1,7 +1,7 @@
 // What the panels on the canvas say (docs/plans/NETWORK-MAP-LOOK.md 2.5).
-// Pure functions, no DOM. Until the model has the groups' and router's
-// fields (M5.3), the Networks panel reads the lines written for the
-// diagrams: "LAN 10.1.0.0/24 on vmbr1", "DHCP .100 to .199", and the
+// Pure functions, no DOM. The Networks panel takes the groups' fields
+// (cidr, bridge, gateway) where the model has them, and otherwise reads the
+// lines written for the diagrams: "LAN 10.1.0.0/24 on vmbr1", and the
 // router's link labels for each zone's gateway ("ens19 LAN 10.1.0.1").
 
 import type { DiagramModel } from "../api";
@@ -38,8 +38,9 @@ export function networkRows(model: DiagramModel): NetworkRow[] {
   for (const g of model.groups) {
     const net = parseNet(g.lines[0] ?? g.id);
     const zone: Zone = g.id === "net" ? "upstream" : g.id === "dmz" ? "dmz" : "lan";
-    const details = [...(gateway.has(g.id) ? [`gateway ${gateway.get(g.id)}`] : []), ...g.lines.slice(1).filter(Boolean)];
-    rows.push({ zone, name: net.name, cidr: net.cidr, bridge: net.bridge, details });
+    const gw = g.zone !== "home" ? g.gateway ?? gateway.get(g.id) : undefined; // a home network's line names its gateway
+    const details = [...(gw ? [`gateway ${gw}`] : []), ...g.lines.slice(1).filter(Boolean)];
+    rows.push({ zone, name: net.name, cidr: g.cidr ?? net.cidr, bridge: g.bridge ?? net.bridge, details });
   }
   const vpn = model.nodes.find((n) => n.kind === "vpn");
   if (vpn) {

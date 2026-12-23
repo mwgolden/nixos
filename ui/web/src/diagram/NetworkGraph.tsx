@@ -16,7 +16,8 @@ import { select } from "d3-selection";
 import { zoom as d3zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from "d3-zoom";
 import type { DiagramEdge, DiagramModel, DiagramNode, HostState } from "../api";
 import { applyPins, bounds, edgeLabel, layout, LINE_H, type Box, type Pins } from "./layout";
-import { bandPath, cardOf, cloudPath, CLOUD_TOP, fitHeader, HEAD_Y, levelFor, LEVELS, rowsAt, TYPE_SEP, zoneOf, type Card, type Level } from "./card";
+import { bandPath, cardOf, cloudPath, CLOUD_TOP, fitHeader, HEAD_Y, levelFor, LEVELS, rowsAt, SECTION_H, sectionsTop, TILE_GAP, TILE_H,
+  TYPE_SEP, zoneOf, type Card, type Level } from "./card";
 import { iconFor, type Icon } from "./icons";
 import { FONTS, loadMapFonts, measure } from "./measure";
 import { layoutLabels } from "./labels";
@@ -699,8 +700,39 @@ function CardText({ card, w, state, dot, level, icon }: { card: Card; w: number;
       {rows.lines.map((l, i) => (
         <text key={`l${i}`} className="g-line" x={x} y={y(1 + rows.mono.length + i)}>{cut(l, inner)}</text>
       ))}
+      {level === 3 && <CardSections card={card} w={w} top={sectionsTop(card, level)} />}
     </>
   );
+}
+
+/** A card's SERVICES tiles and HARDWARE line, at level 3 (card.ts gives their heights). */
+function CardSections({ card, w, top }: { card: Card; w: number; top: number }) {
+  const x = 12;
+  let y = top;
+  const out: React.ReactNode[] = [];
+  if (card.services?.length) {
+    out.push(<text key="sl" className="g-section" x={x} y={y + 11}>SERVICES</text>);
+    y += SECTION_H;
+    card.services.forEach((t, i) => {
+      const tagW = measure.width(t.tag, FONTS.tag);
+      const textW = w - 2 * x - 16 - tagW - 8;
+      out.push(
+        <g key={`t${i}`} className={`g-tile tile-${t.kind}`} transform={`translate(${x - 2},${y})`}>
+          <rect width={w - 2 * x + 4} height={TILE_H} rx={5} />
+          <text className="g-tile-name" x={8} y={13}>{cut(t.name, textW, FONTS.tile)}</text>
+          <text className="g-tile-sub" x={8} y={25}>{cut(t.sub, w - 2 * x - 12, FONTS.tileSub)}</text>
+          <text className="g-tile-tag" x={w - 2 * x - 4} y={13} textAnchor="end">{t.tag}</text>
+        </g>,
+      );
+      y += TILE_H + TILE_GAP;
+    });
+  }
+  if (card.hardware) {
+    const labelW = measure.width("HARDWARE", FONTS.section) + 8;
+    out.push(<text key="hl" className="g-section" x={x} y={y + 13}>HARDWARE</text>);
+    out.push(<text key="hw" className="g-hardware" x={x + labelW} y={y + 13}>{cut(card.hardware, w - 2 * x - labelW, FONTS.tileSub)}</text>);
+  }
+  return <>{out}</>;
 }
 
 /** Where a card's text starts: past its icon tile. */
