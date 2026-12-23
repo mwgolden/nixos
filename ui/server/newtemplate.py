@@ -300,6 +300,33 @@ class NewTemplates:
                 "compare_url": f"https://github.com/NixOS/nixpkgs/compare/{old.get('rev')}...{block.get('rev')}"
                 if old.get("rev") else None}
 
+    def draft_pin(self, name, draft):
+        """Review on the daily check's draft (pindrafts.PinDrafts): its pin,
+        kept until saved as new_pin's is, without asking Nix again. The
+        draft is one that still applies. Raises TemplateFormError."""
+        entry = (self._templates().get("templates") or {}).get(name)
+        if not isinstance(entry, dict):
+            raise TemplateFormError(f"There is no template '{name}' in the branch's site/templates.yaml.", 404)
+        if not isinstance(draft, dict):
+            raise TemplateFormError(f"There's no pin draft for {name}: the daily check found nothing newer, "
+                                    "or the pin has changed since. Use Update pin... instead.", 404)
+        old = dict(entry.get("nixpkgs") or {})
+        branch = old.get("branch") or f"nixos-{entry.get('release')}"
+        to = draft.get("to") if isinstance(draft.get("to"), dict) else {}
+        try:
+            block = {k: str(to[k]) for k in ("branch", "rev", "narHash", "date")}
+        except KeyError:
+            raise TemplateFormError(f"{name}'s pin draft has no whole pin. Dismiss it, or use Update pin...", 409) \
+                from None
+        if block["branch"] != branch or not re.match(r"^[0-9a-f]{40}$", block["rev"]):
+            raise TemplateFormError(f"{name}'s pin draft isn't a commit on {branch}. Dismiss it, or use Update pin...",
+                                    409)
+        self.pending_pins[name] = block
+        return {"old": old, "new": block, "unchanged": block["rev"] == old.get("rev"),
+                "compare_url": f"https://github.com/NixOS/nixpkgs/compare/{old.get('rev')}...{block['rev']}"
+                if old.get("rev") else None,
+                "draft": {k: draft.get(k) for k in ("found", "checked", "ahead_by")}}
+
     def pin_text(self, name):
         """(path, old, new text of site/templates.yaml, block) with the pin
         new_pin made. Raises TemplateFormError."""

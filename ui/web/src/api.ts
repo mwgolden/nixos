@@ -336,6 +336,8 @@ export interface TemplateCard {
   freshness: TemplateFreshness | null;
   // Its installer ISOs, in build/ or Proxmox's ISO storage.
   isos: IsoInfo[];
+  // The daily check's draft of a newer pin (ui/server/pindrafts.py), or null.
+  pin_draft?: PinDraft | null;
 }
 
 /** An installer ISO (docs/plans/NIXOS-TEMPLATES.md, 3.11, "ISO states"). */
@@ -369,6 +371,26 @@ export interface TemplateFreshness {
 }
 
 export interface PinBlock { branch: string; rev: string; narHash: string; date: string }
+
+// A draft the daily pin check wrote: from the pin it was made against to the
+// branch's head when it was found (found, then checked, ISO times).
+export interface PinDraft {
+  from: Partial<PinBlock>;
+  to: PinBlock;
+  compare_url: string | null;
+  found: string;
+  checked: string;
+  ahead_by: number | null;
+}
+
+// Update pin...'s answer: from POST .../pin, or from .../pin-draft (Review).
+export interface PinOffer {
+  old: Partial<PinBlock>;
+  new: PinBlock;
+  unchanged: boolean;
+  compare_url: string | null;
+  draft?: { found: string; checked: string; ahead_by: number | null };
+}
 
 export interface MoveSnapshot {
   vmid: number;
@@ -473,6 +495,7 @@ export interface TemplatesStatus {
   prerequisites: { ok: boolean; items: { ok: boolean; text: string }[] };
   busy: string | null;
   iso_busy: string | null; // an ISO build or clean-up is going
+  pin_draft_error?: string | null; // the drafts' folder couldn't be read
 }
 
 export interface SshNetwork {
@@ -789,8 +812,11 @@ export const api = {
   snapshots: () => call<MoveSnapshots>("/api/snapshots"),
   templatesAttention: () => call<{ count: number; templates: { name: string; reasons: string[] }[] }>("/api/templates-attention"),
   pinTemplate: (name: string) =>
-    call<{ old: Partial<PinBlock>; new: PinBlock; unchanged: boolean; compare_url: string | null }>(
-      `/api/templates/${encodeURIComponent(name)}/pin`, { method: "POST" }),
+    call<PinOffer>(`/api/templates/${encodeURIComponent(name)}/pin`, { method: "POST" }),
+  reviewPinDraft: (name: string) =>
+    call<PinOffer>(`/api/templates/${encodeURIComponent(name)}/pin-draft`, { method: "POST" }),
+  dismissPinDraft: (name: string) =>
+    call<{ name: string; removed: boolean }>(`/api/templates/${encodeURIComponent(name)}/pin-draft`, { method: "DELETE" }),
   savePin: (name: string) =>
     call<{ name: string; pin: PinBlock; commit: string | null; commit_error: string | null; push_error: string | null }>(
       `/api/templates/${encodeURIComponent(name)}/pin`, { method: "PUT" }),

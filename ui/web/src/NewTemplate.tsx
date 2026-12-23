@@ -315,20 +315,27 @@ export function EditTemplateDialog({ t, onClose, onSaved }: {
 }
 
 /** Update pin… on a template's card: the head of its branch, pinned, shown beside the pin it has, then saved. */
-export function UpdatePinDialog({ t, onClose, onSaved }: {
+// fromDraft: Review on a card's pin draft, which the daily check pinned
+// already, so Nix isn't asked again; "Pin the head now instead" switches to
+// a fresh pin.
+export function UpdatePinDialog({ t, fromDraft = false, onClose, onSaved }: {
   t: import("./api").TemplateCard;
+  fromDraft?: boolean;
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
-  const [got, setGot] = useState<Awaited<ReturnType<typeof api.pinTemplate>> | null>(null);
+  const [got, setGot] = useState<import("./api").PinOffer | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [details, setDetails] = useState<string[]>([]);
   const [busy, setBusy] = useState(true);
+  const [source, setSource] = useState<"draft" | "head">(fromDraft ? "draft" : "head");
   const branch = t.nixpkgs.branch ?? `nixos-${t.release}`;
 
   useEffect(() => {
-    api.pinTemplate(t.name).then(setGot).catch((e) => setError(e.message)).finally(() => setBusy(false));
-  }, [t.name]);
+    setBusy(true); setGot(null); setError(null); setDetails([]);
+    (source === "draft" ? api.reviewPinDraft(t.name) : api.pinTemplate(t.name))
+      .then(setGot).catch((e) => setError(e.message)).finally(() => setBusy(false));
+  }, [t.name, source]);
 
   const save = async () => {
     setBusy(true); setError(null); setDetails([]);
@@ -353,11 +360,21 @@ export function UpdatePinDialog({ t, onClose, onSaved }: {
          onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
       <div className="dialog-box">
         <h2 id="update-pin-title">Update {t.name}'s pin</h2>
-        <p className="muted small">
-          Pins the head of <code>{branch}</code> and checks its hash, then saves it in the branch's{" "}
-          <code>site/templates.yaml</code>. No host changes: each is updated afterwards, with its own snapshot.
-        </p>
-        {busy && !got && !error && <p className="muted">Pinning the head of {branch}… this takes a minute or two.</p>}
+        {source === "draft" ? (
+          <p className="muted small">
+            The daily check pinned the head of <code>{branch}</code>
+            {got?.draft?.found && <> on {new Date(got.draft.found).toLocaleDateString()}</>} and checked its hash.
+            Saving puts it in the branch's <code>site/templates.yaml</code>, checked with every network file. No host
+            changes: each is updated afterwards, with its own snapshot.
+          </p>
+        ) : (
+          <p className="muted small">
+            Pins the head of <code>{branch}</code> and checks its hash, then saves it in the branch's{" "}
+            <code>site/templates.yaml</code>. No host changes: each is updated afterwards, with its own snapshot.
+          </p>
+        )}
+        {busy && !got && !error && <p className="muted">{source === "draft" ? "Reading the draft…"
+          : `Pinning the head of ${branch}… this takes a minute or two.`}</p>}
         {got && (
           <>
             <dl className="facts">
@@ -376,6 +393,12 @@ export function UpdatePinDialog({ t, onClose, onSaved }: {
         )}
         <div className="actions">
           <button onClick={onClose}>Close</button>
+          {source === "draft" && (
+            <button onClick={() => setSource("head")} disabled={busy}
+                    title={`Pins the head of ${branch} as it is now, which takes a minute or two.`}>
+              Pin the head now instead
+            </button>
+          )}
           <span className="spacer" />
           <button className="primary" onClick={save} disabled={busy || !got || got.unchanged}>Save pin</button>
         </div>

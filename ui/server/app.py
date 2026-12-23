@@ -28,6 +28,7 @@ from .sshcert import CertError, Certificates
 from .newtemplate import NewTemplates, TemplateFormError
 from .site import SiteError, SiteSettings
 from .freshness import Freshness
+from .pindrafts import PinDrafts
 from .template import Template
 from . import totp
 from .users import ROLES, AccountError, Accounts
@@ -173,7 +174,7 @@ class WebFiles(StaticFiles):
 
 def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None, template=None,
                bao_session=None, secure=False, sessions=None, logins=None, plain_hosts=(), gitea_session=None,
-               home=None):
+               home=None, pin_drafts=None):
     """accounts: ui.server.users.Accounts. hosts: the Host headers served
     (access.local_hosts). secure: served over HTTPS, so cookies are too.
     plain_hosts: with secure, Host headers also served over plain HTTP
@@ -195,6 +196,11 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     if runs is None:
         runs = Runs(root, networks, locks, templates=template.declared)
     new_templates = NewTemplates(root, networks, proxmox)
+    # The daily check's drafts (ui/server/pindrafts.py), against the branch's
+    # pins, as Update pin... is.
+    if pin_drafts is None:
+        pin_drafts = PinDrafts(root, templates=lambda: (networks.vars.loaded.get("templates") or {}).get("templates")
+                               or {})
     site_settings = SiteSettings(root, networks)
     certificates = Certificates(root, networks, session=bao_session)
     openbao = OpenBaoHealth(pathlib.Path(root), networks, session=bao_session)
@@ -956,7 +962,20 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
 
     @api.get("/api/templates")
     def template_status(refresh: bool = False):
-        return template.status(refresh)
+        """The Templates page, with each card's pin draft from the daily
+        check (pin_draft: {from, to, compare_url, found, checked, ahead_by},
+        or None)."""
+        result = template.status(refresh)
+        try:
+            drafts, error = pin_drafts.drafts(), None
+        except OSError as err:
+            drafts, error = {}, f"The daily check's pin drafts couldn't be read: {err}"
+        for card in result.get("templates") or []:
+            draft = drafts.get(card.get("name"))
+            card["pin_draft"] = {k: draft.get(k) for k in ("from", "to", "compare_url", "found", "checked", "ahead_by")} \
+                if draft else None
+        result["pin_draft_error"] = error
+        return result
 
     # New template... (ui/server/newtemplate.py). Admin only, even to read.
 
@@ -1055,7 +1074,35 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         if isinstance(result, dict):
             new_templates.pending_pins.pop(name, None)
             result.update(name=name, pin=block)
+            # Saving removes the template's draft, whichever pin was saved.
+            try:
+                pin_drafts.remove(name)
+            except (OSError, ValueError):
+                pass
         return result
+
+    @api.post("/api/templates/{name}/pin-draft")
+    def review_pin_draft(name: str):
+        """Review: the daily check's draft, in Update pin...'s shape, ready
+        for PUT /api/templates/{name}/pin. No Nix: the check pinned it."""
+        try:
+            drafts = pin_drafts.drafts()
+        except OSError as err:
+            return JSONResponse({"detail": f"The daily check's pin drafts couldn't be read: {err}"}, status_code=500)
+        try:
+            return new_templates.draft_pin(name, drafts.get(name))
+        except TemplateFormError as err:
+            return form_error(err)
+
+    @api.delete("/api/templates/{name}/pin-draft")
+    def dismiss_pin_draft(name: str):
+        """Dismiss: removes the template's draft. The next daily check makes
+        it again while the pin is still behind."""
+        try:
+            removed = pin_drafts.remove(name)
+        except ValueError as err:
+            return JSONResponse({"detail": str(err)}, status_code=400)
+        return {"name": name, "removed": removed}
 
     @api.put("/api/templates/{name}/settings")
     def edit_template(name: str, request: dict, raw: Request):

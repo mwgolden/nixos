@@ -42,7 +42,8 @@ export function TemplatesPage() {
   const [updating, setUpdating] = useState<TemplateCard | null>(null);
   const [declaring, setDeclaring] = useState<{ resume?: string } | null>(null);
   const [editing, setEditing] = useState<TemplateCard | null>(null);
-  const [pinning, setPinning] = useState<TemplateCard | null>(null);
+  const [pinning, setPinning] = useState<{ t: TemplateCard; fromDraft?: boolean } | null>(null);
+  const [pinError, setPinError] = useState<string | null>(null);
   const [declared, setDeclared] = useState<string | null>(null);
   const isAdmin = useCan("admin");
   const { start, error: startError, starting } = useStartRun();
@@ -53,6 +54,20 @@ export function TemplatesPage() {
     api.templates(refresh).then((d) => { setData(d); setError(null); }).catch(setError).finally(() => setLoading(false));
   };
   useEffect(() => load(), []);
+
+  // Dismiss on a card's pin draft: the next daily check makes it again
+  // while the pin is behind.
+  const dismissDraft = async (t: TemplateCard) => {
+    setDeclared(null); setPinError(null);
+    try {
+      const r = await api.dismissPinDraft(t.name);
+      setDeclared(r.removed ? `Dismissed ${t.name}'s pin draft. The next daily check drafts it again while the pin is behind.`
+        : `${t.name} had no pin draft left to dismiss.`);
+    } catch (e) {
+      setPinError(e instanceof Error ? e.message : String(e));
+    }
+    load();
+  };
 
   return (
     <>
@@ -70,8 +85,9 @@ export function TemplatesPage() {
       </p>
       {error && <div className="notice error" role="alert">{error.message}</div>}
       {declared && <div className="notice ok-notice">{declared}</div>}
+      {pinError && <div className="notice error" role="alert">{pinError}</div>}
       {pinning && (
-        <UpdatePinDialog t={pinning} onClose={() => setPinning(null)}
+        <UpdatePinDialog t={pinning.t} fromDraft={pinning.fromDraft} onClose={() => { setPinning(null); load(); }}
                          onSaved={(m) => { setPinning(null); setDeclared(m); load(); }} />
       )}
       {editing && (
@@ -89,6 +105,7 @@ export function TemplatesPage() {
           {!data.proxmox.available && <div className="notice warn">Proxmox can't be read, so the templates' states and
             the hosts on them aren't known: {data.proxmox.error}</div>}
           {data.busy && <div className="notice warn">{data.busy}</div>}
+          {data.pin_draft_error && <div className="notice warn">{data.pin_draft_error}</div>}
           {data.templates.length === 0 ? (
             <p>No templates are declared. Add one to <code>site/templates.yaml</code> with{" "}
               <code>scripts/template-pin</code>, then make and select a release.</p>
@@ -99,7 +116,9 @@ export function TemplatesPage() {
                                   start={start} onRebuild={(iso) => setRebuilding({ t, iso })}
                                   onUpdate={() => setUpdating(t)}
                                   onEdit={() => { setDeclared(null); setEditing(t); }}
-                                  onPin={() => { setDeclared(null); setPinning(t); }} />
+                                  onPin={() => { setDeclared(null); setPinning({ t }); }}
+                                  onReviewDraft={() => { setDeclared(null); setPinning({ t, fromDraft: true }); }}
+                                  onDismissDraft={() => dismissDraft(t)} />
               ))}
             </div>
           )}
@@ -226,7 +245,8 @@ function UpdateDialog({ t, onClose, onConfirm }: {
   );
 }
 
-function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdit, onPin }: {
+function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdit, onPin, onReviewDraft,
+                            onDismissDraft }: {
   t: TemplateCard;
   data: TemplatesStatus;
   starting: boolean;
@@ -235,6 +255,8 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
   onUpdate: () => void;
   onEdit: () => void;
   onPin: () => void;
+  onReviewDraft: () => void;
+  onDismissDraft: () => void;
 }) {
   const f = t.freshness;
   const { armed } = useContext(DestroyArmed);
@@ -297,6 +319,8 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
           <ul className="flush">{f.reasons.map((m, i) => <li key={i}>{m}</li>)}</ul>
         </div>
       )}
+      {t.pin_draft && <PinDraftNote t={t} isAdmin={isAdmin} starting={starting}
+                                    onReview={onReviewDraft} onDismiss={onDismissDraft} />}
       {t.drift.length > 0 && (
         <div className="notice warn small">
           Rebuild to apply: {t.drift.map((d, i) => (
@@ -377,5 +401,37 @@ function TemplateCardView({ t, data, starting, start, onRebuild, onUpdate, onEdi
         </div>
       )}
     </section>
+  );
+}
+
+
+// The daily check's draft of a newer pin (ui/server/pindrafts.py): Review
+// opens Update pin... filled in from it; Dismiss removes it.
+function PinDraftNote({ t, isAdmin, starting, onReview, onDismiss }: {
+  t: TemplateCard;
+  isAdmin: boolean;
+  starting: boolean;
+  onReview: () => void;
+  onDismiss: () => void;
+}) {
+  const d = t.pin_draft!;
+  const day = (iso: string) => new Date(iso).toLocaleDateString();
+  return (
+    <div className="notice pin-draft small" role="status">
+      <strong>A newer pin is ready to review:</strong>{" "}
+      <code title={d.to.rev}>{d.to.rev.slice(0, 12)}</code> <span className="muted">· {d.to.date}</span>
+      {d.ahead_by != null && <>, {d.compare_url
+        ? <a href={d.compare_url} target="_blank" rel="noreferrer">{d.ahead_by.toLocaleString()} commits</a>
+        : `${d.ahead_by.toLocaleString()} commits`} after the pin</>}.{" "}
+      <span className="muted">Found by the daily check {day(d.found)}{day(d.checked) !== day(d.found)
+        && `, still the branch's head ${day(d.checked)}`}.</span>
+      {isAdmin ? (
+        <div className="actions">
+          <button onClick={onReview} disabled={starting}>Review pin…</button>
+          <button onClick={onDismiss} disabled={starting}
+                  title="Removes the draft. The next daily check drafts it again while the pin is behind.">Dismiss</button>
+        </div>
+      ) : <div className="muted">Saving it needs the admin role.</div>}
+    </div>
   );
 }

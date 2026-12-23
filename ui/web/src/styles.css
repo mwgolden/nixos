@@ -375,6 +375,9 @@ pre.output { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break
 .iso-name code { overflow-wrap: anywhere; }
 .iso-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .iso-space { margin: 8px 0 14px; }
+/* The daily check's draft of a newer pin, on its card. */
+.notice.pin-draft { border: 1px solid var(--border); background: var(--bg); padding: 8px 12px; margin-top: 8px; }
+.notice.pin-draft .actions { margin-top: 6px; }
 .facts.wide { grid-template-columns: max-content 1fr; font-size: 1em; gap: 6px 18px; }
 .checks { list-style: none; padding: 0; margin: 0; columns: 2 300px; }
 .checks li { padding: 2px 0; break-inside: avoid; }
