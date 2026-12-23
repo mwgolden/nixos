@@ -12,7 +12,6 @@ import { ReleasesPage } from "./Releases";
 import { RepoStatus } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { TemplatesPage } from "./Template";
-import { ThemeSwitch } from "./Theme";
 import { Workbench } from "./diagram/Workbench";
 import { HostPanel } from "./diagram/HostPanel";
 import { DeleteNetworkDialog, NewNetworkDialog } from "./Networks";
@@ -53,7 +52,7 @@ export function App() {
   if (!session.signed_in) {
     return (
       <div className="shell">
-        <header className="top"><span className="brand">nixlab</span><div className="top-tools"><ThemeSwitch /></div></header>
+        <header className="top"><span className="brand">nixlab</span></header>
         <main><LoginPage session={session} onSignedIn={setSession} /></main>
       </div>
     );
@@ -84,7 +83,6 @@ export function App() {
         <div className="top-tools">
           <OpenBaoStatus />
           {session.role === "admin" && <DestroySwitch />}
-          <ThemeSwitch />
         </div>
       </header>
       <main>

@@ -1,26 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>nixlab</title>
-    <script>
-      // Sets data-theme before the first paint, so the page never flashes the wrong mode.
-      // The choice (light, dark, or none for System) is kept by Theme.tsx under nixlab.theme.
-      (function () {
-        var key = "nixlab.theme", media = matchMedia("(prefers-color-scheme: dark)");
-        function apply() {
-          var choice = null;
-          try { choice = localStorage.getItem(key); } catch (e) {}
-          if (choice !== "light" && choice !== "dark") choice = media.matches ? "dark" : "light";
-          document.documentElement.dataset.theme = choice;
-        }
-        apply();
-        media.addEventListener("change", apply);
-        addEventListener("storage", function (e) { if (e.key === key) apply(); });
-        addEventListener("nixlab-theme", apply);
-      })();
-    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -20,7 +20,7 @@ What it does, its roles and its security rules are in [ui/README.md](../../../ui
 
 ### Tokens
 
-Use the CSS variables, never raw colours. Each one is defined twice, under `:root[data-theme="light"]` and `:root[data-theme="dark"]`. The script in `index.html` sets `data-theme` before the first paint, from **Theme** in the header (`Theme.tsx`: System, Light or Dark, kept as `nixlab.theme`). **A new token needs both values**, with about the same contrast, and its text or mark pairs belong in `scripts/contrast.mjs`, which `npm run build` runs: the build fails under 4.5:1 for text or 3:1 for marks.
+Use the CSS variables, never raw colours. Each one is defined twice, under `:root[data-theme="light"]` and `:root[data-theme="dark"]`. The UI is dark only for now: `index.html` sets `data-theme="dark"`, with no switch. The light values are kept so light mode can come back, so **a new token still needs both values**, with about the same contrast, and its text or mark pairs belong in `scripts/contrast.mjs`, which `npm run build` runs: the build fails under 4.5:1 for text or 3:1 for marks.
 
 | Token | For |
 |---|---|

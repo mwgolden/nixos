@@ -8,7 +8,7 @@
 // hidden, and a host whose deploy would stop on one carries a badge.
 //
 // Colours come only from CSS tokens (styles.css, .network-graph), never from
-// JS or attributes, so switching light and dark mode (Theme.tsx) restyles
+// JS or attributes, so a change of mode (data-theme on <html>) restyles
 // the map without a render: the layout, zoom and selection stay as they are.
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
