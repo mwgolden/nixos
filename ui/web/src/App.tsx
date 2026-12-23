@@ -317,6 +317,8 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
   const [selected, setSelected] = useState<string | null>(host ? `${name}.${host}` : null);
   // The page's tabs: the topology, the host and connection tables, and recent runs.
   const [tab, setTab] = useState<"topology" | "hosts" | "runs">("topology");
+  // The host open in the Hosts and connections tab: apart from the topology's selection.
+  const [expanded, setExpanded] = useState<string | null>(null);
   // #/networks/<name>/host/<host>, as a reached upstream host on another
   // network's diagram links here.
   useEffect(() => { if (host) { setSelected(`${name}.${host}`); setTab("topology"); } }, [name, host]);
@@ -608,8 +610,8 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
               <tbody>
                 {d.hosts.map((h) => {
                   const [label, cls] = stateLabel(h, d.deployed_known);
-                  const open = h.id === selected;
-                  const toggle = () => setSelected(open ? null : h.id);
+                  const open = h.id === expanded;
+                  const toggle = () => setExpanded(open ? null : h.id);
                   return (
                     <Fragment key={h.id}>
                     <tr className={`host-row${open ? " selected" : ""}`} onClick={toggle}>
@@ -644,7 +646,7 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                                      appPending={((shown ?? d).app_settings_pending ?? []).includes(h.name)}
                                      appApplied={(shown ?? d).app_settings_applied?.[h.name]}
                                      relations={(shown ?? d).relations ?? []} suggestions={(shown ?? d).suggestions ?? []}
-                                     onDeploy={deployHost} onClose={() => setSelected(null)} />
+                                     onDeploy={deployHost} onClose={() => setExpanded(null)} />
                         </td>
                       </tr>
                     )}
