@@ -12,7 +12,8 @@ import { changesFor, itemLabel, targetsFor, type PaletteItem, type Target } from
 import { HostPanel } from "./HostPanel";
 import type { Pins } from "./layout";
 import { NetworkGraph, type HitTest, type LastDeploy, type Mark, type MenuItem } from "./NetworkGraph";
-import { DropDialog, Palette } from "./Palette";
+import { paletteIcon } from "./icons";
+import { DropDialog, IconImage, Palette } from "./Palette";
 import { AddUseDialog } from "./Uses";
 
 interface Drag { item: PaletteItem; x: number; y: number; over: Target | null; moved: boolean }
@@ -122,9 +123,9 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
         )}
       </div>
       {drag?.moved && (
-        <div className={`drag-ghost${drag.over ? (drag.over.ok ? " ok" : " no") : ""}`} style={{ left: drag.x + 14, top: drag.y + 10 }}
+        <div className={`drag-ghost network-graph${drag.over ? (drag.over.ok ? " ok" : " no") : ""}`} style={{ left: drag.x + 14, top: drag.y + 10 }}
              aria-hidden="true">
-          <strong>{itemLabel(drag.item)}</strong>
+          <strong><IconImage icon={paletteIcon(drag.item)} /> {itemLabel(drag.item)}</strong>
           {drag.over && <span>{drag.over.ok ? `to ${drag.over.label}` : drag.over.why}</span>}
           {!drag.over && <span className="muted">Esc cancels</span>}
         </div>

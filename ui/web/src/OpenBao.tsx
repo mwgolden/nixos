@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from "react";
 import { api, type OpenBaoHost } from "./api";
-import { useCan } from "./Role";
+import { useAsksCode, useCan } from "./Role";
 
 const CLASS: Record<string, string> = { active: "running", standby: "running", sealed: "missing" };
 
@@ -13,6 +13,7 @@ function UnsealButton({ id, onDone }: { id: string; onDone: () => void }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const asksCode = useAsksCode();
   if (!asking) return <button className="small-button" onClick={() => setAsking(true)}>Unseal…</button>;
   const go = () => {
     setBusy(true);
@@ -24,9 +25,9 @@ function UnsealButton({ id, onDone }: { id: string; onDone: () => void }) {
   };
   return (
     <span className="unseal">
-      <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="your code" inputMode="numeric"
-             maxLength={8} aria-label="A fresh code from your authenticator app" autoFocus />
-      <button className="small-button" onClick={go} disabled={busy || code.trim().length < 6}>
+      {asksCode && <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="your code" inputMode="numeric"
+             maxLength={8} aria-label="A fresh code from your authenticator app" autoFocus />}
+      <button className="small-button" onClick={go} disabled={busy || (asksCode && code.trim().length < 6)} autoFocus={!asksCode}>
         {busy ? "Unsealing…" : "Unseal"}
       </button>
       <button className="small-button" onClick={() => setAsking(false)}>Cancel</button>

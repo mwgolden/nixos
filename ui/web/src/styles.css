@@ -1,5 +1,11 @@
+/* The UI is dark: index.html sets data-theme="dark" on <html>. The light values are
+   kept, and still pass the contrast check, so light mode can come back. */
 :root {
-  color-scheme: light dark;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+:root, :root[data-theme="light"] {
+  color-scheme: light;
   --bg: #f7f7f5;
   --surface: #ffffff;
   --text: #1d1d1b;
@@ -10,35 +16,38 @@
   --warn-bg: #fbf0d9; --warn: #7a5200;
   --bad-bg: #fbe4e1; --bad: #9b2216;
   --code-bg: #f0f0ec;
-  --run: #2e8b4a; --stop: #c98a12; --missing: #9a9a92;
+  --run: #2e8b4a; --stop: #b47b0e; --missing: #8a8a83;
   --edge-link: #6f6f68; --edge-flow: #2f5fb3; --edge-blocked: #b3372a; --edge-uses: #7a4bb0;
-  --group-lan: rgba(47, 95, 179, 0.05); --group-dmz: rgba(201, 138, 18, 0.07);
-  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #161615;
-    --surface: #1f1f1d;
-    --text: #e8e8e3;
-    --muted: #a3a39c;
-    --border: #34342f;
-    --accent: #86a9ec;
-    --ok-bg: #173320; --ok: #8fd6a2;
-    --warn-bg: #3a2c0d; --warn: #f0c46b;
-    --bad-bg: #3d1712; --bad: #f2a397;
-    --code-bg: #262623;
-    --run: #5cc27a; --stop: #e0ad45; --missing: #77776f;
-    --edge-link: #9a9a92; --edge-flow: #86a9ec; --edge-blocked: #ef8a7b; --edge-uses: #c3a3ee;
-    --group-lan: rgba(134, 169, 236, 0.07); --group-dmz: rgba(224, 173, 69, 0.08);
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #161615;
+  --surface: #1f1f1d;
+  --text: #e8e8e3;
+  --muted: #a3a39c;
+  --border: #34342f;
+  --accent: #86a9ec;
+  --ok-bg: #173320; --ok: #8fd6a2;
+  --warn-bg: #3a2c0d; --warn: #f0c46b;
+  --bad-bg: #3d1712; --bad: #f2a397;
+  --code-bg: #262623;
+  --run: #5cc27a; --stop: #e0ad45; --missing: #77776f;
+  --edge-link: #9a9a92; --edge-flow: #86a9ec; --edge-blocked: #ef8a7b; --edge-uses: #c3a3ee;
 }
 
 * { box-sizing: border-box; }
 
 body {
   margin: 0;
-  background: var(--bg);
+  min-height: 100vh;
+  /* A faint grain over a soft glow from the top, fixed so it doesn't scroll. */
+  background-color: var(--bg);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.045 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse 90% 60% at 50% -15%, rgb(134 169 236 / 0.08), transparent 70%),
+    linear-gradient(180deg, #1b1c1d 0%, var(--bg) 55%);
+  background-attachment: fixed;
   color: var(--text);
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
@@ -50,20 +59,25 @@ h1 { font-size: 1.6rem; }
 h2 { font-size: 1.1rem; }
 h3 { font-size: 0.95rem; }
 
-.shell { max-width: 1100px; margin: 0 auto; padding: 0 16px 48px; }
-.shell.wide { max-width: 1600px; }
+/* Every page is as wide as a network's, so the header doesn't move between pages. */
+.shell { max-width: 1600px; margin: 0 auto; padding: 0 16px 48px; }
 
 .top {
-  display: flex; align-items: center; gap: 24px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px 24px;
   padding: 14px 0; border-bottom: 1px solid var(--border); margin-bottom: 24px;
 }
 .brand { font-weight: 700; color: var(--text); text-decoration: none; letter-spacing: -0.01em; }
-.top nav { display: flex; gap: 18px; }
-.top nav a { color: var(--muted); text-decoration: none; }
+.top nav { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+/* Every item keeps to one line. The account is at the top right; OpenBao, Allow destroy and the theme are a centred second row. */
+.top nav a { color: var(--muted); text-decoration: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+.top nav a .badge { font-size: 0.75em; padding: 0 6px; }
+.top .who { margin-left: auto; white-space: nowrap; }
+.top-tools { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 24px; }
+.top-tools > *, .top-tools .openbao-status > span { white-space: nowrap; }
 .top nav a[aria-current="page"] { color: var(--text); font-weight: 600; }
 
 /* The Allow destroy switch, at the right of the header. */
-.switch { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.9em; cursor: pointer; }
+.switch { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.9em; cursor: pointer; }
 .switch.on { color: var(--bad); font-weight: 600; }
 .top .switch button[role="switch"] {
   position: relative; width: 38px; height: 22px; padding: 0; border-radius: 999px;
@@ -75,6 +89,8 @@ h3 { font-size: 0.95rem; }
   background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / 0.3); transition: left 0.15s;
 }
 .switch.on .knob { left: 18px; }
+
+/* The theme choice (Theme.tsx), beside the user menu. */
 
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .lede { color: var(--muted); max-width: 70ch; }
@@ -142,68 +158,170 @@ td.wrap { white-space: normal; }
 .dot.state-missing { background: transparent; border: 1.5px dashed var(--missing); }
 .dot.state-unknown { background: var(--missing); opacity: 0.5; }
 
+/* The map's fonts, bundled under public/fonts (see its README for sources and licences). */
+@font-face { font-family: "Fira Sans"; font-weight: 400; font-style: normal; font-display: swap; src: url("/fonts/FiraSans-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Fira Sans"; font-weight: 600; font-style: normal; font-display: swap; src: url("/fonts/FiraSans-SemiBold.woff2") format("woff2"); }
+@font-face { font-family: "Fira Code"; font-weight: 400; font-style: normal; font-display: swap; src: url("/fonts/FiraCode-Regular.woff2") format("woff2"); }
+
 /* Topology (diagram/NetworkGraph.tsx) */
+/* The map's palette (docs/plans/NETWORK-MAP-LOOK.md 2.1), one set per mode. Inside the map the
+   general tokens point at it, so the .g-* rules, the buttons, search, minimap and menu over the
+   canvas all take it. scripts/contrast.mjs checks these pairs; run it after changing a value.
+   Zone colours: upstream (the home network), LAN, DMZ, VPN, and other (router, CA). */
+.network-graph {
+  --map-bg: #f6f8fa; --map-grid: #d5dbe3;
+  --map-panel: #ffffff; --map-panel2: #f0f3f7; --map-chip: #e8edf3; --map-border: #c9d1db;
+  --map-text: #1f2328; --map-muted: #57606a; --map-faint: #6e7781;
+  --map-section: #bc4c00; --map-mono: #0860c8; --map-selection: #0969da;
+  --zone-upstream: #1a7f37; --zone-lan: #0550ae; --zone-dmz: #9a6700; --zone-vpn: #8250df; --zone-other: #59636e;
+  --run: #1a7f37; --stop: #9a6700; --missing: #77818e;
+  --edge-link: #59636e; --edge-flow: #0969da; --edge-blocked: #cf222e; --edge-uses: #8250df;
+  --map-ok: #1a7f37; --map-ok-bg: #dafbe1; --map-warn: #8a5d00; --map-warn-bg: #fff4c2;
+  --map-bad: #cf222e; --map-bad-bg: #ffebe9; --map-new-bg: #ddf4ff;
+}
+:root[data-theme="dark"] .network-graph {
+  --map-bg: #0b0f15; --map-grid: #1c2533;
+  --map-panel: #111821; --map-panel2: #161f2b; --map-chip: #19222e; --map-border: #253042;
+  --map-text: #e6edf3; --map-muted: #8d9aab; --map-faint: #6e7b8d;
+  --map-section: #f0883e; --map-mono: #79c0ff; --map-selection: #58a6ff;
+  --zone-upstream: #3fb950; --zone-lan: #4493f8; --zone-dmz: #d29922; --zone-vpn: #a371f7; --zone-other: #7d8a9b;
+  --run: #3fb950; --stop: #d29922; --missing: #6e7681;
+  --edge-link: #7d8a9b; --edge-flow: #58a6ff; --edge-blocked: #f85149; --edge-uses: #d2a8ff;
+  --map-ok: #3fb950; --map-ok-bg: #12261a; --map-warn: #d29922; --map-warn-bg: #2b2111;
+  --map-bad: #f85149; --map-bad-bg: #2d1416; --map-new-bg: #0f2238;
+}
+.network-graph {
+  --bg: var(--map-bg); --surface: var(--map-panel); --code-bg: var(--map-chip); --border: var(--map-border);
+  --text: var(--map-text); --muted: var(--map-muted); --accent: var(--map-selection);
+  --ok: var(--map-ok); --ok-bg: var(--map-ok-bg); --warn: var(--map-warn); --warn-bg: var(--map-warn-bg);
+  --bad: var(--map-bad); --bad-bg: var(--map-bad-bg);
+  --map-font: "Fira Sans", system-ui, sans-serif;
+  --mono: "Fira Code", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color: var(--text); font-family: var(--map-font);
+}
 .graph {
   position: relative; height: min(72vh, 760px); min-height: 420px;
-  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--map-bg); overflow: hidden;
 }
 .graph-svg { display: block; width: 100%; height: 100%; cursor: grab; font-size: 12px; touch-action: none; }
 .graph-svg:active { cursor: grabbing; }
 .graph-svg:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .graph-svg text { fill: var(--text); }
+.g-grid-dot { fill: var(--map-grid); }
 
-.g-group rect { fill: var(--group-lan); stroke: var(--border); stroke-width: 1.5; }
-.g-group.group-dmz rect { fill: var(--group-dmz); stroke: var(--stop); }
-.g-group .g-group-title { font-weight: 600; font-size: 13px; }
-.g-group .g-line, .g-node .g-line { fill: var(--muted); }
+/* Groups: a border, a faint wash and the title in the zone's colour. */
+/* A group's box, and its title in a layer of its own above the traces (.g-group-text). */
+.g-group, .g-group-text { --zone: var(--zone-other); }
+.g-group.group-net, .g-group-text.group-net { --zone: var(--zone-upstream); }
+.g-group.group-lan, .g-group-text.group-lan { --zone: var(--zone-lan); }
+.g-group.group-dmz, .g-group-text.group-dmz { --zone: var(--zone-dmz); }
+.g-group > rect { fill: color-mix(in srgb, var(--zone) 6%, transparent); stroke: var(--zone); stroke-width: 1.5; }
+.g-group-text .g-group-title { font-weight: 600; font-size: 13px; fill: var(--zone); }
+.g-group-text .g-line, .g-node .g-line { fill: var(--muted); }
 
-.g-node rect { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+.g-node .g-body { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+/* Cards (card.ts): the zone band on the left edge, name · type, the VM ID, mono addresses. */
+.g-node, .g-trace, .g-port { --zone: var(--zone-other); }
+.network-graph .zone-upstream { --zone: var(--zone-upstream); }
+.network-graph .zone-lan { --zone: var(--zone-lan); }
+.network-graph .zone-dmz { --zone: var(--zone-dmz); }
+.network-graph .zone-vpn { --zone: var(--zone-vpn); }
+.g-band { fill: none; stroke: var(--zone); stroke-width: 3; stroke-linecap: round; }
 .g-node .g-title { font-weight: 600; }
+.g-node .g-type { font-weight: 400; fill: var(--muted); }
+.g-node .g-vm { font-family: var(--mono); font-size: 11px; fill: var(--muted); }
+.g-node .g-mono { font-family: var(--mono); fill: var(--map-mono); }
+/* Level 3: a card's SERVICES tiles and HARDWARE line (NetworkGraph's CardSections). */
+.graph-svg .g-section { font-size: 9.5px; font-weight: 600; letter-spacing: 0.05em; fill: var(--map-section); }
+.g-tile rect { fill: var(--map-panel2); stroke: var(--border); stroke-width: 1; }
+.graph-svg .g-tile-name { font-size: 11px; font-weight: 600; }
+.graph-svg .g-tile-sub, .graph-svg .g-hardware { font-size: 10px; fill: var(--muted); }
+.graph-svg .g-tile-tag { font-family: var(--mono); font-size: 10px; fill: var(--map-mono); }
+/* A card's icon (icons.ts): a glyph in the zone's colour on a chip tile. */
+.g-icon-tile { fill: var(--map-chip); stroke: none; }
+.g-icon path { fill: none; stroke: var(--zone); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.g-node.state-missing .g-icon path { stroke: var(--missing); }
+/* A brand icon with a variant for each mode shows the one that reads on the canvas. */
+.g-brand.only-dark { display: none; }
+:root[data-theme="dark"] .g-brand.only-dark { display: inline; }
+:root[data-theme="dark"] .g-brand.only-light { display: none; }
+/* Not deployed: the logo is faded, as the glyphs are greyed. */
+.g-node.state-missing .g-brand { opacity: 0.5; }
+.g-node.state-missing .g-band { stroke-dasharray: 5 3; }
 .g-node.live { cursor: pointer; }
-.g-node.kind-router rect { stroke: var(--accent); }
-.g-node.kind-upstream rect, .g-node.kind-upstream_host rect, .g-node.kind-gateway rect { fill: var(--code-bg); }
-.g-node.state-missing rect { stroke-dasharray: 5 3; stroke: var(--missing); }
+.g-node.kind-router .g-body { stroke: var(--zone-other); }
+.g-node.kind-upstream .g-body, .g-node.kind-upstream_host .g-body, .g-node.kind-gateway .g-body { fill: var(--map-panel2); stroke: var(--zone-upstream); }
+.g-node.kind-vpn .g-body { stroke: var(--zone-vpn); stroke-dasharray: 2 3; }
+.g-node.kind-ca .g-body { stroke: var(--zone-other); }
+.g-node.state-missing .g-body { stroke-dasharray: 5 3; stroke: var(--missing); }
 .g-node.state-missing .g-title { fill: var(--muted); }
-.g-node.state-stopped rect { stroke: var(--stop); }
-.g-node.kind-empty rect { stroke-dasharray: 2 3; }
+.g-node.kind-empty .g-body { stroke-dasharray: 2 3; }
 .g-node.kind-empty text { fill: var(--muted); }
-.g-node.live:hover rect { stroke: var(--accent); }
-.g-node.selected rect { stroke: var(--accent); stroke-width: 3; }
+.g-node.live:hover .g-body { stroke: var(--accent); }
+.g-node.selected .g-body { stroke: var(--accent); stroke-width: 3; }
 .g-node:focus { outline: none; }
-.g-node:focus-visible rect { stroke: var(--accent); stroke-width: 3; stroke-dasharray: none; }
+.g-node:focus-visible .g-body { stroke: var(--accent); stroke-width: 3; stroke-dasharray: none; }
 .g-dot.state-running { fill: var(--run); }
 .g-dot.state-stopped { fill: var(--stop); }
 .g-dot.state-missing { fill: none; stroke: var(--missing); stroke-width: 1.5; stroke-dasharray: 2 2; }
 .g-dot.state-unknown { fill: var(--missing); opacity: 0.5; }
 
-.g-edge-line { fill: none; }
+/* Links as traces (traces.ts): solid, in the zone's colour, over a knock-out stroke of the canvas, so crossings read as gaps. */
+.g-trace-line, .g-trace-under { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.g-trace-under { stroke: var(--map-bg); stroke-width: 9; }
+.g-trace-line { stroke: var(--zone); stroke-width: 3; }
+.g-bus .g-trace-line { stroke-width: 3.5; }
+.g-trace.hot .g-trace-line { stroke-width: 4.5; }
+/* The other edges as traces, styled by kind so colour is never the only signal: a flow solid with an arrow, a
+   blocked one dotted with a cross, a use dash-dot with an open arrow, the VPN's dotted in its zone's colour. */
+.g-trace:not(.kind-link) .g-trace-under { stroke-width: 7.5; }
+.g-trace.kind-flow .g-trace-line { stroke: var(--edge-flow); stroke-width: 1.6; }
+.g-trace.kind-blocked .g-trace-line { stroke: var(--edge-blocked); stroke-width: 1.6; stroke-dasharray: 0.1 4; }
+.g-trace.kind-uses .g-trace-line { stroke: var(--edge-uses); stroke-width: 1.6; stroke-dasharray: 8 3 2 3; stroke-linecap: butt; }
+.g-trace.vpn .g-trace-line { stroke: var(--zone-vpn); stroke-dasharray: 0.1 3.5; stroke-width: 2; }
+.g-trace:not(.kind-link).hot .g-trace-line { stroke-width: 2.6; }
+.g-trace.dim, .g-port.dim { opacity: 0.25; }
+/* Ports: a jack on the card's edge in its zone's colour, and its interface name beside it. */
+.g-jack { fill: var(--zone); stroke: var(--map-bg); stroke-width: 1.5; }
+.graph-svg .g-port-label { font-family: var(--mono); font-size: 9.5px; fill: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .g-trace, .g-port { transition: opacity 0.12s; }
+}
 .g-edge-hit { fill: none; stroke: transparent; stroke-width: 12; }
-.g-edge.edge-link .g-edge-line { stroke: var(--edge-link); stroke-width: 2; }
-.g-edge.edge-flow .g-edge-line { stroke: var(--edge-flow); stroke-width: 1.4; stroke-dasharray: 5 4; }
-.g-edge.edge-blocked .g-edge-line { stroke: var(--edge-blocked); stroke-width: 1.4; stroke-dasharray: 2 4; }
-.g-edge.hot .g-edge-line { stroke-width: 2.6; }
 .g-marker-flow path { fill: var(--edge-flow); }
 .g-marker-blocked path { fill: none; stroke: var(--edge-blocked); stroke-width: 1.6; }
 /* uses: entries, what a host depends on: dash-dot, an open arrow. */
-.g-edge.edge-uses .g-edge-line { stroke: var(--edge-uses); stroke-width: 1.6; stroke-dasharray: 8 3 2 3; }
 .g-marker-uses path { fill: none; stroke: var(--edge-uses); stroke-width: 1.6; }
-.g-edge-label rect { fill: var(--surface); stroke: var(--border); }
-.g-edge-label text { font-size: 11px; }
+/* Edge labels (labels.ts): 11px on a pill of the canvas, so they read over traces. */
+.g-edge-label rect { fill: var(--map-bg); stroke: var(--border); }
+.g-edge-label text { font-size: 11px; fill: var(--muted); }
+.g-edge-label.kind-link text { fill: var(--text); }
+/* Group titles and port labels sit above the traces: a halo of the canvas keeps them legible. */
+.g-group-text text, .graph-svg .g-port-label { paint-order: stroke; stroke: var(--map-bg); stroke-width: 4px; stroke-linejoin: round; }
+.g-group-text.drop-no { opacity: 0.35; }
 
-.g-node.dim, .g-edge.dim, .g-edge-label.dim { opacity: 0.25; }
+.g-node.dim, .g-edge-label.dim { opacity: 0.25; }
 @media (prefers-reduced-motion: no-preference) {
-  .g-node, .g-edge, .g-edge-label { transition: opacity 0.12s; }
+  .g-node, .g-edge-label { transition: opacity 0.12s; }
 }
 
 .graph-controls { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 4px; }
 .graph-controls button { min-width: 32px; padding: 4px 8px; background: var(--surface); }
+.graph-detail { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 8px; color: var(--muted); font-size: 0.85em; }
+.graph-detail select {
+  font: inherit; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text);
+}
 .graph-minimap {
   position: absolute; right: 10px; bottom: 10px; background: var(--surface);
   border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
 }
-.graph-minimap .mini-group { fill: var(--group-lan); stroke: var(--border); }
-.graph-minimap .mini-group.group-dmz { fill: var(--group-dmz); stroke: var(--stop); }
+.graph-minimap .mini-group { --zone: var(--zone-other); fill: color-mix(in srgb, var(--zone) 10%, transparent); stroke: var(--zone); }
+.graph-minimap .mini-group.group-net { --zone: var(--zone-upstream); }
+.graph-minimap .mini-group.group-lan { --zone: var(--zone-lan); }
+.graph-minimap .mini-group.group-dmz { --zone: var(--zone-dmz); }
 .graph-minimap .mini-node { fill: var(--muted); opacity: 0.5; }
+.graph-minimap .mini-trace { fill: none; stroke: var(--zone); stroke-width: 1; opacity: 0.8; }
+.graph-minimap .mini-trace:not(.kind-link) { stroke: var(--edge-flow); stroke-width: 0.6; opacity: 0.5; }
 .graph-minimap .mini-view { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 @media (max-width: 600px) { .graph-minimap { display: none; } }
 
@@ -302,6 +420,15 @@ fieldset.subform > legend { padding: 0 4px; }
 .panel-blocked { margin: 10px 14px 0; font-size: 0.9em; }
 .panel-blocked ul { margin: 6px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
+/* The same panel opened under its row on the Hosts and connections tab. */
+.host-panel.inline { flex: none; width: auto; min-height: 0; max-height: none; border-left: 1px solid var(--border); border-radius: 10px; }
+.host-panel.inline .panel-body { overflow: visible; }
+tr.host-row { cursor: pointer; }
+tr.host-detail > td { padding: 4px 8px 14px; background: var(--bg); }
+tr.host-detail:hover > td { background: var(--bg); }
+.row-toggle { all: unset; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.row-toggle span { color: var(--muted); width: 1em; }
+.row-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 @media (max-width: 900px) {
   .network-work { flex-direction: column; }
   .network-work.with-panel > .graph { border-radius: 10px 10px 0 0; }
@@ -471,9 +598,8 @@ pre.remote-key { white-space: pre-wrap; word-break: break-all; margin: 0; }
 img.qr { width: 220px; height: 220px; background: #fff; padding: 8px; border-radius: 6px; }
 
 /* OpenBao's state in the header */
-.openbao-status { display: flex; gap: 12px; font-size: 0.85em; color: var(--muted); margin-left: auto; }
+.openbao-status { display: flex; gap: 12px; font-size: 0.85em; color: var(--muted); }
 .openbao-status .bad { color: var(--bad); font-weight: 600; }
-.openbao-status + .switch { margin-left: 0; }
 .unseal { display: inline-flex; gap: 6px; align-items: center; }
 .unseal input { width: 7em; }
 
@@ -563,56 +689,71 @@ pre.run-log:focus-visible { outline: 2px solid var(--accent); }
 .recap td.changed { color: var(--warn); font-weight: 600; }
 
 /* Hosts a run is working on, on the topology */
-.g-node.act-running rect { stroke: var(--accent); stroke-width: 2.5; }
-.g-node.act-ok rect { stroke: var(--ok); stroke-width: 2.5; }
-.g-node.act-failed rect { stroke: var(--bad); stroke-width: 2.5; }
+.g-node.act-running .g-body { stroke: var(--accent); stroke-width: 2.5; }
+.g-node.act-ok .g-body { stroke: var(--ok); stroke-width: 2.5; }
+.g-node.act-failed .g-body { stroke: var(--bad); stroke-width: 2.5; }
 @media (prefers-reduced-motion: no-preference) {
-  .g-node.act-running rect { animation: run-pulse 1.2s ease-in-out infinite; }
+  .g-node.act-running .g-body { animation: run-pulse 1.2s ease-in-out infinite; }
   @keyframes run-pulse { 50% { stroke-opacity: 0.25; } }
 }
 
 /* Palette and drag and drop (Palette.tsx, Workbench.tsx) */
+/* The palette wears the map's look: it has the .network-graph class, so the tokens below are the map's. */
 .palette {
-  flex: 0 0 230px; width: 230px; max-height: min(72vh, 760px); min-height: 420px; overflow-y: auto;
-  background: var(--surface); border: 1px solid var(--border); border-right: 0; border-radius: 10px 0 0 10px; padding: 10px 12px;
+  flex: 0 0 240px; width: 240px; max-height: min(72vh, 760px); min-height: 420px; overflow-y: auto;
+  background: var(--map-panel); border: 1px solid var(--border); border-right: 0; border-radius: 10px 0 0 10px; padding: 10px 10px;
+  font-size: 12px;
 }
 .palette.closed { flex-basis: auto; width: auto; padding: 8px; }
 .network-work.with-palette > .graph { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .palette-head { display: flex; justify-content: space-between; align-items: center; }
+.palette-head h4 { margin: 0; }
 .palette input[type="search"] {
-  width: 100%; margin: 8px 0 4px; font: inherit; font-size: 0.88em; padding: 4px 8px;
-  border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text);
+  width: 100%; margin: 8px 0 4px; font: inherit; padding: 4px 8px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--map-bg); color: var(--text);
 }
-.palette h4 { margin: 12px 0 4px; font-size: 0.78em; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.palette > p { margin: 2px 0 0; }
+/* Section labels as on the cards: small, uppercase, in the section colour. */
+.palette h4 { margin: 14px 0 6px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--map-section); }
 .palette ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.palette-item { display: flex; align-items: flex-start; gap: 6px; }
+.palette-item { position: relative; }
+/* Each item a small card: its icon on a chip tile, its name and the first sentence of what it is. */
 .palette-grip {
-  flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding: 6px 8px; border-radius: 8px;
-  border: 1px solid var(--border); background: var(--bg); cursor: grab; touch-action: none; user-select: none;
+  display: flex; align-items: flex-start; gap: 8px; padding: 7px 8px; padding-right: 46px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--map-panel2); cursor: grab; touch-action: none; user-select: none;
 }
 .palette-grip:hover { border-color: var(--accent); }
-.palette-grip strong { font-family: var(--mono); font-size: 0.85em; }
-.palette-grip .small { line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.palette-text { display: flex; flex-direction: column; min-width: 0; }
+.palette-grip strong { font-weight: 600; font-size: 12.5px; }
+.palette-grip .small { font-size: 11px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.palette-item > button { position: absolute; top: 6px; right: 6px; padding: 1px 7px; font-size: 11px; }
+.palette-icon {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+  border-radius: 5px; background: var(--map-chip); vertical-align: middle;
+}
+.palette-icon svg path { fill: none; stroke: var(--map-mono); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .network-work.dragging, .network-work.dragging * { cursor: grabbing !important; }
 .drag-ghost {
   position: fixed; z-index: 60; pointer-events: none; display: flex; flex-direction: column; gap: 2px;
-  padding: 6px 10px; border-radius: 8px; background: var(--surface); border: 1.5px solid var(--border);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.15); font-size: 0.85em; max-width: 280px;
+  padding: 6px 10px; border-radius: 8px; background: var(--map-panel); border: 1.5px solid var(--border);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3); font-size: 12px; max-width: 280px;
 }
-.drag-ghost strong { font-family: var(--mono); }
+.drag-ghost strong { display: flex; align-items: center; gap: 6px; font-weight: 600; }
 .drag-ghost.ok { border-color: var(--accent); }
 .drag-ghost.no { border-color: var(--bad); color: var(--bad); }
-.g-group.drop-ok > rect, .g-node.drop-ok > rect { stroke: var(--accent); stroke-dasharray: 6 4; stroke-width: 2; }
-.g-group.drop-over > rect, .g-node.drop-over > rect { stroke-dasharray: none; stroke-width: 3; }
+/* Drop targets while a palette item is dragged: dashed in the selection colour, solid and washed when over. */
+.g-group.drop-ok > rect, .g-node.drop-ok .g-body { stroke: var(--accent); stroke-dasharray: 6 4; stroke-width: 2; }
+.g-group.drop-over > rect, .g-node.drop-over .g-body { stroke-dasharray: none; stroke-width: 3; fill: var(--map-new-bg); }
 .g-group.drop-no, .g-node.drop-no, .g-node.drop-none { opacity: 0.35; }
-.g-node.mark-added rect:first-of-type { stroke: var(--accent); stroke-dasharray: 5 3; }
-.g-node.mark-changed rect:first-of-type { stroke: var(--warn); }
+.g-node.mark-added .g-body { stroke: var(--accent); stroke-dasharray: 5 3; }
+.g-node.mark-changed .g-body { stroke: var(--warn); }
+/* Marks: small uppercase pills on the card's corner (NetworkGraph's MARK_TEXT), in the map's outcome colours. */
 .g-mark rect { fill: var(--warn-bg); stroke: var(--warn); stroke-width: 1; stroke-dasharray: none; }
-.g-node.mark-added .g-mark rect { fill: var(--surface); stroke: var(--accent); }
-.g-mark text { font-size: 10px; font-weight: 600; fill: var(--warn); }
+.g-node.mark-added .g-mark rect { fill: var(--map-new-bg); stroke: var(--accent); }
+.g-mark text { font-size: 9.5px; font-weight: 600; letter-spacing: 0.04em; fill: var(--warn); }
 .g-node.mark-added .g-mark text { fill: var(--accent); }
 /* Saved application settings not deployed yet: dotted, so it reads apart from "edited" without colour. */
-.g-node.mark-pending rect:first-of-type { stroke: var(--warn); stroke-dasharray: 2 3; }
+.g-node.mark-pending .g-body { stroke: var(--warn); stroke-dasharray: 2 3; }
 .g-mark.mark-pending rect { stroke-dasharray: 2 2; }
 .g-node .g-mark.mark-blocked rect { fill: var(--bad-bg); stroke: var(--bad); stroke-dasharray: none; }
 .g-mark.mark-blocked text { fill: var(--bad); }
@@ -626,19 +767,51 @@ dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6
 
 /* Search, overlay and the host menu, on the topology */
 .graph-search { position: absolute; top: 10px; right: 10px; display: flex; align-items: center; gap: 6px; }
+/* Panels on the canvas (NetworkGraph's MapTitle, MapNetworks, MapLegend): fixed to the view, not the zoom. */
+.map-panel {
+  position: absolute; z-index: 5; background: color-mix(in srgb, var(--map-panel) 92%, transparent);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 12px; line-height: 1.4;
+}
+.map-title { left: 10px; top: 10px; display: flex; flex-direction: column; max-width: 40%; }
+.map-title strong { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-panel h4 { margin: 0 0 4px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--map-section); }
+/* The right-hand column: Networks, then the Legend. */
+.map-side { position: absolute; right: 10px; top: 46px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: 280px; }
+.map-side .map-panel { position: static; }
+.map-networks { max-width: 280px; }
+.map-networks ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.map-networks li { --zone: var(--zone-other); }
+.map-zone-name { font-weight: 600; color: var(--zone); margin-right: 6px; }
+.map-networks code { font-family: var(--mono); font-size: 11px; color: var(--map-mono); }
+.map-networks li > div { font-size: 11px; }
+.map-legend ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 11px; }
+.map-legend li { display: flex; align-items: center; gap: 6px; }
+.map-legend-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.map-legend-close { border: 0; background: transparent; color: var(--muted); padding: 0 2px; font-size: 14px; line-height: 1; }
+.map-legend-open { font-size: 11px; padding: 3px 10px; }
+.map-legend-line .g-trace-line { stroke-width: 2.5; }
+.map-legend-line .g-trace:not(.kind-link) .g-trace-line { stroke-width: 1.6; }
+.map-legend-mark {
+  font-size: 9px; font-weight: 600; letter-spacing: 0.04em; padding: 0 6px; border-radius: 999px;
+  border: 1px solid var(--warn); background: var(--warn-bg); color: var(--warn);
+}
+.map-legend-mark.mark-added { border-color: var(--accent); background: var(--map-new-bg); color: var(--accent); }
+.map-legend-mark.mark-blocked { border-color: var(--bad); background: var(--bad-bg); color: var(--bad); }
+@media (max-width: 700px) { .map-networks { display: none; } }
 .graph-search input {
   font: inherit; font-size: 0.85em; padding: 4px 8px; width: 170px; border: 1px solid var(--border); border-radius: 6px;
   background: var(--surface); color: var(--text);
 }
 .graph-controls button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-.g-node.match rect:first-of-type { stroke: var(--accent); stroke-width: 2.5; }
+.g-node.match .g-body { stroke: var(--accent); stroke-width: 2.5; }
 .g-node.moving { opacity: 0.85; cursor: grabbing; }
-.g-node.ov-ok rect:first-of-type { fill: var(--ok-bg); }
-.g-node.ov-failed rect:first-of-type { fill: var(--bad-bg); }
-.g-node.ov-never rect:first-of-type { fill: var(--code-bg); }
-.graph-legend { position: absolute; left: 10px; top: 10px; margin: 0; padding: 4px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+/* The last-deploy overlay: a wash and an outline, so it shows over the zone colours. */
+.g-node.ov-ok .g-body { fill: var(--ok-bg); stroke: var(--ok); }
+.g-node.ov-failed .g-body { fill: var(--bad-bg); stroke: var(--bad); stroke-width: 2; }
+.g-node.ov-never .g-body { fill: var(--code-bg); }
+.graph-legend { position: absolute; left: 10px; top: 64px; margin: 0; padding: 4px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; border: 1px solid var(--border); }
-.swatch.ov-ok { background: var(--ok-bg); } .swatch.ov-failed { background: var(--bad-bg); } .swatch.ov-never { background: var(--code-bg); }
+.swatch.ov-ok { background: var(--ok-bg); border-color: var(--ok); } .swatch.ov-failed { background: var(--bad-bg); border-color: var(--bad); border-width: 2px; } .swatch.ov-never { background: var(--code-bg); }
 .host-menu {
   position: absolute; z-index: 25; list-style: none; margin: 0; padding: 4px; min-width: 200px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.15);

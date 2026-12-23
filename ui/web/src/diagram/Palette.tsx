@@ -2,12 +2,31 @@
 // services to add to a host. Each item can be dragged onto the diagram
 // or added with its Add… button, which opens the same dialog with a
 // picker for where it goes. Either way the change goes to the page's
-// draft of the network file; nothing is deployed.
+// draft of the network file; nothing is deployed. It wears the map's
+// look (the .network-graph tokens and fonts): each item a small card with
+// its icon (icons.ts), like the cards on the map.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type DiagramModel, type Overview, type Schemas } from "../api";
 import type { Json } from "../forms";
 import { itemLabel, lanHosts, newName, newVmId, suggestIp, targetsFor, upstreamTargets, type DropForm, type PaletteItem, type Target } from "./drop";
+import { paletteIcon, type Icon } from "./icons";
+
+/** An icon as HTML, 16 × 16: a glyph stroked in the map's colour, or a brand icon (each mode's, when it has two). */
+export function IconImage({ icon }: { icon: Icon }) {
+  return (
+    <span className="palette-icon" aria-hidden="true">
+      {icon.kind === "glyph" ? (
+        <svg width={16} height={16} viewBox="0 0 16 16"><path d={icon.d} /></svg>
+      ) : (
+        <>
+          <img className={icon.dark ? "g-brand only-light" : "g-brand"} src={icon.src} width={16} height={16} alt="" />
+          {icon.dark && <img className="g-brand only-dark" src={icon.dark} width={16} height={16} alt="" />}
+        </>
+      )}
+    </span>
+  );
+}
 
 const SERVICES: { item: PaletteItem; text: string }[] = [
   { item: { kind: "route" }, text: "A web service on a host, served over HTTPS by the network's proxy." },
@@ -33,7 +52,7 @@ export function Palette({ schemas, upstream, onPointerDown, onAdd }: {
     && itemLabel(s.item).toLowerCase().includes(filter.trim().toLowerCase()));
   if (!open) {
     return (
-      <aside className="palette closed" aria-label="Palette">
+      <aside className="palette network-graph closed" aria-label="Palette">
         <button className="small-button" onClick={toggle} aria-expanded={false} title="Show the palette">Add ›</button>
       </aside>
     );
@@ -41,16 +60,19 @@ export function Palette({ schemas, upstream, onPointerDown, onAdd }: {
   const row = (item: PaletteItem, text: string) => (
     <li key={itemLabel(item)} className="palette-item">
       <div className="palette-grip" onPointerDown={(e) => onPointerDown(item, e)} title={`Drag ${itemLabel(item)} onto the diagram`}>
-        <strong>{itemLabel(item)}</strong>
-        <span className="muted small">{text}</span>
+        <IconImage icon={paletteIcon(item)} />
+        <span className="palette-text">
+          <strong>{itemLabel(item)}</strong>
+          <span className="muted small">{text}</span>
+        </span>
       </div>
       <button className="small-button" onClick={() => onAdd(item)} aria-label={`Add ${itemLabel(item)}…`}>Add…</button>
     </li>
   );
   return (
-    <aside className="palette" aria-label="Palette">
+    <aside className="palette network-graph" aria-label="Palette">
       <div className="palette-head">
-        <strong>Add</strong>
+        <h4>Add</h4>
         <button className="small-button" onClick={toggle} aria-expanded title="Hide the palette">‹</button>
       </div>
       <input type="search" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter the palette" />

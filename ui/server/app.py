@@ -227,7 +227,9 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         if session is None:
             return {"signed_in": False, "accounts": bool(accounts.names())}
         return {"signed_in": True, "user": session["user"], "role": session["role"],
-                "idle_seconds": sessions.idle, "ends": session["created"] + sessions.longest}
+                "idle_seconds": sessions.idle, "ends": session["created"] + sessions.longest,
+                # The login's code counts for the session: the page doesn't ask for another.
+                "asks_code": not session.get("login_stepped_up", False)}
 
     @api.post("/api/login")
     def login(request: LoginRequest, raw: Request):

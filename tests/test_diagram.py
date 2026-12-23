@@ -312,3 +312,153 @@ class Model(unittest.TestCase):
         self.assertEqual(model["pending"][:2], ["h_router", "h_proxy"])
         self.assertIn("    class " + ",".join(model["pending"]) + " pending",
                       nd.network_diagram(inv, "lab", []))
+
+
+class Fields(unittest.TestCase):
+    """The structured fields beside each node's lines (docs/plans/completed/NETWORK-MAP-LOOK.md 2.6)."""
+
+    def nodes(self, network, configure=full):
+        inv = inventory(configure)
+        model = nd.network_diagram_model(inv, network, nd.network_diagram_deployed(inv))
+        return inv, {n["id"]: n for n in model["nodes"]}
+
+    def test_host_fields(self):
+        inv, nodes = self.nodes("lab")
+        proxy = nodes["h_proxy"]
+        self.assertEqual({k: proxy[k] for k in ("vm_id", "ip", "type", "zone")},
+                         {"vm_id": inv["hosts"]["lab.proxy"]["vm_id"], "ip": inv["hosts"]["lab.proxy"]["ip"],
+                          "type": "proxy", "zone": "dmz"})
+        self.assertEqual(proxy["fqdn"], "proxy." + inv["networks"]["lab"]["domain"])
+        self.assertIn({"proto": "tcp", "port": 443}, proxy["ports"])
+        self.assertIn({"proto": "tcp", "port": 80}, proxy["ports"])
+
+    def test_ports_match_the_lines(self):
+        # The ports field holds what the third line writes out.
+        _, nodes = self.nodes("lab")
+        for n in nodes.values():
+            if n["kind"] == "host" and n["ports"]:
+                self.assertEqual(", ".join(f"{p['proto']} {p['port']}" for p in n["ports"]), n["lines"][2])
+
+    def test_router_and_its_reference(self):
+        inv, nodes = self.nodes("lab")
+        router = nodes["h_router"]
+        self.assertEqual((router["vm_id"], router["type"], router["ports"]), (inv["hosts"]["lab.router"]["vm_id"], "router", []))
+        _, home = self.nodes("home")
+        ref = next(n for n in home.values() if n["kind"] == "router_ref")
+        self.assertEqual(ref["ip"], inv["networks"]["lab"]["router_wan_ip"])
+        self.assertEqual(ref["vm_id"], inv["hosts"]["lab.router"]["vm_id"])
+
+    def test_home_hosts_have_their_home_names(self):
+        _, nodes = self.nodes("home")
+        host = next(n for n in nodes.values() if n["kind"] == "host")
+        self.assertTrue(host["fqdn"].endswith(".home.arpa"), host["fqdn"])
+
+    def test_markdown_unchanged(self):
+        # The fields are only data: the Markdown and Mermaid output come from the lines.
+        inv = inventory(full)
+        text = nd.network_diagram(inv, "lab", nd.network_diagram_deployed(inv))
+        self.assertNotIn("fqdn", text)
+        self.assertNotIn("'proto'", text)
+
+
+class ServicesAndHardware(unittest.TestCase):
+    """services and hardware on host nodes (docs/plans/completed/NETWORK-MAP-LOOK.md 2.6, M5.2)."""
+
+    def nodes(self, configure=full, network="lab"):
+        inv = inventory(configure)
+        model = nd.network_diagram_model(inv, network, nd.network_diagram_deployed(inv))
+        return inv, {n["id"]: n for n in model["nodes"]}
+
+    def test_routes(self):
+        inv, nodes = self.nodes()
+        net = inv["networks"]["lab"]
+        for r in net["proxy_routes"]:
+            services = nodes[nd._node(r["host"])]["services"]
+            self.assertIn({"kind": "route", "name": r["name"], "proto": "tcp", "port": r["port"], "fqdn": r["fqdn"],
+                           "external": bool(r["external"])}, services)
+
+    def test_forwards(self):
+        inv, nodes = self.nodes()
+        forwards = inv["networks"]["lab"]["port_forwards"]
+        self.assertTrue(forwards)
+        for f in forwards:
+            self.assertIn({"kind": "forward", "name": f["name"], "proto": f["proto"], "port": f["lan_port"],
+                           "wan_port": f["wan_port"]}, nodes[nd._node(f["host"])]["services"])
+
+    def test_dmz_access(self):
+        # full gives the proxy reach: to postgres on 5432.
+        _, nodes = self.nodes()
+        self.assertIn({"kind": "reach", "name": "from proxy", "proto": "tcp", "port": 5432, "from": "proxy"},
+                      nodes["h_postgres"]["services"])
+
+    def test_dmz_rules_for_routes_are_not_repeated(self):
+        inv, nodes = self.nodes()
+        routed = {r["host"] for r in inv["networks"]["lab"]["proxy_routes"]}
+        for host in routed:
+            reaches = [s for s in nodes[nd._node(host)]["services"] if s["kind"] == "reach" and s["from"] == "proxy"]
+            ports = {r["port"] for r in inv["networks"]["lab"]["proxy_routes"] if r["host"] == host}
+            self.assertFalse([s for s in reaches if s["port"] in ports], host)
+
+    def test_hardware_as_set(self):
+        def sized(configs):
+            full(configs)
+            h = host(configs, "lab", "postgres")
+            h.update({"cores": 4, "memory_mb": 8192, "cpu": "host"})
+        _, nodes = self.nodes(sized)
+        hw = nodes["h_postgres"]["hardware"]
+        self.assertEqual((hw["cores"], hw["memory_mb"], hw["cpu"]), (4, 8192, "host"))
+        self.assertEqual(hw["data_disk_gb"], 20)
+
+    def test_hardware_defaults_are_unknown(self):
+        # Not set in the file: the VM keeps its own, which the files don't know.
+        _, nodes = self.nodes()
+        hw = nodes["h_proxy"]["hardware"]
+        self.assertEqual((hw["cores"], hw["memory_mb"], hw["cpu"], hw["data_disk_gb"]), (None, None, None, None))
+
+    def test_no_services(self):
+        _, nodes = self.nodes()
+        self.assertEqual(nodes["h_ws"]["services"], [])
+
+
+class RouterAndGroups(unittest.TestCase):
+    """The router's interfaces and the groups' fields (docs/plans/completed/NETWORK-MAP-LOOK.md 2.6, M5.3)."""
+
+    def model(self, network, configure=None):
+        inv = inventory(configure) if configure else inventory()
+        return inv, nd.network_diagram_model(inv, network, nd.network_diagram_deployed(inv))
+
+    def test_home(self):
+        inv, model = self.model("home")
+        net = inv["networks"]["home"]
+        self.assertEqual(model["groups"], [{"id": "net", "lines": model["groups"][0]["lines"], "zone": "home",
+                                            "cidr": net["cidr"], "bridge": net["bridge"], "gateway": net["gateway"],
+                                            "dhcp": None}])
+
+    def test_isolated_without_dmz(self):
+        inv, model = self.model("lab")
+        net = inv["networks"]["lab"]
+        self.assertEqual([g["id"] for g in model["groups"]], ["lan"])
+        lan = model["groups"][0]
+        self.assertEqual((lan["zone"], lan["cidr"], lan["bridge"], lan["gateway"]), ("lan", net["cidr"], net["bridge"], net["gateway"]))
+        self.assertEqual(lan["dhcp"], {"start": str(net["dhcp"]["start"]), "end": str(net["dhcp"]["end"])} if net["dhcp"] else None)
+        router = next(n for n in model["nodes"] if n["kind"] == "router")
+        self.assertEqual([(i["name"], i["role"]) for i in router["interfaces"]], [("ens18", "wan"), ("ens19", "lan")])
+        self.assertEqual(router["interfaces"][0]["ip"], net["router_wan_ip"])
+        self.assertEqual(router["interfaces"][0]["bridge"], inv["networks"]["home"]["bridge"])
+
+    def test_with_dmz(self):
+        inv, model = self.model("lab", full)
+        net = inv["networks"]["lab"]
+        dmz = next(g for g in model["groups"] if g["id"] == "dmz")
+        self.assertEqual((dmz["zone"], dmz["cidr"], dmz["bridge"], dmz["gateway"]),
+                         ("dmz", net["dmz"]["cidr"], net["dmz"]["bridge"], net["dmz"]["gateway"]))
+        router = next(n for n in model["nodes"] if n["kind"] == "router")
+        self.assertEqual(router["interfaces"][2], {"name": "ens20", "role": "dmz", "ip": net["dmz"]["gateway"],
+                                                   "bridge": net["dmz"]["bridge"]})
+
+    def test_link_labels_name_the_same_interfaces(self):
+        _, model = self.model("lab", full)
+        router = next(n for n in model["nodes"] if n["kind"] == "router")
+        labels = [e["lines"][0] for e in model["edges"] if e["kind"] == "link"]
+        for i in router["interfaces"]:
+            self.assertIn(f"{i['name']} {i['role'].upper()} {i['ip']}", labels)

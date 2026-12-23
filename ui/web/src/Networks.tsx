@@ -11,6 +11,7 @@
 // the file at once (POST /api/networks/{name}/delete).
 
 import { useContext, useEffect, useRef, useState } from "react";
+import { useAsksCode } from "./Role";
 import { api, ApiError, type Diagram } from "./api";
 import { DestroyArmed } from "./Destroy";
 import { useRunConsole } from "./RunConsole";
@@ -132,7 +133,8 @@ export function DeleteNetworkDialog({ name, onClose, onDeleted, onStarted }: {
   useEffect(() => { api.diagram(name, true).then(setDiagram).catch((e: Error) => setReadError(e.message)); }, [name]);
   const deployed = diagram?.hosts.filter((h) => h.deployed) ?? [];
   const known = !!diagram?.deployed_known;
-  const ready = typed === name && code.trim().length >= 6 && !busy;
+  const asksCode = useAsksCode();
+  const ready = typed === name && (!asksCode || code.trim().length >= 6) && !busy;
 
   const go = () => {
     setBusy(true);
@@ -171,9 +173,9 @@ export function DeleteNetworkDialog({ name, onClose, onDeleted, onStarted }: {
         <label>Type <code>{name}</code> to confirm
           <input autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} spellCheck={false} autoComplete="off" />
         </label>
-        <label>A fresh code from your authenticator app
+        {asksCode && <label>A fresh code from your authenticator app
           <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={8} autoComplete="one-time-code" />
-        </label>
+        </label>}
         {error && <div className="notice error" role="alert">{error}</div>}
         <div className="dialog-buttons">
           <button type="button" onClick={() => ref.current?.close()}>Keep it</button>

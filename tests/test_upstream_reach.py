@@ -289,7 +289,12 @@ class Diagram(unittest.TestCase):
         self.assertEqual(node, {"id": "up_h_gitea", "kind": "upstream_host", "group": None, "shape": "box",
                                 "lines": ["home.gitea", "gitea, 192.168.1.14"], "pending": False,
                                 "network": "home", "host": "home.gitea", "name": "gitea", "type": "gitea",
-                                "deployed": True})
+                                "deployed": True,
+                                # The structured fields beside the lines (docs/plans/completed/NETWORK-MAP-LOOK.md 2.6).
+                                "vm_id": 114, "ip": "192.168.1.14", "fqdn": "gitea.home.arpa", "zone": "lan",
+                                "ports": [], "services": [],
+                                "hardware": {"cpu": None, "cores": None, "memory_mb": None, "data_disk_gb": 40,
+                                             "template": None}})
         self.assertIn({"from": "h_web", "to": "up_h_gitea", "kind": "flow", "lines": ["reach tcp 3000, tcp 22"]},
                       model["edges"])
         self.assertNotIn("up_h_gitea", model["pending"])

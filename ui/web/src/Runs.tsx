@@ -1,7 +1,7 @@
 // Runs: starting playbooks, the history, and one run as it goes.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useCan } from "./Role";
+import { useAsksCode, useCan } from "./Role";
 import { api, ApiError, type Run, type RunEvent, type RunRequest } from "./api";
 import { duration, RunDetails, useRunConsole, useRunStream } from "./RunConsole";
 
@@ -70,7 +70,7 @@ export function useStartRun() {
 }
 
 /** Asks for the name of what's about to be destroyed, as GitHub does, and a
- * fresh code from the authenticator app (the server asks again for these). */
+ * fresh code from the authenticator app when the session asks for one. */
 export function ConfirmDialog({
   title,
   name,
@@ -92,7 +92,8 @@ export function ConfirmDialog({
 }) {
   const [typed, setTyped] = useState("");
   const [code, setCode] = useState("");
-  const ready = !blocked && typed === name && code.trim().length >= 6;
+  const asksCode = useAsksCode();
+  const ready = !blocked && typed === name && (!asksCode || code.trim().length >= 6);
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     ref.current?.showModal();
@@ -112,11 +113,11 @@ export function ConfirmDialog({
           Type <code>{name}</code> to confirm
           <input autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} spellCheck={false} autoComplete="off" />
         </label>
-        <label>
+        {asksCode && <label>
           A fresh code from your authenticator app
           <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={8}
                  autoComplete="one-time-code" />
-        </label>
+        </label>}
         <div className="dialog-buttons">
           <button type="button" onClick={onClose}>{keep}</button>
           <button type="submit" className="danger" disabled={!ready}>{action}</button>

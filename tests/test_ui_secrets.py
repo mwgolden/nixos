@@ -26,7 +26,7 @@ try:
 except ImportError as err:  # the UI's libraries aren't installed
     raise unittest.SkipTest(f"UI server libraries missing: {err}")
 
-from tests.test_ui_server import BASE, ORIGIN, PASSWORD, PORT, SECRET, FakeProxmox, log_in, make_accounts, make_repo  # noqa: E402
+from tests.test_ui_server import BASE, ask_again, ORIGIN, PASSWORD, PORT, SECRET, FakeProxmox, log_in, make_accounts, make_repo  # noqa: E402
 
 import yaml  # noqa: E402
 
@@ -102,6 +102,10 @@ class TestEnvFiles(unittest.TestCase):
 
 
 class TestWithFiles(Case):
+    def setUp(self):
+        ask_again(self)
+        super().setUp()
+
     def test_listing_has_no_values(self):
         self.env().parent.mkdir(parents=True)
         self.env().write_text("GITEA_ADMIN_USER=me\nGITEA_ADMIN_PASSWORD=hunter2hunter2\n")
@@ -177,6 +181,10 @@ def archive(response):
 
 
 class TestBackup(Case):
+    def setUp(self):
+        ask_again(self)
+        super().setUp()
+
     def prepare(self):
         secrets = self.repo / "secrets" / "home"
         secrets.mkdir(parents=True)

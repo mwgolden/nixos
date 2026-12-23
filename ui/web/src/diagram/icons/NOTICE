@@ -1,0 +1,24 @@
+Icons for the topology map (ui/web/src/diagram/icons.ts)
+
+The SVG files in this folder are copied unchanged from homarr-labs/dashboard-icons
+(https://github.com/homarr-labs/dashboard-icons), commit
+a3b1928ca23eb004d33577c7473474aeb0d58bef (2026-12-02), folder svg/. That
+collection is licensed under the Apache License 2.0; its text is in
+LICENSE-dashboard-icons.
+
+  caddy.svg        Caddy          (proxy)
+  garage.svg       Garage         (garage)
+  gitea.svg        Gitea          (gitea, gitea_runner)
+  grafana.svg      Grafana        (monitoring)
+  lldap.svg        lldap          (ldap, light mode)
+  lldap-dark.svg   lldap          (ldap, dark mode)
+  nginx.svg        nginx          (webserver)
+  openbao.svg      OpenBao        (openbao)
+  postgresql.svg   PostgreSQL     (postgres)
+
+The logos are trademarks of their projects and owners. They are used here only
+to show which software a host runs, and imply no endorsement.
+
+The router, nats and workstation types, and every node kind, use the plain
+glyphs drawn in icons.ts, which are this project's own. dashboard-icons has no
+NATS icon.

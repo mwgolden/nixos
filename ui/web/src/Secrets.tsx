@@ -5,6 +5,7 @@
 // last minutes. Values stay on this page only while a host is open.
 
 import { useEffect, useState } from "react";
+import { useAsksCode } from "./Role";
 import { api, type SecretsHost, type SecretValues } from "./api";
 
 export function SecretsPage() {
@@ -12,6 +13,7 @@ export function SecretsPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [code, setCode] = useState("");
+  const asksCode = useAsksCode();
   const [open, setOpen] = useState<SecretValues | null>(null);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [reveal, setReveal] = useState(false);
@@ -81,14 +83,16 @@ export function SecretsPage() {
       <div className="page-head"><h1>Secrets</h1></div>
       <p className="lede">
         Each host's passwords and keys, where its deploy reads them. A deploy makes the ones a host is missing;
-        set your own here, then deploy the host. Showing or changing values asks for a fresh code from your
-        authenticator app, and is logged with your name and the keys, never the values.
+        set your own here, then deploy the host. Showing or changing values{asksCode ? " asks for a fresh code from your authenticator app, and" : ""} is
+        logged with your name and the keys, never the values.
       </p>
-      <div className="field" style={{ maxWidth: 280 }}>
-        <label htmlFor="secrets-code">Your code, for what you do next</label>
-        <input id="secrets-code" value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric"
-               maxLength={8} autoComplete="one-time-code" />
-      </div>
+      {asksCode && (
+        <div className="field" style={{ maxWidth: 280 }}>
+          <label htmlFor="secrets-code">Your code, for what you do next</label>
+          <input id="secrets-code" value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric"
+                 maxLength={8} autoComplete="one-time-code" />
+        </div>
+      )}
       <div className="messages">
         {error && <div className="notice error" role="alert">{error}</div>}
         {saved && <div className="notice ok-notice" role="status">{saved}</div>}
@@ -105,7 +109,7 @@ export function SecretsPage() {
           One <code>.tar.gz</code> with everything the UI machine holds that can't be made again: every network's
           secrets (OpenBao's unseal keys and root token among them), the Proxmox token and SSH keys, the UI's
           accounts, and each host's secrets as OpenBao holds them. It isn't encrypted; keep it somewhere safe that
-          is neither the UI machine nor OpenBao. Asks for a fresh code, and is logged.
+          is neither the UI machine nor OpenBao. {asksCode ? "Asks for a fresh code, and is logged." : "It is logged."}
         </p>
       </section>
 

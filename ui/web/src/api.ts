@@ -148,6 +148,31 @@ export interface DiagramNode {
   network?: string; // router_ref, upstream and upstream_host: the network it opens
   reached_from?: string[]; // isolated networks whose upstream rules name this host
   deploy_blocked?: string[]; // why deploying it stops, though the files are valid
+  // Structured fields beside lines (network_diagram_model, docs/plans/completed/NETWORK-MAP-LOOK.md 2.6): on hosts,
+  // the router, router_ref and upstream_host. Older models lack them; the UI falls back to lines.
+  vm_id?: number;
+  ip?: string; // a router_ref's: its WAN address
+  fqdn?: string;
+  zone?: "lan" | "dmz";
+  ports?: { proto: string; port: number | string }[];
+  services?: DiagramService[];
+  hardware?: DiagramHardware;
+  interfaces?: { name: string; role: "wan" | "lan" | "dmz"; ip: string; bridge: string }[]; // the router's
+}
+
+/** What reaches a host: a proxy route to it, a port forward to it, or DMZ access to it. */
+export type DiagramService =
+  | { kind: "route"; name: string; proto: string; port: number; fqdn: string; external: boolean }
+  | { kind: "forward"; name: string; proto: string; port: number; wan_port: number }
+  | { kind: "reach"; name: string; proto: string; port: number | string; from: string };
+
+/** A VM's size as its network file sets it; null where it keeps its own (its template's). */
+export interface DiagramHardware {
+  cpu: string | null;
+  cores: number | null;
+  memory_mb: number | null;
+  data_disk_gb: number | null;
+  template: string | null;
 }
 
 export interface DiagramEdge {
@@ -157,10 +182,21 @@ export interface DiagramEdge {
   lines: string[];
 }
 
+/** A box hosts sit in. The fields beside lines are missing from older models. */
+export interface DiagramGroup {
+  id: string;
+  lines: string[];
+  zone?: "home" | "lan" | "dmz";
+  cidr?: string;
+  bridge?: string;
+  gateway?: string;
+  dhcp?: { start: string; end: string } | null;
+}
+
 export interface DiagramModel {
   network: string;
   type: string;
-  groups: { id: string; lines: string[] }[];
+  groups: DiagramGroup[];
   nodes: DiagramNode[];
   edges: DiagramEdge[];
   pending: string[];
@@ -654,6 +690,7 @@ export interface Session {
   accounts?: boolean;
   user?: string;
   role?: "admin" | "operator" | "viewer";
+  asks_code?: boolean; // false: the login's code counts for the session
 }
 
 // Sent when a request finds the session gone, so the app shows the login page.

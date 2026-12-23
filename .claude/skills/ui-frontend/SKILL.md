@@ -20,7 +20,7 @@ What it does, its roles and its security rules are in [ui/README.md](../../../ui
 
 ### Tokens
 
-Use the CSS variables in `:root`, never raw colours. Each one is defined twice, once for light and once in the `prefers-color-scheme: dark` block. **A new token needs both values**, and they should have about the same contrast.
+Use the CSS variables, never raw colours. Each one is defined twice, under `:root[data-theme="light"]` and `:root[data-theme="dark"]`. The UI is dark only for now: `index.html` sets `data-theme="dark"`, with no switch. The light values are kept so light mode can come back, so **a new token still needs both values**, with about the same contrast, and its text or mark pairs belong in `scripts/contrast.mjs`, which `npm run build` runs: the build fails under 4.5:1 for text or 3:1 for marks.
 
 | Token | For |
 |---|---|
@@ -30,7 +30,7 @@ Use the CSS variables in `:root`, never raw colours. Each one is defined twice, 
 | `--ok`/`--ok-bg`, `--warn`/`--warn-bg`, `--bad`/`--bad-bg` | outcomes: passed, changed or needs attention, failed or dangerous |
 | `--run`, `--stop`, `--missing` | VM state: running, stopped, not deployed |
 | `--code-bg`, `--mono` | code, YAML, IDs and file names |
-| `--edge-*`, `--group-*` | topology only |
+| `--map-*`, `--zone-*`, `--edge-*` | topology only: the map's own palette, scoped to `.network-graph` (see the `d3-network-diagram` skill) |
 
 **Colour carries meaning.** Green means OK, amber means changed or a warning, and red means failed or destructive. Don't use them for decoration. Always pair a colour with text or a shape, such as a badge label or a dashed outline for a missing VM, so the state reads without colour.
 
@@ -39,7 +39,7 @@ Use the CSS variables in `:root`, never raw colours. Each one is defined twice, 
 - `system-ui` at 15px/1.5. `h1` 1.6rem, `h2` 1.1rem, `h3` 0.95rem. `.small` and `.muted` handle secondary text.
 - Names, IPs, VM IDs, paths, tags and hashes go in `<code>` or `--mono`. Numbers that line up in columns get `font-variant-numeric: tabular-nums` (`td.num`, `.facts dd`).
 - Radii: 6px for controls, 8px for notices and tables, 10–12px for cards and dialogs, 999px for badges and switches.
-- The page width is `.shell` (1100px max). Gaps are in the 4/6/8/10/12/14/16/18/24/28px range already in use. Copy a nearby value rather than inventing a new one.
+- The page width is `.shell` (1600px max, the same on every page). Gaps are in the 4/6/8/10/12/14/16/18/24/28px range already in use. Copy a nearby value rather than inventing a new one.
 
 ### Component classes
 
@@ -77,10 +77,10 @@ Reuse these before writing new CSS:
 - **Hide what the role can't do** with `useCan("operator")` or `useCan("admin")` from `Role.tsx`. This only shapes the page. The server enforces it (`ui/server/access.py`). **A new action needs its server-side check and a test in `tests/test_ui_*.py`**, not just a hidden button.
 - **Destroying VMs, rebuilding the template, and other irreversible admin actions** follow the existing flow:
   1. The button is `button.danger`, disabled until the header's **Allow destroy** switch (`DestroyArmed`) is on, with `title={DESTROY_OFF_TITLE}` while it's off.
-  2. `ConfirmDialog` from `Runs.tsx`: type the name, plus a fresh TOTP code. The safe button comes first and says what you keep ("Keep it"). The dangerous one names the action ("Destroy lab").
+  2. `ConfirmDialog` from `Runs.tsx`: type the name, plus a fresh TOTP code when the session asks for one. The safe button comes first and says what you keep ("Keep it"). The dangerous one names the action ("Destroy lab").
   3. Turn the switch off again once the action starts.
 - **Secrets never reach the browser.** Unseal keys, tokens and `init.json` stay on the server. Passwords and TOTP codes go to the server once and are never stored in state longer than the form needs them. Don't log responses to the console.
-- Destructive or account-changing admin actions ask for a fresh TOTP code (`autoComplete="one-time-code"`, `inputMode="numeric"`).
+- Destructive or account-changing admin actions can ask for a fresh TOTP code (`autoComplete="one-time-code"`, `inputMode="numeric"`). By default the login's code counts for the session (`LOGIN_STEPS_UP` in `ui/server/access.py`), and `/api/session` says `asks_code: false`: show a code field only when `useAsksCode()` (`Role.tsx`) is true, and don't require one otherwise.
 
 ## Writing on the page
 
@@ -108,7 +108,7 @@ Write in the same voice as the READMEs: short, plain sentences that say what is 
 
 ## Checking your work
 
-1. `cd ui/web && npm run typecheck`, then `npm run build`. Without npm, run the same commands in the `node:22` image, as `ui.sh` does.
+1. `cd ui/web && npm run typecheck`, `npm test` (Vitest, the `*.test.ts` files) and `npm run build`, which runs the contrast check (`scripts/contrast.mjs`) first. Without npm, run the same commands in the `node:22` image, as `ui.sh` does.
 2. Server and API tests: `.venv/bin/python -m unittest discover -s tests`. The tests whose names start `test_ui_` cover the server side of the UI.
 3. See it. Start `./ui.sh` and run `npm run dev` in `ui/web`, then open `http://127.0.0.1:5173/`. The `run` skill can help. Check:
    - light and dark mode

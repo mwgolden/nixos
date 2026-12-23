@@ -44,10 +44,11 @@ interface Props {
   suggestions: Suggestion[];
   onDeploy: (host: string) => void;
   onClose: () => void;
+  inline?: boolean; // opened under its row in the host table, not beside the topology
 }
 
 export function HostPanel({ network, hostId, host, known, model, draft, runs, canEdit, canRun, appPending, appApplied,
-                           relations, suggestions, onDeploy, onClose }: Props) {
+                           relations, suggestions, onDeploy, onClose, inline }: Props) {
   const name = hostId.slice(network.length + 1);
   const [tab, setTab] = useState<Tab>("host");
   const [width, setWidth] = useState(() => Number(localStorage.getItem(WIDTH_KEY)) || 420);
@@ -88,11 +89,11 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
   };
 
   return (
-    <aside className="host-panel" style={{ "--panel-w": `${width}px` } as React.CSSProperties} aria-label={`${name} settings`}
+    <aside className={`host-panel${inline ? " inline" : ""}`} style={{ "--panel-w": `${width}px` } as React.CSSProperties} aria-label={`${name} settings`}
            onKeyDown={(e) => { if (e.key === "Escape" && (e.target as HTMLElement).tagName !== "INPUT") onClose(); }}>
-      <div className="panel-resize" role="separator" aria-orientation="vertical" aria-label="Resize the panel"
+      {!inline && <div className="panel-resize" role="separator" aria-orientation="vertical" aria-label="Resize the panel"
            aria-valuenow={width} aria-valuemin={MIN_W} aria-valuemax={MAX_W} tabIndex={0}
-           onPointerDown={startResize} onKeyDown={resizeKeys} />
+           onPointerDown={startResize} onKeyDown={resizeKeys} />}
       <div className="panel-head">
         <div>
           <div className="panel-title">

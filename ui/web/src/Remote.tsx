@@ -4,6 +4,7 @@
 // fresh code from your authenticator app and is logged.
 
 import { useEffect, useState } from "react";
+import { useAsksCode } from "./Role";
 import { api, type Commit, type RemoteChange, type RemoteResult, type RemoteStatus } from "./api";
 
 type Choice = "gitea" | "url" | "none";
@@ -25,6 +26,7 @@ export function RemotePage() {
   const [repo, setRepo] = useState("networks");
   const [url, setUrl] = useState("");
   const [code, setCode] = useState("");
+  const asksCode = useAsksCode();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [result, setResult] = useState<RemoteResult | null>(null);
@@ -49,7 +51,7 @@ export function RemotePage() {
       <div className="page-head"><h1>Remote</h1></div>
       <p className="lede">
         Where the network repository's commits and release tags are pushed. The UI pushes after every save and
-        release, and Sync pulls what others pushed. Changing it asks for a fresh code and is logged.
+        release, and Sync pulls what others pushed. Changing it is logged.
       </p>
 
       {error && <div className="notice error" role="alert">Couldn't read the remote: {error.message}</div>}
@@ -139,14 +141,14 @@ export function RemotePage() {
               </p>
             )}
 
-            <div className="field-grid">
+            {asksCode && <div className="field-grid">
               <div className="field">
                 <label htmlFor="remote-code">code</label>
                 <input id="remote-code" value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric"
                        maxLength={8} autoComplete="one-time-code" />
                 <small>From your authenticator app, unless you gave one in the last few minutes.</small>
               </div>
-            </div>
+            </div>}
             <div className="actions">
               <button type="submit" className={choice === "none" ? "danger" : undefined} disabled={busy || !ready}
                       title={ready ? undefined : choice === "none" ? "There's no remote to remove." : "Fill in the fields above."}>

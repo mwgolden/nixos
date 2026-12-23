@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { Fragment, useContext, useEffect, useMemo, useState } from "react";
 import { api, ApiError, SIGNED_OUT, type RepoState, type Session, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
 import { AdminPage } from "./Admin";
 import { useLoad } from "./load";
@@ -7,12 +7,13 @@ import { DESTROY_OFF_TITLE, DestroyArmed, DestroySwitch } from "./Destroy";
 import { EditorPage } from "./Editor";
 import { LoginPage } from "./Login";
 import { OpenBaoStatus } from "./OpenBao";
-import { RoleContext, useCan } from "./Role";
+import { AsksCode, RoleContext, useCan } from "./Role";
 import { ReleasesPage } from "./Releases";
 import { RepoStatus } from "./Repo";
 import { ConfirmDialog, RunPage, RunsPage, RunTable, useStartRun } from "./Runs";
 import { TemplatesPage } from "./Template";
 import { Workbench } from "./diagram/Workbench";
+import { HostPanel } from "./diagram/HostPanel";
 import { DeleteNetworkDialog, NewNetworkDialog } from "./Networks";
 import type { Pins } from "./diagram/layout";
 import type { LastDeploy, Mark, MenuItem } from "./diagram/NetworkGraph";
@@ -59,9 +60,10 @@ export function App() {
   const logout = () => api.logout().finally(() => { setArmed(false); setSession({ signed_in: false, accounts: true }); });
   return (
     <RoleContext.Provider value={session.role ?? "viewer"}>
+    <AsksCode.Provider value={session.asks_code !== false}>
     <DestroyArmed.Provider value={{ armed, setArmed }}>
     <RunConsoleProvider>
-    <div className={`shell${route[0] === "networks" && route[1] && route[2] !== "edit" ? " wide" : ""}`}>
+    <div className="shell">
       <header className="top">
         <a className="brand" href="#/">nixlab</a>
         <nav>
@@ -74,12 +76,14 @@ export function App() {
           <a href="#/ssh" aria-current={route[0] === "ssh" ? "page" : undefined}>SSH certificates</a>
           <a href="#/admin" aria-current={["admin", "secrets", "accounts", "remote"].includes(route[0]) ? "page" : undefined}>Admin</a>
         </nav>
-        <OpenBaoStatus />
-        {session.role === "admin" ? <DestroySwitch /> : <span className="switch" />}
         <span className="who">
           {session.user} <span className="muted small">{session.role}</span>
           <button className="small-button" onClick={logout}>Log out</button>
         </span>
+        <div className="top-tools">
+          <OpenBaoStatus />
+          {session.role === "admin" && <DestroySwitch />}
+        </div>
       </header>
       <main>
         {route[0] === "networks" && route[1] && route[2] === "edit" ? (
@@ -109,6 +113,7 @@ export function App() {
     </div>
     </RunConsoleProvider>
     </DestroyArmed.Provider>
+    </AsksCode.Provider>
     </RoleContext.Provider>
   );
 }
@@ -310,9 +315,13 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
   const [refresh, setRefresh] = useState(0);
   const diagram = useLoad<Diagram>(() => api.diagram(name, refresh > 0), [name, refresh]);
   const [selected, setSelected] = useState<string | null>(host ? `${name}.${host}` : null);
+  // The page's tabs: the topology, the host and connection tables, and recent runs.
+  const [tab, setTab] = useState<"topology" | "hosts" | "runs">("topology");
+  // The host open in the Hosts and connections tab: apart from the topology's selection.
+  const [expanded, setExpanded] = useState<string | null>(null);
   // #/networks/<name>/host/<host>, as a reached upstream host on another
   // network's diagram links here.
-  useEffect(() => { if (host) setSelected(`${name}.${host}`); }, [name, host]);
+  useEffect(() => { if (host) { setSelected(`${name}.${host}`); setTab("topology"); } }, [name, host]);
   const draft = useDraft(name);
   const activity = useRunConsole()?.activity;
   const draftView = useDraftDiagram(name, draft);
@@ -530,7 +539,13 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
         </ConfirmDialog>
       )}
 
-      <section>
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === "topology"} onClick={() => setTab("topology")}>Topology</button>
+        <button role="tab" aria-selected={tab === "hosts"} onClick={() => setTab("hosts")}>Hosts and connections</button>
+        <button role="tab" aria-selected={tab === "runs"} onClick={() => setTab("runs")}>Recent runs</button>
+      </div>
+
+      {tab === "topology" && <section>
         <div className="section-head">
           <h2>Topology</h2>
           <div className="section-tools">
@@ -579,36 +594,33 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                        canEdit={canOperate} canRun={canRun} onDeploy={deployHost}
                        pins={pins} onPinsChange={canOperate ? savePins : undefined}
                        lastDeploy={lastDeploy} menuFor={menuFor} />
-            <ul className="legend">
-              <li><span className="dot state-running" /> running</li>
-              <li><span className="dot state-stopped" /> deployed, not running</li>
-              <li><span className="dot state-missing" /> not deployed</li>
-              <li><span className="line link" /> network connection</li>
-              <li><span className="line flow" /> allowed traffic (hover for details)</li>
-              <li><span className="line blocked" /> blocked</li>
-              {shown?.model.edges.some((e) => e.kind === "uses") && <li><span className="line uses" /> uses (a host's uses: entry)</li>}
-              {blockedHosts.length > 0 && <li><span className="badge bad">won't deploy</span> a use its router drops</li>}
-              {(d.app_settings_pending ?? []).length > 0 && (
-                <li><span className="badge warn">not applied</span> application settings saved, not deployed yet</li>
-              )}
-            </ul>
           </>
         )}
-      </section>
+      </section>}
 
-      {d && (
+      {tab === "hosts" && diagram.loading && !d && <p className="muted">Loading…</p>}
+      {tab === "hosts" && diagram.error && <Failure error={diagram.error} />}
+      {tab === "hosts" && d && (
         <section>
           <h2>Hosts</h2>
+          {d.hosts.length === 0 && <p className="muted">No hosts yet. Add one on the topology, or in the editor.</p>}
           <div className="table-wrap">
             <table>
               <thead><tr><th>Name</th><th>Type</th><th>Zone</th><th>VM ID</th><th>Address</th><th>State</th><th></th></tr></thead>
               <tbody>
                 {d.hosts.map((h) => {
                   const [label, cls] = stateLabel(h, d.deployed_known);
+                  const open = h.id === expanded;
+                  const toggle = () => setExpanded(open ? null : h.id);
                   return (
-                    <tr key={h.id} className={h.id === selected ? "selected" : undefined}
-                        onClick={() => setSelected(h.id === selected ? null : h.id)}>
-                      <td>{h.name}{h.core && <> <span className="badge warn" title="core: true">core</span></>}</td>
+                    <Fragment key={h.id}>
+                    <tr className={`host-row${open ? " selected" : ""}`} onClick={toggle}>
+                      <td>
+                        <button className="row-toggle" aria-expanded={open} aria-controls={`host-${h.name}`}
+                                onClick={(e) => { e.stopPropagation(); toggle(); }}
+                                title={open ? "Hide its settings" : "Show its settings"}>
+                          <span aria-hidden>{open ? "▾" : "▸"}</span> {h.name}
+                        </button>{h.core && <> <span className="badge warn" title="core: true">core</span></>}</td>
                       <td>{h.type}</td><td>{h.zone}</td>
                       <td className="num">{h.vm_id}</td><td><code>{h.ip}</code></td>
                       <td><span className={`dot state-${cls}`} /> {label}</td>
@@ -625,6 +637,20 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                         </button>}
                       </td>
                     </tr>
+                    {open && (
+                      <tr className="host-detail" id={`host-${h.name}`}>
+                        <td colSpan={7}>
+                          <HostPanel inline network={name} hostId={h.id} host={(shown ?? d).hosts.find((x) => x.id === h.id) ?? h}
+                                     known={d.deployed_known} model={(shown ?? d).model} draft={draft} runs={history.data?.runs ?? []}
+                                     canEdit={canOperate} canRun={canRun}
+                                     appPending={((shown ?? d).app_settings_pending ?? []).includes(h.name)}
+                                     appApplied={(shown ?? d).app_settings_applied?.[h.name]}
+                                     relations={(shown ?? d).relations ?? []} suggestions={(shown ?? d).suggestions ?? []}
+                                     onDeploy={deployHost} onClose={() => setExpanded(null)} />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -633,10 +659,11 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
         </section>
       )}
 
-      {flows.length > 0 && (
+      {tab === "hosts" && d && (
         <section>
           <h2>Connections</h2>
-          <div className="table-wrap">
+          {flows.length === 0 && <p className="muted">No traffic between zones or networks is allowed or blocked by this file.</p>}
+          {flows.length > 0 && <div className="table-wrap">
             <table>
               <thead><tr><th>From</th><th>To</th><th>What</th></tr></thead>
               <tbody>
@@ -647,21 +674,17 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </div>}
         </section>
       )}
 
-      {history.data && history.data.runs.length > 0 && (
+      {tab === "runs" && (
         <section>
           <h2>Recent runs</h2>
-          <RunTable runs={history.data.runs.slice(0, 10)} />
-        </section>
-      )}
-
-      {file.data && (
-        <section>
-          <h2><code>{file.data.file}</code></h2>
-          <pre className="yaml">{file.data.text}</pre>
+          {history.loading && !history.data && <p className="muted">Loading…</p>}
+          {history.error && <Failure error={history.error} />}
+          {history.data && history.data.runs.length === 0 && <p className="muted">No runs on {name} yet. Deploy or verify it from Actions above.</p>}
+          {history.data && history.data.runs.length > 0 && <RunTable runs={history.data.runs.slice(0, 10)} />}
         </section>
       )}
     </>
