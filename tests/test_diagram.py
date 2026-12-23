@@ -312,3 +312,50 @@ class Model(unittest.TestCase):
         self.assertEqual(model["pending"][:2], ["h_router", "h_proxy"])
         self.assertIn("    class " + ",".join(model["pending"]) + " pending",
                       nd.network_diagram(inv, "lab", []))
+
+
+class Fields(unittest.TestCase):
+    """The structured fields beside each node's lines (docs/plans/NETWORK-MAP-LOOK.md 2.6)."""
+
+    def nodes(self, network, configure=full):
+        inv = inventory(configure)
+        model = nd.network_diagram_model(inv, network, nd.network_diagram_deployed(inv))
+        return inv, {n["id"]: n for n in model["nodes"]}
+
+    def test_host_fields(self):
+        inv, nodes = self.nodes("lab")
+        proxy = nodes["h_proxy"]
+        self.assertEqual({k: proxy[k] for k in ("vm_id", "ip", "type", "zone")},
+                         {"vm_id": inv["hosts"]["lab.proxy"]["vm_id"], "ip": inv["hosts"]["lab.proxy"]["ip"],
+                          "type": "proxy", "zone": "dmz"})
+        self.assertEqual(proxy["fqdn"], "proxy." + inv["networks"]["lab"]["domain"])
+        self.assertIn({"proto": "tcp", "port": 443}, proxy["ports"])
+        self.assertIn({"proto": "tcp", "port": 80}, proxy["ports"])
+
+    def test_ports_match_the_lines(self):
+        # The ports field holds what the third line writes out.
+        _, nodes = self.nodes("lab")
+        for n in nodes.values():
+            if n["kind"] == "host" and n["ports"]:
+                self.assertEqual(", ".join(f"{p['proto']} {p['port']}" for p in n["ports"]), n["lines"][2])
+
+    def test_router_and_its_reference(self):
+        inv, nodes = self.nodes("lab")
+        router = nodes["h_router"]
+        self.assertEqual((router["vm_id"], router["type"], router["ports"]), (inv["hosts"]["lab.router"]["vm_id"], "router", []))
+        _, home = self.nodes("home")
+        ref = next(n for n in home.values() if n["kind"] == "router_ref")
+        self.assertEqual(ref["ip"], inv["networks"]["lab"]["router_wan_ip"])
+        self.assertEqual(ref["vm_id"], inv["hosts"]["lab.router"]["vm_id"])
+
+    def test_home_hosts_have_their_home_names(self):
+        _, nodes = self.nodes("home")
+        host = next(n for n in nodes.values() if n["kind"] == "host")
+        self.assertTrue(host["fqdn"].endswith(".home.arpa"), host["fqdn"])
+
+    def test_markdown_unchanged(self):
+        # The fields are only data: the Markdown and Mermaid output come from the lines.
+        inv = inventory(full)
+        text = nd.network_diagram(inv, "lab", nd.network_diagram_deployed(inv))
+        self.assertNotIn("fqdn", text)
+        self.assertNotIn("'proto'", text)

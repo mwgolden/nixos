@@ -166,6 +166,28 @@ def _host_lines(h, net, deployed):
     return lines
 
 
+def _fqdn(h):
+    """A host's full DNS name: its name in its router's DNS on an isolated
+    network, its first <name>.home.arpa on a home network; "" if none."""
+    return h.get("dns_name") or next(iter(h.get("names") or []), "")
+
+
+def _port_fields(ports):
+    """_service_ports' "tcp 443" strings as {"proto", "port"}."""
+    out = []
+    for p in ports:
+        proto, _, port = p.partition(" ")
+        out.append({"proto": proto, "port": int(port) if port.isdigit() else port})
+    return out
+
+
+def _host_fields(h, net):
+    """The structured fields of a host's node (docs/plans/NETWORK-MAP-LOOK.md
+    2.6), beside its lines: the UI draws cards from these."""
+    return {"vm_id": h["vm_id"], "ip": h["ip"], "fqdn": _fqdn(h), "type": h["type"],
+            "zone": h.get("zone") or "lan", "ports": _port_fields(_service_ports(h, net))}
+
+
 def _upstream_node(host_id):
     """The node id of a host on the upstream network, by host ID."""
     return "up_" + _node(host_id.partition(".")[2])
@@ -195,6 +217,11 @@ def network_diagram_model(inventory, network, deployed):
               and deploy_blocked (why deploying it stops) when any;
               router_ref has network;
               upstream_host has network, host, name, type and deployed.
+              Hosts, the router, router_ref and upstream_host also have
+              the fields the lines are written from: vm_id, ip, fqdn,
+              type, zone (lan or dmz, as in the file) and ports
+              ([{"proto", "port"}], what _service_ports finds); a
+              router_ref's ip is its WAN address.
       edges   [{"from", "to", "kind", "lines"}]: kind is link (a network
               connection), flow (traffic the configuration allows),
               blocked, or uses (a host's uses: entry, to a host drawn
@@ -218,8 +245,8 @@ def network_diagram_model(inventory, network, deployed):
         if h.get("deploy_blocked"):
             extra["deploy_blocked"] = list(h["deploy_blocked"])
         node(_node(h["name"]), kind, _host_lines(h, net, deployed), group=group,
-             pending=h["id"] not in deployed, host=h["id"], name=h["name"], type=h["type"],
-             deployed=h["id"] in deployed, **extra)
+             pending=h["id"] not in deployed, host=h["id"], name=h["name"],
+             deployed=h["id"] in deployed, **_host_fields(h, net), **extra)
 
     def edge(from_, to, kind, *lines):
         edges.append({"from": from_, "to": to, "kind": kind, "lines": _lines(*lines)})
@@ -237,7 +264,8 @@ def network_diagram_model(inventory, network, deployed):
                  [f"router of {other['name']}, VM {router['vm_id']}", f"WAN {other['router_wan_ip']}",
                   "" if router["id"] in deployed else "not deployed"],
                  group="net", pending=router["id"] not in deployed, network=other["name"],
-                 host=router["id"], deployed=router["id"] in deployed)
+                 host=router["id"], deployed=router["id"] in deployed,
+                 **{**_host_fields(router, other), "ip": other["router_wan_ip"]})
         for h in hosts:
             edge("gw", _node(h["name"]), "link")
         for other in routers:
@@ -262,7 +290,8 @@ def network_diagram_model(inventory, network, deployed):
             if router["id"] not in deployed:
                 lines.append("not deployed")
             node(_node(router["name"]), "router", lines, pending=router["id"] not in deployed,
-                 host=router["id"], name=router["name"], type=router["type"], deployed=router["id"] in deployed)
+                 host=router["id"], name=router["name"], deployed=router["id"] in deployed,
+                 **_host_fields(router, net))
         lan = [h for h in hosts if h["type"] != "router" and h["zone"] == "lan"]
         dmz = [h for h in hosts if h["zone"] == "dmz"]
         groups.append({"id": "lan", "lines": _lines(f"LAN {net['cidr']} on {net['bridge']}", _dhcp(net["dhcp"]))})
@@ -285,7 +314,8 @@ def network_diagram_model(inventory, network, deployed):
             node(_upstream_node(dst), "upstream_host",
                  [dst, f"{other['type']}, {other['ip']}", "" if dst in deployed else "not deployed"],
                  pending=dst not in deployed, network=other["network"]["name"], host=dst,
-                 name=other["name"], type=other["type"], deployed=dst in deployed)
+                 name=other["name"], deployed=dst in deployed,
+                 **_host_fields(other, inventory["networks"][other["network"]["name"]]))
         if net["vpn"]:
             vpn = net["vpn"]
             node("vpn", "vpn", ["VPN clients", vpn["cidr"], ", ".join(p["name"] for p in vpn["peers"])], shape="circle")
