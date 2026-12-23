@@ -312,9 +312,11 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
   const [refresh, setRefresh] = useState(0);
   const diagram = useLoad<Diagram>(() => api.diagram(name, refresh > 0), [name, refresh]);
   const [selected, setSelected] = useState<string | null>(host ? `${name}.${host}` : null);
+  // The page's tabs: the topology, the host and connection tables, and recent runs.
+  const [tab, setTab] = useState<"topology" | "hosts" | "runs">("topology");
   // #/networks/<name>/host/<host>, as a reached upstream host on another
   // network's diagram links here.
-  useEffect(() => { if (host) setSelected(`${name}.${host}`); }, [name, host]);
+  useEffect(() => { if (host) { setSelected(`${name}.${host}`); setTab("topology"); } }, [name, host]);
   const draft = useDraft(name);
   const activity = useRunConsole()?.activity;
   const draftView = useDraftDiagram(name, draft);
@@ -532,7 +534,13 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
         </ConfirmDialog>
       )}
 
-      <section>
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === "topology"} onClick={() => setTab("topology")}>Topology</button>
+        <button role="tab" aria-selected={tab === "hosts"} onClick={() => setTab("hosts")}>Hosts and connections</button>
+        <button role="tab" aria-selected={tab === "runs"} onClick={() => setTab("runs")}>Recent runs</button>
+      </div>
+
+      {tab === "topology" && <section>
         <div className="section-head">
           <h2>Topology</h2>
           <div className="section-tools">
@@ -583,11 +591,14 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                        lastDeploy={lastDeploy} menuFor={menuFor} />
           </>
         )}
-      </section>
+      </section>}
 
-      {d && (
+      {tab === "hosts" && diagram.loading && !d && <p className="muted">Loading…</p>}
+      {tab === "hosts" && diagram.error && <Failure error={diagram.error} />}
+      {tab === "hosts" && d && (
         <section>
           <h2>Hosts</h2>
+          {d.hosts.length === 0 && <p className="muted">No hosts yet. Add one on the topology, or in the editor.</p>}
           <div className="table-wrap">
             <table>
               <thead><tr><th>Name</th><th>Type</th><th>Zone</th><th>VM ID</th><th>Address</th><th>State</th><th></th></tr></thead>
@@ -596,7 +607,8 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                   const [label, cls] = stateLabel(h, d.deployed_known);
                   return (
                     <tr key={h.id} className={h.id === selected ? "selected" : undefined}
-                        onClick={() => setSelected(h.id === selected ? null : h.id)}>
+                        title="Show it on the topology"
+                        onClick={() => { setSelected(h.id); setTab("topology"); }}>
                       <td>{h.name}{h.core && <> <span className="badge warn" title="core: true">core</span></>}</td>
                       <td>{h.type}</td><td>{h.zone}</td>
                       <td className="num">{h.vm_id}</td><td><code>{h.ip}</code></td>
@@ -622,10 +634,11 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
         </section>
       )}
 
-      {flows.length > 0 && (
+      {tab === "hosts" && d && (
         <section>
           <h2>Connections</h2>
-          <div className="table-wrap">
+          {flows.length === 0 && <p className="muted">No traffic between zones or networks is allowed or blocked by this file.</p>}
+          {flows.length > 0 && <div className="table-wrap">
             <table>
               <thead><tr><th>From</th><th>To</th><th>What</th></tr></thead>
               <tbody>
@@ -636,21 +649,17 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </div>}
         </section>
       )}
 
-      {history.data && history.data.runs.length > 0 && (
+      {tab === "runs" && (
         <section>
           <h2>Recent runs</h2>
-          <RunTable runs={history.data.runs.slice(0, 10)} />
-        </section>
-      )}
-
-      {file.data && (
-        <section>
-          <h2><code>{file.data.file}</code></h2>
-          <pre className="yaml">{file.data.text}</pre>
+          {history.loading && !history.data && <p className="muted">Loading…</p>}
+          {history.error && <Failure error={history.error} />}
+          {history.data && history.data.runs.length === 0 && <p className="muted">No runs on {name} yet. Deploy or verify it from Actions above.</p>}
+          {history.data && history.data.runs.length > 0 && <RunTable runs={history.data.runs.slice(0, 10)} />}
         </section>
       )}
     </>
