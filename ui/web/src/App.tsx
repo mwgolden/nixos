@@ -63,7 +63,7 @@ export function App() {
     <AsksCode.Provider value={session.asks_code !== false}>
     <DestroyArmed.Provider value={{ armed, setArmed }}>
     <RunConsoleProvider>
-    <div className={`shell${route[0] === "networks" && route[1] && route[2] !== "edit" ? " wide" : ""}`}>
+    <div className="shell">
       <header className="top">
         <a className="brand" href="#/">nixlab</a>
         <nav>

@@ -39,7 +39,7 @@ Use the CSS variables, never raw colours. Each one is defined twice, under `:roo
 - `system-ui` at 15px/1.5. `h1` 1.6rem, `h2` 1.1rem, `h3` 0.95rem. `.small` and `.muted` handle secondary text.
 - Names, IPs, VM IDs, paths, tags and hashes go in `<code>` or `--mono`. Numbers that line up in columns get `font-variant-numeric: tabular-nums` (`td.num`, `.facts dd`).
 - Radii: 6px for controls, 8px for notices and tables, 10–12px for cards and dialogs, 999px for badges and switches.
-- The page width is `.shell` (1100px max). Gaps are in the 4/6/8/10/12/14/16/18/24/28px range already in use. Copy a nearby value rather than inventing a new one.
+- The page width is `.shell` (1600px max, the same on every page). Gaps are in the 4/6/8/10/12/14/16/18/24/28px range already in use. Copy a nearby value rather than inventing a new one.
 
 ### Component classes
 
