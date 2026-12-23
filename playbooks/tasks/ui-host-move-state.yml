@@ -19,7 +19,8 @@
   ansible.builtin.set_fact:
     ui_host_move_staging: /mnt/nixlab-data
     ui_host_move_old: "{{ ui_host_home }}.pre-data-disk"
-    ui_host_move_units: [nixlab-ui.service, nixlab-ui-cert.timer, nixlab-ui-cert.service]
+    ui_host_move_units: [nixlab-ui.service, nixlab-ui-cert.timer, nixlab-ui-cert.service, nixlab-pin-check.timer,
+                         nixlab-pin-check.service]
     # Installed, the UI starts and can be checked; on a new clone, before
     # the install step, there is nothing to start yet. git runs as root on
     # nixlab's repository, hence safe.directory.
@@ -134,7 +135,7 @@
       ansible.builtin.systemd_service:
         name: "{{ item }}"
         state: started
-      loop: [nixlab-ui.service, nixlab-ui-cert.timer]
+      loop: [nixlab-ui.service, nixlab-ui-cert.timer, nixlab-pin-check.timer]
       when: ui_host_move_before.installed == 'yes'
       failed_when: false
 
@@ -185,7 +186,7 @@
       ansible.builtin.systemd_service:
         name: "{{ item }}"
         state: started
-      loop: [nixlab-ui.service, nixlab-ui-cert.timer]
+      loop: [nixlab-ui.service, nixlab-ui-cert.timer, nixlab-pin-check.timer]
       when: ui_host_move_before.installed == 'yes'
       failed_when: false
 
@@ -276,7 +277,7 @@
       ansible.builtin.systemd_service:
         name: "{{ item }}"
         state: started
-      loop: [nixlab-ui.service, nixlab-ui-cert.timer]
+      loop: [nixlab-ui.service, nixlab-ui-cert.timer, nixlab-pin-check.timer]
       when: ui_host_move_before.installed == 'yes'
       failed_when: false
 

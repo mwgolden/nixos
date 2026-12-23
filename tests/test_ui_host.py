@@ -602,6 +602,7 @@ def render_configuration(out, tls, on_data_disk=False):
         (out / dst).write_text(env.from_string((ROOT / src).read_text()).render(**values))
     for name in ("ssh-trust.nix", "openbao-client.nix", "pki-trust.nix", "app-settings.nix"):
         (out / name).write_text("{ }\n")
+    (out / "state-version.nix").write_text('{ system.stateVersion = "26.11"; }\n')
     (out / "hardware-configuration.nix").write_text(
         '{ fileSystems."/" = { device = "/dev/sda1"; fsType = "ext4"; }; }\n')
     if tls:
@@ -640,6 +641,13 @@ class TestTls(unittest.TestCase):
         render_configuration(out, {})
         text = (out / "configuration.nix").read_text()
         self.assertIn('NIXLAB_UI_PORT = "8470";', text)
+        # The daily pin check, with or without a certificate (3.10).
+        for wanted in ("systemd.services.nixlab-pin-check", "systemd.timers.nixlab-pin-check",
+                       'ExecStart = "${home}/venv/bin/python -m ui.server.pindrafts";',
+                       'runsFrom ++ [ "${home}/nixos/ui/server/pindrafts.py" ]',
+                       '"d ${home}/pin-drafts 0700 nixlab nixlab -"'):
+            self.assertIn(wanted, text)
+        self.assertEqual(text.count('NIXLAB_PIN_DRAFTS = "${home}/pin-drafts";'), 2)  # the UI and the check
         for unwanted in ("NIXLAB_UI_LISTEN", "systemd.services.nixlab-ui-cert", "CAP_NET_BIND_SERVICE", "// tls", "openbao-ca"):
             self.assertNotIn(unwanted, text)
 
@@ -658,11 +666,11 @@ class TestDataDiskConfiguration(unittest.TestCase):
         self.assertIn('fileSystems.${home} = {', text)
         self.assertIn('device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_nixlab-data";', text)
         self.assertIn('options = [ "nofail" ];', text)
-        # The UI and its certificate renewal both require the mount.
-        self.assertEqual(text.count("unitConfig.RequiresMountsFor = [ home ];"), 2)
+        # The UI, its certificate renewal and the pin check all require the mount.
+        self.assertEqual(text.count("unitConfig.RequiresMountsFor = [ home ];"), 3)
 
-    def test_without_a_certificate_only_the_ui_requires_it(self):
-        self.assertEqual(self.render({}, True).count("unitConfig.RequiresMountsFor = [ home ];"), 1)
+    def test_without_a_certificate_the_ui_and_the_pin_check_require_it(self):
+        self.assertEqual(self.render({}, True).count("unitConfig.RequiresMountsFor = [ home ];"), 2)
 
     def test_not_mounted_while_the_state_is_on_the_root_disk(self):
         text = self.render(TLS, False)
@@ -793,7 +801,11 @@ class TestNixConfiguration(unittest.TestCase):
                 'rules = c.networking.firewall.extraInputRules; nixld = c.programs.nix-ld.enable; '
                 'mount = c.fileSystems."/var/lib/nixlab".device or ""; '
                 'uiRequires = c.systemd.services.nixlab-ui.unitConfig.RequiresMountsFor or []; '
-                'certRequires = c.systemd.services.nixlab-ui-cert.unitConfig.RequiresMountsFor or []; }')
+                'certRequires = c.systemd.services.nixlab-ui-cert.unitConfig.RequiresMountsFor or []; '
+                'pinExec = c.systemd.services.nixlab-pin-check.serviceConfig.ExecStart; '
+                'pinEnv = c.systemd.services.nixlab-pin-check.environment; '
+                'pinTimer = c.systemd.timers.nixlab-pin-check.wantedBy; '
+                'pinRequires = c.systemd.services.nixlab-pin-check.unitConfig.RequiresMountsFor or []; }')
         result = subprocess.run(
             ["docker", "run", "--rm", "-v", f"{ROOT}:/repo:ro", "-v", f"{out}:/cfg:ro", "nixos-lab:nix",
              "nix", "--extra-experimental-features", "nix-command flakes", "eval", "--json", "--impure",
@@ -807,6 +819,10 @@ class TestNixConfiguration(unittest.TestCase):
         self.assertEqual(got["exec"], "/var/lib/nixlab/venv/bin/python -m ui.server")
         self.assertIn("ip saddr 192.168.1.0/24 tcp dport 443 accept", got["rules"])
         self.assertTrue(got["nixld"])
+        self.assertEqual(got["pinExec"], "/var/lib/nixlab/venv/bin/python -m ui.server.pindrafts")
+        self.assertEqual(got["pinEnv"]["NIXLAB_PIN_DRAFTS"], "/var/lib/nixlab/pin-drafts")
+        self.assertEqual(got["env"]["NIXLAB_PIN_DRAFTS"], "/var/lib/nixlab/pin-drafts")
+        self.assertEqual(got["pinTimer"], ["timers.target"])
         return got
 
     def test_evaluates(self):
@@ -814,13 +830,14 @@ class TestNixConfiguration(unittest.TestCase):
         self.assertEqual(got["env"]["NIXLAB_UI_PORT"], "8470")
         self.assertNotIn("NIXLAB_UI_LISTEN", got["env"])
         self.assertEqual((got["caps"], got["cert"], got["timer"], got["ca"]), ([], {}, [], False))
-        self.assertEqual((got["mount"], got["uiRequires"]), ("", []))
+        self.assertEqual((got["mount"], got["uiRequires"], got["pinRequires"]), ("", [], []))
 
     def test_evaluates_with_the_state_on_the_data_disk(self):
         got = self.evaluate(TLS, on_data_disk=True)
         self.assertEqual(got["mount"], "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_nixlab-data")
         self.assertEqual(got["uiRequires"], ["/var/lib/nixlab"])
         self.assertEqual(got["certRequires"], ["/var/lib/nixlab"])
+        self.assertEqual(got["pinRequires"], ["/var/lib/nixlab"])
 
     def test_evaluates_with_a_certificate(self):
         got = self.evaluate(TLS)

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# The daily pin check on a workstation (docs/plans/NIXOS-TEMPLATES.md, 3.10):
+# compares each template's pin with its branch on GitHub and, when it's
+# behind, writes a draft of the new pin to ui-state/pin-drafts/ for the
+# Templates page. It never commits, releases or deploys. The UI machine
+# runs the same check from its nixlab-pin-check timer.
+#
+#   scripts/pin-check
+#
+# From cron, once a day, for example:
+#
+#   30 6 * * * /path/to/nixos/scripts/pin-check >>/path/to/nixos/ui-state/pin-check.log 2>&1
+#
+# Network files come from $NIXLAB_NETWORKS_DIR, else networks/; drafts go
+# to $NIXLAB_PIN_DRAFTS, else ui-state/pin-drafts/. Uses this machine's
+# Nix, else the project's Nix image (nixos-lab:nix), for the pin.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+python=".venv/bin/python"
+[ -x "$python" ] || python="python3"
+exec "$python" -m ui.server.pindrafts "$@"

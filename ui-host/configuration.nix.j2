@@ -12,6 +12,7 @@
 #   keys/       the deployment key pair proxmox/.env names
 #   ui/         the accounts (users.json)
 #   tls/        the UI's certificate and key, from nixlab-ui-cert
+#   pin-drafts/ the daily pin check's drafts, from nixlab-pin-check
 #
 # Until the checkout and virtualenv are there, the service doesn't start.
 {% if ui_host_state_on_data_disk | default(false) %}
@@ -134,6 +135,7 @@ in
   systemd.tmpfiles.rules = [
     "d ${home}/ui 0700 nixlab nixlab -"
     "d ${home}/keys 0700 nixlab nixlab -"
+    "d ${home}/pin-drafts 0700 nixlab nixlab -"
 {% if ui_host_tls %}
     "d ${home}/tls 0700 nixlab nixlab -"
 {% endif %}
@@ -174,6 +176,7 @@ in
       NIXLAB_UI_USERS = "${home}/ui/users.json";
       NIXLAB_UI_USER_COMMAND = "nixlab-ui user";
       NIXLAB_NATIVE_NIX = "1";
+      NIXLAB_PIN_DRAFTS = "${home}/pin-drafts";
 {% if ui_host_tls %}
       NIXLAB_UI_LISTEN = "{{ final.ip }}";
       NIXLAB_UI_PORT = "443";
@@ -241,6 +244,49 @@ in
     };
   };
 {% endif %}
+
+  # The daily pin check (docs/plans/NIXOS-TEMPLATES.md, 3.10): compares
+  # each template's pin with its branch on GitHub and, when it's behind,
+  # writes a draft of the new pin to ${home}/pin-drafts for the Templates
+  # page. It never commits, releases or deploys. Run it now with
+  # systemctl start nixlab-pin-check; journalctl -u nixlab-pin-check.
+  systemd.services.nixlab-pin-check = {
+    description = "Draft newer nixpkgs pins for the nixlab templates";
+    wants = [ "network-online.target" ];
+    after = [ "network-online.target" ];
+    # Skipped, not failed, until the install step brings code that has it.
+    unitConfig.ConditionPathExists = runsFrom ++ [ "${home}/nixos/ui/server/pindrafts.py" ];
+{% if ui_host_state_on_data_disk | default(false) %}
+    unitConfig.RequiresMountsFor = [ home ];
+{% endif %}
+    # git ls-remote for the branch's head, nix for the pin's narHash.
+    path = playbookPath;
+    environment = {
+      HOME = home;
+      NIXLAB_NETWORKS_DIR = "${home}/networks";
+      NIXLAB_NATIVE_NIX = "1";
+      NIXLAB_PIN_DRAFTS = "${home}/pin-drafts";
+      PYTHONPATH = "${home}/nixos";
+      LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib pkgs.zlib ];
+    };
+    serviceConfig = {
+      Type = "oneshot";
+      User = "nixlab";
+      Group = "nixlab";
+      WorkingDirectory = "${home}/nixos";
+      ExecStart = "${home}/venv/bin/python -m ui.server.pindrafts";
+      UMask = "0077";
+    };
+  };
+  systemd.timers.nixlab-pin-check = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "15min";
+      OnCalendar = "daily";
+      Persistent = true;
+      RandomizedDelaySec = "1h";
+    };
+  };
 
   # SSH from anywhere it can be reached (services.openssh opens it); HTTPS
   # only from {{ ui_host_allow | join(', ') }}.
