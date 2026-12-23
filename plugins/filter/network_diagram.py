@@ -166,6 +166,20 @@ def _host_lines(h, net, deployed):
     return lines
 
 
+# The router's interfaces by role, as roles/router/files/configuration.nix names them.
+ROUTER_NICS = {"wan": "ens18", "lan": "ens19", "dmz": "ens20"}
+
+
+def _dhcp_range(dhcp):
+    """A network's DHCP range as {"start", "end"}, or None when its router serves none."""
+    return {"start": str(dhcp["start"]), "end": str(dhcp["end"])} if dhcp else None
+
+
+def _group(id_, lines, zone, cidr, bridge, gateway, dhcp):
+    """A group with its lines and the fields they're written from."""
+    return {"id": id_, "lines": lines, "zone": zone, "cidr": cidr, "bridge": bridge, "gateway": gateway, "dhcp": dhcp}
+
+
 def _fqdn(h):
     """A host's full DNS name: its name in its router's DNS on an isolated
     network, its first <name>.home.arpa on a home network; "" if none."""
@@ -229,8 +243,11 @@ def network_diagram_model(inventory, network, deployed):
     Markdown file is drawn from this, and so is the web UI's topology view.
 
     Returns {"network", "type", "groups", "nodes", "edges", "pending"}:
-      groups  [{"id", "lines"}]: the boxes hosts sit in (net for a home
-              network; lan and dmz for an isolated one)
+      groups  [{"id", "lines", "zone", "cidr", "bridge", "gateway",
+              "dhcp"}]: the boxes hosts sit in (net for a home network;
+              lan and dmz for an isolated one). zone is home, lan or
+              dmz; dhcp is {"start", "end"}, or None when no router here
+              serves DHCP (a home network's comes from the home router)
       nodes   [{"id", "kind", "group", "shape", "lines", "pending", ...}] in
               drawing order. kind is upstream, gateway, router, host,
               router_ref (another network's router on a home network),
@@ -252,7 +269,9 @@ def network_diagram_model(inventory, network, deployed):
               reaches it ({"kind": route, forward or reach, "name",
               "proto", "port", ...}) and hardware its size as the file
               sets it ({"cpu", "cores", "memory_mb", "data_disk_gb",
-              "template"}, None where the VM keeps its own).
+              "template"}, None where the VM keeps its own). The router
+              also has interfaces: [{"name", "role" (wan, lan or dmz),
+              "ip", "bridge"}].
       edges   [{"from", "to", "kind", "lines"}]: kind is link (a network
               connection), flow (traffic the configuration allows),
               blocked, or uses (a host's uses: entry, to a host drawn
@@ -283,7 +302,8 @@ def network_diagram_model(inventory, network, deployed):
         edges.append({"from": from_, "to": to, "kind": kind, "lines": _lines(*lines)})
 
     if net["type"] == "home":
-        groups.append({"id": "net", "lines": _lines(f"{network} {net['cidr']} on {net['bridge']}", _dhcp_home(net))})
+        groups.append(_group("net", _lines(f"{network} {net['cidr']} on {net['bridge']}", _dhcp_home(net)),
+                             "home", net["cidr"], net["bridge"], net["gateway"], None))
         node("gw", "gateway", ["home gateway and DNS", net["gateway"]], group="net")
         for h in hosts:
             host(h, "net")
@@ -320,19 +340,26 @@ def network_diagram_model(inventory, network, deployed):
             lines.append("NAT, firewall, DHCP, DNS")
             if router["id"] not in deployed:
                 lines.append("not deployed")
+            interfaces = [{"name": ROUTER_NICS["wan"], "role": "wan", "ip": net["router_wan_ip"], "bridge": up.get("bridge", "")},
+                          {"name": ROUTER_NICS["lan"], "role": "lan", "ip": net["gateway"], "bridge": net["bridge"]}]
+            if net["dmz"]:
+                interfaces.append({"name": ROUTER_NICS["dmz"], "role": "dmz", "ip": net["dmz"]["gateway"],
+                                   "bridge": net["dmz"]["bridge"]})
             node(_node(router["name"]), "router", lines, pending=router["id"] not in deployed,
                  host=router["id"], name=router["name"], deployed=router["id"] in deployed,
-                 **_host_fields(router, net))
+                 interfaces=interfaces, **_host_fields(router, net))
         lan = [h for h in hosts if h["type"] != "router" and h["zone"] == "lan"]
         dmz = [h for h in hosts if h["zone"] == "dmz"]
-        groups.append({"id": "lan", "lines": _lines(f"LAN {net['cidr']} on {net['bridge']}", _dhcp(net["dhcp"]))})
+        groups.append(_group("lan", _lines(f"LAN {net['cidr']} on {net['bridge']}", _dhcp(net["dhcp"])),
+                             "lan", net["cidr"], net["bridge"], net["gateway"], _dhcp_range(net["dhcp"])))
         for h in lan:
             host(h, "lan")
         if not lan:
             node("lan_empty", "empty", ["no hosts"], group="lan")
         if net["dmz"]:
-            groups.append({"id": "dmz", "lines": _lines(f"DMZ {net['dmz']['cidr']} on {net['dmz']['bridge']}",
-                                                        _dhcp(net["dmz"]["dhcp"]))})
+            groups.append(_group("dmz", _lines(f"DMZ {net['dmz']['cidr']} on {net['dmz']['bridge']}", _dhcp(net["dmz"]["dhcp"])),
+                                 "dmz", net["dmz"]["cidr"], net["dmz"]["bridge"], net["dmz"]["gateway"],
+                                 _dhcp_range(net["dmz"]["dhcp"])))
             for h in dmz:
                 host(h, "dmz")
             if not dmz:
@@ -361,10 +388,10 @@ def network_diagram_model(inventory, network, deployed):
 
         if router:
             r = _node(router["name"])
-            edge("up", r, "link", "ens18 WAN " + net["router_wan_ip"])
-            edge(r, "lan", "link", "ens19 LAN " + net["gateway"])
+            edge("up", r, "link", f"{ROUTER_NICS['wan']} WAN " + net["router_wan_ip"])
+            edge(r, "lan", "link", f"{ROUTER_NICS['lan']} LAN " + net["gateway"])
             if net["dmz"]:
-                edge(r, "dmz", "link", "ens20 DMZ " + net["dmz"]["gateway"])
+                edge(r, "dmz", "link", f"{ROUTER_NICS['dmz']} DMZ " + net["dmz"]["gateway"])
         wan = net["router_wan_ip"]
         external = [r for r in net["proxy_routes"] if r["external"]]
         if external and net["proxy"]:

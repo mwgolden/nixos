@@ -418,3 +418,47 @@ class ServicesAndHardware(unittest.TestCase):
     def test_no_services(self):
         _, nodes = self.nodes()
         self.assertEqual(nodes["h_ws"]["services"], [])
+
+
+class RouterAndGroups(unittest.TestCase):
+    """The router's interfaces and the groups' fields (docs/plans/NETWORK-MAP-LOOK.md 2.6, M5.3)."""
+
+    def model(self, network, configure=None):
+        inv = inventory(configure) if configure else inventory()
+        return inv, nd.network_diagram_model(inv, network, nd.network_diagram_deployed(inv))
+
+    def test_home(self):
+        inv, model = self.model("home")
+        net = inv["networks"]["home"]
+        self.assertEqual(model["groups"], [{"id": "net", "lines": model["groups"][0]["lines"], "zone": "home",
+                                            "cidr": net["cidr"], "bridge": net["bridge"], "gateway": net["gateway"],
+                                            "dhcp": None}])
+
+    def test_isolated_without_dmz(self):
+        inv, model = self.model("lab")
+        net = inv["networks"]["lab"]
+        self.assertEqual([g["id"] for g in model["groups"]], ["lan"])
+        lan = model["groups"][0]
+        self.assertEqual((lan["zone"], lan["cidr"], lan["bridge"], lan["gateway"]), ("lan", net["cidr"], net["bridge"], net["gateway"]))
+        self.assertEqual(lan["dhcp"], {"start": str(net["dhcp"]["start"]), "end": str(net["dhcp"]["end"])} if net["dhcp"] else None)
+        router = next(n for n in model["nodes"] if n["kind"] == "router")
+        self.assertEqual([(i["name"], i["role"]) for i in router["interfaces"]], [("ens18", "wan"), ("ens19", "lan")])
+        self.assertEqual(router["interfaces"][0]["ip"], net["router_wan_ip"])
+        self.assertEqual(router["interfaces"][0]["bridge"], inv["networks"]["home"]["bridge"])
+
+    def test_with_dmz(self):
+        inv, model = self.model("lab", full)
+        net = inv["networks"]["lab"]
+        dmz = next(g for g in model["groups"] if g["id"] == "dmz")
+        self.assertEqual((dmz["zone"], dmz["cidr"], dmz["bridge"], dmz["gateway"]),
+                         ("dmz", net["dmz"]["cidr"], net["dmz"]["bridge"], net["dmz"]["gateway"]))
+        router = next(n for n in model["nodes"] if n["kind"] == "router")
+        self.assertEqual(router["interfaces"][2], {"name": "ens20", "role": "dmz", "ip": net["dmz"]["gateway"],
+                                                   "bridge": net["dmz"]["bridge"]})
+
+    def test_link_labels_name_the_same_interfaces(self):
+        _, model = self.model("lab", full)
+        router = next(n for n in model["nodes"] if n["kind"] == "router")
+        labels = [e["lines"][0] for e in model["edges"] if e["kind"] == "link"]
+        for i in router["interfaces"]:
+            self.assertIn(f"{i['name']} {i['role'].upper()} {i['ip']}", labels)
