@@ -505,7 +505,16 @@ export interface SiteRequest {
   values?: Record<string, unknown>;
   default_template?: string;
   pin_hosts?: boolean;
+  pinned?: string[]; // the preview's, with pin_hosts: the save is refused if they've changed since
   hashes?: Record<string, string>;
+}
+
+/** The hosts that take the default (neither they nor their network names a template), as network.host. */
+export interface DefaultHosts {
+  all: string[];
+  deployed: string[] | null; // null, with error, when Proxmox can't be read
+  undeployed: string[] | null;
+  error: string | null;
 }
 
 export interface SitePreview {
@@ -513,7 +522,8 @@ export interface SitePreview {
   errors: string[];
   warnings: string[];
   template_changes: { host: string; old: string | null; new: string | null }[];
-  pinned: string[]; // network files Pin current hosts sets template: in
+  pinned: string[]; // the deployed hosts (network.host) Pin current hosts sets template: on
+  default_hosts: DefaultHosts | null; // when the default changes
   old_default: string | null;
   new_default: string | null;
   changed: boolean;
@@ -680,7 +690,8 @@ export interface SecretValues {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public details: string[] = []) {
+  // body: the response's JSON, when it was JSON (a 409 from PUT /api/site carries the new preview).
+  constructor(public status: number, message: string, public details: string[] = [], public body: unknown = null) {
     super(message);
   }
 }
@@ -702,14 +713,16 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let message = await response.text();
     let details: string[] = [];
+    let body: unknown = null;
     try {
-      const body = JSON.parse(message);
-      message = body.detail ?? message;
-      details = body.errors ?? [];
+      body = JSON.parse(message);
+      const parsed = body as { detail?: string; errors?: string[] };
+      message = parsed.detail ?? message;
+      details = parsed.errors ?? [];
     } catch {
       // plain text from the access checks
     }
-    throw new ApiError(response.status, message.trim(), details);
+    throw new ApiError(response.status, message.trim(), details, body);
   }
   return response.json() as Promise<T>;
 }

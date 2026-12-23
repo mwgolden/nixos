@@ -1,4 +1,5 @@
-"""F15.8: the Site settings page (ui/server/site.py) and its API.
+"""F15.8: the Site settings page (ui/server/site.py) and its API; TP1 of
+docs/plans/TEMPLATES-PAGE.md: a new default pins deployed hosts, not networks.
 
     .venv/bin/python -m unittest tests.test_ui_site
 """
@@ -33,7 +34,10 @@ class Case(unittest.TestCase):
         (self.repo / "proxmox" / "schema").symlink_to(ROOT / "proxmox" / "schema")
         shutil.copy(ROOT / "proxmox" / "defaults.yaml", self.repo / "proxmox" / "defaults.yaml")
         self.site = self.repo / "networks" / "site"
-        self.settings = SiteSettings(self.repo, Networks(self.repo))
+        # Deployed: home.webserver (111) and lab.router (113). lab.postgres's
+        # ID is someone else's VM, so it isn't; nor are home's gitea and garage.
+        self.proxmox = FakeProxmox()
+        self.settings = SiteSettings(self.repo, Networks(self.repo), self.proxmox)
 
     def second_template(self):
         path = self.site / "templates.yaml"
@@ -92,7 +96,18 @@ class Preview(Case):
         self.assertFalse(got["changed"])
 
 
+DEPLOYED = ["home.webserver", "lab.router"]
+UNDEPLOYED = ["home.gitea", "home.garage", "lab.postgres"]
+
+
 class DefaultTemplate(Case):
+    def network(self, name):
+        return yaml.safe_load((self.repo / "networks" / f"{name}.yaml").read_text())
+
+    def set_key(self, name, path, value):
+        file = self.repo / "networks" / f"{name}.yaml"
+        file.write_text(editor.apply(file.read_text(), [{"op": "set", "path": path, "value": value}]))
+
     def test_a_new_default_moves_hosts(self):
         self.second_template()
         got = self.settings.preview({"default_template": "nixos-2611"})
@@ -101,22 +116,73 @@ class DefaultTemplate(Case):
         self.assertTrue(moved and all(c["new"] == "nixos-2611" for c in got["template_changes"]))
         self.assertEqual(got["pinned"], [])
 
-    def test_pin_current_hosts(self):
+    def test_the_hosts_taking_the_default_split_into_deployed_and_not(self):
         self.second_template()
-        got = self.settings.preview({"default_template": "nixos-2611", "pin_hosts": True})
-        self.assertEqual(got["template_changes"], [])  # nobody moves
-        self.assertEqual(got["pinned"], sorted(Networks(self.repo).names()))
-        lab = self.settings.changed({"default_template": "nixos-2611", "pin_hosts": True})["networks"]["lab"]
-        self.assertEqual(yaml.safe_load(lab)["network"]["template"], "nixos-2605")
-        self.assertEqual(got["errors"], [])
+        hosts = self.settings.preview({"default_template": "nixos-2611"})["default_hosts"]
+        self.assertEqual(sorted(hosts["deployed"]), sorted(DEPLOYED))
+        self.assertEqual(sorted(hosts["undeployed"]), sorted(UNDEPLOYED))
+        self.assertEqual(sorted(hosts["all"]), sorted(hosts["deployed"] + hosts["undeployed"]))
 
-    def test_a_network_with_its_own_template_isnt_pinned(self):
+    def test_a_host_or_network_naming_a_template_doesnt_take_the_default(self):
         self.second_template()
-        path = self.repo / "networks" / "lab.yaml"
-        path.write_text(editor.apply(path.read_text(), [{"op": "set", "path": ["network", "template"],
-                                                         "value": "nixos-2611"}]))
-        got = self.settings.preview({"default_template": "nixos-2611", "pin_hosts": True})
-        self.assertNotIn("lab", got["pinned"])
+        self.set_key("home", ["hosts", 0, "template"], "nixos-2605")  # webserver
+        self.set_key("lab", ["network", "template"], "nixos-2605")
+        hosts = self.settings.default_takers()
+        self.assertEqual(sorted(hosts["all"]), ["home.garage", "home.gitea"])
+
+    def test_pin_current_hosts_pins_only_deployed_hosts(self):
+        self.second_template()
+        before = {n: self.network(n)["network"] for n in ("home", "lab")}
+        request = {"default_template": "nixos-2611", "pin_hosts": True}
+        got = self.settings.preview(request)
+        self.assertEqual(got["pinned"], sorted(DEPLOYED))
+        self.assertEqual(got["errors"], [])
+        # Only the undeployed hosts change template, and they clone the new default.
+        self.assertEqual(sorted(c["host"] for c in got["template_changes"]), sorted(UNDEPLOYED))
+        texts = self.settings.changed(request)["networks"]
+        configs = {n: yaml.safe_load(t) for n, t in texts.items()}
+        self.assertEqual({n: c["network"] for n, c in configs.items()}, before)  # no network block changes
+        lab = {h["name"]: h for h in configs["lab"]["hosts"]}
+        self.assertEqual(lab["router"]["template"], "nixos-2605")
+        self.assertNotIn("template", lab["postgres"])
+
+    def test_a_pinned_host_keeps_its_template_and_a_new_host_gets_the_new_one(self):
+        self.second_template()
+        got = self.settings.changed({"default_template": "nixos-2611", "pin_hosts": True})
+        configs = {n: yaml.safe_load(t) for n, t in got["networks"].items()}
+        configs["lab"]["hosts"].append({"name": "newcomer", "type": "webserver", "vm_id": 130})
+        resolved = self.settings.nc.resolved_templates(configs, yaml.safe_load(got["texts"]["templates.yaml"]))
+        self.assertEqual(resolved["lab.router"], "nixos-2605")
+        self.assertEqual(resolved["lab.postgres"], "nixos-2611")
+        self.assertEqual(resolved["lab.newcomer"], "nixos-2611")
+
+    def test_a_network_with_its_own_template_is_left_alone(self):
+        self.second_template()
+        self.set_key("lab", ["network", "template"], "nixos-2611")
+        text = (self.repo / "networks" / "lab.yaml").read_text()
+        got = self.settings.changed({"default_template": "nixos-2611", "pin_hosts": True})
+        self.assertEqual(got["pinned"], ["home.webserver"])
+        self.assertNotIn("lab", got["networks"])
+        self.assertEqual((self.repo / "networks" / "lab.yaml").read_text(), text)
+
+    def test_a_host_with_its_own_template_is_left_alone(self):
+        self.second_template()
+        self.set_key("lab", ["hosts", 0, "template"], "nixos-2611")  # router
+        got = self.settings.changed({"default_template": "nixos-2611", "pin_hosts": True})
+        self.assertEqual(got["pinned"], ["home.webserver"])
+        self.assertNotIn("lab", got["networks"])
+
+    def test_without_proxmox_pinning_is_refused(self):
+        self.second_template()
+        self.proxmox.available = False
+        with self.assertRaises(SiteError) as caught:
+            self.settings.preview({"default_template": "nixos-2611", "pin_hosts": True})
+        self.assertEqual(caught.exception.status, 409)
+        self.assertIn("Proxmox can't be read", str(caught.exception))
+        # Without pinning, the change is allowed, and the split is unknown.
+        hosts = self.settings.preview({"default_template": "nixos-2611"})["default_hosts"]
+        self.assertIsNone(hosts["deployed"])
+        self.assertTrue(hosts["error"])
 
     def test_an_undeclared_default(self):
         with self.assertRaises(SiteError):
@@ -124,7 +190,7 @@ class DefaultTemplate(Case):
 
 
 class Api(Case):
-    def client(self, role="admin"):
+    def client(self, role="admin", proxmox=None):
         web = self.repo / "web"
         web.mkdir(exist_ok=True)
         (web / "index.html").write_text("<!doctype html>")
@@ -132,7 +198,7 @@ class Api(Case):
         if role != "admin":
             accounts.add("vic", "a long password here", role, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
         client = TestClient(create_app(accounts, local_hosts(PORT), root=self.repo, web_dist=web,
-                                       proxmox=FakeProxmox()), base_url=BASE)
+                                       proxmox=proxmox or FakeProxmox()), base_url=BASE)
         log_in(client, accounts, **({} if role == "admin" else {"name": "vic", "password": "a long password here"}))
         return client
 
@@ -143,16 +209,47 @@ class Api(Case):
         self.second_template()
         client = self.client()
         hashes = client.get("/api/site").json()["hashes"]
-        response = client.put("/api/site", json={"values": {"cores": 4}, "default_template": "nixos-2611",
-                                                 "pin_hosts": True, "hashes": hashes}, headers=ORIGIN)
+        request = {"values": {"cores": 4}, "default_template": "nixos-2611", "pin_hosts": True, "hashes": hashes}
+        pinned = client.post("/api/site/preview", json=request, headers=ORIGIN).json()["pinned"]
+        response = client.put("/api/site", json={**request, "pinned": pinned}, headers=ORIGIN)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn("cores: 4", (self.site / "proxmox.yaml").read_text())
         self.assertIn("default: nixos-2611", (self.site / "templates.yaml").read_text())
-        self.assertIn("template: nixos-2605", (self.repo / "networks" / "lab.yaml").read_text())
-        self.assertEqual(response.json()["pinned"], sorted(Networks(self.repo).names()))
+        lab = yaml.safe_load((self.repo / "networks" / "lab.yaml").read_text())
+        self.assertNotIn("template", lab["network"])
+        self.assertEqual(lab["hosts"][0]["template"], "nixos-2605")
+        self.assertEqual(response.json()["pinned"], sorted(DEPLOYED))
         # The page's hashes are old now.
         again = client.put("/api/site", json={"values": {"cores": 6}, "hashes": hashes}, headers=ORIGIN)
         self.assertEqual(again.status_code, 409)
+
+    def test_a_host_deployed_since_the_preview_refuses_the_save(self):
+        self.second_template()
+        proxmox = FakeProxmox()
+        client = self.client(proxmox=proxmox)
+        request = {"default_template": "nixos-2611", "pin_hosts": True,
+                   "hashes": client.get("/api/site").json()["hashes"]}
+        pinned = client.post("/api/site/preview", json=request, headers=ORIGIN).json()["pinned"]
+        texts = {p: p.read_text() for p in (self.repo / "networks").rglob("*.yaml")}
+        vms = proxmox.vms
+        proxmox.vms = lambda refresh=False: {**vms(refresh), "vms": vms(refresh)["vms"] + [
+            {"vmid": 114, "name": "gitea", "status": "running"}]}
+        response = client.put("/api/site", json={**request, "pinned": pinned}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("home.gitea", response.json()["preview"]["pinned"])
+        self.assertEqual({p: p.read_text() for p in texts}, texts)  # nothing written
+
+    def test_without_proxmox_nothing_is_written(self):
+        self.second_template()
+        proxmox = FakeProxmox()
+        client = self.client(proxmox=proxmox)
+        hashes = client.get("/api/site").json()["hashes"]
+        texts = {p: p.read_text() for p in (self.repo / "networks").rglob("*.yaml")}
+        proxmox.available = False
+        response = client.put("/api/site", json={"default_template": "nixos-2611", "pin_hosts": True,
+                                                 "pinned": DEPLOYED, "hashes": hashes}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual({p: p.read_text() for p in texts}, texts)
 
     def test_refused_with_problems(self):
         client = self.client()
@@ -164,7 +261,8 @@ class Api(Case):
         self.second_template()
         request = {"values": {"cores": 4}, "default_template": "nixos-2611", "pin_hosts": True}
         message = self.settings.message(request, self.settings.changed(request))
-        self.assertTrue(message.startswith("site: change cores; make nixos-2611 the default template; keep "))
+        self.assertEqual(message, "site: change cores; make nixos-2611 the default template; "
+                                  "keep 2 deployed hosts on nixos-2605")
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ Not started. Written 2026-12-23. All four decisions in [section 6](#6-decisions)
 
 | Story | State | Notes |
 |---|---|---|
+| TP1 | Done | `SiteSettings` takes the Proxmox client (`app.py`). `default_takers` splits the hosts taking the default into deployed (a VM with the host's `vm_id` **and** name, as `move_guard` matches) and undeployed; `pin_hosts` sets `hosts[i].template` on the deployed ones only, through the editor's ops. With Proxmox unreadable, pinning is refused (409) and nothing is written; without pinning the change is allowed and `default_hosts.deployed` is `null`. The preview gives `pinned` as `network.host` IDs and `default_hosts` (`all`, `deployed`, `undeployed`, `error`). `PUT /api/site` reads Proxmox again and refuses (409, with the new `preview`) when `pinned` doesn't match the request's; `ApiError` now keeps the response body so Site settings shows that preview. Message: "keep N deployed hosts on …". Site settings' text, `ui/README.md` and a note in NIXOS-TEMPLATES.md 3.9 describe host pins. 9 new or changed tests in `test_ui_site.py` cover every "Counts and pins" check; full suite (1648) and Vitest (107) pass |
 
 ## Rules for this plan
 

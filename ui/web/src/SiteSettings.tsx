@@ -59,12 +59,17 @@ export function SiteSettingsTab() {
   const save = async () => {
     setBusy(true); setError(null); setDetails([]);
     try {
-      const got = await api.siteSave(request());
+      const got = await api.siteSave({ ...request(), ...(preview?.pinned ? { pinned: preview.pinned } : {}) });
       setSaved(got.unchanged ? "Nothing changed." : `Saved${got.commit ? ` and committed as ${got.commit.slice(0, 12)}` : ""}${
         got.commit_error ? `. ${got.commit_error}` : ""}${got.push_error ? `. Not pushed: ${got.push_error}` : ""}${
         got.pinned?.length ? `. Pinned: ${got.pinned.join(", ")}` : ""}. Deploys use it once a release made with it is selected.`);
       load();
-    } catch (e) { fail(e); } finally { setBusy(false); }
+    } catch (e) {
+      fail(e);
+      // The hosts to pin changed since the preview: show the new one.
+      const fresh = e instanceof ApiError && e.status === 409 ? (e.body as { preview?: SitePreview } | null)?.preview : undefined;
+      if (fresh) setPreview(fresh);
+    } finally { setBusy(false); }
   };
 
   const value = (key: string, site: unknown) => (key in edits ? edits[key] : show(site));
@@ -142,9 +147,10 @@ export function SiteSettingsTab() {
         {defaultTemplate !== (state.default_template ?? "") && (
           <label className="pin-hosts">
             <input type="checkbox" checked={pinHosts} onChange={(e) => setPinHosts(e.target.checked)} />{" "}
-            <strong>Pin current hosts</strong>: keep every network that doesn't name its own template on{" "}
-            <code>{state.default_template}</code>, by setting its <code>template:</code>. Without it, every host that
-            takes the default moves to <code>{defaultTemplate}</code>, and each needs a move before its next deploy.
+            <strong>Pin current hosts</strong>: keep each deployed host that takes the default on{" "}
+            <code>{state.default_template}</code>, by setting <code>template:</code> on the host. Networks aren't
+            changed, so undeployed hosts and hosts added later clone <code>{defaultTemplate}</code>. Without it, each
+            deployed host that takes the default needs a move before its next deploy, which stops for it until then.
           </label>
         )}
       </section>
@@ -173,8 +179,12 @@ export function SiteSettingsTab() {
             </section>
           )}
           {preview.pinned.length > 0 && (
-            <p>Pin current hosts sets <code>template: {preview.old_default}</code> in{" "}
-              {preview.pinned.map((n) => <code key={n}>{n}.yaml </code>)}.</p>
+            <p>Pin current hosts sets <code>template: {preview.old_default}</code> on{" "}
+              {preview.pinned.map((n, i) => <span key={n}>{i > 0 && ", "}<code>{n}</code></span>)}.</p>
+          )}
+          {(preview.default_hosts?.undeployed?.length ?? 0) > 0 && (
+            <p className="muted small">Not deployed, so not pinned: their first deploy clones {preview.new_default}:{" "}
+              {preview.default_hosts!.undeployed!.map((n, i) => <span key={n}>{i > 0 && ", "}<code>{n}</code></span>)}.</p>
           )}
           {preview.errors.length > 0 && (
             <section className="messages error"><h3>Problems, fix them to save</h3><ul>{preview.errors.map((m, i) => <li key={i}>{m}</li>)}</ul></section>

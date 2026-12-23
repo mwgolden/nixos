@@ -201,7 +201,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     if pin_drafts is None:
         pin_drafts = PinDrafts(root, templates=lambda: (networks.vars.loaded.get("templates") or {}).get("templates")
                                or {})
-    site_settings = SiteSettings(root, networks)
+    site_settings = SiteSettings(root, networks, proxmox)
     certificates = Certificates(root, networks, session=bao_session)
     openbao = OpenBaoHealth(pathlib.Path(root), networks, session=bao_session)
     host_secrets = HostSecrets(pathlib.Path(root), networks, session=bao_session)
@@ -1151,10 +1151,14 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 return JSONResponse({"detail": f"site/{name} changed since you opened it. Reload it, then make your "
                                                "changes again."}, status_code=409)
         try:
-            preview = site_settings.preview(request)
+            # Proxmox read again: a host deployed since the preview needs its pin.
+            preview = site_settings.preview(request, refresh=True)
             got = site_settings.changed(request)
         except SiteError as err:
             return site_error(err)
+        if request.get("pin_hosts") and sorted(request.get("pinned") or []) != got["pinned"]:
+            return JSONResponse({"detail": "Not saved: the hosts to pin changed since the preview. Check the new "
+                                           "preview, then save again.", "preview": preview}, status_code=409)
         if preview["errors"]:
             return JSONResponse({"detail": "Not saved: the network files would have problems with these settings.",
                                  "errors": preview["errors"]}, status_code=422)
@@ -1170,7 +1174,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             (site_dir / file).write_text(text)
         for name, text in got["networks"].items():
             networks.write_text(name, text)
-        result = {"commit": None, "commit_error": None, "push_error": None, "pinned": sorted(got["networks"])}
+        result = {"commit": None, "commit_error": None, "push_error": None, "pinned": got["pinned"]}
         repo = Repo(networks.dir)
         if repo.why_not() is None:
             try:
