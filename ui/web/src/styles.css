@@ -489,6 +489,12 @@ pre.output { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break
 .templates-tabs a.tab-link { white-space: nowrap; }
 .ok-text { color: var(--ok); }
 .warn-text { color: var(--warn); }
+/* The Build environment tab */
+.space-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.space-card { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 16px 20px; display: grid; gap: 4px; }
+.space-card.low { border-color: var(--warn); }
+.space-free { font-size: 1.6rem; font-weight: 700; }
+.prerequisites { margin-top: 24px; }
 /* The Snapshots tab */
 .locked-note { margin: 8px 0 12px; }
 .snapshots-table td { vertical-align: top; }

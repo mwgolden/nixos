@@ -189,16 +189,19 @@ export function TemplatesPage({ route = [] }: { route?: string[] }) {
           {tab === "hosts" && <TemplateHostsTab key={query.toString()} data={data} query={query} />}
           {tab === "snapshots" && <SnapshotsSection snapshots={snapshots} />}
           {tab === "build" && <>
-          <section>
-            <h2>Prerequisites</h2>
-            <ul className="checks">
-              {data.prerequisites.items.map((i, n) => (
-                <li key={n} className={i.ok ? "ok" : "bad"}><span aria-hidden>{i.ok ? "✓" : "✗"}</span> {i.text}</li>
-              ))}
-            </ul>
-          </section>
-
             <IsoSection data={data} start={start} starting={starting} />
+            <details className="template-panel prerequisites" open={!data.prerequisites.ok}>
+              <summary>Prerequisites{" "}
+                <span className={data.prerequisites.ok ? "ok-text" : "warn-text"}>
+                  {data.prerequisites.items.filter((i) => i.ok).length} of {data.prerequisites.items.length} ready
+                </span></summary>
+              <ul className="checks">
+                {data.prerequisites.items.map((i, n) => (
+                  <li key={n} className={i.ok ? "ok" : "bad"}><span aria-hidden>{i.ok ? "✓" : "✗"}</span> {i.text}
+                    {!i.ok && <span className="visually-hidden"> (missing)</span>}</li>
+                ))}
+              </ul>
+            </details>
           </>}
         </>
       )}
