@@ -77,14 +77,14 @@ export function App() {
           <a href="#/ssh" aria-current={route[0] === "ssh" ? "page" : undefined}>SSH certificates</a>
           <a href="#/admin" aria-current={["admin", "secrets", "accounts", "remote"].includes(route[0]) ? "page" : undefined}>Admin</a>
         </nav>
+        <span className="who">
+          {session.user} <span className="muted small">{session.role}</span>
+          <button className="small-button" onClick={logout}>Log out</button>
+        </span>
         <div className="top-tools">
           <OpenBaoStatus />
           {session.role === "admin" && <DestroySwitch />}
           <ThemeSwitch />
-          <span className="who">
-            {session.user} <span className="muted small">{session.role}</span>
-            <button className="small-button" onClick={logout}>Log out</button>
-          </span>
         </div>
       </header>
       <main>

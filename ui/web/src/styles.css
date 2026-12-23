@@ -62,11 +62,12 @@ h3 { font-size: 0.95rem; }
 }
 .brand { font-weight: 700; color: var(--text); text-decoration: none; letter-spacing: -0.01em; }
 .top nav { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-/* Every item keeps to one line; when they don't fit, the tools move to a row of their own, at the right. */
+/* Every item keeps to one line. The account is at the top right; OpenBao, Allow destroy and the theme are a centred second row. */
 .top nav a { color: var(--muted); text-decoration: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
 .top nav a .badge { font-size: 0.75em; padding: 0 6px; }
-.top-tools { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 18px; }
-.top-tools > *, .top-tools .openbao-status > span, .top-tools .who button { white-space: nowrap; }
+.top .who { margin-left: auto; white-space: nowrap; }
+.top-tools { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 24px; }
+.top-tools > *, .top-tools .openbao-status > span { white-space: nowrap; }
 .top nav a[aria-current="page"] { color: var(--text); font-weight: 600; }
 
 /* The Allow destroy switch, at the right of the header. */
