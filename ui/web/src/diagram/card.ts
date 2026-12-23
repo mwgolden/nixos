@@ -34,7 +34,7 @@ export interface Card {
 }
 
 /** A service tile: what reaches the host, a line about it, and its protocol and port. */
-export interface ServiceTile { kind: DiagramService["kind"]; name: string; sub: string; tag: string }
+export interface ServiceTile { kind: DiagramService["kind"]; name: string; sub: string; tag: string; proto: string; port: number | string }
 
 /** The sections at level 3: a label, then a tile a row; and the hardware line. */
 export const SECTION_H = 16;
@@ -66,10 +66,10 @@ const IFACE = /^(WAN|LAN|DMZ) /;
 
 /** A service as its tile shows it. */
 export function tileOf(s: DiagramService): ServiceTile {
-  const tag = `${s.proto} ${s.port}`;
-  if (s.kind === "route") return { kind: s.kind, name: s.name, sub: `${s.fqdn}${s.external ? "" : " (internal)"}`, tag };
-  if (s.kind === "forward") return { kind: s.kind, name: s.name, sub: `forwarded from WAN :${s.wan_port}`, tag };
-  return { kind: s.kind, name: s.name, sub: `DMZ access from ${s.from}`, tag };
+  const base = { kind: s.kind, name: s.name, tag: `${s.proto} ${s.port}`, proto: s.proto, port: s.port };
+  if (s.kind === "route") return { ...base, sub: `${s.fqdn}${s.external ? "" : " (internal)"}` };
+  if (s.kind === "forward") return { ...base, sub: `forwarded from WAN :${s.wan_port}` };
+  return { ...base, sub: `DMZ access from ${s.from}` };
 }
 
 /** A VM's size in a few words; what the file leaves unset is the template's. */

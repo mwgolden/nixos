@@ -18,7 +18,7 @@ import type { DiagramEdge, DiagramModel, DiagramNode, HostState } from "../api";
 import { applyPins, bounds, edgeLabel, layout, LINE_H, type Box, type Pins } from "./layout";
 import { bandPath, cardOf, cloudPath, CLOUD_TOP, fitHeader, HEAD_Y, levelFor, LEVELS, rowsAt, SECTION_H, sectionsTop, TILE_GAP, TILE_H,
   TYPE_SEP, zoneOf, type Card, type Level } from "./card";
-import { iconFor, type Icon } from "./icons";
+import { iconFor, serviceIcon, type Icon } from "./icons";
 import { FONTS, loadMapFonts, measure } from "./measure";
 import { layoutLabels } from "./labels";
 import { networkRows } from "./panels";
@@ -715,12 +715,14 @@ function CardSections({ card, w, top }: { card: Card; w: number; top: number }) 
     y += SECTION_H;
     card.services.forEach((t, i) => {
       const tagW = measure.width(t.tag, FONTS.tag);
-      const textW = w - 2 * x - 16 - tagW - 8;
+      const textX = 26; // past the tile's icon
+      const textW = w - 2 * x - textX - tagW - 8;
       out.push(
         <g key={`t${i}`} className={`g-tile tile-${t.kind}`} transform={`translate(${x - 2},${y})`}>
           <rect width={w - 2 * x + 4} height={TILE_H} rx={5} />
-          <text className="g-tile-name" x={8} y={13}>{cut(t.name, textW, FONTS.tile)}</text>
-          <text className="g-tile-sub" x={8} y={25}>{cut(t.sub, w - 2 * x - 12, FONTS.tileSub)}</text>
+          <g transform="translate(5,6) scale(1.125)"><CardIcon icon={serviceIcon(t)} x={0} y={0} /></g>
+          <text className="g-tile-name" x={textX} y={13}>{cut(t.name, textW, FONTS.tile)}</text>
+          <text className="g-tile-sub" x={textX} y={25}>{cut(t.sub, w - 2 * x - textX - 4, FONTS.tileSub)}</text>
           <text className="g-tile-tag" x={w - 2 * x - 4} y={13} textAnchor="end">{t.tag}</text>
         </g>,
       );

@@ -66,6 +66,30 @@ export const TYPE_ICONS: Record<string, Icon> = {
   workstation: g("M2 3h12v8H2z M6 14h4 M8 11v3"),
 };
 
+/** Glyphs for the service tiles. */
+export const SERVICE_GLYPHS = {
+  // A globe with a lock: a web route through the proxy, or HTTP(S).
+  web: g("M7 2.2a5.8 5.8 0 1 0 0 11.6 M1.6 7h7 M7 2.2c-1.9 2-1.9 9.6 0 11.6 M7 2.2c1 1 1.5 2.4 1.7 4 M10 11h5v3.5h-5z M11 11v-1a1.5 1.5 0 0 1 3 0v1"),
+  // A terminal prompt.
+  ssh: g("M2 3h12v10H2z M4.5 6.5 6.5 8l-2 1.5 M8 10h3"),
+  // A plug: any other port.
+  port: g("M5.5 2v3 M10.5 2v3 M4 5h8v2.5a4 4 0 0 1-8 0z M8 11.5V14"),
+};
+
+/** Well-known ports and the icon of what listens there. */
+const PORT_ICONS: Record<number, Icon> = {
+  22: SERVICE_GLYPHS.ssh, 2222: SERVICE_GLYPHS.ssh,
+  80: SERVICE_GLYPHS.web, 443: SERVICE_GLYPHS.web, 8080: SERVICE_GLYPHS.web, 8443: SERVICE_GLYPHS.web,
+  5432: TYPE_ICONS.postgres, 8200: TYPE_ICONS.openbao, 4222: TYPE_ICONS.nats,
+  389: TYPE_ICONS.ldap, 636: TYPE_ICONS.ldap, 3890: TYPE_ICONS.ldap, 17170: TYPE_ICONS.ldap,
+};
+
+/** A service tile's icon: a proxy route is the web; otherwise what its port says, else a plug. */
+export function serviceIcon(s: { kind: string; port: number | string }): Icon {
+  if (s.kind === "route") return SERVICE_GLYPHS.web;
+  return PORT_ICONS[Number(s.port)] ?? SERVICE_GLYPHS.port;
+}
+
 /** The icon for a node: its type's, else its kind's. */
 export function iconFor(n: DiagramNode): Icon {
   return (n.type && TYPE_ICONS[n.type]) || GLYPHS[n.kind] || GLYPHS.host;

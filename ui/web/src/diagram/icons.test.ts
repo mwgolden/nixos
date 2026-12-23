@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { DiagramNode } from "../api";
-import { GLYPHS, iconFor, TYPE_ICONS } from "./icons";
+import { GLYPHS, iconFor, SERVICE_GLYPHS, serviceIcon, TYPE_ICONS } from "./icons";
 
 const KINDS: DiagramNode["kind"][] = ["upstream", "gateway", "router", "host", "router_ref", "upstream_host", "vpn", "ca", "empty"];
 
@@ -48,5 +48,18 @@ describe("type icons", () => {
     expect(iconFor({ ...host, type: "gitea" })).toBe(TYPE_ICONS.gitea);
     expect(iconFor({ ...host, type: "no-such-type" })).toBe(GLYPHS.host);
     expect(iconFor({ ...host, kind: "router_ref" })).toBe(GLYPHS.router_ref);
+  });
+});
+
+describe("service icons", () => {
+  it("draws a route as the web, and known ports as what listens there", () => {
+    expect(serviceIcon({ kind: "route", port: 3000 })).toBe(SERVICE_GLYPHS.web);
+    expect(serviceIcon({ kind: "forward", port: 443 })).toBe(SERVICE_GLYPHS.web);
+    expect(serviceIcon({ kind: "forward", port: 2222 })).toBe(SERVICE_GLYPHS.ssh);
+    expect(serviceIcon({ kind: "reach", port: 5432 })).toBe(TYPE_ICONS.postgres);
+    expect(serviceIcon({ kind: "forward", port: "8200" })).toBe(TYPE_ICONS.openbao);
+  });
+  it("falls back to a plug", () => {
+    expect(serviceIcon({ kind: "forward", port: 6553 })).toBe(SERVICE_GLYPHS.port);
   });
 });
