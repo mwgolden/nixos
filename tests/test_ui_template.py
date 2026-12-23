@@ -565,6 +565,21 @@ class UpdatePlan(unittest.TestCase):
         self.assertIn("no template 'nixos-9905'", template.update_guard(files, "lab", "nixos-9905"))
 
 
+class MoveOrder(unittest.TestCase):
+    def setUp(self):
+        self.repo = make_repo()
+        self.addCleanup(shutil.rmtree, self.repo)
+
+    def test_dependents_first_the_router_last(self):
+        proxmox, _ = make_proxmox(self.repo, [])
+        template = Template(self.repo, SETTINGS, proxmox, Locks(self.repo))
+        got = template.move_order({"networks": Networks(self.repo), "record": {"release": {"tag": "r1"}}})
+        self.assertIsNone(got["error"])
+        self.assertEqual(got["release"], "r1")
+        self.assertEqual(got["order"]["lab"], ["lab.postgres", "lab.router"])
+        self.assertEqual(set(got["order"]), {"home", "lab"})
+
+
 class SnapshotArguments(unittest.TestCase):
     def setUp(self):
         self.repo = make_repo()

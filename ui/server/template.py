@@ -463,6 +463,23 @@ class Template:
             return f"{host} has no snapshot named {snapshot}."
         return None
 
+    def move_order(self, files):
+        """{order: {network: [network.host, ...]}, release, error}: each
+        network's hosts in the order to move them (network_config_move_order:
+        hosts nothing depends on first, the router last), from the run's
+        files (the selected release). The Move hosts page ticks the first
+        movable one (docs/plans/TEMPLATES-PAGE.md, decision 4)."""
+        nets = files["networks"]
+        tag = ((files.get("record") or {}).get("release") or {}).get("tag")
+        try:
+            inventory = nets.inventory()
+        except Exception as err:  # noqa: BLE001
+            return {"order": {}, "release": tag,
+                    "error": f"The network files have problems: {'; '.join(getattr(err, 'errors', [str(err)]))}"}
+        networks = sorted({h["network"]["name"] for h in inventory["hosts"].values()})
+        return {"order": {n: self.nc.network_config_move_order(inventory, n) for n in networks}, "release": tag,
+                "error": None}
+
     def update_plan(self, files, name):
         """What Update all hosts on <name> does, network by network: each
         network with a host whose file asks for it, with move_update_plan's

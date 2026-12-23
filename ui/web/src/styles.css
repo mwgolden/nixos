@@ -515,6 +515,12 @@ a.button-link.primary { border-color: var(--accent); color: var(--accent); font-
 .group-card .group-list { margin: 0; }
 details.group-list summary { cursor: pointer; }
 .host-columns { columns: 2 280px; padding-left: 20px; margin: 8px 0 0; }
+.move-choices { list-style: none; margin: 0; padding: 12px 18px; columns: 2 320px; }
+.move-choices li { padding: 6px 0; break-inside: avoid; }
+.move-choices label { display: inline-flex; gap: 10px; align-items: center; cursor: pointer; }
+.move-choices input { width: 18px; height: 18px; }
+.move-steps li, .move-queue li { margin: 6px 0; }
+.group-card h3 { font-size: 0.95rem; margin: 0 0 4px; }
 .step-actions { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
 .template-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); }
 .template-card:hover { border-color: var(--border); }

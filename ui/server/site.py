@@ -235,6 +235,63 @@ class SiteSettings:
                 "old_default": got["old_default"], "new_default": got["new_default"],
                 "changed": bool(diffs)}
 
+    # Moves: the template: line on chosen hosts (docs/plans/TEMPLATES-PAGE.md, decision 2)
+
+    def host_templates(self, request):
+        """{networks: {name: new text}, hosts, template}: template: <template>
+        set on each host in request["hosts"] (network.host IDs). Only those
+        lines change; nothing else in the files does."""
+        target = request.get("template")
+        declared = (editor.data(self.texts()["templates.yaml"]) or {}).get("templates") or {}
+        if not isinstance(target, str) or target not in declared:
+            raise SiteError(f"There is no template '{target}' in site/templates.yaml.")
+        hosts = request.get("hosts")
+        if not isinstance(hosts, list) or not hosts or not all(isinstance(h, str) for h in hosts):
+            raise SiteError("Choose at least one host.")
+        names = set(self.networks.names())
+        by_network, problems = {}, []
+        for hid in sorted(set(hosts)):
+            network, _, name = hid.partition(".")
+            if network not in names or not name:
+                problems.append(f"{hid} isn't a host in the network files.")
+                continue
+            by_network.setdefault(network, []).append(name)
+        out = {}
+        for network, wanted in sorted(by_network.items()):
+            text = self.networks.read_text(network) or ""
+            listed = (editor.data(text) or {}).get("hosts") or []
+            index = {h.get("name"): i for i, h in enumerate(listed) if isinstance(h, dict)}
+            ops = []
+            for name in wanted:
+                if name not in index:
+                    problems.append(f"{network}.{name} isn't a host in {network}.yaml.")
+                elif listed[index[name]].get("template") != target:
+                    ops.append({"op": "set", "path": ["hosts", index[name], "template"], "value": target})
+            if ops:
+                out[network] = editor.apply(text, ops)
+        if problems:
+            raise SiteError("No template: lines were changed.", errors=problems)
+        return {"networks": out, "hosts": sorted(set(hosts)), "template": target}
+
+    def preview_host_templates(self, request):
+        """What host_templates writes: diffs, every network file's checks, the
+        hosts whose template changes, and the files' hashes. Writes nothing."""
+        got = self.host_templates(request)
+        current = {n: self.networks.read_text(n) or "" for n in self.networks.names()}
+        net_texts = {**current, **got["networks"]}
+        _, parse_errors, errors, _ = self.networks._check(net_texts, None, self.texts())
+        settings_module = load_filter(self.root, "nixlab_settings")
+        templates = settings_module.load_texts(str(self.root.resolve()), self.texts()).get("templates")
+        moves = self.nc.template_changes({n: editor.data(t) for n, t in current.items()},
+                                         {n: editor.data(t) for n, t in net_texts.items()}, templates, templates)
+        return {"diffs": {f"{n}.yaml": editor.diff(current[n], t, n) for n, t in got["networks"].items()},
+                "errors": list(parse_errors.values()) + errors, "template_changes": moves,
+                "hosts": got["hosts"], "template": got["template"], "changed": bool(got["networks"]),
+                "hashes": {n: editor.text_hash(current[n]) for n in got["networks"]}}
+
+    def host_templates_message(self, got):
+        return f"templates: move {', '.join(got['hosts'])} to {got['template']}"
+
     def message(self, request, got):
         parts = []
         if got["texts"].get("proxmox.yaml"):

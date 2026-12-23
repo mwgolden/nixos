@@ -529,6 +529,17 @@ export interface SitePreview {
   changed: boolean;
 }
 
+/** What setting template: on chosen hosts writes (Move hosts, docs/plans/TEMPLATES-PAGE.md, decision 2). */
+export interface HostTemplatesPreview {
+  diffs: Record<string, string>;
+  errors: string[];
+  template_changes: { host: string; old: string | null; new: string | null }[];
+  hosts: string[];
+  template: string;
+  changed: boolean;
+  hashes: Record<string, string>; // the files it changes, as read: the save is refused if they've changed since
+}
+
 /** A host in the selected release's files, with its template (docs/plans/TEMPLATES-PAGE.md, 4.2). */
 export interface TemplateHost {
   id: string; // network.host
@@ -910,6 +921,14 @@ export const api = {
       }),
   newTemplateDiscard: (name: string) =>
     call<{ discarded: string }>(`/api/templates/new/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  moveOrder: () => call<{ order: Record<string, string[]>; release: string | null; error: string | null }>("/api/templates-move-order"),
+  hostTemplatesPreview: (body: { template: string; hosts: string[] }) =>
+    call<HostTemplatesPreview>("/api/site/host-templates/preview", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }),
+  hostTemplatesSave: (body: { template: string; hosts: string[]; hashes: Record<string, string> }) =>
+    call<{ commit: string | null; commit_error: string | null; push_error: string | null; unchanged?: boolean; hosts: string[] }>(
+      "/api/site/host-templates", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   updatePlan: (name: string) => call<UpdatePlan>(`/api/templates/${encodeURIComponent(name)}/update-plan`),
   locks: () => call<LockStatus>("/api/locks"),
   runs: (network?: string) =>

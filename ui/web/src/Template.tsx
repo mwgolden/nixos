@@ -15,7 +15,7 @@ import { ConfirmDialog, useStartRun } from "./Runs";
 import { BuildIsoButton, IsoList, IsoSection } from "./Isos";
 import { EditTemplateDialog, NewTemplateDialog, UpdatePinDialog } from "./NewTemplate";
 import { SnapshotsSection, useSnapshots } from "./Snapshots";
-import { buildEnvironment } from "./templates";
+import { buildEnvironment, releaseKey } from "./templates";
 import { TemplateHostsTab } from "./TemplateHosts";
 
 export type TemplatesTab = "overview" | "hosts" | "snapshots" | "build";
@@ -64,6 +64,9 @@ export function TemplatesPage({ route = [] }: { route?: string[] }) {
   const isAdmin = useCan("admin");
   const { start, error: startError, starting } = useStartRun();
   const { setArmed } = useContext(DestroyArmed);
+  // Move hosts… moves to the newest usable template.
+  const newest = data ? [...data.templates].filter((t) => t.state?.usable)
+    .sort((a, b) => (releaseKey(b.release) ?? 0) - (releaseKey(a.release) ?? 0))[0]?.name : undefined;
 
   const load = (refresh = false) => {
     setLoading(true);
@@ -92,6 +95,7 @@ export function TemplatesPage({ route = [] }: { route?: string[] }) {
         <div className="actions">
           <button onClick={() => { load(true); snapshots.load(); }} disabled={loading}>{loading ? "Checking…" : "Check again"}</button>
           {isAdmin && <button onClick={() => { setDeclared(null); setDeclaring({}); }}>New template…</button>}
+          {isAdmin && newest && <a className="button-link" href={`#/templates/move/${encodeURIComponent(newest)}`}>Move hosts…</a>}
         </div>
       </div>
       <TemplatesTabs tab={tab} data={data} snapshots={snapshots.data} />

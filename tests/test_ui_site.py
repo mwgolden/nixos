@@ -189,6 +189,39 @@ class DefaultTemplate(Case):
             self.settings.preview({"default_template": "nixos-9905"})
 
 
+class HostTemplates(Case):
+    """TP7: Move hosts sets template: on the chosen hosts only."""
+
+    def test_only_the_chosen_hosts_lines_change(self):
+        self.second_template()
+        before = yaml.safe_load((self.repo / "networks" / "lab.yaml").read_text())
+        got = self.settings.preview_host_templates({"template": "nixos-2611", "hosts": ["lab.router"]})
+        self.assertEqual(got["errors"], [])
+        self.assertEqual([c["host"] for c in got["template_changes"]], ["lab.router"])
+        self.assertEqual(list(got["diffs"]), ["lab.yaml"])
+        after = yaml.safe_load(self.settings.host_templates({"template": "nixos-2611", "hosts": ["lab.router"]})
+                               ["networks"]["lab"])
+        self.assertEqual(after["hosts"][0]["template"], "nixos-2611")
+        after["hosts"][0].pop("template")
+        self.assertEqual(after, before)
+
+    def test_unknown_hosts_and_templates_are_refused(self):
+        self.second_template()
+        with self.assertRaises(SiteError) as caught:
+            self.settings.host_templates({"template": "nixos-2611", "hosts": ["lab.nobody", "nowhere.x"]})
+        self.assertEqual(len(caught.exception.errors), 2)
+        with self.assertRaises(SiteError):
+            self.settings.host_templates({"template": "nixos-9905", "hosts": ["lab.router"]})
+        with self.assertRaises(SiteError):
+            self.settings.host_templates({"template": "nixos-2611", "hosts": []})
+
+    def test_a_host_already_there_changes_nothing(self):
+        self.second_template()
+        self.settings.networks.write_text("lab", editor.apply(self.settings.networks.read_text("lab"), [
+            {"op": "set", "path": ["hosts", 0, "template"], "value": "nixos-2611"}]))
+        self.assertFalse(self.settings.preview_host_templates({"template": "nixos-2611", "hosts": ["lab.router"]})["changed"])
+
+
 class Api(Case):
     def client(self, role="admin", proxmox=None):
         web = self.repo / "web"
@@ -250,6 +283,21 @@ class Api(Case):
                                                  "pinned": DEPLOYED, "hashes": hashes}, headers=ORIGIN)
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual({p: p.read_text() for p in texts}, texts)
+
+    def test_host_templates_save_and_its_hash(self):
+        self.second_template()
+        client = self.client()
+        request = {"template": "nixos-2611", "hosts": ["lab.router"]}
+        preview = client.post("/api/site/host-templates/preview", json=request, headers=ORIGIN).json()
+        stale = client.put("/api/site/host-templates", json={**request, "hashes": {"lab": "0" * 64}}, headers=ORIGIN)
+        self.assertEqual(stale.status_code, 409)
+        self.assertNotIn("nixos-2611", (self.repo / "networks" / "lab.yaml").read_text())
+        response = client.put("/api/site/host-templates", json={**request, "hashes": preview["hashes"]}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(yaml.safe_load((self.repo / "networks" / "lab.yaml").read_text())["hosts"][0]["template"],
+                         "nixos-2611")
+        self.assertEqual(self.client("operator").put("/api/site/host-templates", json=request,
+                                                     headers=ORIGIN).status_code, 403)
 
     def test_refused_with_problems(self):
         client = self.client()
