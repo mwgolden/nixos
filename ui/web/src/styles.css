@@ -1,5 +1,12 @@
+/* Light and dark mode. The script in index.html sets data-theme on <html> before the
+   first paint, from the choice in the header (Theme.tsx) or, for System, the OS setting.
+   Every token has a value in both modes. */
 :root {
-  color-scheme: light dark;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+:root, :root[data-theme="light"] {
+  color-scheme: light;
   --bg: #f7f7f5;
   --surface: #ffffff;
   --text: #1d1d1b;
@@ -13,25 +20,23 @@
   --run: #2e8b4a; --stop: #c98a12; --missing: #9a9a92;
   --edge-link: #6f6f68; --edge-flow: #2f5fb3; --edge-blocked: #b3372a; --edge-uses: #7a4bb0;
   --group-lan: rgba(47, 95, 179, 0.05); --group-dmz: rgba(201, 138, 18, 0.07);
-  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #161615;
-    --surface: #1f1f1d;
-    --text: #e8e8e3;
-    --muted: #a3a39c;
-    --border: #34342f;
-    --accent: #86a9ec;
-    --ok-bg: #173320; --ok: #8fd6a2;
-    --warn-bg: #3a2c0d; --warn: #f0c46b;
-    --bad-bg: #3d1712; --bad: #f2a397;
-    --code-bg: #262623;
-    --run: #5cc27a; --stop: #e0ad45; --missing: #77776f;
-    --edge-link: #9a9a92; --edge-flow: #86a9ec; --edge-blocked: #ef8a7b; --edge-uses: #c3a3ee;
-    --group-lan: rgba(134, 169, 236, 0.07); --group-dmz: rgba(224, 173, 69, 0.08);
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #161615;
+  --surface: #1f1f1d;
+  --text: #e8e8e3;
+  --muted: #a3a39c;
+  --border: #34342f;
+  --accent: #86a9ec;
+  --ok-bg: #173320; --ok: #8fd6a2;
+  --warn-bg: #3a2c0d; --warn: #f0c46b;
+  --bad-bg: #3d1712; --bad: #f2a397;
+  --code-bg: #262623;
+  --run: #5cc27a; --stop: #e0ad45; --missing: #77776f;
+  --edge-link: #9a9a92; --edge-flow: #86a9ec; --edge-blocked: #ef8a7b; --edge-uses: #c3a3ee;
+  --group-lan: rgba(134, 169, 236, 0.07); --group-dmz: rgba(224, 173, 69, 0.08);
 }
 
 * { box-sizing: border-box; }
@@ -75,6 +80,10 @@ h3 { font-size: 0.95rem; }
   background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / 0.3); transition: left 0.15s;
 }
 .switch.on .knob { left: 18px; }
+
+/* The theme choice (Theme.tsx), beside the user menu. */
+.theme-pick { display: flex; align-items: center; gap: 6px; }
+.theme-pick select { font: inherit; font-size: 0.85em; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
 
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .lede { color: var(--muted); max-width: 70ch; }
