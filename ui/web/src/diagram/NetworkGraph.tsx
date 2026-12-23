@@ -6,6 +6,10 @@
 // the overlay colours hosts by their last deploy; right-click (or Shift+F10)
 // opens a host's menu. uses: edges (docs/plans/completed/HOST-DEPENDENCIES.md) can be
 // hidden, and a host whose deploy would stop on one carries a badge.
+//
+// Colours come only from CSS tokens (styles.css, .network-graph), never from
+// JS or attributes, so switching light and dark mode (Theme.tsx) restyles
+// the map without a render: the layout, zoom and selection stay as they are.
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { select } from "d3-selection";
