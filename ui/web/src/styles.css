@@ -226,6 +226,12 @@ td.wrap { white-space: normal; }
 .g-icon-tile { fill: var(--map-chip); stroke: none; }
 .g-icon path { fill: none; stroke: var(--zone); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .g-node.state-missing .g-icon path { stroke: var(--missing); }
+/* A brand icon with a variant for each mode shows the one that reads on the canvas. */
+.g-brand.only-dark { display: none; }
+:root[data-theme="dark"] .g-brand.only-dark { display: inline; }
+:root[data-theme="dark"] .g-brand.only-light { display: none; }
+/* Not deployed: the logo is faded, as the glyphs are greyed. */
+.g-node.state-missing .g-brand { opacity: 0.5; }
 .g-node.state-missing .g-band { stroke-dasharray: 5 3; }
 .g-node.live { cursor: pointer; }
 .g-node.kind-router .g-body { stroke: var(--zone-other); }

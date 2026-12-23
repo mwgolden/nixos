@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { DiagramNode } from "../api";
-import { GLYPHS, iconFor } from "./icons";
+import { GLYPHS, iconFor, TYPE_ICONS } from "./icons";
 
 const KINDS: DiagramNode["kind"][] = ["upstream", "gateway", "router", "host", "router_ref", "upstream_host", "vpn", "ca", "empty"];
 
@@ -11,7 +11,7 @@ describe("icons", () => {
     for (const kind of KINDS) {
       const icon = iconFor({ id: kind, kind, group: null, shape: "box", pending: false, lines: [] });
       expect(icon.kind).toBe("glyph");
-      expect(icon.d.length).toBeGreaterThan(0);
+      expect(icon.kind === "glyph" && icon.d.length > 0).toBe(true);
     }
   });
 
@@ -25,5 +25,28 @@ describe("icons", () => {
         }
       }
     }
+  });
+});
+
+describe("type icons", () => {
+  // Every host type the network files can name: one schema file each.
+  const schemas = Object.keys(import.meta.glob("../../../../networks/schema/*.json"));
+  const types = schemas.map((p) => p.split("/").pop()!.replace(/\.json$/, ""));
+
+  it("finds the schema types", () => {
+    expect(types.length).toBeGreaterThan(5);
+    expect(types).toContain("router");
+  });
+
+  it("has an icon for every host type in networks/schema", () => {
+    const missing = types.filter((t) => !TYPE_ICONS[t]);
+    expect(missing, `no icon entry in TYPE_ICONS for: ${missing.join(", ")}`).toEqual([]);
+  });
+
+  it("uses a host's type icon, and its kind's glyph without one", () => {
+    const host = { id: "h", kind: "host" as const, group: "lan", shape: "box" as const, pending: false, lines: [] };
+    expect(iconFor({ ...host, type: "gitea" })).toBe(TYPE_ICONS.gitea);
+    expect(iconFor({ ...host, type: "no-such-type" })).toBe(GLYPHS.host);
+    expect(iconFor({ ...host, kind: "router_ref" })).toBe(GLYPHS.router_ref);
   });
 });

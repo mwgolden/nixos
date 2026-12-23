@@ -1,13 +1,25 @@
-// The icon on each card (docs/plans/NETWORK-MAP-LOOK.md 2.4): a plain glyph
-// for each node kind, drawn in the zone's colour (currentColor). Host types
-// get bundled brand icons in M3.2, with the glyph as the fallback. Nothing is
-// fetched at run time.
+// The icon on each card (docs/plans/NETWORK-MAP-LOOK.md 2.4): a host type's
+// brand icon where there is one, bundled from homarr-labs/dashboard-icons
+// (icons/NOTICE), else a plain glyph for its kind, drawn in the zone's
+// colour. The SVGs are imported, so they're in the build: nothing is fetched
+// at run time.
 
 import type { DiagramNode } from "../api";
+import caddy from "./icons/caddy.svg";
+import garage from "./icons/garage.svg";
+import gitea from "./icons/gitea.svg";
+import grafana from "./icons/grafana.svg";
+import lldapDark from "./icons/lldap-dark.svg";
+import lldap from "./icons/lldap.svg";
+import nginx from "./icons/nginx.svg";
+import openbao from "./icons/openbao.svg";
+import postgresql from "./icons/postgresql.svg";
 
-/** A one-colour glyph: SVG path data in a 16 × 16 box, stroked with currentColor. */
+/** A one-colour glyph: SVG path data in a 16 × 16 box, stroked in the zone's colour. */
 export interface Glyph { kind: "glyph"; d: string }
-export type Icon = Glyph;
+/** A brand icon: a bundled SVG's URL, and another for dark mode when the logo needs one. */
+export interface Brand { kind: "brand"; src: string; dark?: string }
+export type Icon = Glyph | Brand;
 
 const g = (d: string): Glyph => ({ kind: "glyph", d });
 
@@ -31,7 +43,30 @@ export const GLYPHS: Record<DiagramNode["kind"], Glyph> = {
   empty: g("M8 4v8 M4 8h8"),
 };
 
-/** The icon for a node. */
+const brand = (src: string, dark?: string): Brand => ({ kind: "brand", src, dark });
+
+/**
+ * One icon for every host type in networks/schema/ (icons.test.ts fails when
+ * a type is missing). A type whose software has no logo here gets a glyph.
+ */
+export const TYPE_ICONS: Record<string, Icon> = {
+  garage: brand(garage),
+  gitea: brand(gitea),
+  gitea_runner: brand(gitea),
+  ldap: brand(lldap, lldapDark),
+  monitoring: brand(grafana),
+  // dashboard-icons has no NATS logo: a message bus.
+  nats: g("M2.5 3.5h11v7h-6.5l-3 2.5v-2.5h-1.5z M5 7h6"),
+  openbao: brand(openbao),
+  postgres: brand(postgresql),
+  proxy: brand(caddy),
+  router: GLYPHS.router,
+  webserver: brand(nginx),
+  // A screen on a stand.
+  workstation: g("M2 3h12v8H2z M6 14h4 M8 11v3"),
+};
+
+/** The icon for a node: its type's, else its kind's. */
 export function iconFor(n: DiagramNode): Icon {
-  return GLYPHS[n.kind] ?? GLYPHS.host;
+  return (n.type && TYPE_ICONS[n.type]) || GLYPHS[n.kind] || GLYPHS.host;
 }

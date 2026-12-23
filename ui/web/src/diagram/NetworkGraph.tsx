@@ -694,11 +694,16 @@ const TEXT_X = 38;
 /** An icon and the gap after it, before a pill's name. */
 const ICON_GAP = 22;
 
-/** A node's icon, 16 × 16 at x, y: a glyph stroked in the zone's colour. */
+/** A node's icon, 16 × 16 at x, y: a glyph stroked in the zone's colour, or a brand icon (one for each mode if it has two). */
 function CardIcon({ icon, x, y }: { icon: Icon; x: number; y: number }) {
   return (
     <g className="g-icon" transform={`translate(${x},${y})`} aria-hidden="true">
-      <path d={icon.d} />
+      {icon.kind === "glyph" ? <path d={icon.d} /> : (
+        <>
+          <image className={icon.dark ? "g-brand only-light" : "g-brand"} href={icon.src} width={16} height={16} />
+          {icon.dark && <image className="g-brand only-dark" href={icon.dark} width={16} height={16} />}
+        </>
+      )}
     </g>
   );
 }
