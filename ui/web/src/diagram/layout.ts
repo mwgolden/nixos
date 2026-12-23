@@ -4,16 +4,21 @@
 // upstream rules reach, beside it), the router, then the LAN and DMZ with
 // their hosts. A home network is one box with its gateway, hosts
 // and the routers of isolated networks on it.
+//
+// portsOf gives the jacks cables end at (docs/plans/NETWORK-MAP-LOOK.md 2.3):
+// the router's interfaces, each host's NIC, and each group's bus.
 
 import type { DiagramEdge, DiagramModel, DiagramNode } from "../api";
-import { cardHeight, cardOf, type Level } from "./card";
+import { cardHeight, cardOf, zoneOf, type Level, type Zone } from "./card";
 
 export { LINE_H } from "./card";
 export const NODE_W = 230;
 const GAP_X = 24;
 const GAP_Y = 28;
 const PAD = 18;
-const GROUP_HEAD = 50;
+const GROUP_HEAD = 62; // the title, its line, and the bus under them
+/** A group's bus, from the group's top: under the title and its line, 12px above the first row. */
+export const BUS_Y = GROUP_HEAD - 12;
 const ROW_GAP = 80;
 
 export interface Box { x: number; y: number; w: number; h: number }
@@ -138,4 +143,94 @@ export function applyPins(boxes: Map<string, Box>, model: DiagramModel, pins: Pi
     out.set(g.id, { x: b.x - PAD, y: b.y - GROUP_HEAD, w: Math.max(b.w, NODE_W) + 2 * PAD, h: b.h + GROUP_HEAD + PAD });
   }
   return out;
+}
+
+/** A jack on a card's top or bottom edge, where a cable ends. */
+export interface Port {
+  id: string; // `${node}:${role}`
+  node: string;
+  role: "wan" | "lan" | "dmz" | "nic" | "out";
+  side: "top" | "bottom";
+  x: number;
+  y: number;
+  label: string; // "ens19 LAN", "ens18", "vmbr0"
+  zone: Zone;
+}
+
+/** A group's bus: a horizontal line inside it that its hosts' jacks drop from, fed by a port. */
+export interface Bus {
+  group: string;
+  zone: Zone;
+  y: number;
+  x1: number;
+  x2: number;
+  feed: string | null; // the id of the port feeding it
+}
+
+/** Hosts' NICs: ens18 on every VM (modules/network.nix.j2). */
+export const HOST_NIC = "ens18";
+const ROLE_ZONE: Record<"wan" | "lan" | "dmz", Zone> = { wan: "upstream", lan: "lan", dmz: "dmz" };
+
+/**
+ * The router's interface names, from its link edges' labels ("ens19 LAN 10.1.0.1").
+ * Until the model has the router's interfaces (M5.3); a role without one is named by its role.
+ */
+function interfaceNames(model: DiagramModel, router: DiagramNode): Record<"wan" | "lan" | "dmz", string> {
+  const names = { wan: "WAN", lan: "LAN", dmz: "DMZ" };
+  for (const e of model.edges) {
+    if (e.kind !== "link" || (e.from !== router.id && e.to !== router.id)) continue;
+    const m = e.lines[0]?.match(/^(\S+) (WAN|LAN|DMZ)\b/);
+    if (m) names[m[2].toLowerCase() as "wan" | "lan" | "dmz"] = `${m[1]} ${m[2]}`;
+  }
+  return names;
+}
+
+/** Every port and bus for boxes (after pins), so cables follow a moved host. */
+export function portsOf(model: DiagramModel, boxes: Map<string, Box>): { ports: Port[]; buses: Bus[] } {
+  const ports: Port[] = [];
+  const buses: Bus[] = [];
+  const port = (n: DiagramNode, role: Port["role"], side: Port["side"], at: number, label: string, zone: Zone) => {
+    const b = boxes.get(n.id);
+    if (!b) return;
+    ports.push({ id: `${n.id}:${role}`, node: n.id, role, side, x: Math.round(b.x + b.w * at), y: side === "top" ? b.y : b.y + b.h, label, zone });
+  };
+
+  const router = model.nodes.find((n) => n.kind === "router" && n.group === null);
+  if (router) {
+    const names = interfaceNames(model, router);
+    const dmz = model.groups.some((g) => g.id === "dmz");
+    port(router, "wan", "top", 0.5, names.wan, ROLE_ZONE.wan);
+    port(router, "lan", "bottom", dmz ? 1 / 3 : 0.5, names.lan, ROLE_ZONE.lan);
+    if (dmz) port(router, "dmz", "bottom", 2 / 3, names.dmz, ROLE_ZONE.dmz);
+  }
+  for (const n of model.nodes) {
+    if (n.kind === "host" || n.kind === "router_ref") port(n, "nic", "top", 0.5, HOST_NIC, zoneOf(n));
+    if (n.kind === "upstream") {
+      // "home 192.168.1.0/24 on vmbr0": the cable leaves the upstream network on its bridge.
+      const bridge = n.lines[0]?.match(/ on (\S+)$/)?.[1] ?? "";
+      port(n, "out", "bottom", 0.5, bridge, "upstream");
+    }
+    if (n.kind === "gateway") port(n, "out", "bottom", 0.5, "LAN", "upstream");
+  }
+
+  for (const g of model.groups) {
+    const b = boxes.get(g.id);
+    if (!b) continue;
+    const zone: Zone = g.id === "net" ? "upstream" : g.id === "dmz" ? "dmz" : "lan";
+    let y = b.y + BUS_Y;
+    let feed: string | null = router && (g.id === "lan" || g.id === "dmz") ? `${router.id}:${g.id}` : null;
+    if (g.id === "net") {
+      // A home network's bus runs between its gateway and the hosts below it.
+      const gw = model.nodes.find((n) => n.kind === "gateway" && n.group === "net");
+      const gb = gw && boxes.get(gw.id);
+      const below = model.nodes
+        .filter((n) => n.group === "net" && n !== gw && boxes.has(n.id))
+        .map((n) => boxes.get(n.id)!.y)
+        .filter((top) => gb && top > gb.y + gb.h);
+      if (gb && below.length) y = Math.round((gb.y + gb.h + Math.min(...below)) / 2);
+      feed = gw ? `${gw.id}:out` : null;
+    }
+    buses.push({ group: g.id, zone, y, x1: b.x + PAD, x2: b.x + b.w - PAD, feed });
+  }
+  return { ports, buses };
 }
