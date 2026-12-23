@@ -20,7 +20,7 @@ What it does, its roles and its security rules are in [ui/README.md](../../../ui
 
 ### Tokens
 
-Use the CSS variables in `:root`, never raw colours. Each one is defined twice, once for light and once in the `prefers-color-scheme: dark` block. **A new token needs both values**, and they should have about the same contrast.
+Use the CSS variables, never raw colours. Each one is defined twice, under `:root[data-theme="light"]` and `:root[data-theme="dark"]`. The script in `index.html` sets `data-theme` before the first paint, from **Theme** in the header (`Theme.tsx`: System, Light or Dark, kept as `nixlab.theme`). **A new token needs both values**, with about the same contrast, and its text or mark pairs belong in `scripts/contrast.mjs`, which `npm run build` runs: the build fails under 4.5:1 for text or 3:1 for marks.
 
 | Token | For |
 |---|---|
@@ -30,7 +30,7 @@ Use the CSS variables in `:root`, never raw colours. Each one is defined twice, 
 | `--ok`/`--ok-bg`, `--warn`/`--warn-bg`, `--bad`/`--bad-bg` | outcomes: passed, changed or needs attention, failed or dangerous |
 | `--run`, `--stop`, `--missing` | VM state: running, stopped, not deployed |
 | `--code-bg`, `--mono` | code, YAML, IDs and file names |
-| `--edge-*`, `--group-*` | topology only |
+| `--map-*`, `--zone-*`, `--edge-*` | topology only: the map's own palette, scoped to `.network-graph` (see the `d3-network-diagram` skill) |
 
 **Colour carries meaning.** Green means OK, amber means changed or a warning, and red means failed or destructive. Don't use them for decoration. Always pair a colour with text or a shape, such as a badge label or a dashed outline for a missing VM, so the state reads without colour.
 

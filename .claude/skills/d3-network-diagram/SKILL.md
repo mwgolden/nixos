@@ -1,6 +1,6 @@
 ---
 name: d3-network-diagram
-description: How to build the interactive VM network diagrams in the nixlab web UI (ui/web) with d3 - each network's virtual machines drawn from network_diagram_model and Proxmox state as SVG in React 19 (upstream, router, LAN and DMZ groups, hosts, link/flow/blocked/uses edges), with zoom, pan, hover and keyboard use; selecting a VM to see its configuration, settings, reachability, state and runs; and dragging new VMs and services (proxy routes, port forwards, DMZ access) onto the topology as draft network-file changes that are previewed, validated and saved through the editor's path. Use when building or changing the topology view (Topology.tsx), its VM panel, palette or drag and drop, or any d3 view of a network's VMs.
+description: How to build the interactive VM network diagrams in the nixlab web UI (ui/web) with d3 - each network's virtual machines drawn from network_diagram_model and Proxmox state as SVG in React 19 (upstream, router, LAN and DMZ groups, hosts, link/flow/blocked/uses edges), with zoom, pan, hover and keyboard use; selecting a VM to see its configuration, settings, reachability, state and runs; and dragging new VMs and services (proxy routes, port forwards, DMZ access) onto the topology as draft network-file changes that are previewed, validated and saved through the editor's path. Use when building or changing the topology view (NetworkGraph.tsx and its pure modules: card, layout, route, traces, labels, measure, icons, panels), its cards, traces, detail levels, panels and legend, its VM panel, palette or drag and drop, or any d3 view of a network's VMs.
 ---
 
 # Interactive VM network diagrams with d3
@@ -9,7 +9,16 @@ These are the diagrams of each network's virtual machines: what's on the network
 
 ## What exists today
 
-- **[src/diagram/NetworkGraph.tsx](../../../ui/web/src/diagram/NetworkGraph.tsx)** draws each network's VMs as SVG in the **fixed layout** of `layout.ts` (upstream, router, then LAN and DMZ boxes of hosts in a grid; a home network is one box), with `applyPins` moving hosts operators dragged (kept in `<network>.layout.json`, `GET`/`PUT /api/networks/{name}/layout`). It has zoom, pan, Fit, a minimap, hover highlighting, `/` search, the last-deploy overlay, a context menu, drop targets for the palette (`hitRef`) and run activity from the console. React Flow is gone.
+- **[src/diagram/NetworkGraph.tsx](../../../ui/web/src/diagram/NetworkGraph.tsx)** draws each network's VMs as a network map ([docs/plans/NETWORK-MAP-LOOK.md](../../../docs/plans/NETWORK-MAP-LOOK.md)) in the **fixed layout** of `layout.ts` (upstream, router, then LAN and DMZ boxes of hosts in a grid; a home network is one box), with `applyPins` moving hosts operators dragged (kept in `<network>.layout.json`, `GET`/`PUT /api/networks/{name}/layout`). It has zoom, pan, Fit, a minimap, hover highlighting, `/` search, the last-deploy overlay, a context menu, drop targets for the palette (`hitRef`), run activity from the console, three levels of detail by zoom with a Detail lock, and panels on the canvas (title, Networks, Legend). React Flow is gone.
+- **The pure modules it draws from**, each with Vitest tests beside it (`*.test.ts`, `npm test`), no DOM:
+  - `card.ts`: what a node's card shows (`cardOf`: name · type, VM ID, mono addresses, other lines, and at level 3 the FQDN, SERVICES tiles and HARDWARE), from the model's fields with its `lines` as the fallback; `zoneOf`; the levels (`levelFor` with hysteresis, `rowsAt`, `cardHeight`); `fitHeader`; the cloud and zone-band paths.
+  - `layout.ts`: `layout(model, level)` boxes, `applyPins`, and `portsOf`, the jacks (router WAN/LAN/DMZ, each host's `ens18`, the upstream bridge, the home gateway) and each group's bus.
+  - `route.ts`: a channel router. `route(wires)` turns wires between two ends into orthogonal traces: down, across in a lane of the channel between tiers, down; lanes are given out so wires going the same way don't cross; a pinned end, or ends that don't face each other, fall back to a three-segment elbow. `pathOf` rounds the corners.
+  - `traces.ts`: `networkTraces` makes every edge a trace in one routing pass: links (upstream → WAN, router → bus, bus → drop to each jack, round cards in the way), and flows, blocked, uses and the VPN's, with ends in slots clear of the jacks, through the router when they cross it, side to side on one tier, merged by kind and pair below level 3.
+  - `labels.ts`: `layoutLabels` places edge labels on their traces' runs, clear of cards, group titles and each other.
+  - `measure.ts`: text widths in the map's fonts (`FONTS`, canvas `measureText`, cached), `cut`, and `loadMapFonts`, which the first draw waits for.
+  - `icons.ts`: `iconFor` (a host type's bundled logo from `icons/`, else a glyph per node kind) and `serviceIcon` for tiles. `icons/NOTICE` records the logos' source and licence; `icons.test.ts` fails when a type in `networks/schema/` has no entry.
+  - `panels.ts`: the Networks panel's rows.
 - **`HostPanel.tsx`** is the selected host's panel, with tabs: Host settings, Application settings (`AppSettings.tsx`), Dependencies (`Uses.tsx`), YAML (the host's entry as text, applied with the `yaml` change) and History; **`Palette.tsx`**, **`drop.ts`** and **`Workbench.tsx`** add VMs and services by drag and drop or Add…, as draft changes. While there's a draft, the page draws its diagram from `POST /api/networks/{name}/diagram/preview`.
 - **`docs/network-diagrams/<network>.md`** draws the same model as Mermaid, written by `playbooks/diagram-network.yaml`.
 
@@ -31,7 +40,8 @@ Draw what the server already computes. **Don't recompute network meaning in the 
 - `model.groups` are the boxes hosts sit in: `net` for a home network, `lan` and `dmz` for an isolated one.
 - `model.edges` are `{from, to, kind: link | flow | blocked | uses, lines}`. `uses` edges are hosts' `uses:` entries (dependencies, not firewall rules), drawn dash-dot and hidden with the **Uses** toggle. **`from` and `to` may be a group id, not just a node id.** Resolve both before you build links.
 - `Diagram.relations` are the `host_relations` edges of the network's hosts (declared uses, and what the files imply: router, OpenBao, runner, proxy, monitoring), each with `source`, and for uses `opened` and `blocked`. `Diagram.suggestions` are relationships found in settings but not declared. The Dependencies tab is drawn from these, not recomputed in the browser.
-- A node's state comes from the same rules as `stateOf` in `Topology.tsx`: `empty`, `unknown` (Proxmox unread or `deployed` undefined), `missing`, `stopped` or `running`. Move that function into a shared module rather than copying it.
+- A node's state comes from `stateOf` in `state.ts`: `empty`, `unknown` (Proxmox unread or `deployed` undefined), `missing`, `stopped` or `running`. Use it rather than copying it.
+- Nodes and groups also carry the fields their `lines` are written from (`vm_id`, `ip`, `fqdn`, `zone`, `ports`, `services`, `hardware`, the router's `interfaces`; groups' `zone`, `cidr`, `bridge`, `gateway`, `dhcp`). Read the fields, and keep a fallback to `lines` for models without them (`cardOf` does).
 
 If a view needs data the model lacks, add it in `network_diagram.py`, with a test in `tests/test_diagram.py`, and add the field to the types in `api.ts`. The Mermaid Markdown diagrams in `docs/network-diagrams/` use the same model, so keep it backwards compatible.
 
@@ -51,7 +61,7 @@ Attach them in `useEffect` on a `ref`, and **remove them in the cleanup** (`sele
 
 The diagram should look the same every time it's opened and after each reload. Calm and stable matters more than lively.
 
-**For one network's VMs, keep the structured layout.** Every isolated network has the same shape, so users learn where to look. Port `layout()` from `Topology.tsx` into `src/diagram/layout.ts`, with its node width, gaps and grid of hosts:
+**For one network's VMs, keep the structured layout.** Every isolated network has the same shape, so users learn where to look. `src/diagram/layout.ts` holds it, with its node width, gaps and grid of hosts, computed once for each level of detail:
 - upstream at the top, with the router below it
 - LAN and DMZ side by side below the router, each a box with its hosts in rows
 - the VPN and CA beside the router
@@ -68,25 +78,32 @@ Sort hosts in a group by `vm_id` or file order, never by layout. Use a force lay
   - keep the DMZ visibly separate from the LAN
 - **Fixed parts stay fixed:** the upstream and router nodes get `fx` and `fy`, so the network's spine doesn't move.
 - **Trees** (a CA and what it signs, or home and its networks) use `d3-hierarchy` `tree()` or `cluster()`, not a force layout.
-- Node size: reuse `NODE_W` and the line height from `Topology.tsx` (230px wide, 17px per line). That avoids measuring text, and makes both views look alike.
+- Node size: reuse `NODE_W` (230px) and `LINE_H` (17px); a card's height is `cardHeight(cardOf(node), level)`, so the layout and the drawing agree. Measure text with `measure.ts` in the font it's drawn in, after `loadMapFonts`; don't guess widths from character counts.
 
 ## Look
 
-Style everything through CSS classes in `styles.css`, in a `/* Network diagrams (d3) */` section, using the tokens. Then dark mode works with no extra code. Don't set colours in attributes or in JS.
+Style everything through CSS classes in `styles.css`, under `/* Topology (diagram/NetworkGraph.tsx) */`, using the tokens. Don't set colours in attributes or in JS: a mode switch must restyle the map without a render (the map's header comment says so).
+
+- **Tokens.** `.network-graph` holds the map's palette for each mode: `--map-bg`, `--map-grid`, `--map-panel`/`--map-panel2`, `--map-chip`, `--map-border`, `--map-text`/`--map-muted`/`--map-faint`, `--map-section`, `--map-mono`, `--map-selection`, the outcome colours `--map-ok`, `--map-warn`, `--map-bad` (with `-bg`) and `--map-new-bg`, the zone colours `--zone-upstream`, `--zone-lan`, `--zone-dmz`, `--zone-vpn`, `--zone-other`, and `--run`/`--stop`/`--missing`/`--edge-*` tuned for the canvas. Inside the map the general tokens (`--surface`, `--border`, `--text`, `--accent`, `--ok`…) point at these, so buttons and panels over the canvas follow. A new token needs a value in both `.network-graph` blocks and a pair in `ui/web/scripts/contrast.mjs`, which `npm run build` runs.
+- **Colour means zone** (a class `zone-*` sets `--zone`): groups' borders and titles, a card's band, icon and jacks, and link traces. Edge kind reads from line and marker, never colour alone.
 
 | Element | Style |
 |---|---|
-| Host or router node | `rect` with `fill: var(--surface)` and `stroke: var(--border)`; router `stroke: var(--accent)` |
-| State | a dot before the title, filled with `--run` or `--stop`, or a dashed outline in `--missing`; a missing node also gets a dashed outline and `--muted` text |
-| `link` edge | solid, `stroke: var(--edge-link)`, 2px |
-| `flow` edge | dashed `5 4`, `stroke: var(--edge-flow)`, with an arrow marker |
-| `blocked` edge | dotted `2 4`, `stroke: var(--edge-blocked)`, with a bar or cross marker |
-| Groups | `fill: var(--group-lan)` or `var(--group-dmz)`; DMZ `stroke: var(--stop)` |
-| Edge labels | `font-size: 11px`, `fill: var(--text)`, on a `var(--surface)` background |
+| Card | `.g-body` (the `rect`, or the cloud's `path`): `--surface` fill, `--border` stroke; `.g-band` on the left in `--zone`; icon on a `--map-chip` tile; name · type, then the state dot and VM ID on the right; addresses `.g-mono` in `--map-mono` |
+| State | a dot: filled `--run` (running), a `--stop` square (stopped), a dashed `--missing` ring (not deployed); not deployed also dashes the card |
+| `link` | `.g-trace.kind-link`: solid 3px in `--zone`, over `.g-trace-under`, a wider stroke of `--map-bg` so crossings read as gaps |
+| `flow` | 1.6px `--edge-flow`, arrow marker |
+| `blocked` | dotted `--edge-blocked`, cross marker |
+| `uses` | dash-dot `--edge-uses`, open arrow |
+| VPN | dotted `--zone-vpn` |
+| Groups | border and title in `--zone`, a 6% wash; titles drawn above the traces with a halo of `--map-bg` |
+| Edge labels | 11px on a `--map-bg` pill, placed by `labels.ts`; none at level 1 |
+| Marks | small uppercase pills on the card's corner (`.g-mark`) |
 
-- Make SVG `id`s unique per diagram with `useId()`, for markers, clip paths and gradients. Two diagrams on one page must not share marker ids.
-- Match the meaning of the existing legend (`ul.legend`) and show it under every diagram. State should read from shape and dash pattern too, not only colour.
-- Put the SVG in a bordered `.topology`-like box with a fixed height. Use `viewBox` and `preserveAspectRatio` so it scales with its box.
+- Selectors that style a node's shape use `.g-body`, not `rect`, so they apply to the cloud too.
+- Make SVG `id`s unique per diagram with `useId()`, for markers, patterns and gradients. Two diagrams on one page must not share marker ids. The legend's lines reuse the diagram's markers.
+- The legend is on the canvas (`MapLegend`): every line style present, drawn with the real classes and markers, the state dots and the marks in use. Add a row when you add a style.
+- Put the SVG in the bordered `.graph` box with a fixed height.
 
 ## Interaction
 
