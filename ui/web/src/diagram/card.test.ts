@@ -1,0 +1,118 @@
+// card.ts: reading cards from the model's lines, heights, zones and fitting the header.
+
+import { describe, expect, it } from "vitest";
+import type { DiagramNode } from "../api";
+import { bandPath, cardHeight, cardOf, cloudPath, CLOUD_TOP, fitHeader, LINE_H, zoneOf, type Fit } from "./card";
+
+const node = (n: Partial<DiagramNode> & Pick<DiagramNode, "kind" | "lines">): DiagramNode =>
+  ({ id: n.kind, group: null, shape: "box", pending: false, ...n });
+
+describe("cardOf", () => {
+  it("reads a host", () => {
+    const c = cardOf(node({ kind: "host", group: "lan", name: "webserver-lab", type: "webserver",
+                            lines: ["webserver-lab, VM 111", "webserver, 10.1.0.11", "tcp 80", "not deployed"] }));
+    expect(c).toEqual({ shape: "card", name: "webserver-lab", type: "webserver", vm: "VM 111",
+                        mono: ["10.1.0.11"], lines: ["tcp 80", "not deployed"] });
+  });
+
+  it("reads the router's interfaces as mono lines", () => {
+    const c = cardOf(node({ kind: "router", name: "router", type: "router",
+                            lines: ["router, VM 113", "WAN 192.168.1.13", "LAN 10.1.0.1", "DMZ 10.1.1.1", "NAT, firewall, DHCP, DNS"] }));
+    expect(c.mono).toEqual(["WAN 192.168.1.13", "LAN 10.1.0.1", "DMZ 10.1.1.1"]);
+    expect(c.lines).toEqual(["NAT, firewall, DHCP, DNS"]);
+    expect(c.vm).toBe("VM 113");
+    expect(c.type).toBe("router");
+  });
+
+  it("names another network's router without repeating its type", () => {
+    const c = cardOf(node({ kind: "router_ref", group: "net", network: "lab",
+                            lines: ["router of lab, VM 113", "WAN 192.168.1.13", "not deployed"] }));
+    expect(c).toMatchObject({ name: "router of lab", type: undefined, vm: "VM 113", mono: ["WAN 192.168.1.13"], lines: ["not deployed"] });
+  });
+
+  it("draws the upstream network as a cloud with its CIDR and bridge", () => {
+    const c = cardOf(node({ kind: "upstream", network: "home", lines: ["home 192.168.1.0/24 on vmbr0", "gateway 192.168.1.1"] }));
+    expect(c).toEqual({ shape: "cloud", name: "home", mono: ["192.168.1.0/24 on vmbr0"], lines: ["gateway 192.168.1.1"] });
+  });
+
+  it("drops an upstream host's empty state line", () => {
+    const c = cardOf(node({ kind: "upstream_host", type: "nats", lines: ["home.nats", "nats, 192.168.1.18", ""] }));
+    expect(c).toMatchObject({ name: "home.nats", type: "nats", mono: ["192.168.1.18"], lines: [] });
+  });
+
+  it("keeps the VPN and CA as pills", () => {
+    expect(cardOf(node({ kind: "vpn", shape: "circle", lines: ["VPN clients", "10.201.0.0/24", "desktop"] })))
+      .toEqual({ shape: "pill", name: "VPN clients", mono: ["10.201.0.0/24"], lines: ["desktop"] });
+    expect(cardOf(node({ kind: "ca", shape: "stadium", lines: ["TLS root home.openbao", "not deployed"] })).shape).toBe("pill");
+  });
+
+  it("leaves lines it doesn't recognise as they are", () => {
+    const c = cardOf(node({ kind: "host", lines: ["oddly named"] }));
+    expect(c).toMatchObject({ name: "oddly named", vm: undefined, mono: [], lines: [] });
+  });
+});
+
+describe("cardHeight", () => {
+  it("has a row for the header, each mono line and each other line", () => {
+    expect(cardHeight({ shape: "card", name: "a", mono: ["x"], lines: ["y", "z"] })).toBe(22 + 4 * LINE_H);
+  });
+  it("gives the cloud room for its bumps", () => {
+    expect(cardHeight({ shape: "cloud", name: "home", mono: ["x"], lines: [] })).toBe(22 + 2 * LINE_H + CLOUD_TOP);
+  });
+});
+
+describe("zoneOf", () => {
+  it("colours by zone", () => {
+    expect(zoneOf(node({ kind: "host", group: "lan", lines: [] }))).toBe("lan");
+    expect(zoneOf(node({ kind: "host", group: "dmz", lines: [] }))).toBe("dmz");
+    expect(zoneOf(node({ kind: "host", group: "net", lines: [] }))).toBe("upstream");
+    expect(zoneOf(node({ kind: "router_ref", group: "net", lines: [] }))).toBe("upstream");
+    expect(zoneOf(node({ kind: "upstream", lines: [] }))).toBe("upstream");
+    expect(zoneOf(node({ kind: "vpn", lines: [] }))).toBe("vpn");
+    expect(zoneOf(node({ kind: "router", lines: [] }))).toBe("other");
+    expect(zoneOf(node({ kind: "ca", lines: [] }))).toBe("other");
+  });
+});
+
+describe("fitHeader", () => {
+  // 6px a character, cuts by whole characters with "…".
+  const fit: Fit = {
+    width: (t) => [...t].length * 6,
+    cut: (t, max) => ([...t].length * 6 <= max ? t : [...t].slice(0, Math.max(1, Math.floor(max / 6) - 1)).join("") + "…"),
+  };
+  const F = "f";
+
+  it("keeps both when they fit", () => {
+    expect(fitHeader(fit, "ws", "workstation", 120, F, F)).toEqual({ name: "ws", type: "workstation" });
+  });
+  it("leaves out a type the same as the name", () => {
+    expect(fitHeader(fit, "gitea", "gitea", 120, F, F)).toEqual({ name: "gitea", type: undefined });
+  });
+  it("cuts the type before the name", () => {
+    // name 13 × 6 = 78, " · " 18, leaves 24px: three characters and "…".
+    expect(fitHeader(fit, "reverse-proxy", "webserver", 120, F, F)).toEqual({ name: "reverse-proxy", type: "web…" });
+  });
+  it("drops the type, then cuts the name, when the name alone is too long", () => {
+    expect(fitHeader(fit, "a-very-long-host-name", "proxy", 96, F, F)).toEqual({ name: "a-very-long-hos…", type: undefined });
+  });
+  it("cuts a name with no type", () => {
+    expect(fitHeader(fit, "home gateway and DNS", undefined, 60, F, F)).toEqual({ name: "home gate…", type: undefined });
+  });
+});
+
+describe("paths", () => {
+  it("closes the cloud inside its box", () => {
+    const d = cloudPath(230, 100);
+    expect(d.startsWith("M23,100")).toBe(true);
+    expect(d.endsWith("Z")).toBe(true);
+    const nums = [...d.matchAll(/ (-?[\d.]+),(-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    for (const [x, y] of nums) {
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThanOrEqual(230);
+      expect(y).toBeLessThanOrEqual(100);
+    }
+  });
+  it("runs the band down the card's whole left edge", () => {
+    expect(bandPath(80)).toContain("V72");
+  });
+});

@@ -12,7 +12,8 @@ export const FONTS = {
   line: '400 12px "Fira Sans", system-ui, sans-serif', // .g-line
   group: '600 13px "Fira Sans", system-ui, sans-serif', // .g-group-title
   label: '400 11px "Fira Sans", system-ui, sans-serif', // .g-edge-label text
-  mono: '400 12px "Fira Code", ui-monospace, monospace', // IPs and FQDNs
+  mono: '400 12px "Fira Code", ui-monospace, monospace', // .g-mono: IPs and FQDNs
+  vm: '400 11px "Fira Code", ui-monospace, monospace', // .g-vm: the VM ID in a card's header
 } as const;
 
 /** The part of CanvasRenderingContext2D measuring needs, so tests can pass a stub. */

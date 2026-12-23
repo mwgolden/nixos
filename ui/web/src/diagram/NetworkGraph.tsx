@@ -13,6 +13,7 @@ import { zoom as d3zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } f
 import { linkHorizontal, linkVertical } from "d3-shape";
 import type { DiagramEdge, DiagramModel, DiagramNode, HostState } from "../api";
 import { anchor, applyPins, bounds, edgeLabel, layout, LINE_H, sides, type Box, type Pins } from "./layout";
+import { bandPath, cardOf, cloudPath, CLOUD_TOP, fitHeader, HEAD_Y, TYPE_SEP, zoneOf, type Card } from "./card";
 import { FONTS, loadMapFonts, measure } from "./measure";
 import { STATE_LABEL, stateOf } from "./state";
 import type { HostActivity } from "../RunConsole";
@@ -450,19 +451,15 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
   onHover: (id: string | null) => void;
 }) {
   const state = stateOf(node, host, known);
-  const [title, ...rest] = node.lines;
-  const round = node.shape !== "box";
-  const centre = node.shape === "circle";
+  const card = cardOf(node);
   const live = opensNetwork(node) || selectable(node);
-  const hasDot = node.deployed !== undefined;
-  const textX = centre ? box.w / 2 : 12;
   const label = [...node.lines, STATE_LABEL[state], mark === "added" ? "unsaved" : mark === "changed" ? "edited, unsaved"
     : mark === "pending" ? "application settings not applied" : null,
     last && `last deploy ${last.ok ? "succeeded" : "failed"} ${new Date(last.when).toLocaleString()}`,
     activity && (activity === "running" ? "a run is working on it" : activity === "ok" ? "its last run succeeded" : "its last run failed"),
     node.deploy_blocked?.length ? "deploying it stops: a use its router drops" : null]
     .filter((x, i, all) => x && all.indexOf(x) === i).join(", ");
-  const cls = `g-node kind-${node.kind} shape-${node.shape} state-${state}${selected ? " selected" : ""}${dim ? " dim" : ""}${live ? " live" : ""}${activity ? ` act-${activity}` : ""}${mark ? ` mark-${mark}` : ""}${extra}`;
+  const cls = `g-node kind-${node.kind} shape-${node.shape} card-${card.shape} zone-${zoneOf(node)} state-${state}${selected ? " selected" : ""}${dim ? " dim" : ""}${live ? " live" : ""}${activity ? ` act-${activity}` : ""}${mark ? ` mark-${mark}` : ""}${extra}`;
   return (
     <g className={cls} transform={`translate(${box.x},${box.y})`}
        tabIndex={live ? 0 : undefined} role={live ? "button" : undefined}
@@ -481,7 +478,11 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
        onMouseEnter={() => onHover(node.id)} onMouseLeave={() => onHover(null)}
        onFocus={() => onHover(node.id)} onBlur={() => onHover(null)}>
       <title>{label.replace(/, /g, "\n")}</title>
-      <rect width={box.w} height={box.h} rx={round ? box.h / 2 : 8} />
+      {card.shape === "cloud"
+        ? <path className="g-body" d={cloudPath(box.w, box.h)} />
+        : <rect className="g-body" width={box.w} height={box.h} rx={card.shape === "pill" ? box.h / 2 : 8} />}
+      {card.shape === "card" && <path className="g-band" d={bandPath(box.h)} />}
+      <CardText card={card} w={box.w} state={state} dot={node.deployed !== undefined} />
       {mark && (
         <g className={`g-mark mark-${mark}`} transform={`translate(${box.w - 8},${-8})`}>
           <rect x={-MARK_W[mark]} width={MARK_W[mark]} height={16} rx={8} />
@@ -494,16 +495,42 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
           <text x={-BLOCKED_W / 2} y={12} textAnchor="middle">won't deploy</text>
         </g>
       )}
-      {hasDot && !centre && <circle className={`g-dot state-${state}`} cx={16} cy={19} r={4.5} />}
-      <text className="g-title" x={hasDot && !centre ? 27 : textX} y={23} textAnchor={centre ? "middle" : undefined}>
-        {cut(title ?? "", box.w - (hasDot ? 40 : 24), FONTS.title)}
-      </text>
-      {rest.map((l, i) => (
-        <text key={i} className="g-line" x={textX} y={23 + (i + 1) * LINE_H} textAnchor={centre ? "middle" : undefined}>
-          {cut(l, box.w - 24)}
-        </text>
-      ))}
     </g>
+  );
+}
+
+/** A card's text (card.ts): the header, then the mono lines, then the rest. Centred in a pill or the cloud. */
+function CardText({ card, w, state, dot }: { card: Card; w: number; state: string; dot: boolean }) {
+  const centred = card.shape !== "card" && card.shape !== "plain";
+  const top = card.shape === "cloud" ? CLOUD_TOP : 0;
+  const pad = 14;
+  // The cloud's lobes leave less room for text than its box.
+  const inner = card.shape === "cloud" ? w * 0.8 : w - 2 * pad;
+  const x = centred ? w / 2 : pad;
+  const anchor = centred ? "middle" : undefined;
+  const y = (row: number) => top + HEAD_Y + row * LINE_H;
+
+  const vmW = card.vm ? measure.width(card.vm, FONTS.vm) + 8 : 0;
+  const titleX = dot && !centred ? 27 : x;
+  const head = fitHeader(measure, card.name, centred ? undefined : card.type,
+                         centred ? inner : w - titleX - pad - vmW, FONTS.title, FONTS.line);
+  return (
+    <>
+      {dot && !centred && (state === "stopped"
+        ? <rect className={`g-dot state-${state}`} x={11.5} y={14.5} width={9} height={9} rx={1.5} />
+        : <circle className={`g-dot state-${state}`} cx={16} cy={19} r={4.5} />)}
+      <text className="g-title" x={titleX} y={y(0)} textAnchor={anchor}>
+        {head.name}
+        {head.type && <tspan className="g-type">{TYPE_SEP}{head.type}</tspan>}
+      </text>
+      {card.vm && !centred && <text className="g-vm" x={w - pad} y={y(0)} textAnchor="end">{card.vm}</text>}
+      {card.mono.map((l, i) => (
+        <text key={`m${i}`} className="g-mono" x={x} y={y(1 + i)} textAnchor={anchor}>{cut(l, inner, FONTS.mono)}</text>
+      ))}
+      {card.lines.map((l, i) => (
+        <text key={`l${i}`} className="g-line" x={x} y={y(1 + card.mono.length + i)} textAnchor={anchor}>{cut(l, inner)}</text>
+      ))}
+    </>
   );
 }
 

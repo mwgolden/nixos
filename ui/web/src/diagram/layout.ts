@@ -6,16 +6,18 @@
 // and the routers of isolated networks on it.
 
 import type { DiagramEdge, DiagramModel, DiagramNode } from "../api";
+import { cardHeight, cardOf } from "./card";
 
+export { LINE_H } from "./card";
 export const NODE_W = 230;
-export const LINE_H = 17;
 const GAP_X = 24;
 const GAP_Y = 28;
 const PAD = 18;
 const GROUP_HEAD = 50;
 const ROW_GAP = 80;
 
-export const nodeHeight = (n: DiagramNode) => 22 + Math.max(n.lines.length, 1) * LINE_H;
+/** A node's height: its card's (card.ts), so the layout and the drawing agree. */
+export const nodeHeight = (n: DiagramNode) => cardHeight(cardOf(n));
 
 export interface Box { x: number; y: number; w: number; h: number }
 export type Side = "top" | "bottom" | "left" | "right";

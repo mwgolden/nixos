@@ -203,22 +203,32 @@ td.wrap { white-space: normal; }
 .g-group .g-group-title { font-weight: 600; font-size: 13px; fill: var(--zone); }
 .g-group .g-line, .g-node .g-line { fill: var(--muted); }
 
-.g-node rect { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+.g-node .g-body { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+/* Cards (card.ts): the zone band on the left edge, name · type, the VM ID, mono addresses. */
+.g-node { --zone: var(--zone-other); }
+.g-node.zone-upstream { --zone: var(--zone-upstream); }
+.g-node.zone-lan { --zone: var(--zone-lan); }
+.g-node.zone-dmz { --zone: var(--zone-dmz); }
+.g-node.zone-vpn { --zone: var(--zone-vpn); }
+.g-band { fill: none; stroke: var(--zone); stroke-width: 3; stroke-linecap: round; }
 .g-node .g-title { font-weight: 600; }
+.g-node .g-type { font-weight: 400; fill: var(--muted); }
+.g-node .g-vm { font-family: var(--mono); font-size: 11px; fill: var(--muted); }
+.g-node .g-mono { font-family: var(--mono); fill: var(--map-mono); }
+.g-node.state-missing .g-band { stroke-dasharray: 5 3; }
 .g-node.live { cursor: pointer; }
-.g-node.kind-router rect { stroke: var(--zone-other); }
-.g-node.kind-upstream rect, .g-node.kind-upstream_host rect, .g-node.kind-gateway rect { fill: var(--map-panel2); stroke: var(--zone-upstream); }
-.g-node.kind-vpn rect { stroke: var(--zone-vpn); stroke-dasharray: 2 3; }
-.g-node.kind-ca rect { stroke: var(--zone-other); }
-.g-node.state-missing rect { stroke-dasharray: 5 3; stroke: var(--missing); }
+.g-node.kind-router .g-body { stroke: var(--zone-other); }
+.g-node.kind-upstream .g-body, .g-node.kind-upstream_host .g-body, .g-node.kind-gateway .g-body { fill: var(--map-panel2); stroke: var(--zone-upstream); }
+.g-node.kind-vpn .g-body { stroke: var(--zone-vpn); stroke-dasharray: 2 3; }
+.g-node.kind-ca .g-body { stroke: var(--zone-other); }
+.g-node.state-missing .g-body { stroke-dasharray: 5 3; stroke: var(--missing); }
 .g-node.state-missing .g-title { fill: var(--muted); }
-.g-node.state-stopped rect { stroke: var(--stop); }
-.g-node.kind-empty rect { stroke-dasharray: 2 3; }
+.g-node.kind-empty .g-body { stroke-dasharray: 2 3; }
 .g-node.kind-empty text { fill: var(--muted); }
-.g-node.live:hover rect { stroke: var(--accent); }
-.g-node.selected rect { stroke: var(--accent); stroke-width: 3; }
+.g-node.live:hover .g-body { stroke: var(--accent); }
+.g-node.selected .g-body { stroke: var(--accent); stroke-width: 3; }
 .g-node:focus { outline: none; }
-.g-node:focus-visible rect { stroke: var(--accent); stroke-width: 3; stroke-dasharray: none; }
+.g-node:focus-visible .g-body { stroke: var(--accent); stroke-width: 3; stroke-dasharray: none; }
 .g-dot.state-running { fill: var(--run); }
 .g-dot.state-stopped { fill: var(--stop); }
 .g-dot.state-missing { fill: none; stroke: var(--missing); stroke-width: 1.5; stroke-dasharray: 2 2; }
@@ -613,11 +623,11 @@ pre.run-log:focus-visible { outline: 2px solid var(--accent); }
 .recap td.changed { color: var(--warn); font-weight: 600; }
 
 /* Hosts a run is working on, on the topology */
-.g-node.act-running rect { stroke: var(--accent); stroke-width: 2.5; }
-.g-node.act-ok rect { stroke: var(--ok); stroke-width: 2.5; }
-.g-node.act-failed rect { stroke: var(--bad); stroke-width: 2.5; }
+.g-node.act-running .g-body { stroke: var(--accent); stroke-width: 2.5; }
+.g-node.act-ok .g-body { stroke: var(--ok); stroke-width: 2.5; }
+.g-node.act-failed .g-body { stroke: var(--bad); stroke-width: 2.5; }
 @media (prefers-reduced-motion: no-preference) {
-  .g-node.act-running rect { animation: run-pulse 1.2s ease-in-out infinite; }
+  .g-node.act-running .g-body { animation: run-pulse 1.2s ease-in-out infinite; }
   @keyframes run-pulse { 50% { stroke-opacity: 0.25; } }
 }
 
@@ -652,17 +662,17 @@ pre.run-log:focus-visible { outline: 2px solid var(--accent); }
 .drag-ghost strong { font-family: var(--mono); }
 .drag-ghost.ok { border-color: var(--accent); }
 .drag-ghost.no { border-color: var(--bad); color: var(--bad); }
-.g-group.drop-ok > rect, .g-node.drop-ok > rect { stroke: var(--accent); stroke-dasharray: 6 4; stroke-width: 2; }
-.g-group.drop-over > rect, .g-node.drop-over > rect { stroke-dasharray: none; stroke-width: 3; }
+.g-group.drop-ok > rect, .g-node.drop-ok .g-body { stroke: var(--accent); stroke-dasharray: 6 4; stroke-width: 2; }
+.g-group.drop-over > rect, .g-node.drop-over .g-body { stroke-dasharray: none; stroke-width: 3; }
 .g-group.drop-no, .g-node.drop-no, .g-node.drop-none { opacity: 0.35; }
-.g-node.mark-added rect:first-of-type { stroke: var(--accent); stroke-dasharray: 5 3; }
-.g-node.mark-changed rect:first-of-type { stroke: var(--warn); }
+.g-node.mark-added .g-body { stroke: var(--accent); stroke-dasharray: 5 3; }
+.g-node.mark-changed .g-body { stroke: var(--warn); }
 .g-mark rect { fill: var(--warn-bg); stroke: var(--warn); stroke-width: 1; stroke-dasharray: none; }
 .g-node.mark-added .g-mark rect { fill: var(--surface); stroke: var(--accent); }
 .g-mark text { font-size: 10px; font-weight: 600; fill: var(--warn); }
 .g-node.mark-added .g-mark text { fill: var(--accent); }
 /* Saved application settings not deployed yet: dotted, so it reads apart from "edited" without colour. */
-.g-node.mark-pending rect:first-of-type { stroke: var(--warn); stroke-dasharray: 2 3; }
+.g-node.mark-pending .g-body { stroke: var(--warn); stroke-dasharray: 2 3; }
 .g-mark.mark-pending rect { stroke-dasharray: 2 2; }
 .g-node .g-mark.mark-blocked rect { fill: var(--bad-bg); stroke: var(--bad); stroke-dasharray: none; }
 .g-mark.mark-blocked text { fill: var(--bad); }
@@ -681,11 +691,11 @@ dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6
   background: var(--surface); color: var(--text);
 }
 .graph-controls button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-.g-node.match rect:first-of-type { stroke: var(--accent); stroke-width: 2.5; }
+.g-node.match .g-body { stroke: var(--accent); stroke-width: 2.5; }
 .g-node.moving { opacity: 0.85; cursor: grabbing; }
-.g-node.ov-ok rect:first-of-type { fill: var(--ok-bg); }
-.g-node.ov-failed rect:first-of-type { fill: var(--bad-bg); }
-.g-node.ov-never rect:first-of-type { fill: var(--code-bg); }
+.g-node.ov-ok .g-body { fill: var(--ok-bg); }
+.g-node.ov-failed .g-body { fill: var(--bad-bg); }
+.g-node.ov-never .g-body { fill: var(--code-bg); }
 .graph-legend { position: absolute; left: 10px; top: 10px; margin: 0; padding: 4px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; border: 1px solid var(--border); }
 .swatch.ov-ok { background: var(--ok-bg); } .swatch.ov-failed { background: var(--bad-bg); } .swatch.ov-never { background: var(--code-bg); }
