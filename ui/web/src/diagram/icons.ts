@@ -84,6 +84,21 @@ const PORT_ICONS: Record<number, Icon> = {
   389: TYPE_ICONS.ldap, 636: TYPE_ICONS.ldap, 3890: TYPE_ICONS.ldap, 17170: TYPE_ICONS.ldap,
 };
 
+/** The palette's items (Palette.tsx): a host type's icon, or a glyph for each kind of service. */
+export function paletteIcon(item: { kind: string; type?: string }): Icon {
+  switch (item.kind) {
+    case "vm": return TYPE_ICONS[item.type ?? ""] ?? GLYPHS.host;
+    case "route": return SERVICE_GLYPHS.web;
+    case "forward": return SERVICE_GLYPHS.port;
+    // A shield: a DMZ host let through to the LAN.
+    case "reach": return g("M8 2 13 4v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z M6 8h4 M8.5 6.5 10 8l-1.5 1.5");
+    case "upstream_reach": return GLYPHS.upstream;
+    // Two links of a chain: one host depends on another.
+    case "use": return g("M6.5 9.5 9.5 6.5 M7 4.5l1-1a2.8 2.8 0 0 1 4 4l-1 1 M9 11.5l-1 1a2.8 2.8 0 0 1-4-4l1-1");
+    default: return GLYPHS.empty;
+  }
+}
+
 /** A service tile's icon: a proxy route is the web; otherwise what its port says, else a plug. */
 export function serviceIcon(s: { kind: string; port: number | string }): Icon {
   if (s.kind === "route") return SERVICE_GLYPHS.web;

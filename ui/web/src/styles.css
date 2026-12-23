@@ -681,34 +681,47 @@ pre.run-log:focus-visible { outline: 2px solid var(--accent); }
 }
 
 /* Palette and drag and drop (Palette.tsx, Workbench.tsx) */
+/* The palette wears the map's look: it has the .network-graph class, so the tokens below are the map's. */
 .palette {
-  flex: 0 0 230px; width: 230px; max-height: min(72vh, 760px); min-height: 420px; overflow-y: auto;
-  background: var(--surface); border: 1px solid var(--border); border-right: 0; border-radius: 10px 0 0 10px; padding: 10px 12px;
+  flex: 0 0 240px; width: 240px; max-height: min(72vh, 760px); min-height: 420px; overflow-y: auto;
+  background: var(--map-panel); border: 1px solid var(--border); border-right: 0; border-radius: 10px 0 0 10px; padding: 10px 10px;
+  font-size: 12px;
 }
 .palette.closed { flex-basis: auto; width: auto; padding: 8px; }
 .network-work.with-palette > .graph { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .palette-head { display: flex; justify-content: space-between; align-items: center; }
+.palette-head h4 { margin: 0; }
 .palette input[type="search"] {
-  width: 100%; margin: 8px 0 4px; font: inherit; font-size: 0.88em; padding: 4px 8px;
-  border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text);
+  width: 100%; margin: 8px 0 4px; font: inherit; padding: 4px 8px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--map-bg); color: var(--text);
 }
-.palette h4 { margin: 12px 0 4px; font-size: 0.78em; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.palette > p { margin: 2px 0 0; }
+/* Section labels as on the cards: small, uppercase, in the section colour. */
+.palette h4 { margin: 14px 0 6px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--map-section); }
 .palette ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.palette-item { display: flex; align-items: flex-start; gap: 6px; }
+.palette-item { position: relative; }
+/* Each item a small card: its icon on a chip tile, its name and the first sentence of what it is. */
 .palette-grip {
-  flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding: 6px 8px; border-radius: 8px;
-  border: 1px solid var(--border); background: var(--bg); cursor: grab; touch-action: none; user-select: none;
+  display: flex; align-items: flex-start; gap: 8px; padding: 7px 8px; padding-right: 46px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--map-panel2); cursor: grab; touch-action: none; user-select: none;
 }
 .palette-grip:hover { border-color: var(--accent); }
-.palette-grip strong { font-family: var(--mono); font-size: 0.85em; }
-.palette-grip .small { line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.palette-text { display: flex; flex-direction: column; min-width: 0; }
+.palette-grip strong { font-weight: 600; font-size: 12.5px; }
+.palette-grip .small { font-size: 11px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.palette-item > button { position: absolute; top: 6px; right: 6px; padding: 1px 7px; font-size: 11px; }
+.palette-icon {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+  border-radius: 5px; background: var(--map-chip); vertical-align: middle;
+}
+.palette-icon svg path { fill: none; stroke: var(--map-mono); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .network-work.dragging, .network-work.dragging * { cursor: grabbing !important; }
 .drag-ghost {
   position: fixed; z-index: 60; pointer-events: none; display: flex; flex-direction: column; gap: 2px;
-  padding: 6px 10px; border-radius: 8px; background: var(--surface); border: 1.5px solid var(--border);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.15); font-size: 0.85em; max-width: 280px;
+  padding: 6px 10px; border-radius: 8px; background: var(--map-panel); border: 1.5px solid var(--border);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3); font-size: 12px; max-width: 280px;
 }
-.drag-ghost strong { font-family: var(--mono); }
+.drag-ghost strong { display: flex; align-items: center; gap: 6px; font-weight: 600; }
 .drag-ghost.ok { border-color: var(--accent); }
 .drag-ghost.no { border-color: var(--bad); color: var(--bad); }
 /* Drop targets while a palette item is dragged: dashed in the selection colour, solid and washed when over. */
