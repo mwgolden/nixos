@@ -485,7 +485,8 @@ dialog.confirm input:not([type="checkbox"]) {
 pre.output { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 0.82em; }
 
 /* Templates */
-.templates-tabs { margin-bottom: 18px; }
+.templates-tabs { margin-bottom: 18px; overflow-x: auto; }
+.templates-tabs a.tab-link { white-space: nowrap; }
 .ok-text { color: var(--ok); }
 .warn-text { color: var(--warn); }
 /* The Hosts tab */
@@ -522,11 +523,36 @@ details.group-list summary { cursor: pointer; }
 .move-steps li, .move-queue li { margin: 6px 0; }
 .group-card h3 { font-size: 0.95rem; margin: 0 0 4px; }
 .step-actions { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
-.template-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); }
-.template-card:hover { border-color: var(--border); }
-.template-card h2 { margin: 0; font-size: 1.05rem; }
-.template-card h3 { margin: 14px 0 4px; }
-.template-card .actions { margin-top: 14px; }
+/* The Overview: what needs attention, the templates table, each template's panel */
+.attention { border: 1px solid var(--warn); border-radius: 10px; overflow: hidden; margin-top: 12px; background: var(--surface); }
+.attention-head { background: var(--warn-bg); color: var(--warn); padding: 14px 18px; }
+.attention-head h3 { font-size: 1.05rem; margin: 0 0 4px; color: var(--warn); }
+.attention-steps { list-style: none; margin: 0; padding: 0; }
+.attention-step { display: grid; grid-template-columns: 28px 1fr auto; gap: 12px; align-items: center; padding: 12px 18px;
+  border-top: 1px solid var(--border); }
+.step-number { font-weight: 700; font-size: 1.05rem; }
+.step-action { justify-self: end; }
+.quiet-card { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 12px 18px; margin-top: 12px; }
+.templates-table td { vertical-align: top; padding-top: 12px; padding-bottom: 12px; }
+.template-name { font-size: 1.05em; }
+.locked-reason { display: inline-block; margin-top: 4px; }
+.template-panels { display: grid; gap: 12px; margin-top: 16px; }
+.template-panel { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 0 18px; }
+.template-panel > summary { cursor: pointer; padding: 14px 0; font-weight: 600; }
+.template-panel[open] { padding-bottom: 16px; }
+.template-panel h3 { margin: 14px 0 4px; }
+.panel-facts { grid-template-columns: max-content 1fr max-content 1fr; gap: 6px 14px; }
+@media (max-width: 900px) { .panel-facts { grid-template-columns: auto 1fr; } }
+.panel-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0 24px;
+  border-top: 1px solid var(--border); margin-top: 12px; }
+.build-list { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 10px; }
+.build-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+dialog.confirm.build-dialog { max-width: 640px; }
+@media (max-width: 700px) {
+  .attention-step { grid-template-columns: 24px 1fr; }
+  .step-action { grid-column: 2; justify-self: start; }
+}
 .template-hosts { margin: 0; padding-left: 18px; }
 .template-hosts li { padding: 1px 0; }
 .badge.plain { background: var(--code-bg); color: var(--muted); }

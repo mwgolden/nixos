@@ -38,7 +38,7 @@ export function IsoList({ isos, card, data, start, starting, onBuildFrom }: {
   const state = card?.state?.state;
   const exists = state !== undefined && state !== "declared" && state !== "failed" && state !== "foreign";
   const buildBlocked = data.busy ?? (!data.proxmox.available ? "Proxmox can't be read." : undefined)
-    ?? (!data.prerequisites.ok ? "Fix the missing prerequisites below first." : undefined);
+    ?? (!data.prerequisites.ok ? "Fix the missing prerequisites on the Build environment tab first." : undefined);
 
   const remove = (iso: IsoInfo) => {
     const where = [iso.local && "build/", iso.uploaded && "Proxmox's ISO storage"].filter(Boolean).join(" and ");
@@ -110,7 +110,7 @@ export function BuildIsoButton({ t, data, start, starting }: {
   const low = data.space.filter((s) => !s.ok);
   const blocked = data.iso_busy
     ?? (low.length ? `Too little free space (${low.map((s) => `${s.what} ${s.free_gb} GB, needs ${s.min_gb}`).join("; ")}). Clean up first.` : null)
-    ?? (!data.prerequisites.ok ? "Fix the missing prerequisites below first." : null);
+    ?? (!data.prerequisites.ok ? "Fix the missing prerequisites on the Build environment tab first." : null);
   const has = t.isos.some((i) => i.local && i.state === "current");
   return (
     <button disabled={starting || !!blocked} title={blocked ?? undefined}

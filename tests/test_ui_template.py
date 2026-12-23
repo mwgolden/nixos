@@ -372,22 +372,24 @@ class Cards(TemplateTestCase):
         self.assertEqual(old["drift"], [{"key": "cores", "file": 4, "vm": 2}])
 
     def test_hosts_on_and_asking(self):
-        old, new = self.status(TAGGED)["templates"]
+        status = self.status(TAGGED)
+        old, new = status["templates"]
         # From the tpl- tags.
         self.assertEqual(old["hosts_on"], [{"vmid": 304, "name": "ws", "network": "lab", "asks": "nixos-2605"}])
         self.assertEqual(new["hosts_on"], [{"vmid": 305, "name": "db", "network": "lab", "asks": "nixos-2611"}])
         # From the files: the default, and a host's own template:.
-        self.assertEqual([(h["id"], h["deployed"], h["runs"]) for h in old["hosts_asking"]],
-                         [("lab.web", True, None), ("lab.ws", True, "nixos-2605")])
-        self.assertEqual([(h["id"], h["deployed"], h["runs"]) for h in new["hosts_asking"]],
-                         [("lab.db", True, "nixos-2611"), ("lab.new", False, None)])
+        asking = lambda name: sorted((h["id"], h["deployed"], h["runs"]) for h in status["hosts"] if h["template"] == name)
+        self.assertEqual(asking("nixos-2605"), [("lab.web", True, None), ("lab.ws", True, "nixos-2605")])
+        self.assertEqual(asking("nixos-2611"), [("lab.db", True, "nixos-2611"), ("lab.new", False, None)])
 
     def test_move_pending_shows_as_asking_for_another(self):
         vms = [dict(v, tags=v["tags"].replace("tpl-nixos-2611", "tpl-nixos-2605")) if v["vmid"] == 305 else v
                for v in TAGGED]
-        old, new = self.status(vms)["templates"]
+        status = self.status(vms)
+        old, _ = status["templates"]
         self.assertIn({"vmid": 305, "name": "db", "network": "lab", "asks": "nixos-2611"}, old["hosts_on"])
-        self.assertIn({"id": "lab.db", "vm_id": 305, "deployed": True, "runs": "nixos-2605"}, new["hosts_asking"])
+        db = next(h for h in status["hosts"] if h["id"] == "lab.db")
+        self.assertEqual((db["template"], db["deployed"], db["runs"]), ("nixos-2611", True, "nixos-2605"))
 
     def test_hosts_with_their_templates_and_where_they_come_from(self):
         files = {"lab": NETWORK_FILES["lab"],
@@ -447,7 +449,7 @@ class Cards(TemplateTestCase):
         self.assertFalse(status["proxmox"]["available"])
         self.assertEqual([c["state"] for c in status["templates"]], [None, None])
         # The files still say who asks.
-        self.assertEqual(len(status["templates"][1]["hosts_asking"]), 2)
+        self.assertEqual(len([h for h in status["hosts"] if h["template"] == "nixos-2611"]), 2)
 
     def test_isos_by_template(self):
         build = self.repo / "build"

@@ -256,7 +256,7 @@ class Template:
                 "name": name, "default": name == default, "release": t.get("release"), "eol": t.get("eol"),
                 "vm_id": t.get("vm_id"), "vm_name": t.get("vm_name"), "nixpkgs": t.get("nixpkgs") or {},
                 "vm": vm, "state": None,
-                "hosts_on": [], "hosts_asking": [],
+                "hosts_on": [],
                 # Its build settings: those its entry sets, and what the rest inherit.
                 "build": {k: {"value": t.get(k), "own": k in own,
                               "inherited": values.get(k), "from": sources.get(k) or "default"}
@@ -284,10 +284,6 @@ class Template:
                                      "asks": files_ask.get(f"{_tagged(v, 'net-')}.{v['name']}")} for v in on]
             if card["freshness"] is None:
                 card["freshness"] = self._fresh(name, t, templates, [])
-            for host in asking.get(name, []):
-                vm_found = by_id.get(host["vm_id"]) if host["vm_id"] is not None else None
-                card["hosts_asking"].append({**host, "deployed": vm_found is not None,
-                                             "runs": _tagged(vm_found, "tpl-") if vm_found else None})
             cards.append(card)
         proxmox_isos, iso_error = None, None
         if state["available"]:

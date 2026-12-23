@@ -363,8 +363,6 @@ export interface TemplateCard {
   error?: string;
   // Hosts whose VMs carry tpl-<name>, and what their files ask for.
   hosts_on: { vmid: number; name: string; network: string | null; asks: string | null }[];
-  // Hosts whose files resolve to this template, and what their VMs run.
-  hosts_asking: { id: string; vm_id: number | null; deployed: boolean; runs: string | null }[];
   // Build settings: its own (set in its entry) or inherited, and where from.
   build: Record<string, { value: string | number | null; own: boolean; inherited: string | number | null; from: string }>;
   // Settings the file has now that its VM wasn't built with: they apply at its next build.

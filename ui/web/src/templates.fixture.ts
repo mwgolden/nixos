@@ -8,7 +8,7 @@ export function card(name: string, release: string, eolDays: number | null, extr
   return {
     name, release, default: false, eol: null, vm_id: 0, vm_name: name, nixpkgs: {}, vm: null,
     state: { state: "checked", usable: true, in_use: true, message: "", record: { built: "", checked: "", rev: "", iso: "", run: "" } },
-    hosts_on: [], hosts_asking: [], build: {}, drift: [], isos: [], pin_draft: null,
+    hosts_on: [], build: {}, drift: [], isos: [], pin_draft: null,
     freshness: { pin_date: null, pin_age_days: null, ahead_by: null, days_behind: null, compare_url: null, checked: null,
                  error: null, eol: null, eol_days: eolDays, hosts_behind: [], attention: false, reasons: [] },
     ...extra,
