@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { adopted, card, host, sample } from "./templates.fixture";
 import {
   ago, attention, buildEnvironment, canMove, daysText, defaultSplit, filterHosts, hostFilters, hostNextStep, hostState, moveTarget,
-  newerTemplate, releaseKey, retireBlockers, selectionActions, templateNextStep,
+  newerTemplate, outsideHosts, releaseKey, retireBlockers, selectionActions, templateNextStep,
 } from "./templates";
 
 describe("host state", () => {
@@ -132,6 +132,11 @@ describe("hosts tab", () => {
     expect(hostFilters(sample()).map((f) => `${f.label} ${f.count}`)).toEqual([
       "Taking the default 17", "Not adopted 10", "Not deployed 7", "On nixos-2605 17", "On nixos-2611 4", "All 21"]);
   });
+  it("gives no count for the states without Proxmox", () => {
+    const d = sample();
+    d.proxmox = { available: false, error: "down" };
+    expect(hostFilters(d).map((f) => f.count)).toEqual([17, null, null, 17, 4, 21]);
+  });
   it("filters by template from what a VM runs, else what its file asks for", () => {
     const d = adopted();
     expect(filterHosts(d.hosts, "on:nixos-2611").map((h) => h.network)).toEqual(["home", "home", "home", "home"]);
@@ -149,6 +154,16 @@ describe("hosts tab", () => {
     d.hosts.push(host("lab.trial", { template: "nixos-2611", source: "host", deployed: false }));
     expect(retireBlockers(d, "nixos-2611").undeployed.map((h) => h.id)).toEqual(["lab.trial"]);
     expect(retireBlockers(d, "nixos-2605").undeployed).toEqual([]);  // the default's takers don't count
+  });
+});
+
+describe("VMs outside the files", () => {
+  it("lists host VMs the files don't have, such as the UI machine", () => {
+    const d = sample();
+    d.templates[1].hosts_on.push({ vmid: 101, name: "nixlab", network: null, asks: null });
+    d.not_adopted = [{ vmid: 301, name: "router", network: "agent-developer" }, { vmid: 140, name: "stray", network: "lab" }];
+    expect(outsideHosts(d)).toEqual([{ label: "nixlab", vmid: 101, runs: "nixos-2611" },
+                                     { label: "lab.stray", vmid: 140, runs: null }]);
   });
 });
 

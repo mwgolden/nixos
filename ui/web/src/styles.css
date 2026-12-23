@@ -488,6 +488,15 @@ pre.output { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break
 .templates-tabs { margin-bottom: 18px; }
 .ok-text { color: var(--ok); }
 .warn-text { color: var(--warn); }
+/* The Hosts tab */
+.host-filter-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+.host-filters, .host-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.host-filters button { padding: 8px 14px; }
+.host-filters button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--code-bg); }
+.selection-notes { margin: 0 0 12px; }
+.template-hosts-table td.pick { width: 1%; }
+.template-hosts-table td.pick input { width: 18px; height: 18px; margin: 4px; }
+a.button-link.primary { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 /* The step pages: Make default, Move hosts */
 .step-page h1 { margin-bottom: 4px; }
 .step-section { margin-top: 24px; }

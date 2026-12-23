@@ -204,12 +204,14 @@ export function templateNextStep(t: TemplateCard, data: TemplatesStatus): Templa
 export type HostFilter = "default" | "not-adopted" | "not-deployed" | "all" | `on:${string}`;
 
 /** The Hosts tab's filters, with their counts: Taking the default, Not adopted, Not deployed, one per template in use, All. */
-export function hostFilters(data: TemplatesStatus): { id: HostFilter; label: string; count: number }[] {
+export function hostFilters(data: TemplatesStatus): { id: HostFilter; label: string; count: number | null }[] {
   const used = [...new Set(data.hosts.map((h) => h.runs ?? h.template).filter((n): n is string => !!n))].sort();
+  // Without Proxmox the states aren't known: no count, rather than a zero.
+  const known = (n: number) => (data.proxmox.available ? n : null);
   return [
     { id: "default", label: "Taking the default", count: filterHosts(data.hosts, "default").length },
-    { id: "not-adopted", label: "Not adopted", count: filterHosts(data.hosts, "not-adopted").length },
-    { id: "not-deployed", label: "Not deployed", count: filterHosts(data.hosts, "not-deployed").length },
+    { id: "not-adopted", label: "Not adopted", count: known(filterHosts(data.hosts, "not-adopted").length) },
+    { id: "not-deployed", label: "Not deployed", count: known(filterHosts(data.hosts, "not-deployed").length) },
     ...used.map((n) => ({ id: `on:${n}` as HostFilter, label: `On ${n}`, count: filterHosts(data.hosts, `on:${n}`).length })),
     { id: "all", label: "All", count: data.hosts.length },
   ];
@@ -260,4 +262,16 @@ export function buildEnvironment(data: TemplatesStatus): { text: string; ok: boo
   if (missing) return { text: `${missing} missing`, ok: false };
   if (data.space.some((s) => !s.ok)) return { text: "low space", ok: false };
   return { text: "ready", ok: true };
+}
+
+/** Host VMs that aren't in the selected release's files, such as the UI machine (decision 1): {label, vmid, runs}. */
+export function outsideHosts(data: TemplatesStatus): { label: string; vmid: number; runs: string | null }[] {
+  const inFiles = new Set(data.hosts.map((h) => h.id));
+  const label = (v: { name: string; network: string | null }) => (v.network ? `${v.network}.${v.name}` : v.name);
+  const out = new Map<number, { label: string; vmid: number; runs: string | null }>();
+  for (const t of data.templates) {
+    for (const v of t.hosts_on) if (!inFiles.has(label(v))) out.set(v.vmid, { label: label(v), vmid: v.vmid, runs: t.name });
+  }
+  for (const v of data.not_adopted) if (!inFiles.has(label(v))) out.set(v.vmid, { label: label(v), vmid: v.vmid, runs: null });
+  return [...out.values()].sort((a, b) => a.vmid - b.vmid);
 }

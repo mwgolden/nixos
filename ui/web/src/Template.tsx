@@ -16,6 +16,7 @@ import { BuildIsoButton, IsoList, IsoSection } from "./Isos";
 import { EditTemplateDialog, NewTemplateDialog, UpdatePinDialog } from "./NewTemplate";
 import { SnapshotsSection, useSnapshots } from "./Snapshots";
 import { buildEnvironment } from "./templates";
+import { TemplateHostsTab } from "./TemplateHosts";
 
 export type TemplatesTab = "overview" | "hosts" | "snapshots" | "build";
 
@@ -47,7 +48,7 @@ function when(stamp: string) {
 }
 
 export function TemplatesPage({ route = [] }: { route?: string[] }) {
-  const { tab } = templatesRoute(route);
+  const { tab, query } = templatesRoute(route);
   const snapshots = useSnapshots();
   const [data, setData] = useState<TemplatesStatus | null>(null);
   const [error, setError] = useState<Error | null>(null);
@@ -154,17 +155,7 @@ export function TemplatesPage({ route = [] }: { route?: string[] }) {
           )}
 
           </>}
-          {tab === "hosts" && (data.not_adopted.length > 0 ? <>
-            <section>
-              <h2>Not adopted</h2>
-              <p className="muted small">
-                These hosts have no <code>tpl-</code> tag, so it isn't known which template they run. Their next
-                deploy adopts them.
-              </p>
-              <ul>{data.not_adopted.map((h) => <li key={h.vmid}><code>{hostName(h)}</code> ({h.vmid})</li>)}</ul>
-            </section>
-          
-          </> : <p className="muted">Every deployed host is adopted.</p>)}
+          {tab === "hosts" && <TemplateHostsTab key={query.toString()} data={data} query={query} />}
           {tab === "snapshots" && <SnapshotsSection snapshots={snapshots} />}
           {tab === "build" && <>
           <section>
