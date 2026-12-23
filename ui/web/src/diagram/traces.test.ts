@@ -258,3 +258,37 @@ describe("edge labels on the traces", () => {
     expect(shown).toHaveLength(0);
   });
 });
+
+describe("traces of a dragged host", () => {
+  it("keeps every trace of a dragged host attached to it, wherever it goes", () => {
+    const m = labModel();
+    for (const at of [{ x: 1200, y: 600 }, { x: -400, y: -200 }, { x: 600, y: 200 }]) {
+      const pins = { px: at };
+      const boxes = applyPins(layout(m), m, pins);
+      const b = boxes.get("px")!;
+      const { traces } = networkTraces(m, boxes, { pinned: new Set(Object.keys(pins)) });
+      const touching = traces.filter((t) => t.node === "px" || t.edges.some((i) => m.edges[i].from === "px" || m.edges[i].to === "px"));
+      expect(touching.length).toBeGreaterThan(0);
+      for (const t of touching) {
+        const ends = [t.route.points[0], t.route.points[t.route.points.length - 1]];
+        // Pieces through the router end at the router; every other end that belongs to px is on its edge.
+        const onPx = ends.filter(([x, y]) => x >= b.x - 0.5 && x <= b.x + b.w + 0.5 && y >= b.y - 0.5 && y <= b.y + b.h + 0.5);
+        const onEdge = onPx.every(([x, y]) => Math.abs(y - b.y) < 0.5 || Math.abs(y - b.y - b.h) < 0.5 || Math.abs(x - b.x) < 0.5 || Math.abs(x - b.x - b.w) < 0.5);
+        expect(onEdge).toBe(true);
+        if (t.node === "px" || t.edges.some((i) => m.edges[i].to === "px" && (t.last || m.edges[i].from !== "up"))) expect(onPx.length).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("lets a home bus carry every gateway link, and an isolated bus its router link", () => {
+    expect(networkTraces(home, layout(home)).buses[0].edges.sort()).toEqual(home.edges.map((_, i) => i).sort());
+    const lab = labModel();
+    const lan = networkTraces(lab, layout(lab)).buses.find((b) => b.group === "lan")!;
+    expect(lan.edges).toEqual([1]);
+  });
+
+  it("names the group a feed serves", () => {
+    const lab = labModel();
+    expect(networkTraces(lab, layout(lab)).traces.find((t) => t.id === "feed:dmz")!.group).toBe("dmz");
+  });
+});

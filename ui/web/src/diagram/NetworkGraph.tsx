@@ -269,15 +269,18 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
     if (!b) return;
     const x0 = e.clientX, y0 = e.clientY, k = transformRef.current.k;
     let last: { x: number; y: number } | null = null;
+    // Moves are drawn once a frame: each one lays out and routes the traces again.
+    let frame = 0;
     const move = (ev: PointerEvent) => {
       if (!last && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
       last = { x: Math.round(b.x + (ev.clientX - x0) / k), y: Math.round(b.y + (ev.clientY - y0) / k) };
       moved.current = true;
-      setDragPin({ id: n.id, ...last });
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (last) setDragPin({ id: n.id, ...last }); });
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      if (frame) cancelAnimationFrame(frame);
       setDragPin(null);
       if (last) {
         justDragged.current = true;
@@ -356,8 +359,11 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   // zoom or pan doesn't rebuild it.
   const content = useMemo(() => {
     const isHot = (edges: number[]) => edges.some((i) => hoverEdge === i || !!near?.edges.has(i));
-    const traceClass = (t: { zone: string; edges: number[]; node?: string; kind?: string; vpn?: boolean }) => {
-      const hot = isHot(t.edges) || (!!t.node && hoverNode === t.node);
+    // A trace is lit by its edges, and by hovering what it serves: a drop by its host, a bus and its
+    // feed by any host in the group (the path from the host to its router).
+    const hoverGroup = hoverNode ? model.nodes.find((n) => n.id === hoverNode)?.group ?? null : null;
+    const traceClass = (t: { zone: string; edges: number[]; node?: string; group?: string; kind?: string; vpn?: boolean }) => {
+      const hot = isHot(t.edges) || (!!t.node && hoverNode === t.node) || (!!t.group && t.group === hoverGroup);
       return `g-trace kind-${t.kind ?? "link"} zone-${t.zone}${t.vpn ? " vpn" : ""}${hot ? " hot" : ""}${near && !hot ? " dim" : ""}`;
     };
     const hoverTrace = (edge: number) => edge >= 0 ? {
@@ -388,8 +394,8 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
         {net.buses.map((bus) => {
           const d = `M${bus.x1},${bus.y} H${bus.x2}`;
           return (
-            <g key={`bus${bus.group}`} className={`${traceClass({ zone: bus.zone, edges: bus.edge >= 0 ? [bus.edge] : [] })} g-bus`} {...hoverTrace(bus.edge)}>
-              {bus.edge >= 0 && <title>{edgeLabel(model.edges[bus.edge])}</title>}
+            <g key={`bus${bus.group}`} className={`${traceClass({ zone: bus.zone, edges: bus.edges, group: bus.group })} g-bus`} {...hoverTrace(bus.edge)}>
+              {bus.edge >= 0 && model.edges[bus.edge].lines.length > 0 && <title>{edgeLabel(model.edges[bus.edge])}</title>}
               <path className="g-edge-hit" d={d} />
               <path className="g-trace-under" d={d} />
               <path className="g-trace-line" d={d} />
@@ -548,7 +554,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
       )}
       {menu && menuFor && <HostMenu at={menu} items={menuFor(menu.hostId)} onClose={() => setMenu(null)} />}
       {all && view && !contains(view, all) && (
-        <Minimap boxes={boxes} model={model} all={all} view={view}
+        <Minimap boxes={boxes} model={model} all={all} view={view} traces={net.traces}
                  onPick={(x, y) => zoomRef.current && select(svgRef.current!).call(zoomRef.current.translateTo, x, y)} />
       )}
     </div>
@@ -689,7 +695,8 @@ const contains = (o: Box, i: Box) =>
   i.x >= o.x - 1 && i.y >= o.y - 1 && i.x + i.w <= o.x + o.w + 1 && i.y + i.h <= o.y + o.h + 1;
 
 /** The whole network small, shown once part of it is off screen, with the part on screen outlined. A click there moves the view. */
-function Minimap({ boxes, model, all, view, onPick }: {
+function Minimap({ boxes, model, all, view, onPick, traces }: {
+  traces: Trace[];
   boxes: Map<string, Box>;
   model: DiagramModel;
   all: Box;
@@ -707,6 +714,10 @@ function Minimap({ boxes, model, all, view, onPick }: {
            onPick(all.x + (e.clientX - at.left) / k, all.y + (e.clientY - at.top) / k);
          }}>
       {model.groups.map((g) => boxes.get(g.id) && <rect key={g.id} className={`mini-group group-${g.id}`} {...r(boxes.get(g.id)!)} />)}
+      {traces.map((t) => (
+        <polyline key={t.id} className={`mini-trace kind-${t.kind} zone-${t.zone}`}
+                  points={t.route.points.map(([x, y]) => `${(x - all.x) * k},${(y - all.y) * k}`).join(" ")} />
+      ))}
       {model.nodes.map((n) => boxes.get(n.id) && <rect key={n.id} className="mini-node" {...r(boxes.get(n.id)!)} />)}
       <rect className="mini-view" {...r(view)} />
     </svg>

@@ -28,6 +28,8 @@ export interface Trace {
   last: boolean;
   /** For a drop: the node it feeds, so hovering that node lights it. */
   node?: string;
+  /** For a bus's feed: its group, so hovering any host in it lights the path to the router. */
+  group?: string;
   route: Route;
 }
 
@@ -39,14 +41,14 @@ export interface TraceOptions {
 
 export interface Traces {
   traces: Trace[];
-  buses: (Bus & { edge: number })[]; // trimmed to the drops and the feed
+  buses: (Bus & { edge: number; edges: number[] })[]; // trimmed to the drops and the feed; edges: every link it carries
   ports: Port[];
 }
 
 /** Room either side of a card for a drop to pass it. */
 const CLEAR = 4;
 
-type TWire = Wire & { edge: number; edges: number[]; kind: DiagramEdge["kind"]; zone: Zone; node?: string; vpn?: boolean; last: boolean };
+type TWire = Wire & { edge: number; edges: number[]; kind: DiagramEdge["kind"]; zone: Zone; node?: string; group?: string; vpn?: boolean; last: boolean };
 
 /** Traces for every edge of the model, links and the rest. */
 export function networkTraces(model: DiagramModel, boxes: Map<string, Box>, opts: TraceOptions = {}): Traces {
@@ -93,7 +95,7 @@ export function networkTraces(model: DiagramModel, boxes: Map<string, Box>, opts
       xs.push(fx);
       const inside = feed.y > g.y; // the home gateway sits inside its group, above the bus
       wires.push({
-        id: `feed:${bus.group}`, a: end(feed), b: { x: fx, y: bus.y, dir: "up" }, edge: inside ? -1 : edge, edges: inside ? [] : [edge], ...link, zone: bus.zone,
+        id: `feed:${bus.group}`, a: end(feed), b: { x: fx, y: bus.y, dir: "up" }, edge: inside ? -1 : edge, edges: inside ? [] : [edge], ...link, zone: bus.zone, group: bus.group,
         band: inside ? undefined : [feed.y + STUB, g.y - STUB], pinned: pinned.has(feed.node),
       });
     }
@@ -112,13 +114,15 @@ export function networkTraces(model: DiagramModel, boxes: Map<string, Box>, opts
         edge: de, edges: de >= 0 ? [de] : [], ...link, zone: bus.zone, node: n.id, band, pinned: pinned.has(n.id),
       });
     }
-    if (xs.length) outBuses.push({ ...bus, x1: Math.min(...xs), x2: Math.max(...xs), edge });
+    // A home network's bus carries each gateway → host link; an isolated network's, the router → group link.
+    const carried = edge >= 0 ? [edge] : members.map((m) => dropEdge.get(m.id)).filter((i): i is number => i !== undefined);
+    if (xs.length) outBuses.push({ ...bus, x1: Math.min(...xs), x2: Math.max(...xs), edge, edges: carried });
   }
 
   const sideRoutes = flowWires(model, boxes, ports, buses, opts, wires);
   const routes = route(wires);
   const traces: Trace[] = wires.map((w) => ({
-    id: w.id, edge: w.edge, edges: w.edges, kind: w.kind, zone: w.zone, vpn: w.vpn, last: w.last, node: w.node, route: routes.get(w.id)!,
+    id: w.id, edge: w.edge, edges: w.edges, kind: w.kind, zone: w.zone, vpn: w.vpn, last: w.last, node: w.node, group: w.group, route: routes.get(w.id)!,
   }));
   return { traces: [...traces, ...sideRoutes], buses: outBuses, ports };
 }

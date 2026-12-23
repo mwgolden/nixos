@@ -295,6 +295,8 @@ td.wrap { white-space: normal; }
 .graph-minimap .mini-group.group-lan { --zone: var(--zone-lan); }
 .graph-minimap .mini-group.group-dmz { --zone: var(--zone-dmz); }
 .graph-minimap .mini-node { fill: var(--muted); opacity: 0.5; }
+.graph-minimap .mini-trace { fill: none; stroke: var(--zone); stroke-width: 1; opacity: 0.8; }
+.graph-minimap .mini-trace:not(.kind-link) { stroke: var(--edge-flow); stroke-width: 0.6; opacity: 0.5; }
 .graph-minimap .mini-view { fill: none; stroke: var(--accent); stroke-width: 1.5; }
 @media (max-width: 600px) { .graph-minimap { display: none; } }
 
