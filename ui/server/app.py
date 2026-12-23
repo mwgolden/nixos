@@ -183,7 +183,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     logins = logins or Logins(pathlib.Path(root) / "ui-state" / "logins.log")
     networks = Networks(root)
     # What acts on Proxmox uses the selected release's site settings, as
-    # the runs do (docs/plans/NIXOS-TEMPLATES.md, 3.1), read again when
+    # the runs do (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1), read again when
     # another release is selected.
     settings = LiveSettings(root, lambda: selected_dir(root))
     if proxmox is None:

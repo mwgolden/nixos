@@ -1,4 +1,4 @@
-"""The Site settings page (docs/plans/NIXOS-TEMPLATES.md, 3.8): the network
+"""The Site settings page (docs/plans/completed/NIXOS-TEMPLATES.md, 3.8): the network
 repository branch's site/proxmox.yaml as a form from its schema
 (proxmox/schema/site-proxmox.json), each value marked "site" (set in the
 file) or "default" (proxmox/defaults.yaml), and site/templates.yaml's

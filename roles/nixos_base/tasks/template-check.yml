@@ -1,5 +1,5 @@
 # What the VM runs against the template its file asks for
-# (docs/plans/NIXOS-TEMPLATES.md, 3.6): reads /etc/nixos/nixpkgs.json and
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.6): reads /etc/nixos/nixpkgs.json and
 # nixos-version, and branches only on template_deploy_action's answer
 # (plugins/filter/nixos_templates.py):
 #

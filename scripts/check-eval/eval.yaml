@@ -1,7 +1,7 @@
 # A network that is never deployed: one host of each type, so that
 # scripts/check-eval.sh can render every role's NixOS files without a VM
 # and evaluate them against a template's nixpkgs
-# (docs/plans/NIXOS-TEMPLATES.md, 3.9). Each host turns on what its type can
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.9). Each host turns on what its type can
 # do, so that as much of its Nix as possible is evaluated.
 network:
   name: eval

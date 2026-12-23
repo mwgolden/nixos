@@ -9,7 +9,7 @@
   ansible.builtin.include_tasks: mac-check.yml
 
 # Before anything on the VM is written: does it run what its file asks
-# for? Stops this host if not (docs/plans/NIXOS-TEMPLATES.md, 3.6).
+# for? Stops this host if not (docs/plans/completed/NIXOS-TEMPLATES.md, 3.6).
 - name: Compare what the VM runs with its template
   ansible.builtin.include_tasks: template-check.yml
 

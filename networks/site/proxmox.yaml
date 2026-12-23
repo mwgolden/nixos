@@ -1,6 +1,6 @@
 # This site's Proxmox: the values that differ from proxmox/defaults.yaml in
 # the code, which this file overrides key by key. Checked against
-# proxmox/schema/site-proxmox.json (docs/plans/NIXOS-TEMPLATES.md, 3.1).
+# proxmox/schema/site-proxmox.json (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1).
 # Written by scripts/site-settings-init from proxmox/vars.yaml.
 
 api_host: proxmox.home.lan

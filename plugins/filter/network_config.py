@@ -137,7 +137,7 @@ ADMIN_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 # The web UI's machine is nixlab.home.arpa (docs/plans/HOME-CORE.md, 2.2):
 # no network may be named nixlab, whose domain that would be, or use it.
 RESERVED_NETWORK_NAMES = {"nixlab"}
-# Folders beside the network files (docs/plans/NIXOS-TEMPLATES.md, 3.1;
+# Folders beside the network files (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1;
 # docs/plans/completed/APP-SETTINGS.md). Only top-level *.yaml files are
 # network files, so neither is ever read as one; a network of the same
 # name would only be confusing.
@@ -256,7 +256,7 @@ def app_settings_catalogues(kind):
 def app_settings_catalogue(kind, release=None):
     """(catalogue, release it is for, exact): the catalogue for a host on
     release, else the newest one, which exact=False says
-    (docs/plans/NIXOS-TEMPLATES.md, 3.9). (None, None, True) when the type
+    (docs/plans/completed/NIXOS-TEMPLATES.md, 3.9). (None, None, True) when the type
     has none."""
     catalogues = app_settings_catalogues(kind)
     if not catalogues:
@@ -629,7 +629,7 @@ class _Checker:
         # nixlab_settings loads it, so template: names can be checked; or,
         # where only IDs matter, one template's VM ID or a list of them.
         # No host may have a template's ID or VM name, or a scratch ID:
-        # scratch_vm_ids, {setting name: VM ID} (docs/plans/NIXOS-TEMPLATES.md,
+        # scratch_vm_ids, {setting name: VM ID} (docs/plans/completed/NIXOS-TEMPLATES.md,
         # 3.7 and 3.11).
         self.errors = []
         self.scratch_vm_ids = {v: k for k, v in sorted((scratch_vm_ids or {}).items(), reverse=True)
@@ -705,7 +705,7 @@ class _Checker:
                     used.add(name)
         for name in sorted(set(self.declared_templates) - used):
             self.warn("site/templates.yaml", f"template {name} has no hosts. Nothing asks for it; "
-                                             "it can be retired once no VM runs it (docs/plans/NIXOS-TEMPLATES.md, 6).")
+                                             "it can be retired once no VM runs it (docs/plans/completed/NIXOS-TEMPLATES.md, 6).")
 
     def unique(self, seen, value, where, what):
         if value in seen:
@@ -1919,7 +1919,7 @@ def template_changes(old_configs, new_configs, old_templates, new_templates):
     """The hosts whose template a change of network files or of
     site/templates.yaml changes: [{host, old, new}], sorted by host ID.
     Hosts that are new, or removed, aren't changes. Each change needs a
-    move (docs/plans/NIXOS-TEMPLATES.md, 3.3 and 4)."""
+    move (docs/plans/completed/NIXOS-TEMPLATES.md, 3.3 and 4)."""
     before = resolved_templates(old_configs, old_templates)
     after = resolved_templates(new_configs, new_templates)
     return [{"host": h, "old": before[h], "new": after[h]}
@@ -1975,7 +1975,7 @@ def _templates_module():
 
 
 def template_proxmox_errors(network_configs, vms, templates, allow_unchecked=False):
-    """The template checks that need Proxmox (docs/plans/NIXOS-TEMPLATES.md,
+    """The template checks that need Proxmox (docs/plans/completed/NIXOS-TEMPLATES.md,
     3.7 and 3.11). templates: site/templates.yaml's data.
 
     - every template a host not created yet resolves to exists, is a
@@ -2275,7 +2275,7 @@ def network_config_inventory(network_configs):
       network  the network it belongs to
       template the template it asks for: its own template:, else its
                network's, else None for the site's default
-               (nixos_templates.resolve, docs/plans/NIXOS-TEMPLATES.md 3.3)
+               (nixos_templates.resolve, docs/plans/completed/NIXOS-TEMPLATES.md 3.3)
       zone     "lan" or "dmz": which of its network's bridges it is on.
                Routers are "lan".
       attach   where its first network card (net0, ens18) sits: the bridge,
@@ -2664,7 +2664,7 @@ def recorded_address(description):
 
 DNS_RE = re.compile(r"^nixlab-dns: (\S+)$", re.M)
 # What a VM runs, as a deploy records it after each switch
-# (docs/plans/NIXOS-TEMPLATES.md, 3.4): rev is channel:<rev> for a host
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4): rev is channel:<rev> for a host
 # adopted but not pinned yet.
 NIXPKGS_RE = re.compile(r"^nixpkgs: template=(\S+) release=(\S+) rev=(\S+)$", re.M)
 
@@ -2700,14 +2700,14 @@ def _set_line(description, pattern, line):
 
 def record_nixpkgs(description, template, release, rev, pinned=True):
     """The VM's notes with its nixpkgs: line set to what it now runs
-    (docs/plans/NIXOS-TEMPLATES.md, 3.4), keeping every other line. rev is
+    (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4), keeping every other line. rev is
     the pin's, or the channel's revision (written channel:<rev>) for a host
     adopted but not pinned yet."""
     shown = rev if pinned else f"channel:{rev}"
     return _set_line(description or "", NIXPKGS_RE, f"nixpkgs: template={template} release={release} rev={shown}")
 
 
-# A host's last template move (docs/plans/NIXOS-TEMPLATES.md, 4.3, step 6).
+# A host's last template move (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3, step 6).
 MOVED_RE = re.compile(r"^nixlab-moved: from=(\S+) to=(\S+) date=(\S+) snapshot=(\S+)$", re.M)
 
 
@@ -3216,7 +3216,7 @@ def network_config_deploy_order(inventory, network, relations=None):
 
 def network_config_move_order(inventory, network, relations=None):
     """IDs of a network's hosts in the order to move or update them
-    (docs/plans/NIXOS-TEMPLATES.md, 4.4): the deploy order reversed, so
+    (docs/plans/completed/NIXOS-TEMPLATES.md, 4.4): the deploy order reversed, so
     hosts nothing on the network depends on come first, then the hosts
     they depend on, the network's openbao host late and its router last.
     While the router reboots the whole network is cut off, the deploy's own
@@ -3485,7 +3485,7 @@ def openbao_read_tokens(inventory, network):
 # of tag are ever changed; any others on a VM are kept.
 OWNER_TAG = "nixlab"
 # A template's VM (or a build of one) and a template check's scratch VM
-# (docs/plans/NIXOS-TEMPLATES.md, 3.11): never pruned or destroyed with a
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11): never pruned or destroyed with a
 # network, whatever else they are tagged.
 TEMPLATE_VM_TAGS = {"nixlab-template", "nixlab-template-check"}
 
@@ -3496,7 +3496,7 @@ def _tags(value):
 
 
 # The project's kinds of tag. tpl-<template> says which template a VM
-# runs, written after each switch (docs/plans/NIXOS-TEMPLATES.md, 3.4).
+# runs, written after each switch (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4).
 TAG_PREFIXES = ("net-", "type-", "tpl-")
 
 

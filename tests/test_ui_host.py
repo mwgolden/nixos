@@ -104,7 +104,7 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(ui_host.ui_host_errors([], [], 110, "x"), ["ui-host/settings.yaml must be a mapping of settings."])
 
     def test_template(self):
-        # docs/plans/NIXOS-TEMPLATES.md, 3.13: a declared name, else the default.
+        # docs/plans/completed/NIXOS-TEMPLATES.md, 3.13: a declared name, else the default.
         templates = {"default": "nixos-2605", "templates": {"nixos-2605": {"vm_id": 110}, "nixos-2611": {"vm_id": 9011}}}
         files = network_files()
         check = lambda s: ui_host.ui_host_errors(s, files, [110, 9011], "192.168.1.10", None, templates)
@@ -129,7 +129,7 @@ class TestSettings(unittest.TestCase):
 
 
 class TestDataDisk(unittest.TestCase):
-    """The data disk for /var/lib/nixlab (docs/plans/NIXOS-TEMPLATES.md, 3.12, F2.1)."""
+    """The data disk for /var/lib/nixlab (docs/plans/completed/NIXOS-TEMPLATES.md, 3.12, F2.1)."""
 
     def test_defaults(self):
         self.assertEqual(ui_host.ui_host_data_disk(SETTINGS, "tpl-store"),
@@ -425,7 +425,7 @@ class TestInstall(unittest.TestCase):
 
     def test_a_folders_site_files_come_too(self):
         """site/ beside the network files is part of the first commit
-        (docs/plans/NIXOS-TEMPLATES.md, F4.4)."""
+        (docs/plans/completed/NIXOS-TEMPLATES.md, F4.4)."""
         (self.nets / "site").mkdir()
         (self.nets / "site" / "proxmox.yaml").write_text("api_host: pve.example\n")
         result = self.install(self.nets, self.boot)

@@ -22,7 +22,7 @@
 # nixpkgs, fetched here once and checked against the pin's hash: the fetch
 # prints a store path only if the hash matches. That path, never a URL,
 # goes to the build and the switch as -I nixpkgs=, so both see the same
-# source (docs/plans/NIXOS-TEMPLATES.md, 3.4). Without the file, the VM
+# source (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4). Without the file, the VM
 # builds against its channel, as before.
 - name: Read the VM's nixpkgs pin
   ansible.builtin.slurp:
@@ -55,7 +55,7 @@
          if nixos_base_switch_pin.content is defined else [] }}
 
 # A move switches to the system its build-only run made, on the same
-# address (docs/plans/NIXOS-TEMPLATES.md, 4.3).
+# address (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3).
 - name: Require a move to keep {{ vm.name }}'s address
   ansible.builtin.assert:
     that: connect.ip == final.ip
@@ -258,7 +258,7 @@
   when: notes_new != notes_old
 
 # What it runs now: the nixpkgs: line in the notes and the tpl- tag
-# (docs/plans/NIXOS-TEMPLATES.md, 3.4). After the address, which writes the
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4). After the address, which writes the
 # notes as they were at the start of the run.
 # A template move records it after its checks pass (move-finish.yml).
 - name: Record what the VM runs

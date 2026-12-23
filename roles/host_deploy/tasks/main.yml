@@ -22,7 +22,7 @@
       become: false
 
 # The host's template: its own template:, else its network's, else the
-# site's default (docs/plans/NIXOS-TEMPLATES.md, 3.3 and 3.5).
+# site's default (docs/plans/completed/NIXOS-TEMPLATES.md, 3.3 and 3.5).
 - name: Resolve the {{ vm.name }} VM's template
   ansible.builtin.set_fact:
     host_deploy_template: "{{ nixlab_settings_loaded | nixlab_template(vm.template | default(none)) }}"

@@ -81,6 +81,6 @@ gitea_url: >-
 
 # Services stopped while a template move takes its snapshot, so the
 # snapshot holds their data as they left it on disk, then started again
-# (playbooks/tasks/move-snapshot.yml; docs/plans/NIXOS-TEMPLATES.md,
+# (playbooks/tasks/move-snapshot.yml; docs/plans/completed/NIXOS-TEMPLATES.md,
 # decision 5). Read from this file by the move, not from the role.
 gitea_move_quiesce: [gitea]

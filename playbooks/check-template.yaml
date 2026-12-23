@@ -1,4 +1,4 @@
-# Checks a built template (docs/plans/NIXOS-TEMPLATES.md, 3.11, step 4): a
+# Checks a built template (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11, step 4): a
 # linked clone of it at the check scratch ID (template_check_vm_id, 999)
 # boots at the template build address, runs the pinned release and
 # revision with its stateVersion and nothing failed, then builds a first

@@ -368,7 +368,7 @@
 
         # The folders beside the network files: each host's application
         # settings (docs/plans/completed/APP-SETTINGS.md), and the site's
-        # settings and templates (docs/plans/NIXOS-TEMPLATES.md, 3.1).
+        # settings and templates (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1).
         - name: Look for application settings and site settings
           ansible.builtin.stat:
             path: "{{ ui_host_networks_src }}/{{ item }}"

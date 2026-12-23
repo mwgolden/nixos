@@ -1,4 +1,4 @@
-"""Tests for plugins/filter/nixos_templates.py (docs/plans/NIXOS-TEMPLATES.md, F5.1).
+"""Tests for plugins/filter/nixos_templates.py (docs/plans/completed/NIXOS-TEMPLATES.md, F5.1).
 
     .venv/bin/python -m unittest tests.test_nixos_templates
 """

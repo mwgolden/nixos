@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Writes site/proxmox.yaml and site/templates.yaml into the network folder
-# from an old proxmox/vars.yaml and flake.lock (docs/plans/NIXOS-TEMPLATES.md,
+# from an old proxmox/vars.yaml and flake.lock (docs/plans/completed/NIXOS-TEMPLATES.md,
 # 3.1, stories F4.3 and F5.6). Never commits, and never overwrites a file that
 # differs. The code has no vars.yaml any more: take one from git.
 #

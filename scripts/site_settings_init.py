@@ -1,5 +1,5 @@
 """Writes a site's settings files from a proxmox/vars.yaml from before they
-existed (docs/plans/NIXOS-TEMPLATES.md, 3.1 and stories F4.3, F5.6). The
+existed (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1 and stories F4.3, F5.6). The
 code no longer has one; take it from an old checkout, or from git:
 
     git show 9b51485:proxmox/vars.yaml > /tmp/vars.yaml
@@ -29,11 +29,11 @@ import nixlab_settings  # noqa: E402
 PROXMOX_HEADER = """\
 # This site's Proxmox: the values that differ from proxmox/defaults.yaml in
 # the code, which this file overrides key by key. Checked against
-# proxmox/schema/site-proxmox.json (docs/plans/NIXOS-TEMPLATES.md, 3.1).
+# proxmox/schema/site-proxmox.json (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1).
 # Written by scripts/site-settings-init from proxmox/vars.yaml.
 """
 TEMPLATES_HEADER = """\
-# This site's NixOS templates (docs/plans/NIXOS-TEMPLATES.md, 3.1). A host
+# This site's NixOS templates (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1). A host
 # uses its own template:, else its network's, else default. Checked against
 # proxmox/schema/site-templates.json. scripts/template-pin prints a pin.
 # Written by scripts/site-settings-init from proxmox/vars.yaml and flake.lock.

@@ -1,4 +1,4 @@
-# The UI machine's own checks after a move or update (docs/plans/
+# The UI machine's own checks after a move or update (docs/plans/completed/
 # NIXOS-TEMPLATES.md, 3.13): its service, its HTTPS login page, and the
 # network repository's state. Included by move-verify.yml as
 # move_verify_more; sets move_more_problems, a list. Changes nothing. Runs

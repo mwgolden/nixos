@@ -11,7 +11,7 @@ A playbook asks for locks with a play variable on its first play:
 
 An ISO in use (being uploaded, or a template being built from it) is never
 removed by a clean-up, and an ISO build doesn't stop network runs
-(docs/plans/NIXOS-TEMPLATES.md, 3.11, "Building the ISO").
+(docs/plans/completed/NIXOS-TEMPLATES.md, 3.11, "Building the ISO").
 
 and includes playbooks/tasks/lock.yml as that play's first task.
 

@@ -4,7 +4,7 @@
 # (docs/plans/completed/APP-SETTINGS.md, decision 11), from the
 # application's own reference in a template's pinned nixpkgs. Each release
 # has its own catalogue: a host is checked against its template's release's,
-# or the newest one until its release has one (docs/plans/NIXOS-TEMPLATES.md, 3.9).
+# or the newest one until its release has one (docs/plans/completed/NIXOS-TEMPLATES.md, 3.9).
 #
 #   scripts/app-settings-keys [--template <name>] gitea
 #   scripts/app-settings-keys monitoring     # Grafana

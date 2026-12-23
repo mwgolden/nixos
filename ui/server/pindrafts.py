@@ -1,4 +1,4 @@
-"""The daily pin check and its drafts (docs/plans/NIXOS-TEMPLATES.md, 3.10).
+"""The daily pin check and its drafts (docs/plans/completed/NIXOS-TEMPLATES.md, 3.10).
 
 For every template in the branch's site/templates.yaml, check() reads
 GitHub's comparison of the pin with its branch (freshness.Freshness, asked

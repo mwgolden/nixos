@@ -4,7 +4,7 @@
 
 let
   # The template's nixpkgs pin, when the VM has one (/etc/nixos/nixpkgs.json,
-  # written by its first deploy or a pinning run: docs/plans/NIXOS-TEMPLATES.md,
+  # written by its first deploy or a pinning run: docs/plans/completed/NIXOS-TEMPLATES.md,
   # 3.4). Without it, the VM builds against its channel, as before.
   pin = if builtins.pathExists ./nixpkgs.json then lib.importJSON ./nixpkgs.json else null;
   # The same fetch the deploy runs before building, so both find one store

@@ -1,5 +1,5 @@
 # Records what the VM now runs, after a successful switch
-# (docs/plans/NIXOS-TEMPLATES.md, 3.4, "The record"):
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4, "The record"):
 #
 #   - a nixpkgs: line in its Proxmox notes: template=<name> release=<release>
 #     rev=<rev>, where rev is the pin's when /etc/nixos/nixpkgs.json exists,

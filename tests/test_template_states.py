@@ -1,5 +1,5 @@
 """What builds and checks record on a template's VM, and the states read
-from it (docs/plans/NIXOS-TEMPLATES.md, 3.11; F10).
+from it (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11; F10).
 
     .venv/bin/python -m unittest discover -s tests -p test_template_states.py
 """

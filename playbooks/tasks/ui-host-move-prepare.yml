@@ -1,4 +1,4 @@
-# The UI machine's move or update, before its build (docs/plans/
+# The UI machine's move or update, before its build (docs/plans/completed/
 # NIXOS-TEMPLATES.md, 3.13 and 4.3, step 1, on the machine): the MAC check,
 # no unfinished move, and what the run does, judged from the machine's own
 # record against the template in its settings. The checks that need only

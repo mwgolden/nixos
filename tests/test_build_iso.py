@@ -1,5 +1,5 @@
 """scripts/build-iso and bootstrap.sh --template, with a stub nix
-(docs/plans/NIXOS-TEMPLATES.md, F5.3).
+(docs/plans/completed/NIXOS-TEMPLATES.md, F5.3).
 
     .venv/bin/python -m unittest tests.test_build_iso
 """

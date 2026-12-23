@@ -1,4 +1,4 @@
-# Rebuilds a template that may be in use (docs/plans/NIXOS-TEMPLATES.md,
+# Rebuilds a template that may be in use (docs/plans/completed/NIXOS-TEMPLATES.md,
 # 3.11, "Rebuilding a template"), through bootstrap.sh --rebuild:
 #
 #   1. build into the build scratch ID (template_build_vm_id, 998) and check

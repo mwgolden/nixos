@@ -11,7 +11,7 @@ import re
 KEYS = {"vm_id", "name", "ip", "network", "cores", "memory_mb", "storage", "data_disk", "admin_key_files",
         "networks_from", "bootstrap_from", "template"}
 DATA_DISK_KEYS = {"size_gb", "storage"}
-# The data disk that holds /var/lib/nixlab (docs/plans/NIXOS-TEMPLATES.md, 3.12).
+# The data disk that holds /var/lib/nixlab (docs/plans/completed/NIXOS-TEMPLATES.md, 3.12).
 DATA_DISK_SIZE_GB = 60
 DATA_DISK_SERIAL = "nixlab-data"
 REQUIRED = ("vm_id", "name", "ip", "network", "admin_key_files")
@@ -164,7 +164,7 @@ def ui_host_data_disk(settings, storage_default):
 
 def ui_host_state_action(found):
     """Where the UI machine's state (/var/lib/nixlab) is, and what to do
-    about it (docs/plans/NIXOS-TEMPLATES.md, 3.12): {action, reason, files}.
+    about it (docs/plans/completed/NIXOS-TEMPLATES.md, 3.12): {action, reason, files}.
 
     found: what the playbook found on the machine:
       device   the data disk's device (the by-id link resolved), '' if
@@ -251,7 +251,7 @@ def ui_host_vm(settings, network_files, bridge_default):
     return {
         "vm": {"name": settings["name"], "vm_id": int(settings["vm_id"]),
                "dns_name": f"{settings['name']}.home.arpa",
-               # None: the site's default (docs/plans/NIXOS-TEMPLATES.md, 3.13).
+               # None: the site's default (docs/plans/completed/NIXOS-TEMPLATES.md, 3.13).
                "template": settings.get("template") or None},
         "final": {"ip": str(settings["ip"]), "bridge": net.get("bridge") or bridge_default,
                   "via_router": "", "network": settings["network"], "prefix_length": prefix,

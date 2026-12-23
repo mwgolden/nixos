@@ -28,6 +28,6 @@
   ansible.builtin.import_playbook: scripts/install-nix.yaml
 
 # A new build is unchecked until a clone of it boots and builds against its
-# pin (docs/plans/NIXOS-TEMPLATES.md, 3.11, step 4).
+# pin (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11, step 4).
 - name: Check the new template
   ansible.builtin.import_playbook: ../playbooks/check-template.yaml

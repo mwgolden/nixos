@@ -1,5 +1,5 @@
 """Tests for the code's defaults (proxmox/defaults.yaml) and the site
-files' schemas (proxmox/schema/), docs/plans/NIXOS-TEMPLATES.md 3.1.
+files' schemas (proxmox/schema/), docs/plans/completed/NIXOS-TEMPLATES.md 3.1.
 
     .venv/bin/python -m unittest tests.test_site_settings
 """
@@ -154,7 +154,7 @@ class Loader(unittest.TestCase):
 
     def test_scratch_ids_default_and_must_be_clear(self):
         # F6.2: no template on a scratch ID, the two scratch IDs differ, and
-        # templates don't share IDs or VM names (docs/plans/NIXOS-TEMPLATES.md, 3.7, 3.11).
+        # templates don't share IDs or VM names (docs/plans/completed/NIXOS-TEMPLATES.md, 3.7, 3.11).
         self.write(SITE)
         self.write(TEMPLATES_DATA, "templates.yaml")
         loaded = self.load()

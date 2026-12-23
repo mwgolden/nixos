@@ -1,6 +1,6 @@
 # Uploads one installer ISO to Proxmox's ISO storage (bootstrap.sh
 # --upload-only build/<iso>), sharing the iso lock so a clean-up can't
-# remove it meanwhile (docs/plans/NIXOS-TEMPLATES.md, 3.11). Passes:
+# remove it meanwhile (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11). Passes:
 #   installer_iso   local path of the ISO
 
 - name: Lock the ISOs (shared)

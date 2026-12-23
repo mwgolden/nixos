@@ -1,6 +1,6 @@
 # Loads the project's settings: proxmox/defaults.yaml in the code, then
 # site/proxmox.yaml and site/templates.yaml beside the network files
-# (plugins/filter/nixlab_settings.py, docs/plans/NIXOS-TEMPLATES.md 3.1).
+# (plugins/filter/nixlab_settings.py, docs/plans/completed/NIXOS-TEMPLATES.md 3.1).
 # Import it as the first task of every play that needs them:
 #
 #   - ansible.builtin.import_tasks: tasks/settings.yml            # playbooks/

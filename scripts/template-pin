@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prints a template's nixpkgs: block, for site/templates.yaml
-# (docs/plans/NIXOS-TEMPLATES.md, 3.2): the branch head, or the commit given.
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.2): the branch head, or the commit given.
 #
 #   scripts/template-pin nixos-26.11
 #   scripts/template-pin nixos-26.05 <rev>

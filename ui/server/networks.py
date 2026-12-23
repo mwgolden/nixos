@@ -467,7 +467,7 @@ class Networks:
     def _template_changes(self, name, text):
         """(warnings, [{host, old, new}]) for the hosts whose template the
         unsaved text changes from the file on disk: each needs a move
-        (docs/plans/NIXOS-TEMPLATES.md, 3.3)."""
+        (docs/plans/completed/NIXOS-TEMPLATES.md, 3.3)."""
         path = self.dir / f"{name}.yaml"
         if not path.is_file():
             return [], []

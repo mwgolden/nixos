@@ -1,4 +1,4 @@
-"""Tests for scripts/template-pin (docs/plans/NIXOS-TEMPLATES.md, F5.2),
+"""Tests for scripts/template-pin (docs/plans/completed/NIXOS-TEMPLATES.md, F5.2),
 with stubs in place of git and nix.
 
     .venv/bin/python -m unittest tests.test_template_pin

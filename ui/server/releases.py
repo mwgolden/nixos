@@ -220,7 +220,7 @@ class Releases:
 
     def committed_site_texts(self, commit="HEAD"):
         """name -> text of the site files at commit, site/proxmox.yaml and
-        site/templates.yaml (docs/plans/NIXOS-TEMPLATES.md, 3.1); None for
+        site/templates.yaml (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1); None for
         one the commit doesn't have."""
         names = set((self.repo.git("ls-tree", "--name-only", commit, "--", "site/") or "").splitlines())
         return {n: self.repo.git("show", f"{commit}:site/{n}", strip=False) if f"site/{n}" in names else None

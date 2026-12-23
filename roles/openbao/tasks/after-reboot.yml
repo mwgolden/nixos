@@ -1,7 +1,7 @@
 # After a template move reboots the VM (playbooks/tasks/move-switch.yml),
 # or its rollback does: a reboot seals OpenBao, and the role's own restart
 # handling ran before the reboot. Unseals it with the keys in secrets/
-# (docs/plans/NIXOS-TEMPLATES.md, 4.3, step 4). Runs on the VM.
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3, step 4). Runs on the VM.
 
 # Usually read by prepare.yml earlier in the run. A rollback may come
 # without it.

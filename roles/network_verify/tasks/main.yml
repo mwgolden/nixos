@@ -201,7 +201,7 @@
          if verify_ca_instance else '' }}
   block:
     # stateVersion can't be newer than the release the VM runs
-    # (docs/plans/NIXOS-TEMPLATES.md, 3.4): that means the file was edited.
+    # (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4): that means the file was edited.
     - name: Read the stateVersion and the release
       ansible.builtin.shell:
         cmd: |

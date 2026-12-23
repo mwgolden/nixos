@@ -1,5 +1,5 @@
 # Removes installer ISOs no longer needed, from build/ and from Proxmox's
-# ISO storage (docs/plans/NIXOS-TEMPLATES.md, 3.11, decision 18). For each
+# ISO storage (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11, decision 18). For each
 # template it keeps the newest ISO for its current pin and the one its VM
 # was built from; it never touches a file that isn't nixos-installer-*.iso.
 # bootstrap.sh runs it after each ISO build and with --clean, then collects

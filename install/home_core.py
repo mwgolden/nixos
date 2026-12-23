@@ -217,7 +217,7 @@ def render_home(example_text, s):
 
 def site_texts(s):
     """site/proxmox.yaml and site/templates.yaml for the network repository
-    (docs/plans/NIXOS-TEMPLATES.md, 3.1), as scripts/site-settings-init
+    (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1), as scripts/site-settings-init
     writes them: the Proxmox and the template build address from the
     settings, the default template pinned to flake.lock's nixpkgs."""
     import yaml

@@ -373,7 +373,7 @@ class NetworksApi(UiTestCase):
         self.assertEqual(path.read_text(), before)
 
     def test_validate_checks_template_names_against_the_site(self):
-        # docs/plans/NIXOS-TEMPLATES.md, 3.3: template: names one in site/templates.yaml.
+        # docs/plans/completed/NIXOS-TEMPLATES.md, 3.3: template: names one in site/templates.yaml.
         path = self.repo / "networks" / "lab.yaml"
         text = path.read_text().replace("network:\n", "network:\n  template: nixos-2611\n", 1)
         data = self.client.post("/api/validate", json={"name": "lab", "text": text}, headers=ORIGIN).json()

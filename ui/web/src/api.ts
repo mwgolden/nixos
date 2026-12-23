@@ -340,7 +340,7 @@ export interface TemplateCard {
   pin_draft?: PinDraft | null;
 }
 
-/** An installer ISO (docs/plans/NIXOS-TEMPLATES.md, 3.11, "ISO states"). */
+/** An installer ISO (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11, "ISO states"). */
 export interface IsoInfo {
   name: string;
   template: string; // from its record or its name; "" when neither says
@@ -354,7 +354,7 @@ export interface IsoInfo {
   kept: string | null; // why a clean-up keeps it
 }
 
-/** How current a template is (docs/plans/NIXOS-TEMPLATES.md, 3.10). */
+/** How current a template is (docs/plans/completed/NIXOS-TEMPLATES.md, 3.10). */
 export interface TemplateFreshness {
   pin_date: string | null;
   pin_age_days: number | null;

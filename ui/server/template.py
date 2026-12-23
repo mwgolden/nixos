@@ -1,4 +1,4 @@
-"""The Templates page (docs/plans/NIXOS-TEMPLATES.md, 3.8): one card per
+"""The Templates page (docs/plans/completed/NIXOS-TEMPLATES.md, 3.8): one card per
 declared template, with its state, pin, Proxmox VM, the hosts that run it
 and the hosts whose files ask for it; the installer ISOs on hand; and
 bootstrap.sh's prerequisite checks. Also the guards that a build, rebuild
@@ -322,7 +322,7 @@ class Template:
             return None  # a build that stopped partway: building again replaces it
         if not force and not rebuild:
             return f"VM {vm_id} ({vm['name']}) already exists. Rebuilding it replaces it."
-        # Per storage (docs/plans/NIXOS-TEMPLATES.md, 3.11): on LVM-thin a
+        # Per storage (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11): on LVM-thin a
         # linked clone stands on its own once made, so a rebuild is allowed
         # (the run asks for the template's name to be typed); on storage
         # that records a parent, Proxmox won't delete a template whose base

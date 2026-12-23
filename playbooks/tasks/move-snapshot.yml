@@ -1,4 +1,4 @@
-# A template move's step 3 (docs/plans/NIXOS-TEMPLATES.md, 4.3): a
+# A template move's step 3 (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3): a
 # disk-only Proxmox snapshot of the VM, after its build and before its
 # switch. Runs on the VM, after move-build.yml in an earlier play (facts
 # move_template, move, nixos_base_build_result carry over).

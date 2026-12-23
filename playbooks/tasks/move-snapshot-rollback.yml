@@ -1,5 +1,5 @@
 # Rolls a host back to the snapshot a template move took
-# (docs/plans/NIXOS-TEMPLATES.md, 4.3, step 7): move-template.yaml
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3, step 7): move-template.yaml
 # -e rollback_snapshot=<name>. Never automatic: it throws away everything
 # the VM wrote since the snapshot. Runs for one host added by
 # network_config's inventory.yml, with the settings loaded.

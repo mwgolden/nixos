@@ -2,7 +2,7 @@
 # Build a NixOS template's installer ISO from its nixpkgs pin, upload it to
 # Proxmox and turn the template's VM (110 for nixos-2605) into a NixOS
 # template. The template comes from site/templates.yaml: --template, else
-# its default (docs/plans/NIXOS-TEMPLATES.md, 3.2).
+# its default (docs/plans/completed/NIXOS-TEMPLATES.md, 3.2).
 #
 # On a workstation the ISO is built in the project's Docker image (its nix
 # stage). With NIXLAB_NATIVE_NIX=1, as on the UI machine, which is NixOS, it
@@ -12,7 +12,7 @@
 #                       [--check | --iso-only | --upload-only <iso> | --from-iso <iso> [--allow-unknown] | --clean]
 #                       [-- <extra ansible-playbook args>]
 #
-# The stages (docs/plans/NIXOS-TEMPLATES.md, 3.11, "Building the ISO") can
+# The stages (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11, "Building the ISO") can
 # run one at a time: --iso-only builds the ISO (holding .locks/iso.lock
 # alone), --upload-only uploads one (sharing it), --from-iso builds the
 # template from one already built for its pin. After every ISO build, and
@@ -196,7 +196,7 @@ settings_python=python3
 installer_env="$("$settings_python" plugins/filter/nixlab_settings.py installer-env)" \
   || die "the settings have problems (above)"
 eval "$installer_env"
-# The template: its name, VM ID and nixpkgs pin (docs/plans/NIXOS-TEMPLATES.md, 3.2).
+# The template: its name, VM ID and nixpkgs pin (docs/plans/completed/NIXOS-TEMPLATES.md, 3.2).
 template_env="$("$settings_python" plugins/filter/nixos_templates.py template-env ${template:+"$template"})" \
   || die "no such template (above)"
 eval "$template_env"

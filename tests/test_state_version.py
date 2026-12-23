@@ -1,4 +1,4 @@
-"""state-version.nix (docs/plans/NIXOS-TEMPLATES.md, 3.4; stories F7.1-F7.3):
+"""state-version.nix (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4; stories F7.1-F7.3):
 written once with the template's release, or 26.05 on a VM from before the
 file; never overwritten; a VM without it that isn't on 26.05 stops.
 

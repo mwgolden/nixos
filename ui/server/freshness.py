@@ -1,5 +1,5 @@
 """How far each template's pin is behind its branch, from GitHub's public
-API (docs/plans/NIXOS-TEMPLATES.md, 3.10): GET /repos/NixOS/nixpkgs/
+API (docs/plans/completed/NIXOS-TEMPLATES.md, 3.10): GET /repos/NixOS/nixpkgs/
 compare/<rev>...<branch>, read-only and unauthenticated, cached for a day
 in ui-state/freshness.json. The count is the response's ahead_by (its
 commits list stops at 250); behind_since is the date of the first commit

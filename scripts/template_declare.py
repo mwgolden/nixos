@@ -1,4 +1,4 @@
-"""The check before a new template is declared (docs/plans/NIXOS-TEMPLATES.md,
+"""The check before a new template is declared (docs/plans/completed/NIXOS-TEMPLATES.md,
 3.11, step 1), for the web UI's New template...: pins the release branch's
 head, writes a draft of site/ with the template in it, and runs the
 evaluation check (scripts/check-eval.sh) against that draft. Nothing is

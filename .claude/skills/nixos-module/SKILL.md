@@ -24,7 +24,7 @@ Then `nixos_base` with `tasks_from: switch` ([switch.yml](../../../roles/nixos_b
 
 ## Releases
 
-There is no single channel. Each host builds against its template's nixpkgs (`site/templates.yaml`; `docs/plans/NIXOS-TEMPLATES.md`), and templates can be on different releases at once, such as `nixos-2605` and `nixos-2611`. So every role's Nix has to evaluate on **every release in use**.
+There is no single channel. Each host builds against its template's nixpkgs (`site/templates.yaml`; `docs/plans/completed/NIXOS-TEMPLATES.md`), and templates can be on different releases at once, such as `nixos-2605` and `nixos-2611`. So every role's Nix has to evaluate on **every release in use**.
 
 Where releases differ, write the difference in place, with `lib.versionAtLeast config.system.nixos.release "<release>"` and a comment saying why. Keep what older releases had, so their hosts' systems don't change. See `roles/gitea/templates/gitea.nix.j2`'s `DOMAIN`:
 

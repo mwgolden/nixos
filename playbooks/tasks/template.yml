@@ -1,4 +1,4 @@
-# Resolves the template to build or check (docs/plans/NIXOS-TEMPLATES.md,
+# Resolves the template to build or check (docs/plans/completed/NIXOS-TEMPLATES.md,
 # 3.1): -e template=<name>, else site/templates.yaml's default, with its
 # build settings filled in from the site's values and the code's defaults
 # (plugins/filter/nixos_templates.py). Import after tasks/settings.yml.
@@ -12,7 +12,7 @@
 
 # A rebuild (proxmox/rebuild.yaml, -e template_rebuild=true) builds and
 # checks into the build scratch ID first; the template's own VM is replaced
-# only afterwards (docs/plans/NIXOS-TEMPLATES.md, 3.11). nixlab_tpl then
+# only afterwards (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11). nixlab_tpl then
 # names the scratch VM, and target_vm_id / target_vm_name the template's.
 - name: Build into the scratch ID for a rebuild
   ansible.builtin.set_fact:

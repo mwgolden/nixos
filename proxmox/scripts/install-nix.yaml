@@ -125,7 +125,7 @@
       loop: [ssh-trust.nix, openbao-client.nix, pki-trust.nix, app-settings.nix]
 
     # The template's release, which every clone keeps as its stateVersion
-    # (docs/plans/NIXOS-TEMPLATES.md, 3.4). common.nix imports it.
+    # (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4). common.nix imports it.
     - name: Record the release as the stateVersion
       ansible.builtin.copy:
         dest: /mnt/etc/nixos/state-version.nix
@@ -275,7 +275,7 @@
         msg: "Installed system is up: NixOS {{ nixos_version.stdout }}"
 
     # The ISO was built from the template's pin, so the installed system
-    # must report it (docs/plans/NIXOS-TEMPLATES.md, 3.11, step 5).
+    # must report it (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11, step 5).
     - name: Read the installed nixpkgs revision
       ansible.builtin.command:
         cmd: nixos-version --revision
@@ -337,7 +337,7 @@
       changed_when: true
 
     # What was built, from which pin and ISO, by which run: the template's
-    # state is read from here (docs/plans/NIXOS-TEMPLATES.md, 3.11).
+    # state is read from here (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11).
     - name: Read the template VM's notes
       community.proxmox.proxmox_vm_info:
         node: "{{ proxmox_node }}"

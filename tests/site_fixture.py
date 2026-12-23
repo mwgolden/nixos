@@ -1,6 +1,6 @@
 """The site files for tests' scratch network folders: the fixtures'
 site/proxmox.yaml and site/templates.yaml, the same as this site's
-(docs/plans/NIXOS-TEMPLATES.md, 3.1). Playbooks and the loader refuse a
+(docs/plans/completed/NIXOS-TEMPLATES.md, 3.1). Playbooks and the loader refuse a
 network folder without them.
 """
 

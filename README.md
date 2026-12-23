@@ -309,7 +309,7 @@ The key variables are file paths. The Proxmox host, node and template build addr
 
 #### Site settings
 
-`site/proxmox.yaml` and `site/templates.yaml` sit beside the network files and are committed and released with them (docs/plans/NIXOS-TEMPLATES.md, 3.1). Each value overrides `proxmox/defaults.yaml`; the API host, node and template build address have no default. `install-home-core.sh` writes both. `scripts/template-pin <branch>` prints a template's `nixpkgs:` block. `validate-network.yaml` checks them with the network files.
+`site/proxmox.yaml` and `site/templates.yaml` sit beside the network files and are committed and released with them (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1). Each value overrides `proxmox/defaults.yaml`; the API host, node and template build address have no default. `install-home-core.sh` writes both. `scripts/template-pin <branch>` prints a template's `nixpkgs:` block. `validate-network.yaml` checks them with the network files.
 
 ## Building the template
 

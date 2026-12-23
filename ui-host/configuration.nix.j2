@@ -18,7 +18,7 @@
 {% if ui_host_state_on_data_disk | default(false) %}
 #
 # {{ ui_host_home }} is the data disk (serial nixlab-data), so the root disk
-# stays the template's (docs/plans/NIXOS-TEMPLATES.md, 3.12).
+# stays the template's (docs/plans/completed/NIXOS-TEMPLATES.md, 3.12).
 {% endif %}
 {% if ui_host_tls %}
 #
@@ -245,7 +245,7 @@ in
   };
 {% endif %}
 
-  # The daily pin check (docs/plans/NIXOS-TEMPLATES.md, 3.10): compares
+  # The daily pin check (docs/plans/completed/NIXOS-TEMPLATES.md, 3.10): compares
   # each template's pin with its branch on GitHub and, when it's behind,
   # writes a draft of the new pin to ${home}/pin-drafts for the Templates
   # page. It never commits, releases or deploys. Run it now with

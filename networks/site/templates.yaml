@@ -1,4 +1,4 @@
-# This site's NixOS templates (docs/plans/NIXOS-TEMPLATES.md, 3.1). A host
+# This site's NixOS templates (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1). A host
 # uses its own template:, else its network's, else default. Checked against
 # proxmox/schema/site-templates.json. scripts/template-pin prints a pin.
 # Written by scripts/site-settings-init from proxmox/vars.yaml and flake.lock.

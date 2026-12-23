@@ -1,5 +1,5 @@
 # Removes the UI machine's old state, /var/lib/nixlab.pre-data-disk, left
-# by the move to its data disk (docs/plans/NIXOS-TEMPLATES.md, 3.12, story
+# by the move to its data disk (docs/plans/completed/NIXOS-TEMPLATES.md, 3.12, story
 # F2.7). Imported by playbooks/ui-host.yaml with
 # -e ui_host_remove_old_state=true, on the UI machine, with become: true,
 # after tasks/ui-host-state.yml.

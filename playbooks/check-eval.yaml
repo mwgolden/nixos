@@ -1,6 +1,6 @@
 # Renders the NixOS files of one stub host per type, as a deploy would
 # write them to /etc/nixos, without a VM or Proxmox: the first half of
-# scripts/check-eval.sh (docs/plans/NIXOS-TEMPLATES.md, 3.9), which then
+# scripts/check-eval.sh (docs/plans/completed/NIXOS-TEMPLATES.md, 3.9), which then
 # evaluates each one against a template's nixpkgs.
 #
 #   ansible-playbook playbooks/check-eval.yaml -e eval_dir=<folder> [-e template=<name>] [-e types=gitea,nats]

@@ -1,5 +1,5 @@
 # move-template.yaml -e network=<n> -e host=all -e nixos_update=true
-# (docs/plans/NIXOS-TEMPLATES.md, 4.4): every host on the network still
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 4.4): every host on the network still
 # behind its template's pin, one after another in network_config_move_order
 # (dependents first, the router last), each with the whole single-host run
 # (its own preflight, snapshot, checks and rollback), stopping at the

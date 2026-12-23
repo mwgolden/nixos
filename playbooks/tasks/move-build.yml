@@ -1,4 +1,4 @@
-# A template move's step 2 (docs/plans/NIXOS-TEMPLATES.md, 4.3): build
+# A template move's step 2 (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3): build
 # exactly what will be switched to, without switching. Runs on the VM after
 # move-preflight.yml, which set move_template and move, and refused a VM
 # where an earlier move stopped partway.

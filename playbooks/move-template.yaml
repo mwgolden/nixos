@@ -1,5 +1,5 @@
 # Moves one host to the template its file now asks for, in place
-# (docs/plans/NIXOS-TEMPLATES.md, section 4):
+# (docs/plans/completed/NIXOS-TEMPLATES.md, section 4):
 #
 #   source proxmox/.env
 #   ansible-playbook playbooks/move-template.yaml -e network=lab -e host=postgres

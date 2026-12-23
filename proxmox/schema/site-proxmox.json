@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "nixlab/site/proxmox",
   "title": "site/proxmox.yaml",
-  "description": "Facts about this site's Proxmox, beside its network files. Each value overrides proxmox/defaults.yaml; values without a default are required (docs/plans/NIXOS-TEMPLATES.md, 3.1).",
+  "description": "Facts about this site's Proxmox, beside its network files. Each value overrides proxmox/defaults.yaml; values without a default are required (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1).",
   "type": "object",
   "properties": {
     "api_host": {

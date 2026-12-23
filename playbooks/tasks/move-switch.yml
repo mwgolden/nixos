@@ -1,4 +1,4 @@
-# A template move's step 4 (docs/plans/NIXOS-TEMPLATES.md, 4.3): switch to
+# A template move's step 4 (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3): switch to
 # the system the build made, reboot, and run the role's after-reboot
 # steps. Runs on the VM, after move-snapshot.yml in an earlier play.
 #

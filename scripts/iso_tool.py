@@ -1,4 +1,4 @@
-"""Installer ISOs in build/ (docs/plans/NIXOS-TEMPLATES.md, 3.11, "Building
+"""Installer ISOs in build/ (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11, "Building
 the ISO"), for bootstrap.sh:
 
     iso_tool.py from-iso <iso> [--allow-unknown]

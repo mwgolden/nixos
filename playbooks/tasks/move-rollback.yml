@@ -1,4 +1,4 @@
-# A template move's step 7 (docs/plans/NIXOS-TEMPLATES.md, 4.3): something
+# A template move's step 7 (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3): something
 # failed once step 4 had started. Returns the VM to exactly the generation
 # step 2 recorded, puts /etc/nixos.pre-move back, reboots if the VM booted
 # the new system, runs the role's after-reboot steps, checks it again

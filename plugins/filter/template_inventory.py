@@ -1,6 +1,6 @@
 """Filters for playbooks/template-inventory.yaml: what NixOS each VM runs.
 
-Phase 0 of docs/plans/NIXOS-TEMPLATES.md records, for every host, the
+Phase 0 of docs/plans/completed/NIXOS-TEMPLATES.md records, for every host, the
 release and revision it runs, the revision and URL of its root channel, and
 its stateVersion, before anything about templates changes.
 
@@ -12,7 +12,7 @@ its stateVersion, before anything about templates changes.
 import json
 
 # The agent-developer network and its VMs are never touched from this
-# work, not even read (docs/plans/NIXOS-TEMPLATES.md, section 5).
+# work, not even read (docs/plans/completed/NIXOS-TEMPLATES.md, section 5).
 REFUSED_NETWORKS = ("agent-developer",)
 REFUSED_VM_IDS = range(301, 311)
 

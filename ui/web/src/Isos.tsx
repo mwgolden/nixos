@@ -1,6 +1,6 @@
 // Installer ISOs on the Templates page (ui/server/template.py, isos): each
 // with its state, and the ISO runs (ui/server/runs.py): upload, delete and
-// build a template from one (docs/plans/NIXOS-TEMPLATES.md, 3.11, "Building
+// build a template from one (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11, "Building
 // the ISO"). Operators build, upload, delete and clean up (decision 16);
 // building a template from an ISO is an admin's.
 

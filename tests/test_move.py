@@ -1,4 +1,4 @@
-"""A template move (docs/plans/NIXOS-TEMPLATES.md, section 4; feature F14):
+"""A template move (docs/plans/completed/NIXOS-TEMPLATES.md, section 4; feature F14):
 the preflight's decisions and that it changes nothing.
 
     .venv/bin/python -m unittest discover -s tests -p test_move.py

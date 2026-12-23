@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "nixlab/site/templates",
   "title": "site/templates.yaml",
-  "description": "This site's NixOS templates, each with its release, its nixpkgs pin and its Proxmox VM (docs/plans/NIXOS-TEMPLATES.md, 3.1).",
+  "description": "This site's NixOS templates, each with its release, its nixpkgs pin and its Proxmox VM (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1).",
   "type": "object",
   "properties": {
     "default": {

@@ -32,7 +32,7 @@
              | selectattr('vmid', 'equalto', nixlab_tpl.vm_id | int)
              | first | default(none) }}
 
-    # What is at the template's ID (docs/plans/NIXOS-TEMPLATES.md, 3.11,
+    # What is at the template's ID (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11,
     # "Failures"): nothing; a build that stopped partway (tagged
     # nixlab-template, not a template), replaced without asking; a template
     # build, replaced only with --force; or a VM without the tag, which
@@ -112,7 +112,7 @@
 
     # A build's VM is never treated as a host: never pruned, never counted
     # as a linked clone; tpl-<name> says which template it is
-    # (docs/plans/NIXOS-TEMPLATES.md, 3.11).
+    # (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11).
     - name: Tag the VM as template {{ nixlab_tpl.name }}
       ansible.builtin.uri:
         url: "https://{{ proxmox_api_host }}:8006/api2/json/nodes/{{ proxmox_node }}/qemu/{{ nixlab_tpl.vm_id }}/config"

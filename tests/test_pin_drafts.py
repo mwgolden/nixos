@@ -1,5 +1,5 @@
 """The daily pin check and its drafts (ui/server/pindrafts.py;
-docs/plans/NIXOS-TEMPLATES.md, 3.10 and section 10: the scheduled check
+docs/plans/completed/NIXOS-TEMPLATES.md, 3.10 and section 10: the scheduled check
 writes a draft and never commits)."""
 
 import datetime

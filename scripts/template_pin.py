@@ -1,4 +1,4 @@
-"""Prints the nixpkgs: block of a template (docs/plans/NIXOS-TEMPLATES.md,
+"""Prints the nixpkgs: block of a template (docs/plans/completed/NIXOS-TEMPLATES.md,
 3.2 and story F5.2): the release branch, a commit on it (its head by
 default), the source's NAR hash and the commit's UTC date.
 

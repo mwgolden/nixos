@@ -1,5 +1,5 @@
 # Moves the UI machine's state (/var/lib/nixlab) from its root disk to its
-# data disk, once (docs/plans/NIXOS-TEMPLATES.md, 3.12, stories F2.5 and
+# data disk, once (docs/plans/completed/NIXOS-TEMPLATES.md, 3.12, stories F2.5 and
 # F2.6). Imported by playbooks/ui-host.yaml on the UI machine, with become:
 # true, after its configuration was switched to and only when
 # tasks/ui-host-state.yml decided on a move: the state is on the root disk

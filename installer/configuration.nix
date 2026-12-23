@@ -6,7 +6,7 @@ let
   # bootstrap.sh sets this from the file in NIXOS_INSTALLER_PUBLIC_KEY.
   installerKey = builtins.getEnv "NIXOS_INSTALLER_AUTHORIZED_KEY";
   # The template build's address on the home LAN, from the site's settings
-  # (template_build in site/proxmox.yaml, docs/plans/NIXOS-TEMPLATES.md 3.1).
+  # (template_build in site/proxmox.yaml, docs/plans/completed/NIXOS-TEMPLATES.md 3.1).
   # bootstrap.sh sets these from `plugins/filter/nixlab_settings.py installer-env`.
   address = builtins.getEnv "NIXOS_INSTALLER_ADDRESS";
   prefixLength = builtins.getEnv "NIXOS_INSTALLER_PREFIX_LENGTH";

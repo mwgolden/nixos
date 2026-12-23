@@ -1,5 +1,5 @@
 # Removes template moves' snapshots (nixlab-pre-*) from a network's VMs
-# (docs/plans/NIXOS-TEMPLATES.md, 4.3 step 6 and decision 8). A move keeps
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3 step 6 and decision 8). A move keeps
 # its snapshot; nothing removes one automatically. Only move snapshots are
 # ever touched, and only on VMs the network file declares under that name.
 #

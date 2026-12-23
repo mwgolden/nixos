@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The daily pin check on a workstation (docs/plans/NIXOS-TEMPLATES.md, 3.10):
+# The daily pin check on a workstation (docs/plans/completed/NIXOS-TEMPLATES.md, 3.10):
 # compares each template's pin with its branch on GitHub and, when it's
 # behind, writes a draft of the new pin to ui-state/pin-drafts/ for the
 # Templates page. It never commits, releases or deploys. The UI machine

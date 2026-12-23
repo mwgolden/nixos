@@ -1,5 +1,5 @@
 # Finds where the UI machine's state (/var/lib/nixlab) is, and readies its
-# data disk (docs/plans/NIXOS-TEMPLATES.md, 3.12). Imported by
+# data disk (docs/plans/completed/NIXOS-TEMPLATES.md, 3.12). Imported by
 # playbooks/ui-host.yaml on the UI machine, with become: true, before its
 # configuration is installed. Sets:
 #   ui_host_state               ui_host_state_action's answer: none, move or stop

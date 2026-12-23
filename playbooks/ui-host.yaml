@@ -16,7 +16,7 @@
 # Then it creates the VM if it doesn't exist: a full clone of the template,
 # so a template rebuild can't break it, with no project tags, so
 # destroy-network and pruning never touch it. It gets a data disk for
-# /var/lib/nixlab (docs/plans/NIXOS-TEMPLATES.md, 3.12), which is mounted
+# /var/lib/nixlab (docs/plans/completed/NIXOS-TEMPLATES.md, 3.12), which is mounted
 # there once the state is on it (tasks/ui-host-state.yml). A machine whose
 # state is still on its root disk has it moved there once, with the UI
 # down for the copy (tasks/ui-host-move-state.yml); the old copy is kept
@@ -31,7 +31,7 @@
 # -e ui_host_bootstrap_from=<folder>).
 #
 # -e nixos_update=true and -e template_move=true run a template move's steps
-# (docs/plans/NIXOS-TEMPLATES.md, 3.13 and 4.3) on the existing machine:
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.13 and 4.3) on the existing machine:
 # preflight, a build without switching, a snapshot of both its disks with
 # the UI stopped, the switch and a reboot, the UI's own checks
 # (tasks/ui-host-verify.yml), and the automatic rollback to its generation
@@ -255,7 +255,7 @@
         proxmox_vm_cpu_type: "{{ nixlab_site.cpu_type }}"
         proxmox_vm_cores: "{{ ui_host.cores | default(nixlab_site.cores) }}"
         proxmox_vm_memory_mb: "{{ ui_host.memory_mb | default(nixlab_site.memory_mb) }}"
-        # /var/lib/nixlab's own disk (docs/plans/NIXOS-TEMPLATES.md, 3.12).
+        # /var/lib/nixlab's own disk (docs/plans/completed/NIXOS-TEMPLATES.md, 3.12).
         proxmox_vm_data_disk: "{{ ui_host | ui_host_data_disk(nixlab_site.disk_storage) }}"
         # A new clone boots on its own address on the home LAN.
         proxmox_vm_net0_bridge: "{{ ui_host_place.final.bridge }}"

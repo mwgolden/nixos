@@ -1,7 +1,7 @@
 """Makes roles/<type>/app-settings-keys.<release>.json, the catalogue of
 an application's settings that validation warns against, for one NixOS
 release (docs/plans/completed/APP-SETTINGS.md, decision 11;
-docs/plans/NIXOS-TEMPLATES.md, 3.9). Run through scripts/app-settings-keys,
+docs/plans/completed/NIXOS-TEMPLATES.md, 3.9). Run through scripts/app-settings-keys,
 which finds the application's reference file in a template's pinned
 nixpkgs.
 

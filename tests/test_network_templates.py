@@ -1,4 +1,4 @@
-"""Tests for template: in the network files (docs/plans/NIXOS-TEMPLATES.md,
+"""Tests for template: in the network files (docs/plans/completed/NIXOS-TEMPLATES.md,
 3.3 and 3.7): the validator's checks and the inventory's vm.template.
 
     .venv/bin/python -m unittest discover -s tests -p test_network_templates.py

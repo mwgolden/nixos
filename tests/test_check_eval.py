@@ -1,4 +1,4 @@
-"""F13.1: scripts/check-eval.sh's stub network (docs/plans/NIXOS-TEMPLATES.md,
+"""F13.1: scripts/check-eval.sh's stub network (docs/plans/completed/NIXOS-TEMPLATES.md,
 3.9). The evaluation itself needs Nix, so it isn't run here; these tests
 keep its inputs whole: a valid network with one host of every type, and
 facts for what the playbook can't learn."""

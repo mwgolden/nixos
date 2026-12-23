@@ -1,5 +1,5 @@
 """host_deploy passes each host's template to proxmox_vm
-(docs/plans/NIXOS-TEMPLATES.md, 3.5, story F6.5). Runs the role's own
+(docs/plans/completed/NIXOS-TEMPLATES.md, 3.5, story F6.5). Runs the role's own
 expressions in a small play against scratch site files.
 
     .venv/bin/python -m unittest discover -s tests -p test_host_deploy_template.py

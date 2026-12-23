@@ -1,7 +1,7 @@
 # Records what NixOS each host of a network runs, without changing anything:
 # its release and revision, its root channel's revision and URL, its
 # stateVersion and its current system generation. Phase 0 of
-# docs/plans/NIXOS-TEMPLATES.md (story F1.1) needs these before templates
+# docs/plans/completed/NIXOS-TEMPLATES.md (story F1.1) needs these before templates
 # can describe the hosts that exist.
 #
 #   source proxmox/.env

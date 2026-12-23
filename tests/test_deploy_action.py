@@ -1,5 +1,5 @@
 """The deploy decision table, template_deploy_action
-(docs/plans/NIXOS-TEMPLATES.md, 3.6; story F8.1). Every row.
+(docs/plans/completed/NIXOS-TEMPLATES.md, 3.6; story F8.1). Every row.
 
     .venv/bin/python -m unittest discover -s tests -p test_deploy_action.py
 """

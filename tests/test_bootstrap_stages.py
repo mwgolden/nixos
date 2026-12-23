@@ -1,5 +1,5 @@
 """bootstrap.sh's stages, run in a scratch copy with stubs for nix and
-ansible-playbook (docs/plans/NIXOS-TEMPLATES.md, 3.11; F11).
+ansible-playbook (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11; F11).
 
     .venv/bin/python -m unittest discover -s tests -p test_bootstrap_stages.py
 """

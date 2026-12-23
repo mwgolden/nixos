@@ -131,7 +131,7 @@ class RunLock(unittest.TestCase):
         self.hold("template.lock", fcntl.LOCK_SH)
         self.assertRan(self.run_play("network", "-e", "network=home"))
 
-    # F11.2: the iso kinds (docs/plans/NIXOS-TEMPLATES.md, 3.11).
+    # F11.2: the iso kinds (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11).
     def test_iso_build_is_exclusive(self):
         self.hold("iso.lock", fcntl.LOCK_SH)
         self.assertRefused(self.run_play("iso"), "An ISO is being built, uploaded or used for a template build")

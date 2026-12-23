@@ -102,7 +102,7 @@ The VM is shut down cleanly (ACPI) and started again, once for all of its change
 
 ## Templates
 
-A template is a Proxmox VM image of one NixOS release with its nixpkgs pinned. They're declared in `site/templates.yaml` beside the network files, with the one hosts use by `default` ([docs/plans/NIXOS-TEMPLATES.md](../docs/plans/NIXOS-TEMPLATES.md), 3.1):
+A template is a Proxmox VM image of one NixOS release with its nixpkgs pinned. They're declared in `site/templates.yaml` beside the network files, with the one hosts use by `default` ([docs/plans/completed/NIXOS-TEMPLATES.md](../docs/plans/completed/NIXOS-TEMPLATES.md), 3.1):
 
 ```yaml
 # networks/lab.yaml

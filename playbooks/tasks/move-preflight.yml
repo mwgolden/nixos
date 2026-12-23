@@ -1,4 +1,4 @@
-# A template move's preflight (docs/plans/NIXOS-TEMPLATES.md, 4.3, step 1).
+# A template move's preflight (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3, step 1).
 # Changes nothing: it reads Proxmox and the VM, and fails the host with
 # what's wrong. Runs for one host added by network_config's inventory.yml,
 # from playbooks/move-template.yaml, with the settings loaded.

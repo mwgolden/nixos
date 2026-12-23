@@ -1,4 +1,4 @@
-"""The project's settings, from three layers (docs/plans/NIXOS-TEMPLATES.md, 3.1):
+"""The project's settings, from three layers (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1):
 
     defaults  proxmox/defaults.yaml in the code: values that suit any Proxmox
     site      site/proxmox.yaml beside the network files: facts about this site
@@ -268,7 +268,7 @@ def load_texts(code_root, texts, site_label=""):
         missing = os.path.join(site_label or "<the network folder>", SITE_FILE)
         return {"values": {}, "sources": {}, "names": {}, "templates": None, "files": {"defaults": defaults_path},
                 "errors": [f"{missing} is missing: this site's Proxmox and templates are in site/ beside the "
-                           "network files (docs/plans/NIXOS-TEMPLATES.md, 3.1). install-home-core.sh writes "
+                           "network files (docs/plans/completed/NIXOS-TEMPLATES.md, 3.1). install-home-core.sh writes "
                            "them; scripts/site-settings-init --from <an old proxmox/vars.yaml> writes them "
                            "from a checkout from before they existed."]}
 

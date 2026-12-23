@@ -1,4 +1,4 @@
-# A template move's step 6 (docs/plans/NIXOS-TEMPLATES.md, 4.3), once the
+# A template move's step 6 (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3), once the
 # VM has passed its checks (step 5, move-verify.yml, in move-template.yaml):
 # record what it runs (the tpl- tag and the notes' nixpkgs: line), and the
 # move itself (a nixlab-moved: line naming its snapshot), and clear what

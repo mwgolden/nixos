@@ -93,7 +93,7 @@ class ClonedFromATemplate(unittest.TestCase):
 
 
 class TemplateTags(unittest.TestCase):
-    """F8.3: tpl- is a project kind (docs/plans/NIXOS-TEMPLATES.md, 3.4)."""
+    """F8.3: tpl- is a project kind (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4)."""
 
     def test_the_pre_switch_tags_keep_the_template_tag(self):
         merged = nc.proxmox_tags_merge("backup;nixlab;net-home;tpl-nixos-2605;type-nats",

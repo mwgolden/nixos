@@ -547,7 +547,7 @@ export function HostFields({ index, host, schemas, netType, netTemplate, onChang
   const ctx: Ctx = { settings, hosts, problems, onChange };
   const entries = Object.entries(props).filter(([, p]) => supported(p));
   const shown = entries.filter(([k, p]) => isSet(settings[k]) || (applies(p, settings, props) && (advanced || !p["x-advanced"])));
-  // The host's own advanced field: template (docs/plans/NIXOS-TEMPLATES.md, 3.3).
+  // The host's own advanced field: template (docs/plans/completed/NIXOS-TEMPLATES.md, 3.3).
   const templateHidden = !isSet(host?.template) && !advanced;
   const hiddenAdvanced = entries.filter(([k, p]) => p["x-advanced"] && !isSet(settings[k]) && applies(p, settings, props)).length
     + (!isSet(host?.template) ? 1 : 0);

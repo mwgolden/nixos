@@ -85,7 +85,7 @@ ACTIONS = {
     "destroy-host": ("playbooks/destroy-host.yaml", ("network", "host", "confirm"), {}, "network"),
     "destroy-network": ("playbooks/destroy-network.yaml", ("network", "confirm"),
                         {"remove_bridge": "remove_bridge"}, "network"),
-    # Moves a host to the template its file names (docs/plans/NIXOS-TEMPLATES.md,
+    # Moves a host to the template its file names (docs/plans/completed/NIXOS-TEMPLATES.md,
     # 4.3): build, snapshot, switch, reboot, check, and back on failure.
     "template-move": ("playbooks/move-template.yaml", ("network", "host", "confirm-host"), {}, "network"),
     # A move's snapshot: removed (decision 8), and rolled back to, which

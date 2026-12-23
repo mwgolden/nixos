@@ -1,4 +1,4 @@
-# proxmox/vars.yaml as it was before story F5.6 (docs/plans/NIXOS-TEMPLATES.md),
+# proxmox/vars.yaml as it was before story F5.6 (docs/plans/completed/NIXOS-TEMPLATES.md),
 # for the tests of scripts/site-settings-init --from.
 # Shared settings for the template bootstrap playbooks.
 

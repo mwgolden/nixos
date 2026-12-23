@@ -3,7 +3,7 @@
 # after its template and store hash (nixos-installer-<template>-<hash>.iso),
 # so each build gets its own name and the name says which template it is
 # for. Next to it, build/<iso>.json records {template, release, rev,
-# narHash, code_commit, built, run, size} (docs/plans/NIXOS-TEMPLATES.md,
+# narHash, code_commit, built, run, size} (docs/plans/completed/NIXOS-TEMPLATES.md,
 # 3.11). The ISO is copied in only once complete. Prints its name on the
 # last line.
 #
@@ -24,7 +24,7 @@ done
 # A template's pin (NIXLAB_TEMPLATE_REV and NIXLAB_TEMPLATE_NARHASH, from
 # site/templates.yaml through bootstrap.sh) replaces flake.lock's nixpkgs
 # for this build only: the lock file is never rewritten
-# (docs/plans/NIXOS-TEMPLATES.md, 3.2). The source's NAR hash must be the
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.2). The source's NAR hash must be the
 # template's, or nothing is built.
 override=()
 if [ -n "${NIXLAB_TEMPLATE_REV:-}" ]; then

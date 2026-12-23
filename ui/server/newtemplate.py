@@ -1,4 +1,4 @@
-"""New template... on the Templates page (docs/plans/NIXOS-TEMPLATES.md, 3.8
+"""New template... on the Templates page (docs/plans/completed/NIXOS-TEMPLATES.md, 3.8
 and 3.11, step 1): declaring a template for a NixOS release.
 
 1. form(): the release branches GitHub has (nixos-YY.05 and nixos-YY.11,

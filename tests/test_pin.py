@@ -1,4 +1,4 @@
-"""Pinning on the VM (docs/plans/NIXOS-TEMPLATES.md, 3.4; feature F9):
+"""Pinning on the VM (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4; feature F9):
 the nixpkgs.json record, the fetch expression, common.nix with and without
 the record, and switch.yml passing a store path.
 
@@ -107,7 +107,7 @@ class Switch(unittest.TestCase):
 
 class BuildOnly(unittest.TestCase):
     """F14.1: a move's build-only deploy, and its switch to that build
-    (docs/plans/NIXOS-TEMPLATES.md, 4.3, steps 2 and 4)."""
+    (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3, steps 2 and 4)."""
 
     def setUp(self):
         self.tasks = yaml.safe_load((ROOT / "roles" / "nixos_base" / "tasks" / "switch.yml").read_text())

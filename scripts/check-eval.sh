@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Evaluates one stub host of each type against each template's nixpkgs, so
 # a role that doesn't evaluate on a release shows up before any VM changes
-# (docs/plans/NIXOS-TEMPLATES.md, 3.9). Nothing is built or deployed.
+# (docs/plans/completed/NIXOS-TEMPLATES.md, 3.9). Nothing is built or deployed.
 #
 #   scripts/check-eval.sh [--template <name>] [--site <folder>] [<type>...]
 #

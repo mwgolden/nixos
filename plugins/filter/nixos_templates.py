@@ -1,6 +1,6 @@
 """NixOS templates: resolving one with every layer, comparing releases, the
 end-of-life rule and the checks on the templates themselves
-(docs/plans/NIXOS-TEMPLATES.md, 3.1, 3.3 and 3.7). The playbooks, the
+(docs/plans/completed/NIXOS-TEMPLATES.md, 3.1, 3.3 and 3.7). The playbooks, the
 validator and the UI share this one copy.
 
     nixlab_template(settings, name=None)  a template with the site's and the
@@ -62,7 +62,7 @@ def release_eol_days(release, today, override=None):
     return (end - today).days
 
 
-# Freshness (docs/plans/NIXOS-TEMPLATES.md, 3.10, decision 11): a pin
+# Freshness (docs/plans/completed/NIXOS-TEMPLATES.md, 3.10, decision 11): a pin
 # behind its branch for more than this many days, and a release within
 # this many days of its end of life, need attention.
 FRESH_BEHIND_DAYS = 14
@@ -225,7 +225,7 @@ def template_errors(templates, host_vm_ids=(), host_vm_names=(), scratch_vm_ids=
 
 
 # The release every VM built before state-version.nix existed was
-# installed with (docs/plans/NIXOS-TEMPLATES.md, 3.4; phase 0 confirmed it).
+# installed with (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4; phase 0 confirmed it).
 LEGACY_STATE_VERSION = "26.05"
 
 
@@ -265,7 +265,7 @@ def state_version_problem(text, nixos_version):
     """What verify says about a VM's state-version.nix (its text, or None
     when missing) and nixos-version, or "" when nothing is wrong. Its
     stateVersion can't be newer than the release it runs: that can only
-    mean the file was edited (docs/plans/NIXOS-TEMPLATES.md, 3.4)."""
+    mean the file was edited (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4)."""
     if text is None:
         return "/etc/nixos/state-version.nix is missing; the next deploy writes it."
     match = STATE_VERSION_RE.search(text)
@@ -289,7 +289,7 @@ def _release_of(nixos_version):
 
 def template_deploy_action(recorded, wanted, nixos_version="", new_clone=False):
     """What a deploy does with a host, from what its VM runs and the pin of
-    the template its file resolves to (docs/plans/NIXOS-TEMPLATES.md, 3.6).
+    the template its file resolves to (docs/plans/completed/NIXOS-TEMPLATES.md, 3.6).
 
     recorded: /etc/nixos/nixpkgs.json on the VM ({template, release, rev,
     narHash, date}), or {} when it has none. wanted: the resolved template
@@ -561,7 +561,7 @@ def move_disk_problems(config, storages):
 
 def nixpkgs_record(template):
     """/etc/nixos/nixpkgs.json for a VM pinned to template: {template,
-    release, rev, narHash, date} (docs/plans/NIXOS-TEMPLATES.md, 3.4).
+    release, rev, narHash, date} (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4).
     common.nix pins only when the file exists. Raises TemplateError for a
     template without a complete pin."""
     pin = template.get("nixpkgs") or {}
@@ -586,7 +586,7 @@ def nixpkgs_fetch_expr(record):
 
 
 # What a build and a check record on a template's VM, so its state can be
-# read from Proxmox (docs/plans/NIXOS-TEMPLATES.md, 3.11).
+# read from Proxmox (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11).
 TEMPLATE_VM_TAG = "nixlab-template"
 BUILT_RE = re.compile(r"^nixlab-template: (\S+) release=(\S+) rev=(\S+) built=(\S+) run=(\S+) iso=(\S+)$", re.M)
 CHECKED_RE = re.compile(r"^nixlab-template-checked: (\S+) run=(\S+)$", re.M)
@@ -646,7 +646,7 @@ def _vm_is_template(vm):
     return str(vm.get("template", config.get("template", ""))) in ("1", "True", "true")
 
 
-# A template's states (docs/plans/NIXOS-TEMPLATES.md, 3.11). Only checked and
+# A template's states (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11). Only checked and
 # stale templates can be used: cloned, moved to, or made the default.
 TEMPLATE_STATES = ("declared", "failed", "foreign", "unrecorded", "built", "checked", "stale")
 USABLE_STATES = ("checked", "stale")
@@ -729,7 +729,7 @@ def template_build_settings(config):
 def template_build_drift(template, config):
     """The build settings the template's entry (resolve()'s result) has now
     that its VM wasn't built with: [{key, file, vm}]. A change applies only
-    to the next build (docs/plans/NIXOS-TEMPLATES.md, 3.8), so the card
+    to the next build (docs/plans/completed/NIXOS-TEMPLATES.md, 3.8), so the card
     says to rebuild. A setting the VM's config doesn't show isn't listed."""
     built = template_build_settings(config)
     out = []
@@ -766,7 +766,7 @@ ISO_NAME_RE = re.compile(r"^nixos-installer-[A-Za-z0-9._-]+\.iso$")
 
 
 def iso_clean_plan(local_isos, proxmox_isos, templates, vms):
-    """What a clean-up keeps and removes (docs/plans/NIXOS-TEMPLATES.md,
+    """What a clean-up keeps and removes (docs/plans/completed/NIXOS-TEMPLATES.md,
     3.11, decision 18). For each template it keeps its newest current ISO
     (built from the pin the template has now) and the ISO its VM was built
     from (iso= in the VM's notes). Every other nixos-installer-*.iso goes,
@@ -810,7 +810,7 @@ def _iso_built_from(templates, vms):
 
 def iso_states(local_isos, proxmox_isos, templates, vms):
     """Every installer ISO in build/ or Proxmox's ISO storage, with its state
-    (docs/plans/NIXOS-TEMPLATES.md, 3.11, "ISO states"), for the Templates
+    (docs/plans/completed/NIXOS-TEMPLATES.md, 3.11, "ISO states"), for the Templates
     page. Arguments as iso_clean_plan's; proxmox_isos None when Proxmox
     couldn't be read. Each: {name, template, local, uploaded (None: not
     known), state: current (its record holds its template's pin), stale (an

@@ -142,7 +142,7 @@ class TestMakeRelease(ReleaseTestCase):
 
     def test_checks_the_commits_own_site_files(self):
         """A release is checked with its own site/ files, not the folder's
-        (docs/plans/NIXOS-TEMPLATES.md, F4.2)."""
+        (docs/plans/completed/NIXOS-TEMPLATES.md, F4.2)."""
         site = self.nets / "site"
         templates = (site / "templates.yaml").read_text()
         (site / "proxmox.yaml").write_text("api_host: pve.example\nnode: pve1\n")

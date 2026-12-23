@@ -1,4 +1,4 @@
-# A template move's checks (docs/plans/NIXOS-TEMPLATES.md, 4.3, step 5),
+# A template move's checks (docs/plans/completed/NIXOS-TEMPLATES.md, 4.3, step 5),
 # after its reboot; also after a rollback's reboot (step 7), with
 # move_verify_release and move_verify_rev set to what the VM should run
 # then. Changes nothing. Runs on the VM.
