@@ -529,10 +529,27 @@ export interface SitePreview {
   changed: boolean;
 }
 
+/** A host in the selected release's files, with its template (docs/plans/TEMPLATES-PAGE.md, 4.2). */
+export interface TemplateHost {
+  id: string; // network.host
+  network: string;
+  name: string;
+  vm_id: number | null;
+  template: string | null; // what it resolves to
+  source: "host" | "network" | "default"; // where that comes from
+  release: string | null; // the template's
+  deployed: boolean | null; // a VM has its vm_id and name; null without Proxmox
+  runs: string | null; // its VM's tpl- tag: null when not adopted or not deployed
+  skip_release_check: boolean;
+}
+
 export interface TemplatesStatus {
   proxmox: { available: boolean; error: string | null };
   default: string | null;
   templates: TemplateCard[];
+  hosts: TemplateHost[];
+  // The hosts taking the default, split; unknown without Proxmox.
+  default_hosts: { total: number; deployed: number; undeployed: number; unknown: number };
   not_adopted: { vmid: number; name: string; network: string | null }[];
   undeclared: { name: string; hosts: { vmid: number; name: string }[] }[];
   isos: IsoInfo[];

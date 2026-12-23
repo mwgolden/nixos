@@ -168,7 +168,7 @@ class Template:
     def _hosts(self, default, templates, vms, available):
         """Every host in the files, for the page's Hosts tab
         (docs/plans/TEMPLATES-PAGE.md, 4.2): [{id, network, name, vm_id,
-        template, source, release, deployed, runs}]. source says where its
+        template, source, release, deployed, runs, skip_release_check}]. source says where its
         template comes from: "host", "network" or "default". deployed is
         whether a VM has its vm_id and its name, as a move checks, and None
         without Proxmox; runs is that VM's tpl- tag, None when it has none."""
@@ -189,7 +189,8 @@ class Template:
                             "vm_id": host.get("vm_id"), "template": name, "source": source,
                             "release": (templates.get(name) or {}).get("release") if name else None,
                             "deployed": (vm is not None) if available else None,
-                            "runs": _tagged(vm, "tpl-") if vm else None})
+                            "runs": _tagged(vm, "tpl-") if vm else None,
+                            "skip_release_check": host.get("skip_release_check") is True})
         return out
 
     def _host_revs(self, vms):

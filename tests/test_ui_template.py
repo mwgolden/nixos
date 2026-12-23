@@ -407,6 +407,7 @@ class Cards(TemplateTestCase):
             "dmz.proxy": ("nixos-2611", "network", "26.11", False, None),
         })
         self.assertEqual(status["default_hosts"], {"total": 2, "deployed": 2, "undeployed": 0, "unknown": 0})
+        self.assertEqual({h["skip_release_check"] for h in status["hosts"]}, {False})
 
     def test_hosts_without_proxmox_are_unknown(self):
         (self.repo / "proxmox").mkdir(exist_ok=True)
