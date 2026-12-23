@@ -76,7 +76,8 @@ const MAP_PAIRS = [
   ["--map-faint", "--map-panel", MARK], ["--map-faint", "--map-bg", MARK],
   ["--map-selection", "--map-bg", MARK], ["--map-selection", "--map-panel", MARK],
   // Zone colours are also used for group titles, so they're held to the text minimum.
-  ...ZONES.flatMap((z) => [[z, "--map-bg", TEXT], [z, "--map-panel", MARK], [z, "--map-chip", MARK]]), // chip: icon glyphs
+  // Zone names are text on the canvas (group titles) and on panels (the Networks panel); icon glyphs sit on chips.
+  ...ZONES.flatMap((z) => [[z, "--map-bg", TEXT], [z, "--map-panel", TEXT], [z, "--map-chip", MARK]]),
   ["--missing", "--map-chip", MARK],
   ...["--run", "--stop", "--missing"].map((c) => [c, "--map-panel", MARK]),
   ...["--edge-link", "--edge-flow", "--edge-blocked", "--edge-uses"].map((c) => [c, "--map-bg", MARK]),

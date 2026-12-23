@@ -20,6 +20,7 @@ import { bandPath, cardOf, cloudPath, CLOUD_TOP, fitHeader, HEAD_Y, levelFor, LE
 import { iconFor, type Icon } from "./icons";
 import { FONTS, loadMapFonts, measure } from "./measure";
 import { layoutLabels } from "./labels";
+import { networkRows } from "./panels";
 import { pathOf } from "./route";
 import { networkTraces, type Trace } from "./traces";
 import { STATE_LABEL, stateOf } from "./state";
@@ -509,6 +510,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
       </svg>
       {/* Panels fixed on the canvas (docs/plans/NETWORK-MAP-LOOK.md 2.5), HTML over the SVG like the minimap. */}
       <MapTitle model={model} />
+      <MapNetworks model={model} />
       <div className="graph-controls">
         <button type="button" onClick={() => zoomBy(1.25)} title="Zoom in (+)" aria-label="Zoom in">+</button>
         <button type="button" onClick={() => zoomBy(0.8)} title="Zoom out (−)" aria-label="Zoom out">−</button>
@@ -723,6 +725,27 @@ function MapTitle({ model }: { model: DiagramModel }) {
         {model.type === "home" ? "Home network" : `Isolated network${upstream ? `, on ${upstream}` : ""}`}
       </span>
     </div>
+  );
+}
+
+/** The Networks panel, top right: each zone in its colour, with its CIDR, bridge and gateway (panels.ts). */
+function MapNetworks({ model }: { model: DiagramModel }) {
+  const rows = useMemo(() => networkRows(model), [model]);
+  if (!rows.length) return null;
+  return (
+    <section className="map-panel map-networks" aria-label="Networks">
+      <h4>Networks</h4>
+      <ul>
+        {rows.map((r) => (
+          <li key={`${r.zone}${r.name}`} className={`zone-${r.zone}`}>
+            <span className="map-zone-name">{r.name}</span>
+            {r.cidr && <code>{r.cidr}</code>}
+            {r.bridge && <span className="muted"> on {r.bridge}</span>}
+            {r.details.length > 0 && <div className="muted">{r.details.join(" · ")}</div>}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
