@@ -1,58 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { TemplateCard, TemplateHost, TemplatesStatus } from "./api";
+import { adopted, card, host, sample } from "./templates.fixture";
 import {
-  ago, attention, canMove, daysText, defaultSplit, filterHosts, hostFilters, hostNextStep, hostState, moveTarget,
+  ago, attention, buildEnvironment, canMove, daysText, defaultSplit, filterHosts, hostFilters, hostNextStep, hostState, moveTarget,
   newerTemplate, releaseKey, retireBlockers, selectionActions, templateNextStep,
 } from "./templates";
-
-function card(name: string, release: string, eolDays: number | null, extra: Partial<TemplateCard> = {}): TemplateCard {
-  return {
-    name, release, default: false, eol: null, vm_id: 0, vm_name: name, nixpkgs: {}, vm: null,
-    state: { state: "checked", usable: true, in_use: true, message: "", record: { built: "", checked: "", rev: "", iso: "", run: "" } },
-    hosts_on: [], hosts_asking: [], build: {}, drift: [], isos: [], pin_draft: null,
-    freshness: { pin_date: null, pin_age_days: null, ahead_by: null, days_behind: null, compare_url: null, checked: null,
-                 error: null, eol: null, eol_days: eolDays, hosts_behind: [], attention: false, reasons: [] },
-    ...extra,
-  };
-}
-
-function host(id: string, extra: Partial<TemplateHost>): TemplateHost {
-  const [network, name] = id.split(".");
-  return { id, network, name, vm_id: 1, template: "nixos-2605", source: "default", release: "26.05", deployed: true,
-           runs: null, skip_release_check: false, ...extra };
-}
-
-// The design's sample: nixos-2605 the default, 8 days of support left; ten
-// deployed hosts not adopted, seven undeployed, all taking the default; four
-// home hosts naming nixos-2611 and running it.
-function sample(): TemplatesStatus {
-  const agents = ["router", "web-proxy", "gitea", "dev-workstation", "garage", "openbao", "postgres", "monitoring",
-                  "tpp-collector", "gitea-runner"].map((n) => host(`agent-developer.${n}`, {}));
-  const undeployed = ["lab.proxy", "lab.router", "lab.webserver-lab", "workstation-lab.gitea",
-                      "workstation-lab.reverse-proxy", "workstation-lab.router", "workstation-lab.ws"]
-    .map((id) => host(id, { deployed: false, vm_id: null }));
-  const home = ["gitea", "ws", "nats", "openbao"].map((n) => host(`home.${n}`, {
-    template: "nixos-2611", source: "host", release: "26.11", runs: "nixos-2611" }));
-  return {
-    proxmox: { available: true, error: null },
-    default: "nixos-2605",
-    templates: [
-      card("nixos-2605", "26.05", 8, { default: true }),
-      card("nixos-2611", "26.11", 189, { hosts_on: home.map((h, i) => ({ vmid: 100 + i, name: h.name, network: "home", asks: "nixos-2611" })) }),
-    ],
-    hosts: [...agents, ...undeployed, ...home],
-    default_hosts: { total: 17, deployed: 10, undeployed: 7, unknown: 0 },
-    not_adopted: [], undeclared: [], isos: [], iso_error: null, space: [], prerequisites: { ok: true, items: [] },
-    busy: null, iso_busy: null,
-  };
-}
-
-/** The sample once agent-developer is adopted on nixos-2605. */
-function adopted(): TemplatesStatus {
-  const d = sample();
-  d.hosts = d.hosts.map((h) => (h.network === "agent-developer" ? { ...h, runs: "nixos-2605" } : h));
-  return d;
-}
 
 describe("host state", () => {
   it("reads adopted, not adopted, not deployed and unknown", () => {
@@ -210,5 +161,16 @@ describe("ages", () => {
     expect(ago(now - 50 * 3_600_000, now)).toBe("2 days ago");
     expect(daysText(8)).toBe("8 days");
     expect(daysText(-1)).toBe("ended 1 day ago");
+  });
+});
+
+describe("build environment", () => {
+  it("is ready, or says what is wrong", () => {
+    const d = sample();
+    expect(buildEnvironment(d)).toEqual({ text: "ready", ok: true });
+    d.space = [{ what: "build/", path: "/b", free_gb: 2, min_gb: 10, ok: false }];
+    expect(buildEnvironment(d).text).toBe("low space");
+    d.prerequisites = { ok: false, items: [{ ok: false, text: "nix" }, { ok: false, text: "qemu" }] };
+    expect(buildEnvironment(d).text).toBe("2 missing");
   });
 });

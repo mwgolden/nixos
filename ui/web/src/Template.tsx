@@ -1,17 +1,30 @@
-// The Templates page (ui/server/template.py): one card per template in the
-// selected release's site/templates.yaml, with its state, pin, Proxmox VM,
-// the hosts that run it and the hosts whose files ask for it; building,
-// checking and rebuilding each; bootstrap.sh's prerequisites; the ISOs
-// (Isos.tsx), on each card and below.
+// The Templates page (ui/server/template.py, docs/plans/TEMPLATES-PAGE.md):
+// four tabs, #/templates (Overview), #/templates/hosts, #/templates/snapshots
+// and #/templates/build. Overview: one card per template in the selected
+// release's site/templates.yaml, with its state, pin, Proxmox VM, the hosts
+// that run it and the hosts whose files ask for it; building, checking and
+// rebuilding each. Hosts: the hosts and their templates. Snapshots: the
+// moves' snapshots (Snapshots.tsx). Build environment: bootstrap.sh's
+// prerequisites, free space and the ISOs (Isos.tsx).
 
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { api, type RunRequest, type TemplateCard, type TemplatesStatus, type UpdatePlan } from "./api";
 import { DESTROY_OFF_TITLE, DestroyArmed } from "./Destroy";
 import { useCan } from "./Role";
 import { ConfirmDialog, useStartRun } from "./Runs";
 import { BuildIsoButton, IsoList, IsoSection } from "./Isos";
 import { EditTemplateDialog, NewTemplateDialog, UpdatePinDialog } from "./NewTemplate";
-import { SnapshotsSection } from "./Snapshots";
+import { SnapshotsSection, useSnapshots } from "./Snapshots";
+import { buildEnvironment } from "./templates";
+
+export type TemplatesTab = "overview" | "hosts" | "snapshots" | "build";
+
+/** The tab, and the query after "?" in the hash's last part: #/templates/hosts?filter=default. */
+export function templatesRoute(route: string[]): { tab: TemplatesTab; query: URLSearchParams } {
+  const [name, query = ""] = (route[0] ?? "").split("?");
+  const tab = (["hosts", "snapshots", "build"] as const).find((t) => t === name) ?? "overview";
+  return { tab, query: new URLSearchParams(query) };
+}
 
 const STATE_LABELS: Record<string, [string, string]> = {
   declared: ["not built", "plain"],
@@ -33,7 +46,9 @@ function when(stamp: string) {
   return Number.isNaN(d.getTime()) ? stamp : d.toLocaleString();
 }
 
-export function TemplatesPage() {
+export function TemplatesPage({ route = [] }: { route?: string[] }) {
+  const { tab } = templatesRoute(route);
+  const snapshots = useSnapshots();
   const [data, setData] = useState<TemplatesStatus | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(true);
@@ -74,15 +89,11 @@ export function TemplatesPage() {
       <div className="page-head">
         <h1>Templates</h1>
         <div className="actions">
+          <button onClick={() => { load(true); snapshots.load(); }} disabled={loading}>{loading ? "Checking…" : "Check again"}</button>
           {isAdmin && <button onClick={() => { setDeclared(null); setDeclaring({}); }}>New template…</button>}
-          <button onClick={() => load(true)} disabled={loading}>{loading ? "Checking…" : "Check again"}</button>
         </div>
       </div>
-      <p className="lede">
-        Every VM is a clone of a NixOS template, one per release, declared in the selected release's{" "}
-        <code>site/templates.yaml</code>. Building one makes its installer ISO, installs NixOS on a new VM, converts it
-        into a template and checks it: <code>./bootstrap.sh --template &lt;name&gt;</code>, as from a terminal.
-      </p>
+      <TemplatesTabs tab={tab} data={data} snapshots={snapshots.data} />
       {error && <div className="notice error" role="alert">{error.message}</div>}
       {declared && <div className="notice ok-notice">{declared}</div>}
       {pinError && <div className="notice error" role="alert">{pinError}</div>}
@@ -106,6 +117,12 @@ export function TemplatesPage() {
             the hosts on them aren't known: {data.proxmox.error}</div>}
           {data.busy && <div className="notice warn">{data.busy}</div>}
           {data.pin_draft_error && <div className="notice warn">{data.pin_draft_error}</div>}
+          {tab === "overview" && <>
+          <p className="lede">
+            Every VM is a clone of a NixOS template, one per release, declared in the selected release's{" "}
+            <code>site/templates.yaml</code>. Building one makes its installer ISO, installs NixOS on a new VM, converts it
+            into a template and checks it: <code>./bootstrap.sh --template &lt;name&gt;</code>, as from a terminal.
+          </p>
           {data.templates.length === 0 ? (
             <p>No templates are declared. Add one to <code>site/templates.yaml</code> with{" "}
               <code>scripts/template-pin</code>, then make and select a release.</p>
@@ -123,17 +140,6 @@ export function TemplatesPage() {
             </div>
           )}
 
-          {data.not_adopted.length > 0 && (
-            <section>
-              <h2>Not adopted</h2>
-              <p className="muted small">
-                These hosts have no <code>tpl-</code> tag, so it isn't known which template they run. Their next
-                deploy adopts them.
-              </p>
-              <ul>{data.not_adopted.map((h) => <li key={h.vmid}><code>{hostName(h)}</code> ({h.vmid})</li>)}</ul>
-            </section>
-          )}
-
           {data.undeclared.length > 0 && (
             <section>
               <h2>Templates no longer declared</h2>
@@ -147,8 +153,20 @@ export function TemplatesPage() {
             </section>
           )}
 
-          <SnapshotsSection />
-
+          </>}
+          {tab === "hosts" && (data.not_adopted.length > 0 ? <>
+            <section>
+              <h2>Not adopted</h2>
+              <p className="muted small">
+                These hosts have no <code>tpl-</code> tag, so it isn't known which template they run. Their next
+                deploy adopts them.
+              </p>
+              <ul>{data.not_adopted.map((h) => <li key={h.vmid}><code>{hostName(h)}</code> ({h.vmid})</li>)}</ul>
+            </section>
+          
+          </> : <p className="muted">Every deployed host is adopted.</p>)}
+          {tab === "snapshots" && <SnapshotsSection snapshots={snapshots} />}
+          {tab === "build" && <>
           <section>
             <h2>Prerequisites</h2>
             <ul className="checks">
@@ -158,7 +176,8 @@ export function TemplatesPage() {
             </ul>
           </section>
 
-          <IsoSection data={data} start={start} starting={starting} />
+            <IsoSection data={data} start={start} starting={starting} />
+          </>}
         </>
       )}
 
@@ -196,6 +215,32 @@ export function TemplatesPage() {
         </ConfirmDialog>
       )}
     </>
+  );
+}
+
+function TemplatesTabs({ tab, data, snapshots }: {
+  tab: TemplatesTab;
+  data: TemplatesStatus | null;
+  snapshots: { snapshots: { old: boolean }[] } | null;
+}) {
+  const env = data ? buildEnvironment(data) : null;
+  const old = snapshots?.snapshots.filter((s) => s.old).length ?? 0;
+  const tabs: { id: TemplatesTab; label: string; href: string; extra?: ReactNode }[] = [
+    { id: "overview", label: "Overview", href: "#/templates" },
+    { id: "hosts", label: "Hosts", href: "#/templates/hosts", extra: data && <span className="muted">{data.hosts.length}</span> },
+    { id: "snapshots", label: "Snapshots", href: "#/templates/snapshots",
+      extra: snapshots && <span className="muted">{snapshots.snapshots.length}{old > 0 && <>, {old} old</>}</span> },
+    { id: "build", label: "Build environment", href: "#/templates/build",
+      extra: env && <span className={env.ok ? "ok-text" : "warn-text"}>{env.text}</span> },
+  ];
+  return (
+    <div className="tabs templates-tabs" role="tablist">
+      {tabs.map((t) => (
+        <a key={t.id} role="tab" aria-selected={t.id === tab} href={t.href} className="tab-link">
+          {t.label}{t.extra && <> {t.extra}</>}
+        </a>
+      ))}
+    </div>
   );
 }
 

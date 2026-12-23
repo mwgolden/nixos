@@ -253,3 +253,11 @@ export function daysText(n: number): string {
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
+
+/** The Build environment tab's word: "ready", or what is wrong. */
+export function buildEnvironment(data: TemplatesStatus): { text: string; ok: boolean } {
+  const missing = data.prerequisites.items.filter((i) => !i.ok).length;
+  if (missing) return { text: `${missing} missing`, ok: false };
+  if (data.space.some((s) => !s.ok)) return { text: "low space", ok: false };
+  return { text: "ready", ok: true };
+}

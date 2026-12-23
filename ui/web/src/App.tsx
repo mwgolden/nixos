@@ -23,7 +23,8 @@ import { ReviewDrawer, type DeployTarget } from "./Review";
 import { edgeLabel } from "./diagram/layout";
 
 // Pages are picked from the URL hash: #/ for the list, #/networks/<name>
-// (and /host/<host> with that host selected, /edit, /edit/<host>), #/runs, #/runs/<id>, #/releases, #/templates (#/template too),
+// (and /host/<host> with that host selected, /edit, /edit/<host>), #/runs, #/runs/<id>, #/releases,
+// #/templates (#/template too) and its tabs /hosts (?filter=), /snapshots and /build,
 // #/ssh, and #/admin/<tab> (tests, repository, secrets, accounts; #/secrets,
 // #/accounts and #/remote still open their tab).
 function useRoute(): string[] {
@@ -105,7 +106,7 @@ export function App() {
         ) : route[0] === "ssh" ? (
           <CertificatesPage />
         ) : route[0] === "templates" || route[0] === "template" ? (
-          <TemplatesPage />
+          <TemplatesPage route={route.slice(1)} />
         ) : (
           <NetworksPage />
         )}

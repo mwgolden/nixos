@@ -14,21 +14,26 @@ import { ConfirmDialog, useStartRun } from "./Runs";
 const label = (s: MoveSnapshot) => (s.network ? `${s.network}.${s.host}` : s.host);
 const days = (n: number | null) => (n === null ? "unknown" : n < 1 ? "less than a day" : `${Math.floor(n)} day${Math.floor(n) === 1 ? "" : "s"}`);
 
-export function SnapshotsSection() {
+/** The snapshots, loaded by the Templates page so its tab can show their count. */
+export function useSnapshots() {
   const [data, setData] = useState<MoveSnapshots | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(true);
-  const [rollingBack, setRollingBack] = useState<MoveSnapshot | null>(null);
-  const [pruning, setPruning] = useState(false);
-  const { start, error: startError, starting } = useStartRun();
-  const { armed, setArmed } = useContext(DestroyArmed);
-  const isAdmin = useCan("admin");
-
   const load = () => {
     setLoading(true);
     api.snapshots().then((d) => { setData(d); setError(null); }).catch(setError).finally(() => setLoading(false));
   };
   useEffect(load, []);
+  return { data, error, loading, load };
+}
+
+export function SnapshotsSection({ snapshots }: { snapshots: ReturnType<typeof useSnapshots> }) {
+  const { data, error, loading, load } = snapshots;
+  const [rollingBack, setRollingBack] = useState<MoveSnapshot | null>(null);
+  const [pruning, setPruning] = useState(false);
+  const { start, error: startError, starting } = useStartRun();
+  const { armed, setArmed } = useContext(DestroyArmed);
+  const isAdmin = useCan("admin");
 
   const remove = (s: MoveSnapshot) => {
     if (!window.confirm(`Remove ${s.name} from ${label(s)}? It can no longer be rolled back to that snapshot. The VM isn't changed.`)) return;
