@@ -15,7 +15,7 @@ This is UI work plus one change to the diagram model (feature M5). It goes on it
 
 ## Progress
 
-In progress. All decisions in [section 4](#4-decisions) are made: decision 1 on 2026-12-21, and decisions 2–5 on 2026-12-23 (the recommended option each time).
+In progress: every story is done except M6.3, the user's sign-off. All decisions in [section 4](#4-decisions) are made: decision 1 on 2026-12-21, and decisions 2–5 on 2026-12-23 (the recommended option each time).
 
 | Story | State | Notes |
 |---|---|---|
@@ -45,6 +45,7 @@ In progress. All decisions in [section 4](#4-decisions) are made: decision 1 on 
 | M5.4 | Done | `api.ts`: the node fields (`vm_id`, `ip`, `fqdn`, `zone`, `ports`, `services`, `hardware`, the router's `interfaces`) and `DiagramGroup`'s, all optional. `cardOf` reads the lines, then takes the fields where present (VM ID, address, FQDN, service tiles via `tileOf`, `hardwareText`); without them it is as before. Level 3 adds the FQDN under the address and the SERVICES tiles (name, a line about it, proto/port tag) and the HARDWARE line, which says "template size" for what the file leaves unset; `sectionsHeight` keeps layout and drawing in step. The Networks panel takes the groups' CIDR, bridge and gateway, and the router's ports their names from `interfaces`, when present. 6 tests. Seen at full detail on the live lab model and on a draft preview (gitea given cores, memory and an `expose:`, through the same `Networks.diagram(text=…)` path the preview endpoint uses): the tiles and hardware come from the draft. |
 | M6.1 | Done | `ui/README.md`: the Theme switch, before Topology; the Topology section on zone colours and line styles, cards and detail levels with the Detail lock, cables and jacks, labels and merged flows, and the panels and legend; the Layout table names the diagram's modules, the fonts and `Theme.tsx`; Working on the front end has `npm test` and the contrast check in `npm run build`. |
 | M6.2 | Done | `d3-network-diagram`: the pure modules (`card`, `layout` with `portsOf`, `route`, `traces`, `labels`, `measure`, `icons`, `panels`) and their tests; the model's structured fields; node size from `cardHeight`, text from `measure.ts`; a new Look section (the map tokens, colour means zone, the table of element styles, `.g-body`, the canvas legend); `Topology.tsx` references gone. `ui-frontend`: tokens under `:root[data-theme]`, the Theme switch, the contrast check in the build, the `--map-*`/`--zone-*` tokens in place of `--group-*`. |
+| M6.3 | Waiting for the user | 24 screenshots (home, lab, workstation-lab, `examples/test.yaml` × levels 1–3 × light and dark) taken headless with a stand-in Proxmox, each checked to be drawn at its level. Taking them found a bug, fixed here: with Detail locked to Full, Fit sized the view from level 2, so the map overflowed the canvas; Fit now sizes from the locked level (Auto still uses level 2). The plan moves to `completed/` once the user approves the look. |
 
 ## 1. What exists
 

@@ -195,10 +195,11 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   const shownLevel = useRef(level);
   const skipAnchor = useRef(false);
 
-  // Fit sizes the view from level 2, then centres the level that zoom shows.
+  // Fit sizes the view from the locked level, or on Auto from level 2, then centres the level that zoom shows.
   const fit = useCallback(() => {
     const z = zoomRef.current;
-    const mid = bounds(boxesAt.get(2)!.values());
+    const locked: Level | null = detail === "compact" ? 1 : detail === "full" ? 3 : null;
+    const mid = bounds(boxesAt.get(locked ?? 2)!.values());
     if (!z || !mid || !size) return;
     // The panels along the top (title, search) get a band of their own, and on a wide box the
     // column on the right (Networks, Legend) keeps its width clear too.
@@ -206,7 +207,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
     const side = size.w > 900 ? (sideRef.current?.offsetWidth ?? 0) : 0;
     const w = size.w - 2 * FIT_PAD - (side ? side + 10 : 0);
     const k = Math.max(SCALE[0], Math.min(1.25, w / mid.w, h / mid.h));
-    const shown = detail === "compact" ? 1 : detail === "full" ? 3 : levelFor(k, 2);
+    const shown = locked ?? levelFor(k, 2);
     const b = bounds(boxesAt.get(shown)!.values())!;
     const x = FIT_PAD + (w - b.w * k) / 2 - b.x * k;
     const y = FIT_TOP + (h - b.h * k) / 2 - b.y * k;
