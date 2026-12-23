@@ -389,6 +389,35 @@ class Cards(TemplateTestCase):
         self.assertIn({"vmid": 305, "name": "db", "network": "lab", "asks": "nixos-2611"}, old["hosts_on"])
         self.assertIn({"id": "lab.db", "vm_id": 305, "deployed": True, "runs": "nixos-2605"}, new["hosts_asking"])
 
+    def test_hosts_with_their_templates_and_where_they_come_from(self):
+        files = {"lab": NETWORK_FILES["lab"],
+                 "dmz": {"network": {"name": "dmz", "template": "nixos-2611"},
+                         "hosts": [{"name": "proxy", "vm_id": 320}]}}
+        vms = TAGGED + [{"vmid": 306, "name": "someone-else"}]  # 306's ID, not its name: not deployed
+        proxmox, self.api = make_proxmox(self.repo, vms, configs=CONFIGS)
+        template = Template(self.repo, TWO_SETTINGS, proxmox, Locks(self.repo), network_configs=lambda: files)
+        with unittest.mock.patch.object(Template, "prerequisites", return_value={"ok": True, "items": []}):
+            status = template.status()
+        got = {h["id"]: (h["template"], h["source"], h["release"], h["deployed"], h["runs"]) for h in status["hosts"]}
+        self.assertEqual(got, {
+            "lab.ws": ("nixos-2605", "default", "26.05", True, "nixos-2605"),  # adopted
+            "lab.web": ("nixos-2605", "default", "26.05", True, None),  # deployed, not adopted
+            "lab.db": ("nixos-2611", "host", "26.11", True, "nixos-2611"),
+            "lab.new": ("nixos-2611", "host", "26.11", False, None),
+            "dmz.proxy": ("nixos-2611", "network", "26.11", False, None),
+        })
+        self.assertEqual(status["default_hosts"], {"total": 2, "deployed": 2, "undeployed": 0, "unknown": 0})
+
+    def test_hosts_without_proxmox_are_unknown(self):
+        (self.repo / "proxmox").mkdir(exist_ok=True)
+        template = self.template(ALL)
+        (self.repo / "proxmox" / ".env").unlink()
+        with unittest.mock.patch.dict("os.environ", {}, clear=True), \
+                unittest.mock.patch.object(Template, "prerequisites", return_value={"ok": True, "items": []}):
+            status = template.status()
+        self.assertEqual({h["deployed"] for h in status["hosts"]}, {None})
+        self.assertEqual(status["default_hosts"], {"total": 2, "deployed": 0, "undeployed": 0, "unknown": 2})
+
     def test_not_adopted_and_undeclared(self):
         vms = TAGGED + [{"vmid": 307, "name": "old", "tags": "nixlab;net-home;type-webserver"},
                         {"vmid": 308, "name": "gone", "tags": "nixlab;net-home;tpl-nixos-2511"},

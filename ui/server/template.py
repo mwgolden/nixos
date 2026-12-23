@@ -165,6 +165,33 @@ class Template:
             out.setdefault(name, []).append({"id": host, "vm_id": vm_ids.get(host)})
         return out
 
+    def _hosts(self, default, templates, vms, available):
+        """Every host in the files, for the page's Hosts tab
+        (docs/plans/TEMPLATES-PAGE.md, 4.2): [{id, network, name, vm_id,
+        template, source, release, deployed, runs}]. source says where its
+        template comes from: "host", "network" or "default". deployed is
+        whether a VM has its vm_id and its name, as a move checks, and None
+        without Proxmox; runs is that VM's tpl- tag, None when it has none."""
+        by_key = {(v["vmid"], v["name"]): v for v in vms}
+        out = []
+        for network, config in sorted((self.network_configs() or {}).items()):
+            if not isinstance(config, dict):
+                continue
+            net = config.get("network") if isinstance(config.get("network"), dict) else {}
+            for host in config.get("hosts") or []:
+                if not (isinstance(host, dict) and isinstance(host.get("name"), str)):
+                    continue
+                name, source = (host["template"], "host") if host.get("template") else \
+                    (net["template"], "network") if net.get("template") else (default, "default")
+                name = name if isinstance(name, str) or name is None else str(name)
+                vm = by_key.get((host.get("vm_id"), host["name"])) if available else None
+                out.append({"id": self.nc.host_id(network, host["name"]), "network": network, "name": host["name"],
+                            "vm_id": host.get("vm_id"), "template": name, "source": source,
+                            "release": (templates.get(name) or {}).get("release") if name else None,
+                            "deployed": (vm is not None) if available else None,
+                            "runs": _tagged(vm, "tpl-") if vm else None})
+        return out
+
     def _host_revs(self, vms):
         """[{name, rev}] for host VMs, from each one's notes: the pin a
         pinned host runs, channel:<rev> for one on its channel, None when
@@ -274,12 +301,20 @@ class Template:
             card["isos"] = [i for i in isos if i["template"] == card["name"]]
         not_adopted = [{"vmid": v["vmid"], "name": v["name"], "network": _tagged(v, "net-")}
                        for v in hosts if _tagged(v, "tpl-") is None]
+        file_hosts = self._hosts(default, templates, vms, state["available"])
+        takers = [h for h in file_hosts if h["source"] == "default"]
         undeclared = sorted({_tagged(v, "tpl-") for v in hosts} - set(templates) - {None})
         return {
             "proxmox": {k: state[k] for k in ("available", "error")},
             "default": default,
             "templates": cards,
             "not_adopted": not_adopted,
+            # Every host in the files, its template and where it comes from (4.2).
+            "hosts": file_hosts,
+            # Those taking the default, split by whether they're deployed; unknown without Proxmox.
+            "default_hosts": {"total": len(takers), "deployed": sum(h["deployed"] is True for h in takers),
+                              "undeployed": sum(h["deployed"] is False for h in takers),
+                              "unknown": sum(h["deployed"] is None for h in takers)},
             # Templates hosts run that site/templates.yaml no longer declares.
             "undeclared": [{"name": n, "hosts": [{"vmid": v["vmid"], "name": v["name"]} for v in hosts
                                                  if _tagged(v, "tpl-") == n]} for n in undeclared],
