@@ -15,6 +15,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] H1 reading another host's secrets: `host_secrets_readers`, `host_secrets`' `tasks_from: readers`, docs ([tests/test_host_secrets_sharing.py](../../tests/test_host_secrets_sharing.py))
   - [x] K1.3 k3s agents: join with the first server's agent token and check themselves with their own node credentials. The pod-to-pod check across nodes is part of K1.6's live test
   - [x] K1.4 API access: `playbooks/k3s-kubeconfig.yaml`, `k3s_api_address`, `k3s_kubeconfig`
+  - [x] K1.5 docs: the roles' READMEs, `networks/README.md` (Clusters), `secrets/README.md`, `roles/README.md`, the root README and `docs/ARCHITECTURE.md`
 - [ ] M2 k3s, high availability (F4, F5)
 - [ ] M3 Jupyter, one hub (F6, F7)
 - [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)

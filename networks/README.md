@@ -341,6 +341,40 @@ Declare each one with `uses:`, or add it to `uses_ignore` when it isn't real:
 
 Other settings already say what some hosts use, so these need no `uses:` entries. Every host uses its router, and the network's OpenBao for secrets and certificates. A `gitea_runner` uses its gitea and the proxy its jobs clone through. A host that joins a cluster (`settings.join`) or attaches to one (`settings.cluster`) uses the cluster's first node, which is deployed before it. A cluster is always on one network ([docs/plans/NEW-ROLES-DEVELOPMENT.md](../docs/plans/NEW-ROLES-DEVELOPMENT.md), F1). A proxy uses each route's host, and monitoring uses its scrape targets. Together with `uses:`, these are the network's relationships (`host_relations`). Deploys follow them: within a network, a host waits for the hosts it depends on. The diagrams draw `uses:` edges and list them under Dependencies. `destroy-host` lists the hosts that use the one it deletes.
 
+## Clusters
+
+Some types run as a cluster of hosts ([docs/plans/NEW-ROLES-DEVELOPMENT.md](../docs/plans/NEW-ROLES-DEVELOPMENT.md), F1). A cluster is named by its **first node**. Hosts of the same type join it with `settings.join`, and hosts of a member type attach to it with `settings.cluster`, both naming the first node by its bare name:
+
+```yaml
+# networks/lab.yaml
+  - name: k3s-1                 # the first node: a k3s cluster
+    type: k3s_server
+    vm_id: 130
+    ip: 10.1.0.30
+    data_disk: {size_gb: 100, storage: local-lvm}
+  - name: k3s-a1                # attaches to it
+    type: k3s_agent
+    vm_id: 131
+    ip: 10.1.0.31
+    data_disk: {size_gb: 200, storage: local-lvm}
+    settings:
+      cluster: k3s-1
+```
+
+| Type | First node | Joins (`join:`) | Attaches (`cluster:`) |
+|---|---|---|---|
+| k3s | `k3s_server` | `k3s_server` (from [K3S.md](../docs/plans/K3S.md) phase 2) | `k3s_agent` |
+
+Every cluster's nodes:
+
+- are on one network: `join:` and `cluster:` name a host there, never `<network>.<host>`. Hosts on other networks use a cluster's services through `reach:` like any other host;
+- name the first node itself, not a host that joins it;
+- share the first node's zone and template release;
+- take cluster-wide settings from the first node alone (for k3s, `cluster_cidr` and `service_cidr`);
+- are deployed after the first node (each has an edge to it), and read its secrets where their type needs them ([secrets/README.md](../secrets/README.md#secrets-another-host-reads)).
+
+A cluster whose members vote in a quorum warns about an even number of voters; for k3s, two servers are refused, since either failing stops both.
+
 ## Application settings
 
 `settings:` holds what the project works things out from: ports, HTTPS, routes, firewall rules, addresses. Everything else in an application's own configuration, such as gitea's `app.ini` or `postgresql.conf`, goes in the host's **application settings**: `app-settings/<network>/<host>.yaml`, beside the network files ([docs/plans/completed/APP-SETTINGS.md](../docs/plans/completed/APP-SETTINGS.md)). Any key the application takes can be set there without a change to this project.
@@ -450,6 +484,7 @@ Checked in the files, by [plugins/filter/network_config.py](../plugins/filter/ne
 - VM IDs, addresses (including routers' `wan_ip`) and bridges are unique across all networks. No host has a template's VM ID or VM name, or a scratch ID.
 - `template:` on a network or a host names a template in `site/templates.yaml`. Templates don't share a VM ID or name, or sit on a scratch ID (checked with the settings).
 - Subnets don't overlap.
+- [Clusters](#clusters): `join:` and `cluster:` name a first node of the right type on the same network; every node shares its zone and release; cluster-wide settings are only on the first node; k3s's pod and service ranges overlap no network's subnets, nor each other, and something in the cluster runs pods.
 - [Application settings](#application-settings): each file's network and host exist and its type takes them; the file's shape; no key the role sets, no secret-looking key, no value that reads a secret.
 - No `settings:` that moved to application settings (gitea's `migrations_*`).
 - A [transit network](#transit-networks): exactly one host, a `transit_gateway` (and that type nowhere else); its attachments are isolated networks, each attached once, to one gateway at most, with a unique VLAN from 2 to 4094 and a `/30` link inside `cidr` that overlaps no other; each names an existing table, and propagates only a DMZ it has; propagations name attachments; static routes stay inside an attached network's subnets and give either `attachment` or `blackhole: true`; no table has two routes to one prefix. A `reach:` or `uses:` across it is accepted only when the tables route both ways, and never to a router, an `openbao` host or the gateway.
@@ -464,6 +499,7 @@ Reported as warnings, which don't stop a deploy:
 - A relationship detected but not declared, and a `uses_ignore` entry with nothing left to ignore ([Dependencies](#dependencies)).
 - Application settings keys their application's catalogue doesn't know, or of the wrong kind.
 - A template in `site/templates.yaml` that no host uses.
+- A cluster with an even number of voting nodes; a k3s API forwarded without `from:`; a k3s node with less than 2048 MB of memory.
 - A transit network's route table that no attachment is associated with.
 - In the web UI's checks, before a save: each host whose template the change moves.
 
