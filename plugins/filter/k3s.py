@@ -41,6 +41,11 @@ def k3s_node(inventory, hid):
       api_port      the cluster's API port
       cluster_cidr, service_cidr   the cluster's pod and service ranges
       workloads     whether it runs pods (agents always do)
+      etcd          whether the cluster's datastore is etcd: with more than
+                    one server, or the first server's cluster_init. k3s
+                    moves a first server from SQLite to etcd when it's
+                    turned on (docs/plans/K3S.md, decision 2)
+      servers       the names of the cluster's servers, first server first
       node_name     its node's name: its host name in the network file
       node_ip       its own address
       tls_san       the names and addresses its API certificate covers
@@ -90,7 +95,10 @@ def k3s_node(inventory, hid):
             tls_san.append(router_wan)
         tls_san = list(dict.fromkeys(tls_san))
 
+    etcd = len(servers) > 1 or first_settings.get("cluster_init") is True
     return {
+        "etcd": etcd,
+        "servers": [hosts[n]["name"] for n in servers],
         "role": role,
         "first": is_first,
         "first_name": first["name"],

@@ -102,6 +102,9 @@ hosts:
     data_disk:
       size_gb: 10
       storage: local-lvm
+    # etcd, as with more than one server: clusterInit is evaluated too.
+    settings:
+      cluster_init: true
   - name: k3s-agent
     type: k3s_agent
     vm_id: 9914

@@ -10,6 +10,8 @@ k3s_server_settings_defaults:
   service_cidr: 10.43.0.0/16
   # Whether this server runs pods, or only the control plane.
   workloads: true
+  # etcd for the datastore with one server; on anyway with more.
+  cluster_init: false
 
 k3s_server_settings: "{{ k3s_server_settings_defaults | combine(vm.settings, recursive=true) }}"
 

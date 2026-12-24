@@ -230,6 +230,74 @@ class Template(Base):
             self.assertNotIn(absent, text)
 
 
+class Servers(Base):
+    """K2.1: servers that join the first one, on etcd."""
+
+    def three(self, **first):
+        self.add("lab", "k3s-1", "k3s_server", 930, "10.1.0.30", **first)
+        self.add("lab", "k3s-2", "k3s_server", 932, "10.1.0.32", settings={"join": "k3s-1"})
+        self.add("lab", "k3s-3", "k3s_server", 933, "10.1.0.33", settings={"join": "k3s-1"})
+        self.add("lab", "k3s-a1", "k3s_agent", 931, "10.1.0.31", settings={"cluster": "k3s-1"})
+
+    def node(self, hid):
+        return k3s_filter.k3s_node(nc.network_config_inventory(self.configs), hid)
+
+    def render(self, hid):
+        return Template.render(self, hid)
+
+    def test_etcd_with_more_than_one_server(self):
+        self.three()
+        self.assertEqual(self.errors(), [])
+        for hid in ("lab.k3s-1", "lab.k3s-2", "lab.k3s-a1"):
+            self.assertTrue(self.node(hid)["etcd"], hid)
+        self.assertEqual(self.node("lab.k3s-2")["servers"], ["k3s-1", "k3s-2", "k3s-3"])
+
+    def test_sqlite_for_one_server_unless_asked(self):
+        self.cluster()
+        self.assertFalse(self.node("lab.k3s-1")["etcd"])
+        self.setUp()
+        self.cluster(server_settings={"cluster_init": True})
+        self.assertTrue(self.node("lab.k3s-1")["etcd"])
+
+    def test_cluster_init_only_on_the_first_server(self):
+        self.three()
+        next(h for h in self.configs["lab"]["hosts"] if h["name"] == "k3s-2")["settings"]["cluster_init"] = True
+        self.assertError("settings.cluster_init is set for the whole cluster on its first node, k3s-1")
+
+    def test_the_first_server_starts_etcd_and_the_others_join(self):
+        self.three()
+        first, joiner = self.render("lab.k3s-1"), self.render("lab.k3s-2")
+        self.assertIn("clusterInit = true;", first)
+        self.assertNotIn("serverAddr", first)
+        self.assertNotIn("clusterInit", joiner)
+        self.assertIn('serverAddr = "https://10.1.0.30:6443";', joiner)
+        self.assertIn('tokenFile = "/etc/nixlab/k3s/token";', joiner)
+        self.assertIn('agentTokenFile = "/etc/nixlab/k3s/agent-token";', joiner)
+
+    def test_etcd_only_between_servers(self):
+        self.three()
+        rules = {r["name"]: r for r in self.node("lab.k3s-2")["firewall"]}
+        self.assertEqual(rules["k3s-etcd"]["sources"], ["10.1.0.30", "10.1.0.33"])
+        self.assertEqual(rules["k3s-kubelet"]["sources"], ["10.1.0.30", "10.1.0.33"])
+        self.assertEqual(rules["k3s-flannel"]["sources"], ["10.1.0.30", "10.1.0.31", "10.1.0.33"])
+
+    def test_servers_deploy_one_at_a_time_and_agents_dont_wait_for_each_other(self):
+        self.three()
+        self.add("lab", "k3s-a2", "k3s_agent", 934, "10.1.0.34", settings={"cluster": "k3s-1"})
+        inv = nc.network_config_inventory(self.configs)
+        rolling = [(e["from"], e["to"]) for e in nc.host_relations(inv) if e["source"] == "rolling"]
+        self.assertEqual(rolling, [("lab.k3s-2", "lab.k3s-1"), ("lab.k3s-3", "lab.k3s-2")])
+        levels = nc.network_config_deploy_batches(inv, "lab", parallel=8)["levels"]
+        where = {hid: i for i, level in enumerate(levels) for hid in level}
+        self.assertTrue(where["lab.k3s-1"] < where["lab.k3s-2"] < where["lab.k3s-3"])
+        self.assertEqual(where["lab.k3s-a1"], where["lab.k3s-a2"])
+
+    def test_the_joiners_read_the_first_servers_tokens(self):
+        self.three()
+        inv = nc.network_config_inventory(self.configs)
+        self.assertEqual(nc.host_secrets_readers(inv, "lab.k3s-1"), ["lab.k3s-2", "lab.k3s-3", "lab.k3s-a1"])
+
+
 KUBECONFIG = """apiVersion: v1
 clusters:
 - cluster:

@@ -35,6 +35,12 @@
       "type": "boolean",
       "description": "Whether this server runs pods. false keeps it to the control plane, so the cluster needs an agent.",
       "default": true
+    },
+    "cluster_init": {
+      "type": "boolean",
+      "description": "Use etcd for the cluster's datastore even with one server. It's turned on anyway once a second server joins, migrating from SQLite; set it on the first server only.",
+      "default": false,
+      "x-advanced": true
     }
   },
   "additionalProperties": false

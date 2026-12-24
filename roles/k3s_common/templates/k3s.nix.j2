@@ -39,6 +39,11 @@ in
 {% if k3s.server_url %}
       serverAddr = "{{ k3s.server_url }}";
 {% endif %}
+{% if k3s.role == 'server' and k3s.first and k3s.etcd %}
+      # etcd for the datastore: more than one server, or cluster_init.
+      # Moves a server that started on SQLite to etcd.
+      clusterInit = true;
+{% endif %}
       # Root-only files written by the role before the switch, never in
       # the Nix store.
 {% if k3s.role == 'server' %}

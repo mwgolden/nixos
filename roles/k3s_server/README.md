@@ -1,8 +1,8 @@
 # k3s server
 
-A NixOS VM running a [k3s](https://k3s.io/) Kubernetes server: the cluster's control plane, and its pods too unless `workloads` is false. A cluster is named by its first server. Agents ([k3s_agent](../k3s_agent/README.md)) attach to it with `settings.cluster`, and, from phase 2, more servers join it with `settings.join`.
+A NixOS VM running a [k3s](https://k3s.io/) Kubernetes server: the cluster's control plane, and its pods too unless `workloads` is false. A cluster is named by its first server. Agents ([k3s_agent](../k3s_agent/README.md)) attach to it with `settings.cluster`, and more servers join it with `settings.join`.
 
-**Being built** ([docs/plans/K3S.md](../../docs/plans/K3S.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). A single server deploys. Joining servers come with story 2.1, and the deploy refuses them until then. The Nix it shares with agents is in [k3s_common](../k3s_common/README.md).
+**Being built** ([docs/plans/K3S.md](../../docs/plans/K3S.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). The Nix it shares with agents is in [k3s_common](../k3s_common/README.md).
 
 ```yaml
 hosts:
@@ -19,14 +19,37 @@ hosts:
       cluster_cidr: 10.42.0.0/16   # pods, for the whole cluster
       service_cidr: 10.43.0.0/16   # services, for the whole cluster
       workloads: true              # false: control plane only
+      cluster_init: false          # etcd with one server; on anyway with more
 ```
 
-## Rules
+## More servers
+
+For a cluster that keeps working when a server is down, give it three servers (or five): the others join the first.
+
+```yaml
+  - name: k3s-2
+    type: k3s_server
+    vm_id: 132
+    ip: 10.1.0.32
+    data_disk: {size_gb: 100, storage: local-lvm}
+    settings:
+      join: k3s-1
+  - name: k3s-3
+    # ... the same, with join: k3s-1
+```
+
+- **etcd.** With more than one server the cluster's datastore is etcd, and every server votes in it. A single server uses SQLite, unless `cluster_init: true` asks for etcd from the start. When a second server is added, the first server's next deploy turns etcd on, and k3s moves its data from SQLite. Two servers are refused: etcd needs a majority, so either one failing stops both.
+- **Tokens.** A joining server uses its first server's tokens, read from that server's secrets; it has none of its own.
+- **One at a time.** `deploy-network` deploys the servers one after another, first server first. Before each server's switch, the deploy waits until every other etcd member is Ready, so restarting it can't cost the cluster its quorum, and stops if they don't get there (`-e force=true` restarts it anyway).
+- **Ports.** etcd's 2379 and 2380 are open only to the other servers.
+- **Agents** connect to the first server's address when they join, then keep a list of every server and use whichever answers.
+
 
 Validation stops before anything changes if:
 
 - `cluster_cidr` or `service_cidr` isn't a subnet, overlaps the other, or overlaps any network's LAN, DMZ, VPN or transit range;
 - every server of a cluster has `workloads: false` and the cluster has no agents;
+- a cluster has two servers, a joining server names anything but a first k3s server on its own network, or sets a cluster-wide setting (`cluster_cidr`, `service_cidr`, `cluster_init`);
 - an agent names something other than a first k3s server on its own network, or is in another zone or on another template release than it.
 
 It warns when the API port is forwarded with `expose:` but no `from:`, and when a node has less than 2048 MB of memory.

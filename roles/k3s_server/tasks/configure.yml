@@ -102,6 +102,33 @@
       See journalctl -u k3s on the VM.
     quiet: true
 
+# With etcd, the members are the network file's servers: this one, and
+# those deployed before it (servers deploy one at a time, first server
+# first). A member the file doesn't list is a server removed without
+# destroy-host, or another cluster's.
+- name: Wait for this server to be an etcd member
+  ansible.builtin.command:
+    cmd: k3s kubectl get nodes -l node-role.kubernetes.io/etcd=true -o jsonpath='{.items[*].metadata.name}'
+  register: k3s_server_members
+  changed_when: false
+  failed_when: false
+  retries: 24
+  delay: 5
+  until: vm.name in k3s_server_members.stdout.split()
+  when: k3s.etcd
+
+- name: Require the etcd members to be the file's servers
+  ansible.builtin.assert:
+    that:
+      - vm.name in k3s_server_members.stdout.split()
+      - k3s_server_members.stdout.split() | difference(k3s.servers) | length == 0
+    fail_msg: >-
+      etcd's members are {{ k3s_server_members.stdout.split() | join(', ') or 'unknown' }}
+      ({{ k3s_server_members.stderr | default('') }}); the network file's servers are
+      {{ k3s.servers | join(', ') }}, and {{ vm.name }} must be one of the members.
+    quiet: true
+  when: k3s.etcd
+
 # CoreDNS, the local volumes' provisioner and metrics-server ship with k3s.
 - name: Wait for the cluster's own services
   ansible.builtin.command:

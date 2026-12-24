@@ -3678,7 +3678,7 @@ CLUSTER_RULES = {}
 K3S_DEFAULTS = {"cluster_cidr": "10.42.0.0/16", "service_cidr": "10.43.0.0/16", "api_port": 6443}
 CLUSTER_RULES["k3s_server"] = {
     "members": ("k3s_agent",),
-    "cluster_wide": ("cluster_cidr", "service_cidr"),
+    "cluster_wide": ("cluster_cidr", "service_cidr", "cluster_init"),
     "voters": lambda nodes: [n for n in nodes if n.get("type") == "k3s_server"],
     "two_voters": "error",
     "why": "its k3s cluster's API",

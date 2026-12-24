@@ -363,7 +363,7 @@ Some types run as a cluster of hosts ([docs/plans/NEW-ROLES-DEVELOPMENT.md](../d
 
 | Type | First node | Joins (`join:`) | Attaches (`cluster:`) |
 |---|---|---|---|
-| k3s | `k3s_server` | `k3s_server` (from [K3S.md](../docs/plans/K3S.md) phase 2) | `k3s_agent` |
+| k3s | `k3s_server` | `k3s_server` | `k3s_agent` |
 
 Every cluster's nodes:
 
@@ -371,7 +371,7 @@ Every cluster's nodes:
 - name the first node itself, not a host that joins it;
 - share the first node's zone and template release;
 - take cluster-wide settings from the first node alone (for k3s, `cluster_cidr` and `service_cidr`);
-- are deployed after the first node (each has an edge to it), and read its secrets where their type needs them ([secrets/README.md](../secrets/README.md#secrets-another-host-reads)).
+- are deployed after the first node (each has an edge to it), and, where their type says so, one at a time (k3s servers), and read its secrets where their type needs them ([secrets/README.md](../secrets/README.md#secrets-another-host-reads)).
 
 A cluster whose members vote in a quorum warns about an even number of voters; for k3s, two servers are refused, since either failing stops both.
 

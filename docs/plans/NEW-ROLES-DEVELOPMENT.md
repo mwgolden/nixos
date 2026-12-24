@@ -20,6 +20,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] F9 the running host name: `switch.yml` sets the kernel's name from `/etc/hostname` after every switch (NixOS only reads it at boot: no DHCP or cloud-init is involved), and `network_verify` warns about a wrong one ([tests/test_running_hostname.py](../../tests/test_running_hostname.py)). Its live check is done with K2.4's test network, whose nodes are fresh clones
 - [ ] M2 k3s, high availability (F4, F5)
   - [x] F4 one node at a time: `rolling` in `CLUSTER_RULES` and `rolling` edges, `safe-to-restart.yml` before every switch ([tests/test_clusters.py](../../tests/test_clusters.py))
+  - [x] K2.1 joining servers: etcd with more than one server (or `cluster_init`), the first server's tokens, etcd's ports between servers, `safe-to-restart.yml` waiting for the other etcd members, the members checked against the file
 - [ ] M3 Jupyter, one hub (F6, F7)
 - [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)
 - [ ] M5 k3s, ingress, registry, images

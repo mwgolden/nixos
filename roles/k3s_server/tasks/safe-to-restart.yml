@@ -1,0 +1,48 @@
+# Waits until this server may restart: every other server that votes in
+# etcd is Ready, so the cluster keeps its quorum without this one
+# (docs/plans/NEW-ROLES-DEVELOPMENT.md, F4). Runs on the VM, from
+# nixos_base's switch.yml, before every switch; -e force=true skips it.
+# Nothing to wait for on a single server, or when k3s isn't running yet.
+
+- name: Note whether k3s runs here
+  ansible.builtin.command:
+    cmd: systemctl is-active k3s
+  register: k3s_server_restart_active
+  changed_when: false
+  failed_when: false
+
+- name: Wait for the other etcd members to be Ready
+  ansible.builtin.command:
+    cmd: >-
+      k3s kubectl get nodes -l node-role.kubernetes.io/etcd=true
+      -o jsonpath='{range .items[*]}{.metadata.name}={.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}'
+  register: k3s_server_restart_members
+  changed_when: false
+  failed_when: false
+  retries: 60
+  delay: 5
+  until: >-
+    k3s_server_restart_members.rc == 0 and
+    (k3s_server_restart_members.stdout_lines | reject('match', '^' ~ vm.name ~ '=')
+     | reject('match', '.*=True$') | list | length == 0)
+  when:
+    - k3s.etcd
+    - k3s_server_restart_active.stdout == 'active'
+
+- name: Require the other etcd members to be Ready
+  ansible.builtin.assert:
+    that:
+      - k3s_server_restart_members.rc == 0
+      - >-
+        k3s_server_restart_members.stdout_lines | reject('match', '^' ~ vm.name ~ '=')
+        | reject('match', '.*=True$') | list | length == 0
+    fail_msg: >-
+      Not restarting {{ vm.name }}: these etcd members aren't Ready, and without
+      {{ vm.name }} the cluster could lose its quorum:
+      {{ k3s_server_restart_members.stdout_lines | reject('match', '^' ~ vm.name ~ '=')
+         | reject('match', '.*=True$') | join(', ') or k3s_server_restart_members.stderr }}.
+      Bring them back first, or run again with -e force=true.
+    quiet: true
+  when:
+    - k3s.etcd
+    - k3s_server_restart_active.stdout == 'active'

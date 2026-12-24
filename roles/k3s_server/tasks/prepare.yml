@@ -2,24 +2,28 @@
 # changes. Runs on localhost from roles/host_deploy. Facts it sets land on
 # the VM's inventory entry, where configure.yml and verify.yml use them.
 
-# A joining server reads its first server's tokens, so the whole cluster
-# has one pair (docs/plans/HOST-SECRETS-SHARING.md, story 1). Comes with
-# docs/plans/K3S.md, story 2.1.
-- name: Refuse joining servers until they're supported
-  ansible.builtin.fail:
-    msg: >-
-      {{ vm.name }} joins {{ k3s.first_name }}'s cluster, but joining servers
-      come with docs/plans/K3S.md, story 2.1. Deploy a single server for now.
-  when: not k3s.first
-
-# From secrets/<network>/<host>.env, or the network's OpenBao host; see
-# roles/host_secrets. The first deploy makes both tokens.
+# The first server's deploy makes both tokens, in
+# secrets/<network>/<host>.env or the network's OpenBao host; see
+# roles/host_secrets.
 - name: Read the join tokens
   ansible.builtin.include_role:
     name: host_secrets
   vars:
     host_secrets_name: "{{ vm.name }}"
     host_secrets_missing_hint: "Copy roles/k3s_server/env.example there, or leave it out and the deploy makes the tokens."
+  when: k3s.first
+
+# A joining server uses its first server's, so the cluster has one pair
+# (docs/plans/HOST-SECRETS-SHARING.md, story 1). Nothing is made for it.
+- name: Read the join tokens from {{ k3s.first_name }}
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ k3s.first_name }}"
+    host_secrets_missing_hint: >-
+      A joining server uses its first server's tokens. Deploy
+      {{ k3s.first_name }} first; its deploy makes them.
+  when: not k3s.first
 
 - name: Note the join tokens
   ansible.builtin.set_fact:
