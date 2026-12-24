@@ -44,6 +44,20 @@ With `auth: ldap`, the users of a host that offers `ldap` (an [ldap](../ldap/REA
 
 Users bind as themselves (`uid=<name>,ou=people,<base DN>`), and the group is checked on their own entry (`memberOf`), so no search account or extra secret is needed. Create the group in lldap and add the users to it. The local user still logs in with its own password, so the hub can be used while LDAP is down. LDAP is plain: validation warns when the ldap host is on another network, since passwords would cross the gateway in clear.
 
+## Limits
+
+Per user, optionally:
+
+```yaml
+    settings:
+      limits:
+        memory: 4G        # a user's server and kernels together
+        cpus: 2           # or 0.5
+        idle: 1h          # stop an idle kernel, then an idle server, after this long
+```
+
+systemd holds each user's server to the memory and CPU limits; a kernel that goes over the memory limit is killed, not the hub. `idle` is the server's own: its idle kernels are stopped, then the server, which the user starts again from the hub. The deploy checks a started server has the limits.
+
 ## Kernels
 
 Each kernel is a Python environment with `ipykernel` and its `packages`, attribute names of the pin's `python3Packages` (search them at [search.nixos.org](https://search.nixos.org/packages?channel=unstable&query=python3Packages), as `python3Packages.<name>`). Every user gets the same kernels, and only those; the first is the default. `python` and `python3` can't be names: Jupyter keeps them for the Python it runs on itself.

@@ -40,8 +40,10 @@ reserved:
   - {path: [LDAPAuthenticator]}
   - {path: [SystemdSpawner, dynamic_users]}
   - {path: [SystemdSpawner, unit_extra_properties]}
-  - {path: [SystemdSpawner, mem_limit]}
-  - {path: [SystemdSpawner, cpu_limit]}
+  - {path: [SystemdSpawner, mem_limit], use: settings.limits}
+  - {path: [SystemdSpawner, cpu_limit], use: settings.limits}
+  - {path: [Spawner, mem_limit], use: settings.limits}
+  - {path: [Spawner, cpu_limit], use: settings.limits}
   - {path: [SystemdSpawner, user_workingdir]}
   - {path: [SystemdSpawner, default_shell]}
   - {path: [SystemdSpawner, cmd]}

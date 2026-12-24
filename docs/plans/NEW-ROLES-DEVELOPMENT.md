@@ -37,6 +37,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
 - [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)
   - [x] F8 service contracts: `offers.yml` for postgres, nats, garage and ldap, `service_endpoint`, `SERVICE_USES` with validation by service and `service` edges ([tests/test_services.py](../../tests/test_services.py)), and [tests/test_role_coupling.py](../../tests/test_role_coupling.py)
   - [x] J2.1 LDAP logins: `auth: ldap` with `ldap: {host, group}`, the host found by its `ldap` contract (the first `SERVICE_USES` consumer). Users bind as themselves and the group is a `search_filter` on their own `memberOf`, so the plan's search account isn't needed (jupyterhub-ldapauthenticator 2.0.2 checks groups on the user's own connection anyway). The local user goes to PAM through a small subclass. Checked live in J2.3
+  - [x] J3.2 limits: `limits: {memory, cpus, idle}` as SystemdSpawner's limits and, for idle, jupyter_server's own culling (`shutdown_no_activity_timeout`, `cull_idle_timeout`): the pin has no `jupyterhub-idle-culler`, and this needs nothing more. Checked live in J3.4
 - [ ] M5 k3s, ingress, registry, images
 - [ ] M6 Spark, standalone, Connect, S3
 - [ ] M7 Jupyter's Spark kernel

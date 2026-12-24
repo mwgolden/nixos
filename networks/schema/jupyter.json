@@ -84,6 +84,30 @@
           ]
         }
       ]
+    },
+    "limits": {
+      "type": "object",
+      "description": "Per user: memory (such as 4G), cpus (such as 2), and idle (such as 1h): a server with no activity for that long is stopped. Empty or 0: no limit.",
+      "properties": {
+        "memory": {
+          "type": "string",
+          "description": "Most memory a user's server and kernels may use, such as 4G. Empty: no limit.",
+          "default": ""
+        },
+        "cpus": {
+          "type": "number",
+          "description": "Most CPUs a user's server may use, such as 2 or 0.5. 0: no limit.",
+          "minimum": 0,
+          "maximum": 64,
+          "default": 0
+        },
+        "idle": {
+          "type": "string",
+          "description": "Stop a user's server, and its kernels, after this long without activity, such as 1h or 30m. Empty: never.",
+          "default": ""
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

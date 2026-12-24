@@ -1988,6 +1988,11 @@ class _Checker:
             elif settings.get("auth") == "ldap" and "." in str(ldap.get("host")):
                 self.warn(where, f"settings.ldap.host {ldap.get('host')} is on another network: LDAP logins are "
                                  "plain, so users' passwords cross the transit gateway or the upstream in clear.")
+            limits = settings.get("limits") if isinstance(settings.get("limits"), dict) else {}
+            if limits.get("memory") and not re.match(r"^[1-9][0-9]*[KMGT]$", str(limits["memory"])):
+                self.error(where, f"settings.limits.memory must be a size such as 4G, not {limits['memory']!r}.")
+            if limits.get("idle") and not re.match(r"^[1-9][0-9]*[smhd]$", str(limits["idle"])):
+                self.error(where, f"settings.limits.idle must be a time such as 1h or 30m, not {limits['idle']!r}.")
             if ldap.get("group") and not re.match(r"^[A-Za-z0-9_.-]+$", str(ldap.get("group"))):
                 self.error(where, "settings.ldap.group must be a group's name: letters, digits, '.', '_' and '-'.")
             port = _int(settings.get("port", JUPYTER_DEFAULT_PORT))

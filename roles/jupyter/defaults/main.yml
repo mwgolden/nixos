@@ -12,6 +12,12 @@ jupyter_settings_defaults:
     group: ""
   # More hub admins, besides the local user.
   admins: []
+  # Per user: memory (4G), cpus (2), and idle (1h) before a server stops.
+  # Empty or 0: no limit.
+  limits:
+    memory: ""
+    cpus: 0
+    idle: ""
   # The kernels every user gets, built from the pin's python3Packages.
   kernels:
     - name: data
@@ -20,6 +26,11 @@ jupyter_settings_defaults:
 
 jupyter_settings: "{{ jupyter_settings_defaults | combine(vm.settings) }}"
 jupyter_ldap_settings: "{{ jupyter_settings_defaults.ldap | combine(jupyter_settings.ldap | default({})) }}"
+jupyter_limits: "{{ jupyter_settings_defaults.limits | combine(jupyter_settings.limits | default({})) }}"
+# idle in seconds, 0 for never.
+jupyter_idle_seconds: >-
+  {{ 0 if not jupyter_limits.idle else
+     (jupyter_limits.idle[:-1] | int) * {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}[jupyter_limits.idle[-1]] }}
 
 # With auth: ldap, the ldap host's address, port and base DN, from its
 # contract (offers.yml, service_endpoint): never from its role.

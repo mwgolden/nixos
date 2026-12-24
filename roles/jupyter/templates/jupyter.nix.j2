@@ -76,7 +76,19 @@ in
             "--KernelSpecManager.allowed_kernelspecs={{ kernel.name }}",
 {% endfor %}
             "--MappingKernelManager.default_kernel_name={{ jupyter_settings.kernels[0].name }}",
+{% if jupyter_idle_seconds | int > 0 %}
+            # limits.idle: idle kernels are stopped, then the server itself.
+            "--MappingKernelManager.cull_idle_timeout={{ jupyter_idle_seconds | int }}",
+            "--MappingKernelManager.cull_interval=60",
+            "--ServerApp.shutdown_no_activity_timeout={{ jupyter_idle_seconds | int }}",
+{% endif %}
         ]
+{% if jupyter_limits.memory %}
+        c.SystemdSpawner.mem_limit = {{ jupyter_limits.memory | to_json }}
+{% endif %}
+{% if jupyter_limits.cpus | float > 0 %}
+        c.SystemdSpawner.cpu_limit = {{ jupyter_limits.cpus | float }}
+{% endif %}
 
         c.Authenticator.admin_users = {{ '{' }}{% for u in jupyter_admins %}{{ u | to_json }}{{ ', ' if not loop.last else '' }}{% endfor %}{{ '}' }}
         c.PAMAuthenticator.open_sessions = False

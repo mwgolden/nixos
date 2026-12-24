@@ -121,6 +121,11 @@ class Validation(Base):
         self.hub(settings={"auth": "ldap", "ldap": {"host": "lab.ldap"}})
         self.assertWarning("is on another network: LDAP logins are plain")
 
+    def test_limits_validated(self):
+        self.hub(settings={"limits": {"memory": "4GB", "idle": "an hour"}})
+        self.assertError("settings.limits.memory must be a size such as 4G")
+        self.assertError("settings.limits.idle must be a time such as 1h")
+
     def test_registered(self):
         for names in (nc.HOST_TYPES, nc.DATA_DISK_TYPES, nc.SECRET_TYPES):
             self.assertIn("jupyter", names)
@@ -138,9 +143,13 @@ def render(settings=None, user="hubadmin", ldap=None):
     env.filters["to_json"] = json.dumps
     admins = list(dict.fromkeys([user] + list(merged.get("admins") or [])))
     ldap_settings = dict(defaults["jupyter_settings_defaults"]["ldap"], **(merged.get("ldap") or {}))
+    limits = dict(defaults["jupyter_settings_defaults"]["limits"], **(merged.get("limits") or {}))
+    idle = limits["idle"]
+    idle_seconds = int(idle[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[idle[-1]] if idle else 0
     return env.get_template("jupyter.nix.j2").render(
         jupyter_settings=merged, jupyter_user=user, jupyter_admins=admins,
         jupyter_ldap=ldap or {}, jupyter_ldap_settings=ldap_settings,
+        jupyter_limits=limits, jupyter_idle_seconds=idle_seconds,
         jupyter_verify_token_file=defaults["jupyter_verify_token_file"])
 
 
@@ -197,6 +206,20 @@ class Template(unittest.TestCase):
         text = render()
         self.assertIn('c.Authenticator.allowed_users = {"hubadmin"}', text)
         self.assertNotIn("LDAP", text.split("extraConfig")[1].split("'';")[0])
+
+    def test_limits(self):
+        text = render({"limits": {"memory": "4G", "cpus": 1.5, "idle": "30m"}})
+        self.assertIn('c.SystemdSpawner.mem_limit = "4G"', text)
+        self.assertIn("c.SystemdSpawner.cpu_limit = 1.5", text)
+        self.assertIn('"--ServerApp.shutdown_no_activity_timeout=1800",', text)
+        self.assertIn('"--MappingKernelManager.cull_idle_timeout=1800",', text)
+        python = re.search(r"extraConfig = ''\n(.*?)\n      '';", text, re.S).group(1)
+        compile("\n".join(line[8:] for line in python.splitlines()).replace("${appSettings}", "/x.json"), "c.py", "exec")
+
+    def test_no_limits(self):
+        text = render()
+        for absent in ("mem_limit", "cpu_limit", "shutdown_no_activity_timeout"):
+            self.assertNotIn(absent, text)
 
     def test_port(self):
         self.assertIn("port = 8123;", render({"port": 8123}))

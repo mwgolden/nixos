@@ -125,6 +125,7 @@ hosts:
     settings:
       auth: ldap
       ldap: {host: ldap, group: jupyter}
+      limits: {memory: 2G, cpus: 1, idle: 1h}
     proxy:
       - name: notebooks
         port: 8000
