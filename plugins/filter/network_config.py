@@ -2415,6 +2415,19 @@ def network_config_proxmox_errors(network_configs, vms, ifaces, templates, node,
                     errors.append(
                         f"network {name}: {bridge} exists but is not an isolated bridge "
                         f"(type {iface.get('type')}, ports '{ports}', address '{cidr}').")
+        elif net["type"] == "transit":
+            # The gateway's deploy creates it; an existing one must be
+            # isolated and VLAN-aware, since each attachment is a VLAN on it.
+            iface = by_iface.get(net["bridge"])
+            if iface is not None:
+                ports = iface.get("bridge_ports") or ""
+                cidr = iface.get("cidr") or ""
+                aware = str(iface.get("bridge_vlan_aware", "")).lower() in ("1", "true", "yes")
+                if iface.get("type") != "bridge" or ports not in ("", "none") or cidr or not aware:
+                    errors.append(
+                        f"network {name}: {net['bridge']} exists but is not an isolated, VLAN-aware bridge "
+                        f"(type {iface.get('type')}, ports '{ports}', address '{cidr}', "
+                        f"VLAN-aware {'yes' if aware else 'no'}).")
         for host in config.get("hosts") or []:
             vm_id = int(host["vm_id"])
             found = by_id.get(vm_id)
@@ -3628,7 +3641,7 @@ def deploy_parallel_error(value):
     return ""
 
 
-def network_config_deploy_batches(inventory, network, parallel=1, relations=None):
+def network_config_deploy_batches(inventory, network, parallel=1, relations=None, transit_routers=False):
     """How deploy-network deploys a network's hosts, up to parallel at a
     time (docs/plans/completed/PARALLEL-DEPLOY.md, section 3):
 
@@ -3643,7 +3656,11 @@ def network_config_deploy_batches(inventory, network, parallel=1, relations=None
       order    the batches flattened, the order hosts are added in
 
     With parallel 1, order is network_config_deploy_order's and every
-    batch is one host. parallel must pass deploy_parallel_error."""
+    batch is one host. parallel must pass deploy_parallel_error.
+
+    transit_routers, for a transit network: also the routers of its
+    attached networks, as a last level after its gateway, since their
+    transit cards and routes come from its file."""
     parallel = int(parallel)
     first, rest, needs = _deploy_needs(inventory, network, relations)
     levels = [[hid] for hid in first]
@@ -3656,8 +3673,13 @@ def network_config_deploy_batches(inventory, network, parallel=1, relations=None
         levels.append(level)
         placed.update(level)
         rest = [hid for hid in rest if hid not in placed]
+    routers = []
+    if transit_routers and inventory["networks"][network]["type"] == "transit":
+        routers = [a["router_id"] for a in inventory["networks"][network]["attachments"]]
+        if routers:
+            levels.append(routers)
     if parallel == 1:
-        batches = [[hid] for hid in network_config_deploy_order(inventory, network, relations)]
+        batches = [[hid] for hid in network_config_deploy_order(inventory, network, relations) + routers]
     else:
         batches = [level[i:i + parallel] for level in levels for i in range(0, len(level), parallel)]
     return {"levels": levels, "batches": batches, "sizes": [len(b) for b in batches],
@@ -4206,6 +4228,19 @@ def blocked_targets(vm, inventory, proxmox_ip=""):
             checked.add(key)
             why = "SSH, which no rule from this host allows" if port == 22 else "a port only other hosts' rules allow"
             targets.append({"name": f"{r['dst_host']} tcp {port} ({why})", "host": r["dst_ip"], "port": port})
+    # The same for each host transit rules name, so they are shown to be
+    # per host and per port across the gateway too.
+    mine = {(r["dst_host"], r["proto"], r["port"]) for r in net.get("transit_rules_out") or []
+            if r["src_host"] == vm["name"]}
+    for r in net.get("transit_rules_out") or []:
+        for port in (22, r["port"]):
+            key = (r["dst_host"], port)
+            if r["proto"] != "tcp" or key in checked or (r["dst_host"], "tcp", port) in mine:
+                continue
+            checked.add(key)
+            why = "SSH, which no rule from this host allows" if port == 22 else "a port only other hosts' rules allow"
+            targets.append({"name": f"{r['dst_host']} tcp {port} through the transit gateway ({why})",
+                            "host": r["dst_ip"], "port": port})
     # From the DMZ, SSH on each LAN host: every VM listens on 22, so a
     # timeout shows the router dropped it, not that nothing was there.
     if vm.get("zone") == "dmz":
@@ -4220,7 +4255,7 @@ def blocked_targets(vm, inventory, proxmox_ip=""):
 
 def reachable_targets(vm, inventory):
     """Places a host must reach through its router: each TCP upstream rule
-    from this host, and on a network with a DMZ, from the LAN SSH on each
+    from this host, each TCP transit rule from it, and on a network with a DMZ, from the LAN SSH on each
     DMZ host and from the DMZ each TCP rule from this host to the LAN. A
     refusal counts as reached: the packet got through, the service just
     isn't up."""
@@ -4229,6 +4264,11 @@ def reachable_targets(vm, inventory):
         return []
     targets = [{"name": f"{r['dst_host']} ({r['name']})", "host": r["dst_ip"], "port": r["port"]}
                for r in net.get("upstream_rules") or [] if r["src_host"] == vm["name"] and r["proto"] == "tcp"]
+    # Through the transit gateway, which only lets them through if its
+    # route tables, and both routers, do.
+    targets += [{"name": f"{r['dst_host']} through transit gateway {net['transit']['gateway']} ({r['name']})",
+                 "host": r["dst_ip"], "port": r["port"]}
+                for r in net.get("transit_rules_out") or [] if r["src_host"] == vm["name"] and r["proto"] == "tcp"]
     if not net.get("dmz"):
         return targets
     if vm["zone"] == "lan":
@@ -4267,9 +4307,113 @@ def network_verify_proxmox(inventory, names, vms):
                 actual = match.group(1) if match else None
                 if actual != bridge:
                     issues.append(f"{key} is on {actual or 'no bridge'}, not {bridge}.")
+            # A transit card's VLAN, and a transit gateway's trunk.
+            for nic in vm["nics"]:
+                card = str(config.get(nic["interface"], ""))
+                if "tag" in nic:
+                    match = re.search(r"(?:^|,)tag=(\d+)", card)
+                    if not match or int(match.group(1)) != nic["tag"]:
+                        issues.append(f"{nic['interface']} has vlan {match.group(1) if match else 'none'}, "
+                                      f"not {nic['tag']}.")
+                if "trunks" in nic:
+                    match = re.search(r"(?:^|,)trunks=([\d;]+)", card)
+                    actual = sorted(int(v) for v in match.group(1).split(";")) if match else []
+                    if actual != sorted(nic["trunks"]):
+                        issues.append(f"{nic['interface']} carries vlans {', '.join(map(str, actual)) or 'none'}, "
+                                      f"not {', '.join(map(str, sorted(nic['trunks'])))}.")
+            for key in vm.get("nics_absent") or []:
+                if config.get(key):
+                    issues.append(f"{key} is still there, though the VM no longer needs it; redeploy it.")
         if issues:
             problems[name] = issues
     return problems
+
+
+def transit_drift_problems(vm, rules="", routes="", forward=""):
+    """What a transit gateway or an attached router has that its network
+    files no longer say (docs/plans/TRANSIT-GATEWAY.md, phase 4), from
+    what it printed: rules from 'ip -4 rule show', routes from 'ip -4 route
+    show table all', forward from 'nft list ruleset'. Each problem names
+    the host to redeploy. [] for any other host."""
+    problems = []
+    redeploy = f"redeploy {vm['id']}"
+    net = vm["network"]
+    if vm["type"] == TRANSIT_GATEWAY:
+        wanted = {(a["interface"], a["kernel_table"]) for a in net.get("attachments") or []}
+        found = set(re.findall(r"^\s*1\d{3}:\s+from all iif (\S+) lookup (\d+)", rules, re.M))
+        found = {(i, int(t)) for i, t in found}
+        for iface, table in sorted(wanted - found):
+            problems.append(f"no rule sends {iface}'s traffic to table {table}; {redeploy}.")
+        for iface, table in sorted(found - wanted):
+            problems.append(f"a rule still sends {iface}'s traffic to table {table}, which nothing asks for; "
+                            f"{redeploy}.")
+        for t in net.get("route_tables") or []:
+            have = set()
+            for line in routes.splitlines():
+                words = line.split()
+                if not words or not re.search(rf"\btable {t['kernel_table']}\b", line):
+                    continue
+                target = words[1] if words[0] in ("blackhole", "unreachable") else words[0]
+                have.add(target if "/" in target or target == "default" else f"{target}/32")
+            want = {r["cidr"] for r in t["routes"]} | {"default"}
+            for cidr in sorted(want - have):
+                problems.append(f"route table {t['name']} has no route to {cidr}; {redeploy}.")
+            for cidr in sorted(have - want):
+                problems.append(f"route table {t['name']} still has a route to {cidr}, which nothing asks for; "
+                                f"{redeploy}.")
+    elif vm["type"] == "router" and (net.get("transit") or net.get("type") == "isolated"):
+        wanted = ({f'"transit: {r["name"]}"' for r in net.get("transit_rules_out") or []}
+                  | {f'"transit in: {r["name"]}"' for r in net.get("transit_rules_in") or []})
+        found = set(re.findall(r'"transit(?: in)?: [^"]*"', forward))
+        for comment in sorted(wanted - found):
+            problems.append(f"the forward rules lack {comment}; {redeploy}.")
+        for comment in sorted(found - wanted):
+            problems.append(f"the forward rules still have {comment}, which nothing asks for; {redeploy}.")
+        transit = net.get("transit") or {}
+        have = {line.split()[0] for line in routes.splitlines() if " dev ens21" in line and " table " not in line
+                and line.split() and "/" in line.split()[0]}
+        for cidr in sorted(set(transit.get("routes") or []) - have):
+            problems.append(f"no route sends {cidr} to the transit gateway; {redeploy}.")
+        for cidr in sorted(have - set(transit.get("routes") or []) - ({transit["link"]} if transit else set())):
+            problems.append(f"{cidr} is still routed to a transit gateway; {redeploy}.")
+    return problems
+
+
+def transit_reminders(inventory, host_ids):
+    """What to redeploy by hand after deploying host_ids, because their
+    transit rules or routes live on another network's router or the
+    gateway (docs/plans/TRANSIT-GATEWAY.md, decision 7). Messages, one per
+    host and reason; [] when nothing touches a transit gateway. Routers
+    among host_ids, deployed in the same run, aren't named."""
+    out = []
+    hosts = inventory["hosts"]
+    deployed = set(host_ids)
+    for hid in host_ids:
+        h = hosts.get(hid)
+        if h is None:
+            continue
+        net = h["network"]
+        if h["type"] == TRANSIT_GATEWAY:
+            routers = [a["router_id"] for a in net.get("attachments") or [] if a["router_id"] not in deployed]
+            if routers:
+                out.append(f"{hid} routes for {', '.join(routers)}. A route table change needs nothing more; "
+                           f"if an attachment was added or removed, redeploy its network's router (or run "
+                           f"deploy-network -e network={net['name']} -e transit_routers=true).")
+            continue
+        own = [] if net["router_id"] in deployed else [net["router_id"]]
+        targets = sorted({hosts[r["dst_host"]]["network"]["router_id"]
+                          for r in net.get("transit_rules_out") or [] if r["src_host"] == h["name"]
+                          and r["dst_host"] in hosts} - deployed)
+        if targets:
+            out.append(f"{hid}'s reach: entries across transit gateway {net['transit']['gateway']} are also on "
+                       f"{', '.join(targets)}. If they changed, redeploy {', '.join(targets + own)}.")
+        sources = sorted({hosts[r["src_host"]]["network"]["router_id"]
+                          for r in net.get("transit_rules_in") or [] if r["dst_host"] == h["name"]
+                          and r["src_host"] in hosts} - deployed)
+        if sources:
+            out.append(f"{hid} is reached across transit gateway {net['transit']['gateway']} from "
+                       f"{', '.join(sources)}. If its address changed, redeploy {', '.join(sources + own)}.")
+    return out
 
 
 def unforwarded_ports(inventory, network, listening):
@@ -4354,5 +4498,7 @@ class FilterModule:
             "blocked_targets": blocked_targets,
             "reachable_targets": reachable_targets,
             "network_verify_proxmox": network_verify_proxmox,
+            "transit_drift_problems": transit_drift_problems,
+            "transit_reminders": transit_reminders,
             "unforwarded_ports": unforwarded_ports,
         }

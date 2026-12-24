@@ -20,3 +20,12 @@
   when: >-
     upstream_reminder_hosts | map('extract', nixlab.hosts) | map(attribute='reached_from')
     | map('default', []) | select | list | length > 0
+
+# Likewise across a transit gateway (docs/plans/TRANSIT-GATEWAY.md, decision
+# 7): a reach: entry's rules are on both routers, and a gateway's
+# attachments on the attached routers. Routers deployed in the same run
+# (deploy-network -e transit_routers=true) aren't named.
+- name: Remind which routers carry these hosts' transit rules
+  ansible.builtin.debug:
+    msg: "{{ nixlab | transit_reminders(upstream_reminder_hosts) }}"
+  when: nixlab | transit_reminders(upstream_reminder_hosts) | length > 0

@@ -187,6 +187,36 @@
           {%- endfor -%}
           {{ p }}
 
+# A transit gateway's rules and tables, and a router's transit rules and
+# routes, must be what the network files say now
+# (docs/plans/TRANSIT-GATEWAY.md, phase 4). A router of a network that isn't
+# attached is checked too, for rules left from an attachment.
+- name: Check {{ vm.name }}'s transit rules and routes
+  when:
+    - verify_ssh is succeeded
+    - vm.type == 'transit_gateway' or (vm.type == 'router' and vm.network.type == 'isolated')
+  block:
+    - name: Read the rules, routes and firewall
+      ansible.builtin.shell:
+        cmd: |
+          ip -4 rule show
+          echo NIXLAB-SPLIT
+          ip -4 route show table all
+          echo NIXLAB-SPLIT
+          nft list ruleset
+      register: verify_transit
+      changed_when: false
+      failed_when: false
+      become: true
+
+    - name: Note transit rules and routes that differ from the files
+      ansible.builtin.set_fact:
+        verify_problems: >-
+          {{ verify_problems + (vm | transit_drift_problems(parts[0], parts[1], parts[2])) }}
+      vars:
+        parts: "{{ (verify_transit.stdout | default('')).split('NIXLAB-SPLIT') + ['', '', ''] }}"
+      when: verify_transit.rc | default(1) == 0
+
 # The SSH user CA the host trusts must be the one its network's security:
 # block names (docs/plans/completed/NETWORK-SECURITY.md, 4.2.5), and none with static
 # keys only.

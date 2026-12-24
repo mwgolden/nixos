@@ -31,6 +31,11 @@
 # type the network name, or takes -e confirm_prune=<network>:
 #   ansible-playbook playbooks/deploy-network.yaml -e network=lab -e prune=true
 #
+# On a transit network, -e transit_routers=true also redeploys the routers of
+# its attached networks after the gateway, for an attachment added or
+# removed (docs/plans/TRANSIT-GATEWAY.md, decision 7). A route table change
+# needs only the gateway.
+#
 # A VM whose CPU type, cores or memory changed gets them on its next stop
 # and start. To do that
 # during the deploy (each VM is down for its boot time):
@@ -101,7 +106,8 @@
       ansible.builtin.set_fact:
         deploy_plan: >-
           {{ network_configs | network_config_inventory
-             | network_config_deploy_batches(network, deploy_parallel | default(3) | int) }}
+             | network_config_deploy_batches(network, deploy_parallel | default(3) | int, none,
+                                             transit_routers | default(false) | bool) }}
 
     - name: Note the order
       ansible.builtin.set_fact:

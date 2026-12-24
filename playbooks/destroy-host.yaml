@@ -12,6 +12,8 @@
 # The host's entry stays in its network file; remove it there too, or the
 # next deploy creates it again. A router can't be deleted while other VMs
 # of its network still exist, since they would lose their only way out.
+# A transit gateway with attachments needs -e force=true, since the
+# attached routers keep routes to it until each is redeployed.
 # An openbao host holds the other hosts' secrets (see secrets/README.md):
 # before deleting it, the hosts whose .env file is gone are listed, since
 # their secrets go with it, and a snapshot is saved to
@@ -129,6 +131,19 @@
                  | selectattr('vm_id', 'in', existing_ids)
                  | map(attribute='name') | list }}
 
+    - name: Refuse a transit gateway that still has attachments
+      ansible.builtin.assert:
+        that:
+          - destroy_vm.network.attachments | length == 0 or (force | default(false) | bool)
+        fail_msg: >-
+          {{ host }} is the transit gateway for
+          {{ destroy_vm.network.attachments | map(attribute='network') | join(', ') }}. Nothing was
+          deleted. Remove them from networks/{{ network }}.yaml's attachments: and redeploy their
+          routers first, or run again with -e force=true and redeploy
+          {{ destroy_vm.network.attachments | map(attribute='router_id') | join(', ') }} afterwards.
+        quiet: true
+      when: destroy_vm.type == 'transit_gateway'
+
     - name: Say which hosts' secrets go with the OpenBao
       when: destroy_vm.type == 'openbao'
       block:
@@ -196,7 +211,7 @@
 
     # The token ends with the host. Its secret stays, as its .env file does.
     - name: Revoke the host's read-only OpenBao token
-      when: destroy_vm.type not in ['router', 'openbao']
+      when: destroy_vm.type not in ['router', 'openbao', 'transit_gateway']
       vars:
         destroy_store: "{{ destroy_inventory | network_secrets_store(network) }}"
         destroy_token_file: "{{ playbook_dir }}/../secrets/{{ network }}/{{ host }}-read-token"
