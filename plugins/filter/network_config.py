@@ -3109,7 +3109,12 @@ def network_config_inventory(network_configs):
         for dst in dict.fromkeys(r["dst_host"] for r in net["upstream_rules"]):
             h = by_name[dst.partition(".")[2]]
             net["upstream_dns_records"].append({
-                "names": [f"{n}.{HOME_SUFFIX}" for n in [h["name"]] + list(h.get("aliases") or [])],
+                "names": [f"{n}.{HOME_SUFFIX}" for n in [h["name"]] + list(h.get("aliases") or [])]
+                         # A reached proxy's routes: a reach to the upstream is
+                         # masqueraded to the router's WAN address, on the
+                         # upstream's own subnet, so internal routes take it too.
+                         + (_route_names(networks.get(net["upstream"]), external_only=False)
+                            if h.get("type") == "proxy" else []),
                 "ip": str(h["ip"])})
         for r in net["upstream_rules"]:
             entry = reached_from.setdefault(r["dst_host"], {}).setdefault(
@@ -3221,6 +3226,13 @@ def _nics(net, is_router, is_tgw):
     return []
 
 
+def _route_names(net, external_only):
+    """The full names of a network's proxy routes, for another network's
+    router to answer when its hosts reach that proxy
+    (docs/plans/NEW-ROLES-DEVELOPMENT.md, F7)."""
+    return [r["fqdn"] for r in (net or {}).get("proxy_routes") or [] if r["external"] or not external_only]
+
+
 def _transit_inventory(network_configs, networks):
     """Fills in the transit keys of network_config_inventory's networks:
     each transit network's attachments and route tables, each attached
@@ -3288,8 +3300,13 @@ def _transit_inventory(network_configs, networks):
                     "dst_host": dst_name, "dst_ip": str(dst["ip"]), "dst_zone": _zone(dst),
                     "proto": proto, "port": port})
                 if not any(r["ip"] == str(dst["ip"]) for r in net["transit_dns_records"]):
-                    net["transit_dns_records"].append({"names": [f"{dst_name}.{dst_net['domain']}"],
-                                                       "ip": str(dst["ip"])})
+                    # A reached proxy's routes too, the external ones: transit
+                    # isn't NATed, and internal routes take only the proxy's
+                    # own network (proxy_internal_sources).
+                    net["transit_dns_records"].append({
+                        "names": [f"{dst_name}.{dst_net['domain']}"]
+                                 + (_route_names(dst_net, external_only=True) if dst.get("type") == "proxy" else []),
+                        "ip": str(dst["ip"])})
 
 
 def _vpn(vpn, net, wan_ip):

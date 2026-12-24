@@ -25,7 +25,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] F5 before a node is destroyed: `before-destroy.yml` and the first-node refusal in `destroy-host` ([tests/test_clusters.py](../../tests/test_clusters.py))
   - [x] K2.3 removing k3s nodes: drained and deleted from Kubernetes on the first server (`roles/k3s_common/tasks/before-destroy.yml`)
   - [x] K2.4 live: rolling deploys, failover with the first server off, the restart refused without quorum, removal and rejoin ([K3S.md](K3S.md#progress))
-- [ ] M3 Jupyter, one hub (F6, F7)
+- [x] M3 Jupyter, one hub (F6, F7)
   - [x] J1.1 the jupyter type, its schema (kernels as a list of objects, which the UI's forms already handle, as monitoring's scrape) and validation ([tests/test_jupyter.py](../../tests/test_jupyter.py)); the role refuses to deploy until J1.2
   - [x] J1.2 the role: JupyterHub with PAM for the local user (a system user with no shell, denied over SSH, password set by `chpasswd` after the switch), SystemdSpawner's dynamic users with homes on the data disk, the port open to the proxy only, a user's server started and each kernel run through the hub's API. The pinned SystemdSpawner names a dynamic user after its unit, so local and LDAP users get the same kind of home (decision 3). Checked live in J1.6
   - [x] J1.3 kernels: from `settings.kernels`, and a missing package's build error names the kernel (a `throw` in the template, so no rewriting is needed); evaluated against the pin (`NIXLAB_TEST_NIX=1`, `tests/test_jupyter.py`)
@@ -33,7 +33,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] J1.5 docs: the role's README (kernels, what the deploy does, application settings, homes), the root README, and the rows J1.1 added
   - [x] F6 the test pair: `networks/examples/test-transit/` (test, test2 and the gateway test-tgw), validated together by `tests/test_network_config.py`. It showed validation didn't know a proxy listens on 443 and 80, so a `reach:` to one warned; it does now
   - [x] J1.6 live with F6's networks: see [JUPYTER.md](JUPYTER.md#progress). Fixed there: homes' folder mode, restarting a server, Jupyter's own kernel names. F7 is needed: route names don't resolve from another network
-  - [ ] F7 route names across networks
+  - [x] F7 route names across networks: a router answers for a reached proxy's route names, the external ones across a transit gateway (not NATed; internal routes take only their own network), every one from an upstream (masqueraded into the upstream's subnet). A data change in the inventory; the router's template already writes every name ([tests/test_route_names.py](../../tests/test_route_names.py)). Not tried live: it needs the test networks again, and goes with the next live test across networks (K3.5)
 - [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)
 - [ ] M5 k3s, ingress, registry, images
 - [ ] M6 Spark, standalone, Connect, S3

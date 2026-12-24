@@ -190,7 +190,7 @@ hosts:
 
 - The router accepts exactly that: from the host's address, to the upstream host's address and port, out of its WAN card. Everything else to private networks is still dropped. These **upstream rules** come before the drops.
 - The router masquerades the connection, so the upstream host sees it from the router's `wan_ip`, not the host's address. Postgres on a reached host lets that address in.
-- The router's DNS server also answers for each reached host's full names (`gitea.home.arpa`, and `git.home.arpa` for an alias), and no other upstream names.
+- The router's DNS server also answers for each reached host's full names (`gitea.home.arpa`, and `git.home.arpa` for an alias), and no other upstream names. When the reached host is the upstream's proxy, it also answers for that proxy's route names, so its services can be used by name.
 - The router holds the upstream host's address. When it changes, redeploy the routers that reach it: deploying the reached host lists them.
 
 Validation refuses a host on another network (isolated networks don't reach each other, except across a [transit gateway](#transit-networks)), an unknown host, a router, an `openbao` host (an isolated network gets what it needs from OpenBao at deploy time), `reach:` on a router, and a host ID on a home network, whose hosts reach each other already. It warns when the port isn't one the host is known to listen on (SSH, its type's port settings, its `proxy:` and `expose:` entries, and 443 and 80 for a gitea serving HTTPS), and when the router's `blocked_networks` doesn't cover the address, so the entry changes nothing.
@@ -291,7 +291,7 @@ A table holds its propagated routes and its static routes. A static route replac
 
 - Validation accepts it only when the tables route both ways: lab's table to `shared.postgres`, and shared's table back to `web`. Otherwise the error names the table and what it's missing, or the blackhole in the way.
 - Both routers get a rule for it: out of `ens21` on lab's, in from `ens21` on shared's. Nothing is NATed, so `shared.postgres` sees `web`'s own address, and its `allowed_networks` lets that `/32` in by default.
-- lab's router answers DNS for `postgres.shared.home.arpa`.
+- lab's router answers DNS for `postgres.shared.home.arpa`. When the reached host is shared's proxy, it also answers for the proxy's external route names: internal routes take only their own network, so they're left out ([docs/plans/NEW-ROLES-DEVELOPMENT.md](../docs/plans/NEW-ROLES-DEVELOPMENT.md), F7).
 - Change one, and redeploy both routers: a deploy names them.
 - Routers, `openbao` hosts and the gateway can't be targets.
 
