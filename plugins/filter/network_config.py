@@ -2880,7 +2880,7 @@ def network_config_inventory(network_configs):
                 net["port_forwards"].append({"name": e["name"], "host": h["name"], "zone": _zone(h),
                                              "proto": e["proto"], "wan_port": e["wan_port"],
                                              "lan_ip": str(h["ip"]), "lan_port": e["port"],
-                                             "from": e["from"]})
+                                             "from": e["from"], "from_names": e["from_names"]})
             for r in h.get("proxy") or []:
                 net["proxy_routes"].append({"name": r["name"], "fqdn": f"{r['name']}.{net['domain']}",
                                             "host": h["name"], "backend_ip": str(h["ip"]),
@@ -2896,7 +2896,8 @@ def network_config_inventory(network_configs):
                 for label, port in EXTERNAL_PROXY_PORTS:
                     net["port_forwards"].append({"name": f"{net['proxy']}-{label}", "host": net["proxy"],
                                                  "zone": proxy_zone, "proto": "tcp", "wan_port": port,
-                                                 "lan_ip": proxy_ip, "lan_port": port, "from": []})
+                                                 "lan_ip": proxy_ip, "lan_port": port, "from": [],
+                                                 "from_names": []})
         # The DMZ isn't included: a DMZ host could otherwise use internal
         # routes to get around the router's DMZ → LAN rules.
         net["proxy_internal_sources"] = ([net["cidr"]] + ([net["vpn"]["cidr"]] if net["vpn"] else [])

@@ -6,8 +6,10 @@
 #
 # From this machine: each VM exists, is running and has its network cards
 # on the right bridges; and for an isolated network, that the router's WAN
-# address answers only on forwarded ports, that internal proxy routes
-# refuse connections from here, and that external ones answer.
+# address answers only on forwarded ports, that a forward limited with
+# from: answers here only if this machine is one of its sources, that
+# internal proxy routes refuse connections from here, and that external
+# ones answer.
 
 - name: Note what to check from here
   ansible.builtin.set_fact:
@@ -38,6 +40,32 @@
   changed_when: false
   loop: "{{ nixlab | unforwarded_ports(network_verify_network, verify_listening) }}"
 
+# Forwards limited with from: (docs/plans/EXPOSE-FROM.md): from here,
+# each should answer if this machine is one of its sources, and time out
+# if it isn't. Only TCP can be tried.
+- name: Find this machine's address towards the router
+  ansible.builtin.command:
+    cmd: ip -4 -o route get {{ verify_net.router_wan_ip }}
+  register: verify_route
+  changed_when: false
+  failed_when: false
+  when: verify_limited | length > 0
+  vars:
+    verify_limited: "{{ verify_net.port_forwards | default([]) | rejectattr('from', 'falsy') | list }}"
+
+- name: Try each limited TCP forward
+  ansible.builtin.command:
+    cmd: >-
+      {{ ansible_playbook_python }} {{ network_verify_probe }} tcp
+      {{ verify_net.router_wan_ip }} {{ item.wan_port }} {{ network_verify_timeout }}
+  register: verify_limited_forwards
+  changed_when: false
+  loop: >-
+    {{ verify_net.port_forwards | default([]) | rejectattr('from', 'falsy')
+       | selectattr('proto', 'equalto', 'tcp') | list }}
+  loop_control:
+    label: "{{ item.name }}"
+
 # Only when a route is external: otherwise the router doesn't forward 443
 # at all, which the check above covers.
 - name: Try each proxy route through the router
@@ -63,6 +91,20 @@
       {%- for r in verify_wan.results -%}
         {%- if r.stdout | trim == 'open' -%}
           {%- set _ = home.append('the router answers on ' ~ verify_net.router_wan_ip ~ ':' ~ r.item ~ ', which no expose: or external route asks for.') -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {%- set source = verify_route.stdout | default('') | regex_findall('src (\S+)') | first | default('') -%}
+      {%- for r in verify_limited_forwards.results | default([]) -%}
+        {%- set got = r.stdout | trim -%}
+        {%- set where = verify_net.router_wan_ip ~ ':' ~ r.item.wan_port ~ ' (' ~ r.item.name ~ ')' -%}
+        {#- Not checked when this machine's address towards the router isn't known. -#}
+        {%- if not source -%}
+        {%- elif r.item.from | expose_from_allows(source) -%}
+          {%- if got != 'open' -%}
+            {%- set _ = home.append('limited forward ' ~ where ~ ' lists this machine (' ~ source ~ ') but gave ' ~ got ~ ' from here: is ' ~ r.item.host ~ ' deployed, and listening on port ' ~ r.item.lan_port ~ '?') -%}
+          {%- endif -%}
+        {%- elif got in ['open', 'refused'] -%}
+          {%- set _ = home.append('limited forward ' ~ where ~ ' is only from ' ~ (r.item.from | join(', ')) ~ ', but answered this machine (' ~ source ~ ', ' ~ got ~ '); it should time out. Check nft list table inet expose-from on the router.') -%}
         {%- endif -%}
       {%- endfor -%}
       {%- for r in verify_routes_home.results -%}

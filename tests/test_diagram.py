@@ -383,7 +383,7 @@ class ServicesAndHardware(unittest.TestCase):
         self.assertTrue(forwards)
         for f in forwards:
             self.assertIn({"kind": "forward", "name": f["name"], "proto": f["proto"], "port": f["lan_port"],
-                           "wan_port": f["wan_port"]}, nodes[nd._node(f["host"])]["services"])
+                           "wan_port": f["wan_port"], "from": []}, nodes[nd._node(f["host"])]["services"])
 
     def test_dmz_access(self):
         # full gives the proxy reach: to postgres on 5432.

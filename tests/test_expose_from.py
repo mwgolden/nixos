@@ -5,6 +5,8 @@ configuration and the diagrams.
     .venv/bin/python -m unittest discover -s tests
 """
 
+import importlib.util
+import json
 import os
 import pathlib
 import shutil
@@ -12,12 +14,18 @@ import subprocess
 import tempfile
 import unittest
 
+import yaml
+
 from test_derived import host
 from test_network_config import TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
 from test_transit_router import ANSIBLE_PLAYBOOK, render
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ROLE = ROOT / "roles" / "router"
+
+spec = importlib.util.spec_from_file_location("network_diagram", ROOT / "plugins" / "filter" / "network_diagram.py")
+nd = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(nd)
 
 
 def configs_with(mutate=None):
@@ -204,10 +212,51 @@ class RouterConfiguration(unittest.TestCase):
     def test_no_table_without_limits(self):
         self.assertIn("networking.nftables.tables = lib.optionalAttrs (limitedForwards != [ ])", self.text)
 
-    def test_deploy_checks_the_rules(self):
+    def test_deploy_reads_the_table(self):
         tasks = (ROLE / "tasks" / "configure.yml").read_text()
         self.assertIn("nft list table inet expose-from", tasks)
-        self.assertIn("""('"expose from: ' ~ item.name ~ '"')""", tasks)
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class RouterDeployChecks(unittest.TestCase):
+    """configure.yml's checks of the expose-from table, given what nft
+    printed."""
+
+    def run_checks(self, mutate, rc, stdout):
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        tasks = yaml.safe_load((ROLE / "tasks" / "configure.yml").read_text())
+        names = ("Check each limited port forward's rule is in place", "Check no port forward is left limited")
+        checks = [t for t in tasks if t.get("name") in names]
+        self.assertEqual(len(checks), 2)
+        forwards = inventory(mutate)["networks"]["lab"]["port_forwards"]
+        (tmp / "extra.json").write_text(json.dumps({
+            "router_port_forwards": forwards, "expose_from_rules": {"rc": rc, "stdout": stdout}}))
+        (tmp / "play.yaml").write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False,
+                                                        "tasks": checks}]))
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_"))}
+        env.update(ANSIBLE_NOCOLOR="1", ANSIBLE_CONFIG=str(ROOT / "ansible.cfg"))
+        return subprocess.run([str(ANSIBLE_PLAYBOOK), str(tmp / "play.yaml"), "-e", f"@{tmp / 'extra.json'}"],
+                              cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+
+    def test_rules_present(self):
+        stdout = ('table inet expose-from {\n ... comment "expose from: postgres"\n'
+                  ' ... comment "expose from: postgres-dns"\n}')
+        self.assertEqual(self.run_checks(two_limited, 0, stdout).returncode, 0)
+
+    def test_rule_missing(self):
+        result = self.run_checks(two_limited, 0, 'comment "expose from: postgres"')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Port forward 'postgres-dns' is limited", result.stdout)
+
+    def test_table_missing(self):
+        self.assertNotEqual(self.run_checks(two_limited, 1, "").returncode, 0)
+
+    def test_no_limits(self):
+        self.assertEqual(self.run_checks(None, 1, "").returncode, 0)
+        result = self.run_checks(None, 0, "table inet expose-from {}")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("still has a table inet expose-from", result.stdout)
 
 
 NIX_BUILD = r"""
@@ -268,6 +317,69 @@ class RouterRuleset(unittest.TestCase):
         self.assertIn('iifname "ens18" udp dport 5353 ip saddr != { 192.168.1.50/32 } '
                       'ct state new counter drop comment "expose from: postgres-dns"', limited)
         self.assertNotIn("postgres-metrics", limited.split("table inet expose-from")[1].split("table ")[0])
+
+
+
+class Diagram(unittest.TestCase):
+    def setUp(self):
+        self.inv = inventory(limit("home.gitea", "192.168.1.50"))
+
+    def test_edge_label(self):
+        model = nd.network_diagram_model(self.inv, "lab", [])
+        labels = [e["lines"][0] for e in model["edges"] if e["to"] == "h_postgres" and e["from"] == "up"]
+        self.assertIn("port forward tcp 192.168.1.13:5432 from home.gitea, 192.168.1.50", labels)
+        chart = nd.network_diagram(self.inv, "lab", [])
+        self.assertIn("port forward tcp 192.168.1.13:5432 from home.gitea, 192.168.1.50", chart)
+
+    def test_table(self):
+        chart = nd.network_diagram(self.inv, "lab", [])
+        self.assertIn("| Name | Protocol | WAN port | To | From |", chart)
+        self.assertIn("| postgres | tcp | 5432 | postgres 10.1.0.12:5432 | home.gitea, 192.168.1.50 |", chart)
+        self.assertIn("| anyone |", nd.network_diagram(inventory(), "lab", []))
+
+    def test_service(self):
+        model = nd.network_diagram_model(self.inv, "lab", [])
+        node = next(n for n in model["nodes"] if n["id"] == "h_postgres")
+        forward = next(s for s in node["services"] if s["kind"] == "forward")
+        self.assertEqual(forward["from"], ["home.gitea", "192.168.1.50"])
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class NetworkVerify(unittest.TestCase):
+    """roles/network_verify's summary, for a limited forward probed from a
+    source it lists and one it doesn't."""
+
+    def report(self, source, got):
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        inv = inventory(two_limited)
+        net = inv["networks"]["lab"]
+        tasks = yaml.safe_load((ROOT / "roles" / "network_verify" / "tasks" / "summary.yml").read_text())
+        gather = next(t for t in tasks if t["name"] == "Gather the problems")
+        forward = next(f for f in net["port_forwards"] if f["name"] == "postgres")
+        extra = {"nixlab": inv, "verify_net": net, "network_verify_hosts": [], "verify_vms": {"proxmox_vms": []},
+                 "verify_wan": {"results": []}, "verify_routes_home": {"results": []},
+                 "verify_route": {"stdout": f"192.168.1.13 dev ens18 src {source} uid 0" if source else ""},
+                 "verify_limited_forwards": {"results": [{"item": forward, "stdout": got}]}}
+        (tmp / "extra.json").write_text(json.dumps(extra))
+        (tmp / "play.yaml").write_text(yaml.safe_dump([{
+            "hosts": "localhost", "gather_facts": False,
+            "tasks": [gather, {"ansible.builtin.copy": {"content": "{{ verify_report | to_json }}",
+                                                        "dest": str(tmp / "report.json")}}]}]))
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_"))}
+        env.update(ANSIBLE_NOCOLOR="1", ANSIBLE_CONFIG=str(ROOT / "ansible.cfg"))
+        result = subprocess.run([str(ANSIBLE_PLAYBOOK), str(tmp / "play.yaml"), "-e", f"@{tmp / 'extra.json'}"],
+                                cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:])
+        return json.loads((tmp / "report.json").read_text()).get("from this machine", [])
+
+    def test_expectations(self):
+        self.assertEqual(self.report("192.168.1.2", "timeout"), [])
+        self.assertIn("should time out", self.report("192.168.1.2", "open")[0])
+        self.assertIn("should time out", self.report("192.168.1.2", "refused")[0])
+        self.assertEqual(self.report("192.168.1.14", "open"), [])
+        self.assertIn("lists this machine (192.168.1.14) but gave timeout", self.report("192.168.1.14", "timeout")[0])
+        self.assertEqual(self.report("", "open"), [])
 
 
 if __name__ == "__main__":

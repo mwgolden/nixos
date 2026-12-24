@@ -204,7 +204,9 @@ def _services(h, net):
     routes = [r for r in net.get("proxy_routes") or [] if r["host"] == name]
     out = [{"kind": "route", "name": r["name"], "proto": "tcp", "port": r["port"], "fqdn": r["fqdn"],
             "external": bool(r["external"])} for r in routes]
-    out += [{"kind": "forward", "name": f["name"], "proto": f["proto"], "port": f["lan_port"], "wan_port": f["wan_port"]}
+    # from: the sources as the file names them; [] for anyone.
+    out += [{"kind": "forward", "name": f["name"], "proto": f["proto"], "port": f["lan_port"], "wan_port": f["wan_port"],
+             "from": list(f.get("from_names") or [])}
             for f in net.get("port_forwards") or [] if f["host"] == name]
     routed = {(net.get("proxy"), r["host"], "tcp", r["port"]) for r in net.get("proxy_routes") or []}
     out += [{"kind": "reach", "name": f"from {d['src_host']}", "proto": d["proto"], "port": d["port"], "from": d["src_host"]}
@@ -477,7 +479,9 @@ def network_diagram_model(inventory, network, deployed):
         for f in net["port_forwards"]:
             if f["name"] in proxy_forwards:
                 continue
-            edge("up", _node(f["host"]), "flow", f"port forward {f['proto']} {wan}:{f['wan_port']}")
+            sources = f.get("from_names") or []
+            edge("up", _node(f["host"]), "flow", f"port forward {f['proto']} {wan}:{f['wan_port']}"
+                 + (f" from {', '.join(sources)}" if sources else ""))
         if net["proxy"]:
             for r in net["proxy_routes"]:
                 kind = "external" if r["external"] else "internal"
@@ -688,8 +692,9 @@ def network_diagram(inventory, network, deployed):
                     f"{', '.join(signs) if signs else 'no network yet'}."]
     if net["port_forwards"]:
         out += ["", "## Port forwards", "", f"From the router's WAN address, {net['router_wan_ip']}.", ""]
-        out += _table(["Name", "Protocol", "WAN port", "To"],
-                      [[f["name"], f["proto"], f["wan_port"], f"{f['host']} {f['lan_ip']}:{f['lan_port']}"]
+        out += _table(["Name", "Protocol", "WAN port", "To", "From"],
+                      [[f["name"], f["proto"], f["wan_port"], f"{f['host']} {f['lan_ip']}:{f['lan_port']}",
+                        ", ".join(f.get("from_names") or []) or "anyone"]
                        for f in net["port_forwards"]])
     if net["proxy_routes"]:
         out += ["", "## Proxy routes", "", f"Served by {net['proxy']}.", ""]

@@ -25,7 +25,7 @@ class PortForwards(unittest.TestCase):
         lab = inventory()["networks"]["lab"]
         self.assertEqual(lab["port_forwards"], [
             {"name": "postgres", "host": "postgres", "zone": "lan", "proto": "tcp",
-             "wan_port": 5432, "lan_ip": "10.1.0.12", "lan_port": 5432, "from": []}])
+             "wan_port": 5432, "lan_ip": "10.1.0.12", "lan_port": 5432, "from": [], "from_names": []}])
 
     def test_named_entries_and_wan_port(self):
         def mutate(configs):
@@ -112,8 +112,8 @@ class ProxyRoutes(unittest.TestCase):
         lab = inventory(mutate)["networks"]["lab"]
         self.assertTrue(lab["proxy_routes"][0]["external"])
         self.assertEqual(lab["port_forwards"][1:], [
-            {"name": "proxy-https", "host": "proxy", "zone": "lan", "proto": "tcp", "wan_port": 443, "lan_ip": "10.1.0.10", "lan_port": 443, "from": []},
-            {"name": "proxy-http", "host": "proxy", "zone": "lan", "proto": "tcp", "wan_port": 80, "lan_ip": "10.1.0.10", "lan_port": 80, "from": []}])
+            {"name": "proxy-https", "host": "proxy", "zone": "lan", "proto": "tcp", "wan_port": 443, "lan_ip": "10.1.0.10", "lan_port": 443, "from": [], "from_names": []},
+            {"name": "proxy-http", "host": "proxy", "zone": "lan", "proto": "tcp", "wan_port": 80, "lan_ip": "10.1.0.10", "lan_port": 80, "from": [], "from_names": []}])
         self.assertEqual(lab["proxy_internal_sources"], ["10.1.0.0/24", "10.201.0.0/24", "127.0.0.0/8"])
 
     def test_no_proxy(self):

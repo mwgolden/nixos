@@ -51,11 +51,11 @@ Packages and tools declared in the network file. Each role's README lists what t
 
 From the router's WAN address, 192.168.1.13.
 
-| Name | Protocol | WAN port | To |
-|---|---|---|---|
-| postgres | tcp | 5432 | postgres 10.1.0.12:5432 |
-| proxy-https | tcp | 443 | proxy 10.1.1.10:443 |
-| proxy-http | tcp | 80 | proxy 10.1.1.10:80 |
+| Name | Protocol | WAN port | To | From |
+|---|---|---|---|---|
+| postgres | tcp | 5432 | postgres 10.1.0.12:5432 | anyone |
+| proxy-https | tcp | 443 | proxy 10.1.1.10:443 | anyone |
+| proxy-http | tcp | 80 | proxy 10.1.1.10:80 | anyone |
 
 ## Proxy routes
 
