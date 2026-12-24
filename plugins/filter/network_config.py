@@ -2037,10 +2037,23 @@ class _Checker:
                 if target is None:
                     self.error(where, f"settings.{use['setting']} is '{ref}', which isn't a host"
                                       f"{' on network ' + network if network else ''}.")
-                elif not offering(target.get("type"), use["service"]):
+                elif use["service"] is None and _only_service(target.get("type")) is None:
+                    offered = ", ".join(sorted(type_offers(target.get("type")))) or "nothing"
+                    self.error(where, f"settings.{use['setting']} is '{ref}', which offers {offered}: name the service.")
+                elif use["service"] is not None and not offering(target.get("type"), use["service"]):
                     offered = ", ".join(sorted(type_offers(target.get("type")))) or "nothing"
                     self.error(where, f"settings.{use['setting']} is '{ref}', which doesn't offer {use['service']} "
                                       f"(it offers {offered}).")
+                else:
+                    service = use["service"] or _only_service(target.get("type"))
+                    login = (type_offers(target.get("type")).get(service) or {}).get("login")
+                    if isinstance(login, dict) and login.get("secrets") == "users" and not use.get("user"):
+                        self.error(where, f"settings.{use['setting']}: {service} on '{ref}' logs in as one of its "
+                                          "declared users: name it with user.")
+                    if host.get("type") == "jupyter" and use["setting"].startswith("kernels") \
+                            and service not in JUPYTER_CONNECTION_SERVICES:
+                        self.error(where, f"settings.{use['setting']}: kernels have no helper for {service} yet; they "
+                                          f"connect to {', '.join(JUPYTER_CONNECTION_SERVICES)}.")
 
     def check_cluster(self, net, first, nodes):
         """One cluster's rules: zone, release, cluster-wide settings, quorum."""
@@ -3801,9 +3814,22 @@ CLUSTER_RULES = {}
 def _jupyter_uses(host):
     settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
     ldap = settings.get("ldap") if isinstance(settings.get("ldap"), dict) else {}
+    uses = []
     if settings.get("auth") == "ldap" and ldap.get("host"):
-        return [{"ref": ldap["host"], "service": "ldap", "setting": "ldap.host", "why": "logs its users in"}]
-    return []
+        uses.append({"ref": ldap["host"], "service": "ldap", "setting": "ldap.host", "why": "logs its users in"})
+    kernels = settings.get("kernels") if isinstance(settings.get("kernels"), list) else []
+    for i, kernel in enumerate(kernels):
+        for j, conn in enumerate((kernel.get("connections") or []) if isinstance(kernel, dict) else []):
+            if isinstance(conn, dict) and conn.get("host"):
+                uses.append({"ref": conn["host"], "service": conn.get("service") or None, "user": conn.get("user"),
+                             "setting": f"kernels[{i}].connections[{j}]",
+                             "why": f"kernel {kernel.get('name')} connects to it"})
+    return uses
+
+
+# The services Jupyter's nixlab module has a helper for (a kernel's
+# connections:). RabbitMQ's and Kafka's come with their plans.
+JUPYTER_CONNECTION_SERVICES = ("postgresql", "nats", "s3")
 
 
 JUPYTER_DEFAULT_PORT = 8000
@@ -3914,6 +3940,12 @@ def offering(kind, service):
     return service in type_offers(kind)
 
 
+def _only_service(kind):
+    """The one service a type offers, or None when it offers none or several."""
+    offers = type_offers(kind)
+    return next(iter(offers)) if len(offers) == 1 else None
+
+
 def _setting(host, name):
     settings = host.get("settings") or {}
     if name in settings:
@@ -3933,6 +3965,7 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
     which. Raises ValueError when the host doesn't offer the service."""
     hosts = inventory["hosts"]
     h = hosts[target]
+    service = service or _only_service(h["type"])
     offer = type_offers(h["type"]).get(service)
     if offer is None:
         raise ValueError(f"{target}, a {h['type']} host, doesn't offer {service}.")
@@ -3958,7 +3991,8 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
             value = ",".join(f"dc={part}" for part in h["network"]["domain"].split("."))
         extras[name] = value
     consumer_net = hosts[consumer]["network"]["name"] if consumer in hosts else None
-    return {"host": target, "name": h.get("dns_name") or (h.get("names") or [h["ip"]])[0], "address": h["ip"],
+    return {"host": target, "service": service,
+            "name": h.get("dns_name") or (h.get("names") or [h["ip"]])[0], "address": h["ip"],
             "port": port, "tls": tls, "same_network": consumer_net == h["network"]["name"],
             "login": login, "extras": extras}
 
@@ -4100,7 +4134,7 @@ def host_relations(inventory):
                     f"{file}: host {h['name']}, its cluster's nodes go one at a time")
         for use in (SERVICE_USES.get(h["type"]) or (lambda _h: []))(h):
             target = _service_target(net["name"], use["ref"], hosts)
-            if target and offering(hosts[target]["type"], use["service"]):
+            if target and offering(hosts[target]["type"], use["service"] or _only_service(hosts[target]["type"])):
                 endpoint = service_endpoint(inventory, target, use["service"], hid, use.get("user"))
                 add(hid, target, "service", use["why"], f"{file}: host {h['name']}, settings.{use['setting']}",
                     port=endpoint["port"])

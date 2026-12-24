@@ -127,6 +127,10 @@ hosts:
       ldap: {host: ldap, group: jupyter}
       limits: {memory: 2G, cpus: 1, idle: 1h}
       local_users: [alice]
+      kernels:
+        - name: data
+          packages: [pandas]
+          connections: [{host: nats}, {host: garage}]
     proxy:
       - name: notebooks
         port: 8000

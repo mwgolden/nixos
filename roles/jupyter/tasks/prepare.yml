@@ -10,11 +10,17 @@
   vars:
     host_secrets_name: "{{ vm.name }}"
     host_secrets_missing_hint: "Copy roles/jupyter/env.example there, or leave it out and the deploy makes the login."
+    # The login, and the credentials for connections to other networks,
+    # which are put in by hand (docs/plans/HOST-SECRETS-SHARING.md, story 3).
+    host_secrets_spec: >-
+      {{ (lookup('ansible.builtin.file', role_path ~ '/secrets.yaml') | from_yaml)
+         | combine(jupyter_net_connections.hand_spec) }}
 
 - name: Note the local login
   ansible.builtin.set_fact:
     jupyter_user: "{{ dotenv_values.JUPYTER_USER | default('') }}"
     jupyter_password: "{{ dotenv_values.JUPYTER_PASSWORD | default('') }}"
+    jupyter_own_secrets: "{{ dotenv_values }}"
   no_log: true
 
 - name: Check the local login
@@ -45,4 +51,29 @@
   ansible.builtin.set_fact:
     jupyter_user_passwords: "{{ dotenv_values | host_secrets_entries(jupyter_settings.local_users, 'JUPYTER_USER') }}"
   when: jupyter_settings.local_users | length > 0
+  no_log: true
+
+# Kernels' connections. A login on this network is read from the target's
+# own secrets; one on another network was put in this host's by hand.
+- name: Start the connections' credentials
+  ansible.builtin.set_fact:
+    jupyter_connection_creds: {}
+
+- name: Read the logins of connections on this network
+  ansible.builtin.include_tasks: conn-secrets.yml
+  loop: "{{ jupyter_net_connections.connections | selectattr('same_network') | selectattr('login.kind', 'equalto', 'secrets') | list }}"
+  loop_control:
+    loop_var: conn
+    label: "{{ conn.name }}"
+
+- name: Note the logins of connections on other networks
+  ansible.builtin.set_fact:
+    jupyter_connection_creds: >-
+      {{ jupyter_connection_creds | combine({conn.name: {
+           'user': conn.user or jupyter_own_secrets[conn.hand.user] | default(''),
+           'password': jupyter_own_secrets[conn.hand.password] | default('')}}) }}
+  loop: "{{ jupyter_net_connections.connections | selectattr('hand') | list }}"
+  loop_control:
+    loop_var: conn
+    label: "{{ conn.name }}"
   no_log: true

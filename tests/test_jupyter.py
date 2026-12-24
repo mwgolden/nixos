@@ -140,7 +140,7 @@ class Validation(Base):
 LDAP = {"host": "lab.ldap", "address": "10.1.0.60", "port": 3890, "extras": {"base_dn": "dc=lab,dc=home,dc=arpa"}}
 
 
-def render(settings=None, user="hubadmin", ldap=None):
+def render(settings=None, user="hubadmin", ldap=None, connections=None):
     """roles/jupyter/templates/jupyter.nix.j2 with the role's defaults."""
     defaults = yaml.safe_load((pathlib.Path(ROOT) / "roles" / "jupyter" / "defaults" / "main.yml").read_text())
     merged = dict(defaults["jupyter_settings_defaults"], **(settings or {}))
@@ -157,7 +157,118 @@ def render(settings=None, user="hubadmin", ldap=None):
         jupyter_settings=merged, jupyter_user=user, jupyter_admins=admins, jupyter_local_users=local_users,
         jupyter_ldap=ldap or {}, jupyter_ldap_settings=ldap_settings,
         jupyter_limits=limits, jupyter_idle_seconds=idle_seconds,
+        jupyter_net_connections=connections or {"connections": [], "kernel_env": {}, "hand_spec": {}},
+        jupyter_connections_dir=defaults["jupyter_connections_dir"],
         jupyter_verify_token_file=defaults["jupyter_verify_token_file"])
+
+
+sys_path = str(pathlib.Path(ROOT) / "plugins" / "filter")
+import sys  # noqa: E402
+if sys_path not in sys.path:
+    sys.path.insert(0, sys_path)
+import jupyter as jupyter_filter  # noqa: E402
+
+
+class Connections(Base):
+    """J3.1: kernels' connections, from the network files and the targets' contracts."""
+
+    def setUp(self):
+        super().setUp()
+        lab_pg = next(h for h in self.configs["lab"]["hosts"] if h["name"] == "postgres")
+        lab_pg.setdefault("settings", {})["users_database"] = "warehouse"
+        self.configs["lab"]["hosts"].append({"name": "nats", "type": "nats", "vm_id": 961, "ip": "10.1.0.61",
+                                             "data_disk": {"size_gb": 10, "storage": "local-lvm"}})
+
+    def connections(self, kernels, network="lab"):
+        self.hub(network=network, settings={"kernels": kernels})
+        self.assertEqual(self.errors(), [])
+        return jupyter_filter.jupyter_connections(nc.network_config_inventory(self.configs), f"{network}.jupyter")
+
+    def test_same_network(self):
+        got = self.connections([{"name": "data", "packages": [], "connections": [
+            {"host": "postgres", "user": "analyst"}, {"host": "nats"}]}])
+        pg, nats = got["connections"]
+        self.assertEqual((pg["name"], pg["service"], pg["user"], pg["login"]["path"], pg["login"]["password_key"], pg["hand"]),
+                         ("POSTGRES_ANALYST", "postgresql", "analyst", "postgres-users", "ANALYST_PASSWORD", ""))
+        self.assertEqual((nats["name"], nats["login"]["user_key"], nats["hand"]), ("NATS", "NATS_USER", ""))
+        env = got["kernel_env"]["data"]
+        self.assertEqual(env["NIXLAB_CONNECTIONS"], "POSTGRES_ANALYST,NATS")
+        self.assertEqual((env["NIXLAB_POSTGRES_ANALYST_ADDRESS"], env["NIXLAB_POSTGRES_ANALYST_PORT"],
+                          env["NIXLAB_POSTGRES_ANALYST_DATABASE"]), ("10.1.0.12", "5432", "warehouse"))
+        self.assertEqual(got["hand_spec"], {})
+
+    def test_another_network_is_put_in_by_hand(self):
+        got = self.connections([{"name": "data", "packages": [], "connections": [{"host": "lab.nats"}]}], network="home")
+        (nats,) = got["connections"]
+        self.assertEqual(nats["name"], "LAB_NATS")
+        self.assertEqual(nats["hand"], {"user": "CONN_LAB_NATS_USER", "password": "CONN_LAB_NATS_PASSWORD"})
+        self.assertEqual(sorted(got["hand_spec"]), ["CONN_LAB_NATS_PASSWORD", "CONN_LAB_NATS_USER"])
+        self.assertIn("bao kv get lab/nats", got["hand_spec"]["CONN_LAB_NATS_PASSWORD"]["hand"])
+
+    def test_a_service_not_offered_or_unsupported(self):
+        self.hub(network="lab", settings={"kernels": [{"name": "data", "packages": [], "connections": [{"host": "router"}]}]})
+        self.assertError("'router', which offers nothing: name the service")
+
+    def test_postgres_needs_a_user(self):
+        self.hub(network="lab", settings={"kernels": [{"name": "data", "packages": [], "connections": [{"host": "postgres"}]}]})
+        self.assertError("logs in as one of its declared users: name it with user")
+
+    def test_the_kernels_get_their_env_and_the_logins(self):
+        got = self.connections([{"name": "data", "packages": [], "connections": [{"host": "nats"}]},
+                                {"name": "bare", "packages": []}])
+        text = render({"kernels": [{"name": "data", "packages": []}, {"name": "bare", "packages": []}]}, connections=got)
+        self.assertIn('"NIXLAB_CONNECTIONS" = "NATS";', text)
+        self.assertIn('"NIXLAB_NATS_PORT" = "4222";', text)
+        self.assertIn('c.SystemdSpawner.unit_extra_properties = {"LoadCredential": "nixlab:/etc/nixlab/jupyter/connections"}', text)
+        self.assertIn('"bare" = kernelOf "bare" "bare"\n          [ ]\n          { };', text)
+
+
+class NixlabModule(unittest.TestCase):
+    """The nixlab module kernels import, run here with a stand-in environment."""
+
+    def module(self, env, creds):
+        import importlib.util
+        import textwrap
+        text = (pathlib.Path(ROOT) / "roles" / "jupyter" / "templates" / "jupyter.nix.j2").read_text()
+        source = textwrap.dedent(re.search(r'writeTextDir "nixlab/__init__.py" \'\'\n(.*?)\n  \'\';', text, re.S).group(1))
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, tmp)
+        for name, value in creds.items():
+            (tmp / f"nixlab_{name}.json").write_text(json.dumps(value))
+        (tmp / "nixlab.py").write_text(source)
+        old = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
+        os.environ.update(env, CREDENTIALS_DIRECTORY=str(tmp))
+        spec = importlib.util.spec_from_file_location("nixlab_test", tmp / "nixlab.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    ENV = {"NIXLAB_CONNECTIONS": "POSTGRES_ANALYST,GARAGE,NATS",
+           "NIXLAB_POSTGRES_ANALYST_SERVICE": "postgresql", "NIXLAB_POSTGRES_ANALYST_ADDRESS": "10.1.0.12",
+           "NIXLAB_POSTGRES_ANALYST_PORT": "5432", "NIXLAB_POSTGRES_ANALYST_DATABASE": "warehouse",
+           "NIXLAB_GARAGE_SERVICE": "s3", "NIXLAB_GARAGE_ADDRESS": "10.1.0.15", "NIXLAB_GARAGE_PORT": "3900",
+           "NIXLAB_GARAGE_REGION": "garage",
+           "NIXLAB_NATS_SERVICE": "nats", "NIXLAB_NATS_ADDRESS": "10.1.0.18", "NIXLAB_NATS_PORT": "4222"}
+    CREDS = {"postgres_analyst": {"user": "analyst", "password": "p@ss/word"},
+             "garage": {"user": "GK1", "password": "secret"}, "nats": {"user": "app", "password": "pw"}}
+
+    def test_helpers(self):
+        m = self.module(self.ENV, self.CREDS)
+        self.assertEqual(m.connections(), {"postgres_analyst": "postgresql", "garage": "s3", "nats": "nats"})
+        self.assertEqual(m.postgresql(), "postgresql+psycopg://analyst:p%40ss%2Fword@10.1.0.12:5432/warehouse")
+        self.assertEqual(m.s3(), {"endpoint_url": "http://10.1.0.15:3900", "region_name": "garage",
+                                  "aws_access_key_id": "GK1", "aws_secret_access_key": "secret"})
+        self.assertEqual(m.nats(), {"servers": ["nats://10.1.0.18:4222"], "user": "app", "password": "pw"})
+
+    def test_names_and_absence(self):
+        m = self.module(self.ENV, self.CREDS)
+        self.assertEqual(m.s3("garage")["aws_access_key_id"], "GK1")
+        with self.assertRaises(LookupError):
+            m.s3("other")
+        m = self.module({"NIXLAB_CONNECTIONS": ""}, {})
+        with self.assertRaises(LookupError):
+            m.nats()
 
 
 class Template(unittest.TestCase):
@@ -166,8 +277,8 @@ class Template(unittest.TestCase):
     def test_kernels(self):
         text = render({"kernels": [{"name": "data", "display_name": "Python 3", "packages": ["pandas", "scikit-learn"]},
                                    {"name": "bare", "packages": []}]})
-        self.assertIn('"data" = kernelOf "data" "Python 3"\n          [ "pandas" "scikit-learn" ];', text)
-        self.assertIn('"bare" = kernelOf "bare" "bare"\n          [ ];', text)
+        self.assertIn('"data" = kernelOf "data" "Python 3"\n          [ "pandas" "scikit-learn" ]\n          { };', text)
+        self.assertIn('"bare" = kernelOf "bare" "bare"\n          [ ]\n          { };', text)
 
     def test_logins(self):
         text = render({"admins": ["alice"]})

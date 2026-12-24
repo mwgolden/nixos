@@ -56,6 +56,31 @@ With `auth: ldap`, the users of a host that offers `ldap` (an [ldap](../ldap/REA
 
 Users bind as themselves (`uid=<name>,ou=people,<base DN>`), and the group is checked on their own entry (`memberOf`), so no search account or extra secret is needed. Create the group in lldap and add the users to it. The local user still logs in with its own password, so the hub can be used while LDAP is down. LDAP is plain: validation warns when the ldap host is on another network, since passwords would cross the gateway in clear.
 
+## Connections to other hosts
+
+A kernel can use other hosts' services without credentials in any notebook:
+
+```yaml
+    settings:
+      kernels:
+        - name: data
+          display_name: Data
+          packages: [pandas, sqlalchemy, psycopg, boto3, nats-py]
+          connections:
+            - {host: postgres, user: analyst}   # one of its settings.users
+            - {host: garage}                    # s3
+            - {host: shared.nats}               # another network: see below
+```
+
+```python
+import nixlab, pandas, sqlalchemy, boto3
+pandas.read_sql("select 1", sqlalchemy.create_engine(nixlab.postgresql()))
+boto3.client("s3", **nixlab.s3()).list_buckets()
+nixlab.connections()        # {'postgres_analyst': 'postgresql', 'garage': 's3', 'shared_nats': 'nats'}
+```
+
+A connection names a host that offers `postgresql`, `s3` or `nats` (by its contract, whatever its type); `service` picks one when it offers several, and `user` one of a postgres host's users. The kernel gets the address, port and extras as `NIXLAB_*` variables, and the login as a file only its user's server can read (`$CREDENTIALS_DIRECTORY`). On the hub's network the login comes from the host's own secrets, so deploy it first. For a host on another network the deploy stops, naming the keys to copy into this hub's secrets (`CONN_<NETWORK>_<HOST>_USER`, `_PASSWORD`) and where they are; the connection itself also needs a route (`reach:`, a transit gateway). Every user of the hub shares these logins.
+
 ## Limits
 
 Per user, optionally:

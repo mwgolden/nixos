@@ -76,6 +76,28 @@
             "items": {
               "type": "string"
             }
+          },
+          "connections": {
+            "type": "array",
+            "description": "Hosts whose services this kernel's notebooks use, through the nixlab module: {host, service, user}. service may be left out when the host offers one; user names one of a postgres host's users.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string",
+                  "description": "The host: its name on this network, or <network>.<host>."
+                },
+                "service": {
+                  "type": "string",
+                  "description": "The service, when the host offers more than one: postgresql, nats or s3."
+                },
+                "user": {
+                  "type": "string",
+                  "description": "For postgresql: one of the host's declared users."
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false

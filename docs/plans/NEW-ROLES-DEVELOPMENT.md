@@ -41,6 +41,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] H2 secrets per declared entry: `host_secrets_key` and `host_secrets_entries_spec`; a role passes the spec with `host_secrets_name: <host>-users`. No change to `host_secrets` was needed, as hoped (checked by running the role, `tests/test_host_secrets_sharing.py`); nothing touches OpenBao's requests or policies
   - [x] J3.3 more local users: `local_users`, their passwords made per user at `<host>-users` (H2's first user), set with `chpasswd` like the local user's, and logged in with PAM, LDAP or not. Checked live in J3.4
   - [x] H3 `hand:` keys: never made, and `host_secrets` stops before anything changes, naming each missing one and where its value is (`host_secrets_hand_missing`)
+  - [x] J3.1 connections: kernels' `connections: [{host, service, user}]` to hosts offering postgresql, nats or s3, by contract (`plugins/filter/jupyter.py`); logins read from the target on the hub's network or `hand:` keys from another, loaded into users' servers with `LoadCredential`; the `nixlab` module gives `postgresql()`, `s3()` and `nats()`. Checked live in J3.4
 - [ ] M5 k3s, ingress, registry, images
 - [ ] M6 Spark, standalone, Connect, S3
 - [ ] M7 Jupyter's Spark kernel

@@ -33,6 +33,44 @@
   register: jupyter_token_made
   changed_when: "'made' in jupyter_token_made.stdout"
 
+# Each connection's login, root-only; systemd loads the folder into every
+# user's server as credentials (LoadCredential), which their kernels read.
+- name: Create the folder for the connections' logins
+  ansible.builtin.file:
+    path: "{{ jupyter_connections_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the connections' logins
+  ansible.builtin.copy:
+    dest: "{{ jupyter_connections_dir }}/{{ item.key | lower }}.json"
+    content: "{{ item.value | to_json }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ (jupyter_connection_creds | default({})) | dict2items }}"
+  loop_control:
+    label: "{{ item.key | lower }}"
+  no_log: true
+
+- name: Find logins of connections no kernel has any more
+  ansible.builtin.find:
+    paths: "{{ jupyter_connections_dir }}"
+    patterns: "*.json"
+  register: jupyter_old_logins
+
+- name: Remove them
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ jupyter_old_logins.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  when: (item.path | basename | regex_replace('\\.json$', '')) not in
+        ((jupyter_connection_creds | default({})).keys() | map('lower') | list)
+
 - name: Install JupyterHub's configuration
   ansible.builtin.template:
     src: jupyter.nix.j2

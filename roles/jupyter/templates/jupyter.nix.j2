@@ -12,15 +12,78 @@ let
   pick = kernel: ps: name:
     if builtins.hasAttr name ps then builtins.getAttr name ps
     else throw "jupyter: kernel ${kernel} lists ${name}, which isn't in python3Packages. Fix settings.kernels in the network file.";
-  kernelOf = name: displayName: packages:
+  kernelOf = name: displayName: packages: kernelEnv:
     let env = pkgs.python3.withPackages (ps: [ ps.ipykernel ] ++ map (pick name ps) packages);
     in {
       inherit displayName;
+      # The nixlab module, and the kernel's connections (its NIXLAB_*).
+      env = { PYTHONPATH = "${nixlabModule}"; } // kernelEnv;
       argv = [ "${env.interpreter}" "-m" "ipykernel_launcher" "-f" "{connection_file}" ];
       language = "python";
       logo32 = "${env}/${env.sitePackages}/ipykernel/resources/logo-32x32.png";
       logo64 = "${env}/${env.sitePackages}/ipykernel/resources/logo-64x64.png";
     };
+
+  # import nixlab in a notebook: its kernel's connections to other hosts'
+  # services, as clients' arguments (docs/plans/JUPYTER.md, story 3.1). The
+  # addresses are the kernel's NIXLAB_* variables, the logins are files in
+  # $CREDENTIALS_DIRECTORY that only the user's server can read.
+  nixlabModule = pkgs.writeTextDir "nixlab/__init__.py" ''
+    """This kernel's connections to the network's services, set up by the deploy
+    (roles/jupyter). nixlab.connections() lists them; postgresql(), s3() and
+    nats() give a client's arguments for one, by name when there are several."""
+    import json
+    import os
+    from urllib.parse import quote
+
+
+    def _names():
+        return [n for n in os.environ.get("NIXLAB_CONNECTIONS", "").split(",") if n]
+
+
+    def connections():
+        """{name: service} for this kernel's connections."""
+        return {n.lower(): os.environ.get("NIXLAB_" + n + "_SERVICE", "") for n in _names()}
+
+
+    def _pick(name, service):
+        found = [n for n in _names() if os.environ.get("NIXLAB_" + n + "_SERVICE") == service]
+        if name is not None:
+            found = [n for n in found if n.lower() == str(name).lower()]
+        if not found:
+            raise LookupError("this kernel has no " + service + " connection" + ("" if name is None else " named " + str(name)))
+        if len(found) > 1:
+            raise LookupError("this kernel has several " + service + " connections: name one of " + ", ".join(n.lower() for n in found))
+        n = found[0]
+        creds = {}
+        folder = os.environ.get("CREDENTIALS_DIRECTORY", "")
+        path = os.path.join(folder, "nixlab_" + n.lower() + ".json")
+        if folder and os.path.exists(path):
+            with open(path) as f:
+                creds = json.load(f)
+        return (lambda key: os.environ.get("NIXLAB_" + n + "_" + key, "")), creds
+
+
+    def postgresql(name=None, driver="postgresql+psycopg"):
+        """A SQLAlchemy URL."""
+        env, c = _pick(name, "postgresql")
+        return (driver + "://" + quote(c.get("user", "")) + ":" + quote(c.get("password", ""), safe="")
+                + "@" + env("ADDRESS") + ":" + env("PORT") + "/" + env("DATABASE"))
+
+
+    def s3(name=None):
+        """boto3.client("s3", **nixlab.s3())"""
+        env, c = _pick(name, "s3")
+        return {"endpoint_url": "http://" + env("ADDRESS") + ":" + env("PORT"), "region_name": env("REGION"),
+                "aws_access_key_id": c.get("user", ""), "aws_secret_access_key": c.get("password", "")}
+
+
+    def nats(name=None):
+        """await nats.connect(**nixlab.nats())"""
+        env, c = _pick(name, "nats")
+        return {"servers": ["nats://" + env("ADDRESS") + ":" + env("PORT")],
+                "user": c.get("user", ""), "password": c.get("password", "")}
+  '';
 
   # The host's application settings (app-settings/<network>/<host>.yaml,
   # through nixlab.jupyterhub.settings): {Class: {trait: value}}, read by
@@ -45,7 +108,8 @@ in
       kernels = {
 {% for kernel in jupyter_settings.kernels %}
         {{ kernel.name | to_json }} = kernelOf {{ kernel.name | to_json }} {{ (kernel.display_name | default(kernel.name)) | to_json }}
-          [ {% for package in kernel.packages %}{{ package | to_json }} {% endfor %}];
+          [ {% for package in kernel.packages %}{{ package | to_json }} {% endfor %}]
+          { {% for var, value in (jupyter_net_connections.kernel_env[kernel.name] | default({})).items() %}{{ var | to_json }} = {{ value | to_json }}; {% endfor %}};
 {% endfor %}
       };
       extraConfig = ''
@@ -83,6 +147,11 @@ in
             "--ServerApp.shutdown_no_activity_timeout={{ jupyter_idle_seconds | int }}",
 {% endif %}
         ]
+{% if jupyter_net_connections.connections %}
+        # The connections' logins, for the kernels (nixlab): every file in the
+        # folder, as $CREDENTIALS_DIRECTORY/nixlab_<name>.json.
+        c.SystemdSpawner.unit_extra_properties = {"LoadCredential": "nixlab:{{ jupyter_connections_dir }}"}
+{% endif %}
 {% if jupyter_limits.memory %}
         c.SystemdSpawner.mem_limit = {{ jupyter_limits.memory | to_json }}
 {% endif %}
