@@ -6,7 +6,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
 
 ## Progress
 
-- [ ] M1 k3s, one server and agents (F1, F2, F3, H1)
+- [ ] M1 k3s, one server and agents (F1, F2, F3, H1, F9)
   - [x] F1 the cluster model: `CLUSTER_RULES`, `check_clusters`, `host_cluster`, `cluster_addresses`, `cluster` edges ([tests/test_clusters.py](../../tests/test_clusters.py))
   - [x] K1.1 k3s types, schemas and validation ([tests/test_k3s.py](../../tests/test_k3s.py)); the roles refuse to deploy until K1.2 and K1.3
   - [x] F2 ports open only to some sources: `nixos_base_source_firewall`, `tasks_from: source-firewall`, `source_firewall_lines` ([tests/test_source_firewall.py](../../tests/test_source_firewall.py))
@@ -79,6 +79,11 @@ Each **F** story is its own commit, made just before the story that first needs 
   - Every live story "across networks" uses it.
 - **F7 Route names across networks.** When a network's host has a `reach:` to another network's `proxy`, that network's router also answers DNS for the proxy's route names (`notebooks.lab.home.arpa`), not only its host names. The same goes for upstream `reach:`. This is a router change with validation and tests, and `network_verify` resolves one route name from the reaching side. Build it only if J1.6 finds the names don't resolve; otherwise it's a check and a note.
 - **F8 Service contracts.** The design is in [section 7](#7-coupling-between-roles). `roles/<type>/offers.yml`, a `service_endpoint` filter, validation by service instead of by type, and contracts for the existing types other hosts use: `postgres`, `nats`, `garage`, `ldap`. New types add their own in their own stories: `gitea` (`oci-registry`) in K4.1, `spark_driver` (`spark-connect`) in S2.1, `rabbitmq` and `kafka` in R3.4 and Q3.4, `k3s_server` (`kubernetes-api`) with Spark phase 5. Built just before J2.1, its first consumer.
+- **F9 The running host name.** Found in K1.6. A switch sets a VM's static host name (`networking.hostName`, `/etc/hostname`), but its running (transient) host name, which the kernel and most programs use, stays the template's `nixos` until the VM reboots. Every deployed VM has it: `hostnamectl` on test-router showed `Transient hostname: nixos`, `Static hostname: test-router`. k3s named its node after it, which K1.6 worked around with an explicit `nodeName`, and the node's `Hostname` address still says `nixos`. Logs, prompts and anything else that asks the kernel get the wrong name too.
+  - **First, find what sets it.** Check on a fresh clone whether the template's DHCP client or cloud-init sets the transient name at boot, and whether NixOS's activation ever changes the kernel's name on a switch. The fix depends on which: stop the template setting it, or set it on the switch.
+  - **The fix in `nixos_base`.** After the switch (`switch.yml`), if `hostname` isn't the host's name, set it (`hostnamectl hostname <name>`, which sets both), before anything that reads it starts. Template moves (`move-verify.yml`) and the UI machine (`ui-host-configure.yml`) switch too, so check they get it as well.
+  - **A check.** The deploy's identity checks, or `verify-network`, compare the running host name with the network file's and report a difference.
+  - **Tests** for the task's condition, and a live check on the test network: a redeploy of `test-router` and the k3s nodes changes their running host name to their own without a reboot, and a second deploy changes nothing. k3s nodes keep their `nodeName` either way: the network file stays the source of the name.
 
 ## 3. Corrections this pass makes to the plans
 
@@ -98,7 +103,7 @@ Each **F** story is its own commit, made just before the story that first needs 
 
 ### M1 k3s, one server and agents
 
-F1 → K1.1 → F2 → F3 (inside K1.2) → K1.2 → H1 → K1.3 → K1.4 → K1.5 → K1.6
+F1 → K1.1 → F2 → F3 (inside K1.2) → K1.2 → H1 → K1.3 → K1.4 → K1.5 → K1.6 → F9
 
 This builds the cluster model, the source-limited firewall, the family template and same-network secret reads, all tried first on the simplest cluster: one server and two agents.
 
