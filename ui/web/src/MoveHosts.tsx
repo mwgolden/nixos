@@ -1,5 +1,5 @@
 // Move hosts to a template (#/templates/move/<target>?hosts=,
-// docs/plans/TEMPLATES-PAGE.md, 5 and decision 2): the hosts that can move,
+// docs/plans/completed/TEMPLATES-PAGE.md, 5 and decision 2): the hosts that can move,
 // with checkboxes, and those that can't, with why. Confirming sets
 // template: <target> on the ticked hosts in one commit (PUT
 // /api/site/host-templates), then makes and selects a release

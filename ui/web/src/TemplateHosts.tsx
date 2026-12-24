@@ -1,5 +1,5 @@
 // The Templates page's Hosts tab (#/templates/hosts?filter=,
-// docs/plans/TEMPLATES-PAGE.md, 5): every host in the selected release's
+// docs/plans/completed/TEMPLATES-PAGE.md, 5): every host in the selected release's
 // files with its template, where that comes from, its state and its next
 // step, from the rules in templates.ts. Filters, and buttons that follow the
 // selection: Move only for hosts that can move now. Host VMs that aren't in

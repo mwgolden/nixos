@@ -1,4 +1,4 @@
-"""A spoke router's side of a transit gateway (docs/plans/TRANSIT-GATEWAY.md,
+"""A spoke router's side of a transit gateway (docs/plans/completed/TRANSIT-GATEWAY.md,
 phase 3): router-vars.nix rendered by Ansible from the transit fixtures,
 for routers with rules out, rules in, and no attachment at all.
 

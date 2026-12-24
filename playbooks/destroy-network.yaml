@@ -16,7 +16,7 @@
 #
 # A transit network with attachments is refused unless -e force=true: the
 # attached routers would keep a card on its bridge, and routes to a gateway
-# that is gone, until each is redeployed (docs/plans/TRANSIT-GATEWAY.md).
+# that is gone, until each is redeployed (docs/plans/completed/TRANSIT-GATEWAY.md).
 #
 # The network file stays; deploying it again recreates everything. Its
 # diagram in docs/network-diagrams/ is deleted. Before deleting a network's

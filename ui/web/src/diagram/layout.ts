@@ -5,7 +5,7 @@
 // their hosts. A home network is one box with its gateway, hosts
 // and the routers of isolated networks on it. A transit network is its
 // upstream, its gateway in a box, and a row of the networks attached to it
-// (docs/plans/TRANSIT-GATEWAY.md); an attached network has its transit
+// (docs/plans/completed/TRANSIT-GATEWAY.md); an attached network has its transit
 // gateway, and the hosts across it, left of its upstream.
 //
 // portsOf gives the jacks cables end at (docs/plans/completed/NETWORK-MAP-LOOK.md 2.3):

@@ -1,5 +1,5 @@
 """F15.8: the Site settings page (ui/server/site.py) and its API; TP1 of
-docs/plans/TEMPLATES-PAGE.md: a new default pins deployed hosts, not networks.
+docs/plans/completed/TEMPLATES-PAGE.md: a new default pins deployed hosts, not networks.
 
     .venv/bin/python -m unittest tests.test_ui_site
 """

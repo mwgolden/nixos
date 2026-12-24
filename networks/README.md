@@ -228,7 +228,7 @@ Postgres's `settings.allowed_networks` takes network names as well as subnets. L
 
 ## Transit networks
 
-A transit network connects isolated networks, as AWS Transit Gateway does ([docs/plans/TRANSIT-GATEWAY.md](../docs/plans/TRANSIT-GATEWAY.md)). It has one host, a [`transit_gateway`](../roles/transit_gateway/README.md), and says which networks attach to it and how their traffic is routed:
+A transit network connects isolated networks, as AWS Transit Gateway does ([docs/plans/completed/TRANSIT-GATEWAY.md](../docs/plans/completed/TRANSIT-GATEWAY.md)). It has one host, a [`transit_gateway`](../roles/transit_gateway/README.md), and says which networks attach to it and how their traffic is routed:
 
 ```yaml
 # networks/transit.yaml

@@ -1,4 +1,4 @@
-"""Deploying and checking a transit gateway (docs/plans/TRANSIT-GATEWAY.md,
+"""Deploying and checking a transit gateway (docs/plans/completed/TRANSIT-GATEWAY.md,
 phase 4): the network checks' targets, the Proxmox card check, drift on the
 gateway and the routers, the redeploy reminders and transit_routers.
 

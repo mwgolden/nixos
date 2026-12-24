@@ -1,4 +1,4 @@
-# Defaults for transit_gateway hosts (docs/plans/TRANSIT-GATEWAY.md). A
+# Defaults for transit_gateway hosts (docs/plans/completed/TRANSIT-GATEWAY.md). A
 # transit gateway takes no settings: its attachments and route tables are
 # in its transit network's file.
 

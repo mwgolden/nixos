@@ -1,4 +1,4 @@
-// The Templates page (ui/server/template.py, docs/plans/TEMPLATES-PAGE.md):
+// The Templates page (ui/server/template.py, docs/plans/completed/TEMPLATES-PAGE.md):
 // four tabs, #/templates (Overview), #/templates/hosts, #/templates/snapshots
 // and #/templates/build. Overview: one card per template in the selected
 // release's site/templates.yaml, with its state, pin, Proxmox VM, the hosts
@@ -321,7 +321,7 @@ export function runGate(data: TemplatesStatus) {
   return { busy, build };
 }
 
-/** A template's details and other actions, under the Overview's table (docs/plans/TEMPLATES-PAGE.md, 5). */
+/** A template's details and other actions, under the Overview's table (docs/plans/completed/TEMPLATES-PAGE.md, 5). */
 function TemplatePanel({ t, data, starting, start, onRebuild, onUpdate, onEdit, onPin }: {
   t: TemplateCard;
   data: TemplatesStatus;

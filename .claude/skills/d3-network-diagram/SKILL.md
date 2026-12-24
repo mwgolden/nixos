@@ -34,7 +34,7 @@ Draw what the server already computes. **Don't recompute network meaning in the 
   - `deployed_known`, false when Proxmox couldn't be read
 - `model.nodes` each have:
   - `id` and `lines` (the label's lines; the first is the title)
-  - `kind`: `upstream`, `gateway`, `router`, `host`, `router_ref`, `upstream_host`, `vpn`, `ca` or `empty`, and for a transit gateway (docs/plans/TRANSIT-GATEWAY.md) `transit` (the gateway an isolated network is attached to), `transit_host` (a host across it) and `attachment` (an attached network, on a transit network's own diagram). `upstream_host`, `transit`, `transit_host` and `attachment` open their network rather than the panel.
+  - `kind`: `upstream`, `gateway`, `router`, `host`, `router_ref`, `upstream_host`, `vpn`, `ca` or `empty`, and for a transit gateway (docs/plans/completed/TRANSIT-GATEWAY.md) `transit` (the gateway an isolated network is attached to), `transit_host` (a host across it) and `attachment` (an attached network, on a transit network's own diagram). `upstream_host`, `transit`, `transit_host` and `attachment` open their network rather than the panel.
   - `group`, `shape` (`box`, `circle` or `stadium`), and `pending`
   - for hosts, also `host` (`<network>.<host>`), `name`, `type` and `deployed`, and `deploy_blocked` (why deploying it would stop: a use its router drops) when any
 - `model.groups` are the boxes hosts sit in: `net` for a home network, `lan` and `dmz` for an isolated one, `transit` for a transit network (its gateway alone; it draws no bus). A transit network's model also has `route_tables`, which its tables tab reads.

@@ -137,7 +137,7 @@ The DNS server also answers for each upstream host the rules name, by its full n
 
 ## Transit gateway
 
-A network attached to a [transit gateway](../transit_gateway/README.md) (docs/plans/TRANSIT-GATEWAY.md) gets a fourth card, `net3`, on the transit network's bridge and tagged with the attachment's vlan. As `ens21` it has the router's side of the attachment's `/30` link. Every other attached network's subnets are routed to the gateway's side of the link, whatever the route tables say: the gateway decides what gets through, so a route table change doesn't need the routers redeployed. Nothing on `ens21` is NATed, and nothing on the router itself answers there except ping.
+A network attached to a [transit gateway](../transit_gateway/README.md) (docs/plans/completed/TRANSIT-GATEWAY.md) gets a fourth card, `net3`, on the transit network's bridge and tagged with the attachment's vlan. As `ens21` it has the router's side of the attachment's `/30` link. Every other attached network's subnets are routed to the gateway's side of the link, whatever the route tables say: the gateway decides what gets through, so a route table change doesn't need the routers redeployed. Nothing on `ens21` is NATed, and nothing on the router itself answers there except ping.
 
 A `reach:` entry naming `<network>.<host>` on another attached network opens one host's port to one host, on both routers:
 

@@ -73,7 +73,7 @@ router_upstream_rules: "{{ vm.network.upstream_rules }}"
 # too: names and ip.
 router_upstream_dns_records: "{{ vm.network.upstream_dns_records }}"
 # The link to a transit gateway (ens21, net3, tagged with the attachment's
-# vlan), when the network is attached to one (docs/plans/TRANSIT-GATEWAY.md):
+# vlan), when the network is attached to one (docs/plans/completed/TRANSIT-GATEWAY.md):
 # gateway, gateway_id, bridge, vlan, link, prefix_length, address (the
 # router's), peer (the gateway's), route_table and routes (every other
 # attached network's subnets, sent to the gateway). {} when it isn't.

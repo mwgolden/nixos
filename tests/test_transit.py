@@ -1,4 +1,4 @@
-"""Tests for the transit gateway (docs/plans/TRANSIT-GATEWAY.md): the route
+"""Tests for the transit gateway (docs/plans/completed/TRANSIT-GATEWAY.md): the route
 model in plugins/filter/transit.py, validation of transit networks and of
 reach:/uses: across them, and the inventory they give.
 

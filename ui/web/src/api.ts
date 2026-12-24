@@ -20,7 +20,7 @@ export interface NetworkSummary {
   upstream: string | null;
   hosts: Host[];
   // A transit network's attachments and route tables, by name; [] elsewhere
-  // (docs/plans/TRANSIT-GATEWAY.md). transit: the transit network a network
+  // (docs/plans/completed/TRANSIT-GATEWAY.md). transit: the transit network a network
   // is attached to, or null. Older servers lack them.
   attachments?: string[];
   route_tables?: string[];
@@ -572,7 +572,7 @@ export interface SitePreview {
   changed: boolean;
 }
 
-/** What setting template: on chosen hosts writes (Move hosts, docs/plans/TEMPLATES-PAGE.md, decision 2). */
+/** What setting template: on chosen hosts writes (Move hosts, docs/plans/completed/TEMPLATES-PAGE.md, decision 2). */
 export interface HostTemplatesPreview {
   diffs: Record<string, string>;
   errors: string[];
@@ -583,7 +583,7 @@ export interface HostTemplatesPreview {
   hashes: Record<string, string>; // the files it changes, as read: the save is refused if they've changed since
 }
 
-/** A host in the selected release's files, with its template (docs/plans/TEMPLATES-PAGE.md, 4.2). */
+/** A host in the selected release's files, with its template (docs/plans/completed/TEMPLATES-PAGE.md, 4.2). */
 export interface TemplateHost {
   id: string; // network.host
   network: string;

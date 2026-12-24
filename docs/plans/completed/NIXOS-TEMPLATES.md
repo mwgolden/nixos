@@ -533,7 +533,7 @@ It never deploys a host type. Those are covered by the evaluation check without 
 
 - **New hosts:** set `template:` on a host or network. The first host on a new release should be a throwaway, or a host whose data doesn't matter.
 - **Existing hosts:** a move (section 4).
-- **As the default:** change `default:` in `site/templates.yaml`, on its own commit. The review lists every host without its own `template:`. Each of them shows a pending move until it is moved or given an explicit `template:` (3.3). The UI offers **Pin current hosts** in the same save. It writes `template: <old default>` on every network that doesn't set one, so changing the default affects new hosts only, until hosts are moved deliberately. *(Since replaced: it now pins each deployed host that takes the default, not the network, so undeployed and new hosts get the new default. See [TEMPLATES-PAGE.md](../TEMPLATES-PAGE.md), 4.1.)*
+- **As the default:** change `default:` in `site/templates.yaml`, on its own commit. The review lists every host without its own `template:`. Each of them shows a pending move until it is moved or given an explicit `template:` (3.3). The UI offers **Pin current hosts** in the same save. It writes `template: <old default>` on every network that doesn't set one, so changing the default affects new hosts only, until hosts are moved deliberately. *(Since replaced: it now pins each deployed host that takes the default, not the network, so undeployed and new hosts get the new default. See [TEMPLATES-PAGE.md](TEMPLATES-PAGE.md), 4.1.)*
 
 #### Building the ISO
 

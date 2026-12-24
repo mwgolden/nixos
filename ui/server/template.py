@@ -185,7 +185,7 @@ class Template:
 
     def _hosts(self, default, templates, vms, available):
         """Every host in the files, for the page's Hosts tab
-        (docs/plans/TEMPLATES-PAGE.md, 4.2): [{id, network, name, vm_id,
+        (docs/plans/completed/TEMPLATES-PAGE.md, 4.2): [{id, network, name, vm_id,
         template, source, release, deployed, runs, skip_release_check}]. source says where its
         template comes from: "host", "network" or "default". deployed is
         whether a VM has its vm_id and its name, as a move checks, and None
@@ -483,7 +483,7 @@ class Template:
         network's hosts in the order to move them (network_config_move_order:
         hosts nothing depends on first, the router last), from the run's
         files (the selected release). The Move hosts page ticks the first
-        movable one (docs/plans/TEMPLATES-PAGE.md, decision 4)."""
+        movable one (docs/plans/completed/TEMPLATES-PAGE.md, decision 4)."""
         nets = files["networks"]
         tag = ((files.get("record") or {}).get("release") or {}).get("tag")
         try:

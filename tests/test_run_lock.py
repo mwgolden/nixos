@@ -194,7 +194,7 @@ if __name__ == "__main__":
 @unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
 class AlsoLocks(RunLock):
     """nixlab_lock_also: a network run that changes other networks' hosts
-    (deploy-network -e transit_routers=true, docs/plans/TRANSIT-GATEWAY.md)
+    (deploy-network -e transit_routers=true, docs/plans/completed/TRANSIT-GATEWAY.md)
     locks them too."""
 
     def test_takes_the_other_networks(self):

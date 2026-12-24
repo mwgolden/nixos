@@ -4,7 +4,7 @@ An `expose:` entry forwards a port on an isolated network's router to one of its
 
 This plan adds an optional `from:` list to an `expose:` entry. With it, the router forwards the port only for those sources and drops everything else before NAT. Without it, nothing changes.
 
-The [transit gateway](../TRANSIT-GATEWAY.md) gives isolated networks per-host, per-port access to each other. This gives home → isolated access the same per-source limit, while keeping its NAT and port-forward model: home is mostly devices this project doesn't manage, and they can't be given routes to the isolated subnets.
+The [transit gateway](TRANSIT-GATEWAY.md) gives isolated networks per-host, per-port access to each other. This gives home → isolated access the same per-source limit, while keeping its NAT and port-forward model: home is mostly devices this project doesn't manage, and they can't be given routes to the isolated subnets.
 
 ## Progress
 

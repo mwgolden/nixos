@@ -1,6 +1,6 @@
 # Transit gateway
 
-A NixOS VM that routes between isolated networks, as AWS Transit Gateway does, and the only host of a network of `type: transit`. See [docs/plans/TRANSIT-GATEWAY.md](../../docs/plans/TRANSIT-GATEWAY.md).
+A NixOS VM that routes between isolated networks, as AWS Transit Gateway does, and the only host of a network of `type: transit`. See [docs/plans/completed/TRANSIT-GATEWAY.md](../../docs/plans/completed/TRANSIT-GATEWAY.md).
 
 ```yaml
 # networks/transit.yaml

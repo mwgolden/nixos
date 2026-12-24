@@ -79,7 +79,7 @@ ACTIONS = {
     # parallel: hosts deployed at the same time, as the playbook's
     # deploy_parallel_error allows (docs/plans/completed/PARALLEL-DEPLOY.md).
     # transit_routers: on a transit network, its attached networks' routers
-    # after its gateway (docs/plans/TRANSIT-GATEWAY.md); the run then locks
+    # after its gateway (docs/plans/completed/TRANSIT-GATEWAY.md); the run then locks
     # those networks too (nixlab_lock_also, set in check).
     "deploy-network": ("playbooks/deploy-network.yaml", ("network",),
                        {"restart": "proxmox_vm_restart", "parallel": ("deploy_parallel", 1, 8),

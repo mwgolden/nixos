@@ -3,7 +3,7 @@
 # Installed to /etc/nixos on a transit gateway by roles/transit_gateway,
 # next to common.nix, network.nix (host name and management address) and
 # transit-gateway-vars.nix (attachments and route tables), generated from
-# the transit network's file. See docs/plans/TRANSIT-GATEWAY.md.
+# the transit network's file. See docs/plans/completed/TRANSIT-GATEWAY.md.
 #
 # The gateway routes between isolated networks, as their route tables say:
 #   ens18      Proxmox net0, on the home bridge: management only (SSH from

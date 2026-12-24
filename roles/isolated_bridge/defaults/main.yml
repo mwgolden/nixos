@@ -1,7 +1,7 @@
 # Name of the bridge, such as vmbr1. Required.
 isolated_bridge_name: ""
 
-# true for a transit network's bridge (docs/plans/TRANSIT-GATEWAY.md): each
+# true for a transit network's bridge (docs/plans/completed/TRANSIT-GATEWAY.md): each
 # attachment is one VLAN on it, so attached networks can't see each other.
 # An existing bridge must already be VLAN-aware; it is never changed.
 isolated_bridge_vlan_aware: false

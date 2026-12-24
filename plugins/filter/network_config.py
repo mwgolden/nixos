@@ -17,7 +17,7 @@ import pathlib
 import re
 
 NETWORK_TYPES = ("home", "isolated", "transit")
-# The one host of a transit network (docs/plans/TRANSIT-GATEWAY.md).
+# The one host of a transit network (docs/plans/completed/TRANSIT-GATEWAY.md).
 TRANSIT_GATEWAY = "transit_gateway"
 HOST_TYPES = ("webserver", "postgres", "gitea", "garage", "router", "proxy", "ldap", "nats", "openbao", "monitoring", "workstation", "gitea_runner", "transit_gateway")
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
@@ -1460,7 +1460,7 @@ class _Checker:
             self.error(where, f"{label}: a host ID in reach must name a host on this network's upstream, "
                               f"{upstream}, or on a network attached to the same transit gateway, not on "
                               f"{network}. Isolated networks don't reach each other otherwise "
-                              "(docs/plans/TRANSIT-GATEWAY.md).")
+                              "(docs/plans/completed/TRANSIT-GATEWAY.md).")
             return
         hosts = {h.get("name"): h for h in self.hosts_by_network.get(network, [])}
         other = hosts.get(name)
@@ -1490,7 +1490,7 @@ class _Checker:
 
     def check_transit(self, net, config):
         """A transit network's attachments and route tables
-        (docs/plans/TRANSIT-GATEWAY.md). Marks each attached network with
+        (docs/plans/completed/TRANSIT-GATEWAY.md). Marks each attached network with
         its gateway, and keeps the file for transit reach: checks when it
         is sound enough for the route model."""
         where = net["where"]
@@ -2773,7 +2773,7 @@ def network_config_inventory(network_configs):
                      names (<name>.home.arpa and each alias), as in its
                      certificate. Nothing else of the upstream is published.
       transit        on an isolated network attached to a transit gateway
-                     (docs/plans/TRANSIT-GATEWAY.md), its router's side of
+                     (docs/plans/completed/TRANSIT-GATEWAY.md), its router's side of
                      the link, else {}: gateway (the transit network),
                      gateway_id (its transit_gateway host), bridge, vlan,
                      link, prefix_length, address (the router's), peer (the
@@ -4455,7 +4455,7 @@ def network_verify_proxmox(inventory, names, vms):
 
 def transit_drift_problems(vm, rules="", routes="", forward=""):
     """What a transit gateway or an attached router has that its network
-    files no longer say (docs/plans/TRANSIT-GATEWAY.md, phase 4), from
+    files no longer say (docs/plans/completed/TRANSIT-GATEWAY.md, phase 4), from
     what it printed: rules from 'ip -4 rule show', routes from 'ip -4 route
     show table all', forward from 'nft list ruleset'. Each problem names
     the host to redeploy. [] for any other host."""
@@ -4506,7 +4506,7 @@ def transit_drift_problems(vm, rules="", routes="", forward=""):
 def transit_reminders(inventory, host_ids):
     """What to redeploy by hand after deploying host_ids, because their
     transit rules or routes live on another network's router or the
-    gateway (docs/plans/TRANSIT-GATEWAY.md, decision 7). Messages, one per
+    gateway (docs/plans/completed/TRANSIT-GATEWAY.md, decision 7). Messages, one per
     host and reason; [] when nothing touches a transit gateway. Routers
     among host_ids, deployed in the same run, aren't named."""
     out = []

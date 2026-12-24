@@ -1,4 +1,4 @@
-"""The web app's server with a transit gateway (docs/plans/TRANSIT-GATEWAY.md,
+"""The web app's server with a transit gateway (docs/plans/completed/TRANSIT-GATEWAY.md,
 phase 6): the networks list, the diagrams and the route lookup.
 
     .venv/bin/python -m unittest discover -s tests -p test_ui_transit.py

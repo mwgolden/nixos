@@ -29,7 +29,7 @@
 #
 # transitRulesOut and transitRulesIn let one host reach one host and port on
 # another network attached to the same transit gateway, out of and in from
-# ens21, without NAT (docs/plans/TRANSIT-GATEWAY.md). They come before the
+# ens21, without NAT (docs/plans/completed/TRANSIT-GATEWAY.md). They come before the
 # drops too. Every other attached network's subnets are routed to the
 # gateway, whose route tables decide what gets through; anything else
 # arriving from it is dropped.

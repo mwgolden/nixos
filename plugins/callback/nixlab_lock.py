@@ -28,7 +28,7 @@ run's file from one left by a crashed run.
 
 A network run that also changes other networks' hosts (deploy-network of a
 transit network with -e transit_routers=true redeploys its attached
-networks' routers, docs/plans/TRANSIT-GATEWAY.md) names them in
+networks' routers, docs/plans/completed/TRANSIT-GATEWAY.md) names them in
 -e nixlab_lock_also=<network>,<network>, and takes their locks too.
 """
 

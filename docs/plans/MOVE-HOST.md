@@ -6,11 +6,11 @@ The web UI can't do any of this. Its editor saves one network file at a time, so
 
 This plan adds **Move to network…** to the UI. It is backed by a file change made in one commit and by a new playbook, `move-host.yaml`. That playbook only ever moves an existing VM.
 
-**Depends on [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md).** A move has to know what refers to the host. Without declared relationships, it would only find the ones a network file names structurally. It would miss a webserver whose application settings hold the moving postgres host's address. This plan reads that plan's relationship graph (`host_relations`) and its detection (`host_relations_suggested`), and starts after its phases 1–3.
+**Depends on [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md).** A move has to know what refers to the host. Without declared relationships, it would only find the ones a network file names structurally. It would miss a webserver whose application settings hold the moving postgres host's address. This plan reads that plan's relationship graph (`host_relations`) and its detection (`host_relations_suggested`), both now built.
 
 ## Progress
 
-Not started. Waiting on [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md) phases 1–3. The decisions in [section 6](#6-decisions) are open.
+Not started. Waiting on the decisions in [section 6](#6-decisions). Its dependency, [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md), is done (phase 0 below).
 
 ## 1. What "not destructive" means
 
@@ -153,7 +153,7 @@ It then lists the changes from 3.1 in three groups: *kept*, *changed*, *dropped*
 
 ## 7. Phases
 
-- [ ] **Phase 0: [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md) phases 1–3.** The relationship graph, `uses:` and detection.
+- [x] **Phase 0: [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md) phases 1–3.** The relationship graph, `uses:` and detection. Done in that plan.
 - [ ] **Phase 1: the file change.** `network_move.py`, reading `host_relations`: the edit, the list of changes and the refusals in sections 3.1 and 5, then validation as a whole. `scripts/move-host`. Check how `destroy-network` treats a `moved` VM.
 - [ ] **Phase 2: the playbook.** `move-host.yaml`, the two-network lock in `nixlab_lock.py` (`-e from`), the step 2 check, the preflight, the secrets copy (`host_secrets` reading another network's store), and the follow-up list. The warning in `deploy-host` (decision 6).
 - [ ] **Phase 3: the server.** `POST /api/networks/{src}/move` (preview and save), `move-host` in `runs.ACTIONS` with both networks' locks, and **move pending** in the network model.

@@ -1,4 +1,4 @@
-// A transit network's own tabs (docs/plans/TRANSIT-GATEWAY.md): its
+// A transit network's own tabs (docs/plans/completed/TRANSIT-GATEWAY.md): its
 // attachments and route tables, with each table's effective routes as the
 // diagram model carries them (transit_effective_routes), and a route lookup
 // that asks the server where the gateway sends a connection and its replies

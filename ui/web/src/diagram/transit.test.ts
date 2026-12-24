@@ -1,4 +1,4 @@
-// A transit gateway on the map (docs/plans/TRANSIT-GATEWAY.md): a transit
+// A transit gateway on the map (docs/plans/completed/TRANSIT-GATEWAY.md): a transit
 // network's layout and cables, an attached network's transit nodes and the
 // router's transit jack, their zones and cards, and the Transit access item.
 

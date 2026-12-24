@@ -13,7 +13,7 @@ selected. A new default template moves every host that takes the default
 (neither it nor its network names a template). Pin current hosts sets
 template: to the old default on each of those hosts that is deployed, and
 on no network, so they stay where they are while undeployed hosts, and
-hosts added later, clone the new default (docs/plans/TEMPLATES-PAGE.md, 4.1).
+hosts added later, clone the new default (docs/plans/completed/TEMPLATES-PAGE.md, 4.1).
 Which hosts are deployed comes from Proxmox: without it, pinning is refused."""
 
 import json
@@ -235,7 +235,7 @@ class SiteSettings:
                 "old_default": got["old_default"], "new_default": got["new_default"],
                 "changed": bool(diffs)}
 
-    # Moves: the template: line on chosen hosts (docs/plans/TEMPLATES-PAGE.md, decision 2)
+    # Moves: the template: line on chosen hosts (docs/plans/completed/TEMPLATES-PAGE.md, decision 2)
 
     def host_templates(self, request):
         """{networks: {name: new text}, hosts, template}: template: <template>

@@ -189,7 +189,7 @@
 
 # A transit gateway's rules and tables, and a router's transit rules and
 # routes, must be what the network files say now
-# (docs/plans/TRANSIT-GATEWAY.md, phase 4). A router of a network that isn't
+# (docs/plans/completed/TRANSIT-GATEWAY.md, phase 4). A router of a network that isn't
 # attached is checked too, for rules left from an attachment.
 - name: Check {{ vm.name }}'s transit rules and routes
   when:

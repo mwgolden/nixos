@@ -1,4 +1,4 @@
-// The Templates page's rules (docs/plans/TEMPLATES-PAGE.md, 3), pure so the
+// The Templates page's rules (docs/plans/completed/TEMPLATES-PAGE.md, 3), pure so the
 // page, its counts and its step pages agree, and so they can be tested:
 // where a host's template comes from, its state, whether it can move and
 // why not, the next step for a host and for a template, what needs

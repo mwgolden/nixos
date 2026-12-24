@@ -1,5 +1,5 @@
 // Make a template the default (#/templates/default/<name>,
-// docs/plans/TEMPLATES-PAGE.md, 5): the effect on each group of hosts
+// docs/plans/completed/TEMPLATES-PAGE.md, 5): the effect on each group of hosts
 // before anything is written, from the site settings' preview
 // (ui/server/site.py): deployed hosts that take the default are pinned to the
 // current one (preselected) or left to stop at their next deploy;

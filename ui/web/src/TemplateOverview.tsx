@@ -1,4 +1,4 @@
-// The Templates page's Overview (docs/plans/TEMPLATES-PAGE.md, 5): what needs
+// The Templates page's Overview (docs/plans/completed/TEMPLATES-PAGE.md, 5): what needs
 // attention first, with its steps in order (attention() in templates.ts),
 // then a quieter card for each newer pin the daily check drafted, then one
 // row per template with one next step. Each template's details and other

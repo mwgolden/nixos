@@ -1,4 +1,4 @@
-"""Diagrams with a transit gateway (docs/plans/TRANSIT-GATEWAY.md, phase 5):
+"""Diagrams with a transit gateway (docs/plans/completed/TRANSIT-GATEWAY.md, phase 5):
 the transit network's own, the attached networks' transit nodes and
 edges, the home network's view of the gateway, and the index.
 

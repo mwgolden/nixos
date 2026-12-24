@@ -1,4 +1,4 @@
-"""The transit_gateway role (docs/plans/TRANSIT-GATEWAY.md, phase 2): its
+"""The transit_gateway role (docs/plans/completed/TRANSIT-GATEWAY.md, phase 2): its
 vars file rendered by Ansible from the transit fixtures, the cards it and
 the routers get, and its plain configuration.nix.
 

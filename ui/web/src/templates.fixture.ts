@@ -1,5 +1,5 @@
 // Sample data for the Templates page, shaped like the design's sample
-// (docs/plans/templates-page-design/DESIGN.md): used by templates.test.ts,
+// (docs/plans/completed/templates-page-design/DESIGN.md): used by templates.test.ts,
 // and by a local harness that draws the page without a server.
 
 import type { TemplateCard, TemplateHost, TemplatesStatus } from "./api";

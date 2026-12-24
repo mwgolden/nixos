@@ -412,7 +412,7 @@ class Networks:
             out.append({key: host.get(key) for key in ("name", "type", "vm_id", "ip", "zone")
                         if isinstance(host.get(key), (str, int)) and not isinstance(host.get(key), bool)})
         # A transit network's attachments and route tables, by name
-        # (docs/plans/TRANSIT-GATEWAY.md); [] elsewhere.
+        # (docs/plans/completed/TRANSIT-GATEWAY.md); [] elsewhere.
         attachments = net.get("attachments") if isinstance(net.get("attachments"), list) else []
         tables = net.get("route_tables") if isinstance(net.get("route_tables"), list) else []
         return {

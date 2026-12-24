@@ -1,4 +1,4 @@
-"""The route model of a transit gateway (docs/plans/TRANSIT-GATEWAY.md).
+"""The route model of a transit gateway (docs/plans/completed/TRANSIT-GATEWAY.md).
 
 A transit network's file has attachments (one per isolated network) and
 route tables. Each attachment is associated with one table, which decides

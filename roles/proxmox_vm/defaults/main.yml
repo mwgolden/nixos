@@ -42,7 +42,7 @@ proxmox_vm_tags: []
 proxmox_vm_nics: []
 
 # Cards to remove from an existing VM, such as [net3]: a router's transit
-# card once its network is no longer attached (docs/plans/TRANSIT-GATEWAY.md).
+# card once its network is no longer attached (docs/plans/completed/TRANSIT-GATEWAY.md).
 # One that isn't there is ignored. Never net0.
 proxmox_vm_nics_absent: []
 
