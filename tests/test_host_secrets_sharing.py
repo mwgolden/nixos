@@ -130,5 +130,54 @@ class EntriesSpec(unittest.TestCase):
         self.assertEqual(second["JUPYTER_USER_BOB_PASSWORD"], first["JUPYTER_USER_BOB_PASSWORD"])
 
 
+class Hand(unittest.TestCase):
+    """Story 3: keys put in by hand, for a credential from another network."""
+
+    def test_never_made(self):
+        spec = {"OWN_PASSWORD": {"generate": "password", "length": 8},
+                "CONN_SHARED_KAFKA_PASSWORD": {"hand": "bao kv get shared/kafka on shared.openbao"}}
+        made = hs.host_secrets_generate(spec, {})
+        self.assertEqual(sorted(made["values"]), ["OWN_PASSWORD"])
+        self.assertEqual(hs.host_secrets_hand_missing(spec, made["values"]),
+                         [{"key": "CONN_SHARED_KAFKA_PASSWORD", "hint": "bao kv get shared/kafka on shared.openbao"}])
+        self.assertEqual(hs.host_secrets_hand_missing(spec, {"CONN_SHARED_KAFKA_PASSWORD": "x"}), [])
+
+    @unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+    def test_the_deploy_stops_until_it_is_there(self):
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        own = tmp / "secrets" / "hstest" / "hub.env"
+        spec = {"JUPYTER_USER": {"default": "hubadmin"},
+                "CONN_SHARED_KAFKA_PASSWORD": {"hand": "the app login in shared/kafka (bao kv get shared/kafka)"}}
+
+        def run():
+            play = tmp / "play.yaml"
+            play.write_text(yaml.safe_dump([{
+                "hosts": "localhost", "gather_facts": False,
+                "vars": {"vm": {"name": "hub", "type": "jupyter", "network": {"name": "hstest"}},
+                         "host_secrets_store": {}, "host_secrets_file": str(own),
+                         "host_secrets_init_file": str(tmp / "init.json"),
+                         "host_secrets_deploy_token_file": str(tmp / "none")},
+                "tasks": [{"ansible.builtin.include_role": {"name": "host_secrets"},
+                           "vars": {"host_secrets_name": "hub", "host_secrets_spec": spec}}],
+            }]))
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_"))}
+            env.update(ANSIBLE_NOCOLOR="1", ANSIBLE_CONFIG=str(pathlib.Path(ROOT) / "ansible.cfg"))
+            return subprocess.run([str(ANSIBLE_PLAYBOOK), str(play)], cwd=ROOT, env=env, capture_output=True,
+                                  text=True, timeout=300)
+
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        out = " ".join(result.stdout.split())
+        self.assertIn("hub needs these put in by hand at secrets/hstest/hub.env", out)
+        self.assertIn("CONN_SHARED_KAFKA_PASSWORD (the app login in shared/kafka (bao kv get shared/kafka))", out)
+        # What could be made was made; the hand key wasn't.
+        self.assertIn("JUPYTER_USER=hubadmin", own.read_text())
+        self.assertNotIn("CONN_SHARED_KAFKA_PASSWORD", own.read_text())
+        with own.open("a") as f:
+            f.write("CONN_SHARED_KAFKA_PASSWORD=copied\n")
+        self.assertEqual(run().returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

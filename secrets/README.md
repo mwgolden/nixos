@@ -101,7 +101,9 @@ Some hosts' deploys read another host's secrets, on the same network, because th
 | gitea_runner | its gitea's `GITEA_ADMIN_USER` and `GITEA_ADMIN_PASSWORD` | to get a registration token |
 | k3s_agent | its cluster's first server's `K3S_AGENT_TOKEN` | to join the cluster |
 
-Nothing is made for the reader, so the host it reads must be deployed first; deploys put it first anyway. A secret changed on the host that's read only reaches the readers on their next deploy, and the host's deploy names them when it sees the change. Secrets are never read across networks: a host on another network that needs a credential gets its own copy, put in its own network's store by hand.
+Nothing is made for the reader, so the host it reads must be deployed first; deploys put it first anyway. A secret changed on the host that's read only reaches the readers on their next deploy, and the host's deploy names them when it sees the change.
+
+Secrets are never read across networks. A host that uses a service on another network gets its own copy of the credential, in its own network's store: its deploy stops before anything changes, naming the key to add (such as `CONN_SHARED_KAFKA_PASSWORD`) and where its value is on the other network (`bao kv get shared/kafka`), and goes on once it's there. Copy it again by hand when the other network's changes.
 
 ## On the home core
 

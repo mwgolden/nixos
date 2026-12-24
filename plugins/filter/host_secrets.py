@@ -71,6 +71,10 @@ def host_secrets_generate(spec, existing, host="", network=""):
         if key in (existing or {}):
             continue
         rule = rule or {}
+        if "hand" in rule:
+            # Put in by hand, never made: host_secrets_hand_missing says
+            # which are still missing (docs/plans/HOST-SECRETS-SHARING.md, story 3).
+            continue
         if "default" in rule:
             values[key] = str(rule["default"]).replace("{host}", host).replace("{network}", network)
             made.append({"key": key, "how": "default"})
@@ -81,7 +85,7 @@ def host_secrets_generate(spec, existing, host="", network=""):
                 random_source.choice(alphabet) for _ in range(length))
             made.append({"key": key, "how": "generated"})
         else:
-            raise ValueError(f"secrets.yaml: {key} needs default: or generate: password or hex")
+            raise ValueError(f"secrets.yaml: {key} needs default:, generate: password or hex, or hand:")
     return {"values": values, "made": made}
 
 
@@ -122,6 +126,13 @@ def host_secrets_entries_spec(names, prefix, suffix="PASSWORD", length=32):
     return spec
 
 
+def host_secrets_hand_missing(spec, values):
+    """The keys of a spec marked hand: that values doesn't have, with where
+    their value comes from: [{key, hint}]."""
+    return [{"key": key, "hint": rule["hand"]} for key, rule in (spec or {}).items()
+            if isinstance(rule, dict) and "hand" in rule and not (values or {}).get(key)]
+
+
 def host_secrets_entries(values, names, prefix, suffix="PASSWORD"):
     """Each declared entry's secret from a set read with host_secrets:
     {name: value}, "" for one that's missing."""
@@ -134,6 +145,7 @@ class FilterModule:
             "host_secrets_key": host_secrets_key,
             "host_secrets_entries_spec": host_secrets_entries_spec,
             "host_secrets_entries": host_secrets_entries,
+            "host_secrets_hand_missing": host_secrets_hand_missing,
             "host_secrets_diff": host_secrets_diff,
             "host_secrets_decide": host_secrets_decide,
             "host_secrets_generate": host_secrets_generate,
