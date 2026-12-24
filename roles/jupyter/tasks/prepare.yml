@@ -30,3 +30,19 @@
       root, admin) and JUPYTER_PASSWORD at least 12 characters. roles/jupyter/env.example shows how to generate one.
     quiet: true
   no_log: true
+
+# local_users' passwords: one each at <host>-users, made the first time a
+# user is declared and kept (docs/plans/HOST-SECRETS-SHARING.md, story 2).
+- name: Read the other local users' passwords
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ vm.name }}-users"
+    host_secrets_spec: "{{ jupyter_settings.local_users | host_secrets_entries_spec('JUPYTER_USER', length=24) }}"
+  when: jupyter_settings.local_users | length > 0
+
+- name: Note the other local users' passwords
+  ansible.builtin.set_fact:
+    jupyter_user_passwords: "{{ dotenv_values | host_secrets_entries(jupyter_settings.local_users, 'JUPYTER_USER') }}"
+  when: jupyter_settings.local_users | length > 0
+  no_log: true

@@ -30,6 +30,18 @@ hosts:
 
 Validation stops before anything changes if a kernel's name isn't valid or is used twice, a kernel has no `packages` list, a package isn't a python3Packages-style name, or the hub's port has an `expose:` entry (it's plain HTTP, carrying passwords: reach it from outside through an external `proxy:` route). It warns when the host has no `proxy:` route, since nothing else can reach it, and when a kernel lists `pyspark`.
 
+## More local users
+
+Without LDAP, more people can log in with passwords of their own:
+
+```yaml
+    settings:
+      local_users: [alice, bob]
+      admins: [alice]           # optional: may open other users' servers
+```
+
+The deploy makes each one's password the first time the user is declared, at `<host>-users` (`secrets/<network>/<host>-users.env`, or `<network>/<host>-users` in OpenBao) as `JUPYTER_USER_<NAME>_PASSWORD`, and keeps it. Hand it to them from there. Like the local user, they have no shell and can't log in over SSH. With `auth: ldap` they still log in with these passwords, not LDAP's.
+
 ## LDAP logins
 
 With `auth: ldap`, the users of a host that offers `ldap` (an [ldap](../ldap/README.md) host, by its contract) log in with their own LDAP password:

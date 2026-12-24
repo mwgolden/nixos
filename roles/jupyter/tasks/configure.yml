@@ -89,6 +89,29 @@
   changed_when: "'changed' in jupyter_password_set.stdout"
   no_log: true
 
+- name: Set the other local users' passwords
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      sum=$(printf '%s' "$PASSWORD" | sha256sum | cut -d' ' -f1)
+      file="$SUM_DIR/password-$USER_NAME.sha256"
+      if [ "$(cat "$file" 2>/dev/null || true)" != "$sum" ]; then
+        printf '%s:%s\n' "$USER_NAME" "$PASSWORD" | chpasswd
+        umask 077
+        printf '%s\n' "$sum" > "$file"
+        echo changed
+      fi
+  environment:
+    USER_NAME: "{{ item.key }}"
+    PASSWORD: "{{ item.value }}"
+    SUM_DIR: "{{ jupyter_password_sum_file | dirname }}"
+  loop: "{{ (jupyter_user_passwords | default({})) | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: jupyter_users_set
+  changed_when: "'changed' in jupyter_users_set.stdout"
+  no_log: true
+
 # A token made just now is only read when the hub starts.
 - name: Restart the hub for its new token
   ansible.builtin.systemd_service:

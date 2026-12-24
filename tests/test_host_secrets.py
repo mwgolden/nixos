@@ -89,7 +89,8 @@ class Decide(unittest.TestCase):
     def test_registered(self):
         self.assertEqual(set(hs.FilterModule().filters()), {"host_secrets_diff", "host_secrets_decide", "host_secrets_generate",
                                                            "host_secrets_lines", "host_secrets_appended",
-                                                       "host_secrets_key", "host_secrets_entries_spec"})
+                                                       "host_secrets_key", "host_secrets_entries_spec",
+                                                       "host_secrets_entries"})
 
 
 if __name__ == "__main__":

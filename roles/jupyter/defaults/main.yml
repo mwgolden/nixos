@@ -12,6 +12,8 @@ jupyter_settings_defaults:
     group: ""
   # More hub admins, besides the local user.
   admins: []
+  # More users with passwords of their own (made in <host>-users).
+  local_users: []
   # Per user: memory (4G), cpus (2), and idle (1h) before a server stops.
   # Empty or 0: no limit.
   limits:
@@ -39,6 +41,9 @@ jupyter_ldap: >-
      if jupyter_settings.auth == 'ldap' else {} }}
 
 data_disk_device: "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_jupyter-data"
+
+# Everyone who logs in with PAM: the local user and local_users.
+jupyter_local_users: "{{ ([jupyter_user | default('')] + jupyter_settings.local_users) | select | unique | list }}"
 
 # Hub admins: the local user and admins.
 jupyter_admins: "{{ ([jupyter_user | default('')] + jupyter_settings.admins) | select | unique | list }}"

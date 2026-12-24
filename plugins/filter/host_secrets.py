@@ -122,11 +122,18 @@ def host_secrets_entries_spec(names, prefix, suffix="PASSWORD", length=32):
     return spec
 
 
+def host_secrets_entries(values, names, prefix, suffix="PASSWORD"):
+    """Each declared entry's secret from a set read with host_secrets:
+    {name: value}, "" for one that's missing."""
+    return {name: (values or {}).get(host_secrets_key(prefix, name, suffix), "") for name in names or []}
+
+
 class FilterModule:
     def filters(self):
         return {
             "host_secrets_key": host_secrets_key,
             "host_secrets_entries_spec": host_secrets_entries_spec,
+            "host_secrets_entries": host_secrets_entries,
             "host_secrets_diff": host_secrets_diff,
             "host_secrets_decide": host_secrets_decide,
             "host_secrets_generate": host_secrets_generate,

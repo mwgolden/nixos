@@ -126,6 +126,12 @@ class Validation(Base):
         self.assertError("settings.limits.memory must be a size such as 4G")
         self.assertError("settings.limits.idle must be a time such as 1h")
 
+    def test_local_users_validated(self):
+        self.hub(settings={"local_users": ["alice", "Bob", "admin", "data-team", "data_team"]})
+        self.assertError("settings.local_users: 'Bob' must be a user name")
+        self.assertError("settings.local_users: 'admin' must be a user name")
+        self.assertError("settings.local_users: data-team and data_team would share a password")
+
     def test_registered(self):
         for names in (nc.HOST_TYPES, nc.DATA_DISK_TYPES, nc.SECRET_TYPES):
             self.assertIn("jupyter", names)
@@ -142,12 +148,13 @@ def render(settings=None, user="hubadmin", ldap=None):
                              trim_blocks=True, keep_trailing_newline=True)
     env.filters["to_json"] = json.dumps
     admins = list(dict.fromkeys([user] + list(merged.get("admins") or [])))
+    local_users = list(dict.fromkeys([user] + list(merged.get("local_users") or [])))
     ldap_settings = dict(defaults["jupyter_settings_defaults"]["ldap"], **(merged.get("ldap") or {}))
     limits = dict(defaults["jupyter_settings_defaults"]["limits"], **(merged.get("limits") or {}))
     idle = limits["idle"]
     idle_seconds = int(idle[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[idle[-1]] if idle else 0
     return env.get_template("jupyter.nix.j2").render(
-        jupyter_settings=merged, jupyter_user=user, jupyter_admins=admins,
+        jupyter_settings=merged, jupyter_user=user, jupyter_admins=admins, jupyter_local_users=local_users,
         jupyter_ldap=ldap or {}, jupyter_ldap_settings=ldap_settings,
         jupyter_limits=limits, jupyter_idle_seconds=idle_seconds,
         jupyter_verify_token_file=defaults["jupyter_verify_token_file"])
@@ -192,7 +199,7 @@ class Template(unittest.TestCase):
                      'c.LDAPAuthenticator.bind_dn_template = ["uid={username},ou=people,dc=lab,dc=home,dc=arpa"]',
                      'c.LDAPAuthenticator.search_filter = "(&({userattr}={username})(memberOf=cn=jupyter,ou=groups,dc=lab,dc=home,dc=arpa))"',
                      "c.Authenticator.allow_all = True", "c.JupyterHub.authenticator_class = NixlabAuthenticator",
-                     'if data.get("username") == "hubadmin":'):
+                     'if data.get("username") in {"hubadmin"}:'):
             self.assertIn(line, python)
         self.assertNotIn("allowed_users", python)
         self.assertIn("p.jupyterhub-ldapauthenticator", text)
@@ -220,6 +227,15 @@ class Template(unittest.TestCase):
         text = render()
         for absent in ("mem_limit", "cpu_limit", "shutdown_no_activity_timeout"):
             self.assertNotIn(absent, text)
+
+    def test_more_local_users(self):
+        text = render({"local_users": ["alice", "bob"], "admins": ["alice"]})
+        self.assertIn('c.Authenticator.allowed_users = {"hubadmin", "alice", "bob"}', text)
+        self.assertIn('c.Authenticator.admin_users = {"hubadmin", "alice"}', text)
+        self.assertIn('services.openssh.settings.DenyUsers = [ "hubadmin" "alice" "bob" ];', text)
+        self.assertEqual(text.count("isSystemUser = true;"), 3)
+        ldap = render({"auth": "ldap", "ldap": {"host": "ldap"}, "local_users": ["alice"]}, ldap=LDAP)
+        self.assertIn('if data.get("username") in {"hubadmin", "alice"}:', ldap)
 
     def test_port(self):
         self.assertIn("port = 8123;", render({"port": 8123}))

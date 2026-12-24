@@ -39,6 +39,14 @@
       },
       "additionalProperties": false
     },
+    "local_users": {
+      "type": "array",
+      "description": "More users who log in with a password of their own, made by the deploy (secrets <host>-users). The local user from the secrets is always one.",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
     "admins": {
       "type": "array",
       "description": "More hub admins, besides the local user. An admin can open any user's server and read their notebooks.",

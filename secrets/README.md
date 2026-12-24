@@ -34,7 +34,7 @@ Everything here except this README is gitignored. Each file holds `KEY=value` li
 | garage | `<host>.env`: the S3 access key | [roles/garage/env.example](../roles/garage/env.example) |
 | ldap | `<host>.env`: the admin password and JWT secret | [roles/ldap/env.example](../roles/ldap/env.example) |
 | nats | `<host>.env`: the client login | [roles/nats/env.example](../roles/nats/env.example) |
-| jupyter | `<host>.env`: the hub's local login; made by the first deploy | [roles/jupyter/env.example](../roles/jupyter/env.example) |
+| jupyter | `<host>.env`: the hub's local login; `<host>-users.env`: `local_users`' passwords. Both made by the deploy | [roles/jupyter/env.example](../roles/jupyter/env.example) |
 | k3s_server | `<host>.env`: the cluster's join tokens, on its first server; made by the first deploy | [roles/k3s_server/env.example](../roles/k3s_server/env.example) |
 | monitoring | `<host>.env`: Grafana's admin password and secret key | [roles/monitoring/env.example](../roles/monitoring/env.example) |
 | workstation | `<host>.env`, optional: the user's password hash, and secret environment variables (`WORKSTATION_ENV_<NAME>`) | [roles/workstation/env.example](../roles/workstation/env.example) |

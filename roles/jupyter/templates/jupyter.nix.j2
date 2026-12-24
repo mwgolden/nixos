@@ -104,7 +104,7 @@ in
 
         class NixlabAuthenticator(LDAPAuthenticator):
             async def authenticate(self, handler, data):
-                if data.get("username") == {{ jupyter_user | to_json }}:
+                if data.get("username") in {{ '{' }}{% for u in jupyter_local_users %}{{ u | to_json }}{{ ', ' if not loop.last else '' }}{% endfor %}{{ '}' }}:
                     return await PAMAuthenticator(parent=self, open_sessions=False).authenticate(handler, data)
                 return await super().authenticate(handler, data)
 
@@ -120,7 +120,7 @@ in
 {% endif %}
         c.Authenticator.allow_all = True
 {% else %}
-        c.Authenticator.allowed_users = {{ '{' }}{% for u in [jupyter_user] %}{{ u | to_json }}{% endfor %}{{ '}' }}
+        c.Authenticator.allowed_users = {{ '{' }}{% for u in jupyter_local_users %}{{ u | to_json }}{{ ', ' if not loop.last else '' }}{% endfor %}{{ '}' }}
 {% endif %}
 
         # The deploy's checks use the hub's API with this token, from a
@@ -135,16 +135,18 @@ in
       '';
     };
 
-    # The local login, for PAM only: no home, no shell, and never over SSH.
+    # The local logins, for PAM only: no home, no shell, and never over SSH.
     # Its password is set by the role after the switch (chpasswd), so it's
     # never in the store; users are mutable, so the switch keeps it.
     users.groups.jupyter-users = { };
-    users.users.{{ jupyter_user | to_json }} = {
+{% for u in jupyter_local_users %}
+    users.users.{{ u | to_json }} = {
       isSystemUser = true;
       group = "jupyter-users";
       shell = "${pkgs.shadow}/bin/nologin";
     };
-    services.openssh.settings.DenyUsers = [ {{ jupyter_user | to_json }} ];
+{% endfor %}
+    services.openssh.settings.DenyUsers = [ {% for u in jupyter_local_users %}{{ u | to_json }} {% endfor %}];
 
     # Users' homes live on the data disk, mounted at /var/lib/private. systemd
     # starts a dynamic user only when that folder is root's alone (0700),

@@ -1988,6 +1988,21 @@ class _Checker:
             elif settings.get("auth") == "ldap" and "." in str(ldap.get("host")):
                 self.warn(where, f"settings.ldap.host {ldap.get('host')} is on another network: LDAP logins are "
                                  "plain, so users' passwords cross the transit gateway or the upstream in clear.")
+            local_users = settings.get("local_users") or []
+            if not isinstance(local_users, list):
+                self.error(where, "settings.local_users must be a list of user names.")
+                local_users = []
+            keys = {}
+            for user in local_users:
+                if not isinstance(user, str) or not re.match(r"^[a-z_][a-z0-9_-]{0,31}$", user) \
+                        or user in ("root", "admin", "nobody", "jupyterhub"):
+                    self.error(where, f"settings.local_users: {user!r} must be a user name (lowercase letters, digits, "
+                                      "'-' and '_') the VM doesn't already have (root, admin).")
+                    continue
+                key = re.sub(r"[^A-Z0-9]", "_", user.upper())
+                if key in keys:
+                    self.error(where, f"settings.local_users: {keys[key]} and {user} would share a password.")
+                keys[key] = user
             limits = settings.get("limits") if isinstance(settings.get("limits"), dict) else {}
             if limits.get("memory") and not re.match(r"^[1-9][0-9]*[KMGT]$", str(limits["memory"])):
                 self.error(where, f"settings.limits.memory must be a size such as 4G, not {limits['memory']!r}.")
