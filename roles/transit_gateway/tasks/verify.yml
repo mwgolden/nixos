@@ -1,0 +1,15 @@
+# Says what the transit gateway routes. Runs on localhost from
+# roles/host_deploy; configure.yml has checked the tables on the gateway.
+
+- name: Show what the transit gateway connects
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }} ({{ transit_gateway_ip }}) connects
+      {{ transit_gateway_attachments | length }} network(s) on {{ transit_gateway_bridge }}:
+      {% for a in transit_gateway_attachments -%}
+      {{ a.network }} (vlan {{ a.vlan }}, table {{ a.route_table }}){{ '; ' if not loop.last else '.' }}
+      {%- endfor %}
+      {% if transit_gateway_attachments -%}
+      Their routers need redeploying when an attachment is added or removed:
+      {{ transit_gateway_attachments | map(attribute='router_id') | join(', ') }}.
+      {%- endif %}

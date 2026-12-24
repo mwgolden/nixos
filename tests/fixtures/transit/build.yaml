@@ -1,0 +1,30 @@
+# A second spoke. Fixture for tests/test_transit.py.
+network:
+  name: build
+  type: isolated
+  bridge: vmbr8
+  cidr: 10.5.0.0/24
+  gateway: 10.5.0.1
+  nameserver: 10.5.0.1
+  upstream: home
+  dhcp:
+    start: 10.5.0.200
+    end: 10.5.0.250
+    lease_time: 12h
+
+hosts:
+  - name: router
+    type: router
+    vm_id: 501
+    ip: 10.5.0.1
+    wan_ip: 192.168.1.51
+
+  - name: runner
+    type: webserver
+    vm_id: 502
+    ip: 10.5.0.20
+
+  - name: scratch
+    type: webserver
+    vm_id: 503
+    ip: 10.5.0.150

@@ -18,7 +18,7 @@ export const HEAD_Y = 23;
 /** The extra height of the upstream cloud, for its bumps above the text. */
 export const CLOUD_TOP = 30;
 
-export type Zone = "upstream" | "lan" | "dmz" | "vpn" | "other";
+export type Zone = "upstream" | "lan" | "dmz" | "vpn" | "transit" | "other";
 export type CardShape = "card" | "cloud" | "pill" | "plain";
 
 export interface Card {
@@ -47,6 +47,8 @@ const SECTIONS_TOP = 6;
 export function zoneOf(n: DiagramNode): Zone {
   if (n.kind === "upstream" || n.kind === "upstream_host" || n.kind === "gateway") return "upstream";
   if (n.kind === "vpn") return "vpn";
+  // A transit gateway, what's across it, and on a transit network the gateway and its attachments.
+  if (n.kind === "transit" || n.kind === "transit_host" || n.kind === "attachment" || n.group === "transit") return "transit";
   if (n.group === "lan" || n.group === "dmz") return n.group;
   if (n.group === "net") return "upstream";
   return "other";
@@ -62,7 +64,7 @@ function splitVm(line: string): [string, string | undefined] {
 const afterType = (line: string) => line.slice(line.lastIndexOf(", ") + 2);
 
 const present = (lines: string[]) => lines.filter((l) => l.trim() !== "");
-const IFACE = /^(WAN|LAN|DMZ) /;
+const IFACE = /^(WAN|LAN|DMZ|TRANSIT) /;
 
 /** A service as its tile shows it. */
 export function tileOf(s: DiagramService): ServiceTile {
@@ -86,7 +88,7 @@ export function cardOf(n: DiagramNode): Card {
   // The model's fields, where it has them, over what was read from the lines.
   if (n.vm_id === undefined) return card;
   card.vm = `VM ${n.vm_id}`;
-  if ((n.kind === "host" || n.kind === "upstream_host") && n.ip) card.mono = [n.ip];
+  if ((n.kind === "host" || n.kind === "upstream_host" || n.kind === "transit_host") && n.ip) card.mono = [n.ip];
   if (n.fqdn && n.kind !== "router_ref") card.fqdn = n.fqdn;
   if (n.services?.length) card.services = n.services.map(tileOf);
   if (n.hardware && n.kind !== "router_ref") card.hardware = hardwareText(n.hardware);
@@ -113,6 +115,7 @@ function linesCard(n: DiagramNode): Card {
         mono: rest.filter((l) => IFACE.test(l)), lines: present(rest.filter((l) => !IFACE.test(l))),
       };
     }
+    case "transit_host":
     case "upstream_host": {
       const [typed, ...more] = rest;
       return {
@@ -122,6 +125,15 @@ function linesCard(n: DiagramNode): Card {
     }
     case "gateway":
       return { shape: "card", name: first, mono: rest.slice(0, 1), lines: present(rest.slice(1)) };
+    case "transit":
+      // "transit gateway transit", "vlan 101, link 10.255.0.0/30", "route table spokes".
+      return { shape: "card", name: n.network ?? first, type: "transit gateway",
+               mono: n.link ? [n.link] : [], lines: present(rest.filter((l) => !l.startsWith("vlan ")).concat(
+                 n.vlan !== undefined ? [`vlan ${n.vlan}`] : [])) };
+    case "attachment":
+      // "lab 10.1.0.0/24, 10.1.1.0/24", "vlan 101, router 10.255.0.2", "route table spokes".
+      return { shape: "card", name: n.network ?? first, type: "attached",
+               mono: n.subnets ?? [], lines: present(rest) };
     case "upstream": {
       // "home 192.168.1.0/24 on vmbr0": the network's name, then its CIDR and bridge.
       const m = first.match(/^(\S+) (.+)$/);

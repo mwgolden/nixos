@@ -119,6 +119,7 @@ class Networks:
         self.dir = pathlib.Path(directory) if directory else networks_dir(root, environ)
         self.nc = load_filter(self.root, "network_config")
         self.nd = load_filter(self.root, "network_diagram")
+        self.transit = load_filter(self.root, "transit")
         # The editor's view: the branch's site settings, beside its files.
         self.vars = LiveSettings(self.root, lambda: self.dir)
 
@@ -183,6 +184,15 @@ class Networks:
             return []
         hosts = config.get("hosts") if isinstance(config, dict) else None
         return [h["name"] for h in hosts or [] if isinstance(h, dict) and isinstance(h.get("name"), str)]
+
+    def attachments(self, name):
+        """The networks a transit network's file attaches, as written; []
+        for any other network, or one whose file doesn't parse."""
+        net = (self._configs().get(name) or {}).get("network") or {}
+        if not isinstance(net, dict) or net.get("type") != "transit":
+            return []
+        found = net.get("attachments") if isinstance(net.get("attachments"), list) else []
+        return [a["network"] for a in found if isinstance(a, dict) and isinstance(a.get("network"), str)]
 
     def core_hosts(self, name):
         """The names of the network's hosts with core: true, from its file
@@ -401,11 +411,17 @@ class Networks:
                 continue
             out.append({key: host.get(key) for key in ("name", "type", "vm_id", "ip", "zone")
                         if isinstance(host.get(key), (str, int)) and not isinstance(host.get(key), bool)})
+        # A transit network's attachments and route tables, by name
+        # (docs/plans/TRANSIT-GATEWAY.md); [] elsewhere.
+        attachments = net.get("attachments") if isinstance(net.get("attachments"), list) else []
+        tables = net.get("route_tables") if isinstance(net.get("route_tables"), list) else []
         return {
             "type": net.get("type") if isinstance(net.get("type"), str) else None,
             "cidr": net.get("cidr") if isinstance(net.get("cidr"), str) else None,
             "upstream": net.get("upstream") if isinstance(net.get("upstream"), str) else None,
             "hosts": out,
+            "attachments": [a["network"] for a in attachments if isinstance(a, dict) and isinstance(a.get("network"), str)],
+            "route_tables": [t["name"] for t in tables if isinstance(t, dict) and isinstance(t.get("name"), str)],
         }
 
     def overview(self):
@@ -419,6 +435,9 @@ class Networks:
         errors_by = self._split(errors, names)
         warnings_by = self._split(warnings, names)
         networks = []
+        summaries = {name: self._summary(configs.get(name)) for name in names}
+        # The transit gateway each network is attached to, as the files say.
+        gateway_of = {a: name for name, s in summaries.items() if s["type"] == "transit" for a in s["attachments"]}
         for name in names:
             file_errors = ([parse_errors[name]] if name in parse_errors else []) + errors_by[name]
             networks.append({
@@ -427,7 +446,8 @@ class Networks:
                 "valid": not file_errors,
                 "errors": file_errors,
                 "warnings": warnings_by[name],
-                **self._summary(configs.get(name)),
+                **summaries[name],
+                "transit": gateway_of.get(name),
             })
         return {
             "folder": self.folder,
@@ -557,6 +577,50 @@ class Networks:
         return {"name": name, "deployed_known": known, "model": model, "hosts": hosts,
                 "relations": [e for e in relations if e["from"] in mine or e["to"] in mine],
                 "suggestions": [f for f in self.nc.host_relations_suggested(inventory, relations) if f["from"] in mine]}
+
+
+    def transit_lookup(self, name, src, dst):
+        """Where transit network name's gateway sends a connection from
+        host src (<network>.<host>) to dst (a host ID or an address), and
+        its replies, as transit_path says (plugins/filter/transit.py):
+        {src, dst, forward, back, ok, problem}, src and dst each {host,
+        network, ip}. None when name isn't a transit network. Raises
+        InvalidNetworks if the files have errors, and ValueError when src
+        or dst isn't a host or address."""
+        if name not in self.names():
+            return None
+        inventory = self.inventory()
+        net = inventory["networks"].get(name)
+        if net is None or net["type"] != "transit":
+            return None
+        configs = self._configs()
+
+        def end(value, host_only):
+            h = inventory["hosts"].get(value)
+            if h is not None:
+                return {"host": h["id"], "network": h["network"]["name"], "ip": h["ip"]}
+            if host_only:
+                raise ValueError(f"{value} isn't a host. Give it as <network>.<host>.")
+            try:
+                ip = ipaddress.IPv4Address(value)
+            except ValueError:
+                raise ValueError(f"{value} isn't a host (<network>.<host>) or an IPv4 address.") from None
+            for a in net["attachments"]:
+                if any(ip in ipaddress.IPv4Network(c) for c in a["subnets"]):
+                    return {"host": None, "network": a["network"], "ip": str(ip)}
+            return {"host": None, "network": None, "ip": str(ip)}
+
+        source, target = end(src, True), end(dst, False)
+        if source["network"] not in [a["network"] for a in net["attachments"]]:
+            raise ValueError(f"{src} is on {source['network']}, which isn't attached to {name}.")
+        config = configs[name]
+        if target["network"] is None:
+            forward = self.transit.transit_lookup(config, configs, source["network"], target["ip"])
+            return {"src": source, "dst": target, "forward": forward, "back": None, "ok": False,
+                    "problem": f"{target['ip']} isn't in any network attached to {name}."}
+        path = self.transit.transit_path(config, configs, source["network"], source["ip"],
+                                         target["network"], target["ip"])
+        return {"src": source, "dst": target, **path}
 
 
 class InvalidNetworks(Exception):

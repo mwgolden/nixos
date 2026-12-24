@@ -55,12 +55,15 @@
           # A bridge without ports is written as "bridge-ports none".
           - isolated_bridge_existing.bridge_ports | default('', true) in ['', 'none']
           - isolated_bridge_existing.cidr | default('', true) | length == 0
+          - not (isolated_bridge_vlan_aware | bool) or (isolated_bridge_existing.bridge_vlan_aware | default(false) | bool)
         fail_msg: >-
           {{ isolated_bridge_name }} already exists but is not an isolated bridge
           (type {{ isolated_bridge_existing.type }}, ports
           '{{ isolated_bridge_existing.bridge_ports | default('', true) }}', address
-          '{{ isolated_bridge_existing.cidr | default('', true) }}'). Pick another
-          bridge for this network.
+          '{{ isolated_bridge_existing.cidr | default('', true) }}'{{
+          ', not VLAN-aware' if (isolated_bridge_vlan_aware | bool)
+             and not (isolated_bridge_existing.bridge_vlan_aware | default(false) | bool) else '' }}).
+          Pick another bridge for this network.
       when: isolated_bridge_existing is not none
 
     - name: Create the bridge
@@ -92,7 +95,14 @@
             iface: "{{ isolated_bridge_name }}"
             iface_type: bridge
             autostart: true
-            comments: "Isolated network, routed by its router VM"
+            # A transit bridge carries one VLAN per attachment; the VMs'
+            # cards choose theirs (tag=, trunks=). A VLAN-aware bridge
+            # allows VLANs 2-4094 by default, and the API refuses
+            # bridge_vids when creating one.
+            bridge_vlan_aware: "{{ true if isolated_bridge_vlan_aware | bool else omit }}"
+            comments: >-
+              {{ 'Transit network, routed by its transit gateway VM' if isolated_bridge_vlan_aware | bool
+                 else 'Isolated network, routed by its router VM' }}
             state: present
 
         - name: Apply staged network changes

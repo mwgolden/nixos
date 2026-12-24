@@ -17,6 +17,7 @@ import { MoveHostsPage } from "./MoveHosts";
 import { Workbench } from "./diagram/Workbench";
 import { HostPanel } from "./diagram/HostPanel";
 import { DeleteNetworkDialog, NewNetworkDialog } from "./Networks";
+import { RouteLookup, TransitTables } from "./Transit";
 import type { Pins } from "./diagram/layout";
 import type { LastDeploy, Mark, MenuItem } from "./diagram/NetworkGraph";
 import { RunConsoleProvider, useRunConsole } from "./RunConsole";
@@ -214,7 +215,10 @@ function NetworkCard({ network: n, onDelete, armed }: { network: NetworkSummary;
         <dt>Type</dt><dd>{n.type ?? "—"}</dd>
         <dt>Subnet</dt><dd>{n.cidr ?? "—"}</dd>
         {n.upstream && (<><dt>Upstream</dt><dd>{n.upstream}</dd></>)}
-        <dt>Hosts</dt><dd>{n.hosts.length}</dd>
+        {n.transit && (<><dt>Transit</dt><dd>{n.transit}</dd></>)}
+        {n.type === "transit" && (<><dt>Attached</dt><dd>{(n.attachments ?? []).join(", ") || "none yet"}</dd></>)}
+        {n.type === "transit" && (<><dt>Route tables</dt><dd>{(n.route_tables ?? []).length}</dd></>)}
+        {n.type !== "transit" && <><dt>Hosts</dt><dd>{n.hosts.length}</dd></>}
       </dl>
       {!n.valid && <p className="card-note">{n.errors.length} problem{n.errors.length === 1 ? "" : "s"}</p>}
     </a>
@@ -324,8 +328,9 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
   const [refresh, setRefresh] = useState(0);
   const diagram = useLoad<Diagram>(() => api.diagram(name, refresh > 0), [name, refresh]);
   const [selected, setSelected] = useState<string | null>(host ? `${name}.${host}` : null);
-  // The page's tabs: the topology, the host and connection tables, and recent runs.
-  const [tab, setTab] = useState<"topology" | "hosts" | "runs">("topology");
+  // The page's tabs: the topology, the host and connection tables, and recent runs; on a
+  // transit network also its route tables and a route lookup (Transit.tsx).
+  const [tab, setTab] = useState<"topology" | "hosts" | "routes" | "lookup" | "runs">("topology");
   // The host open in the Hosts and connections tab: apart from the topology's selection.
   const [expanded, setExpanded] = useState<string | null>(null);
   // #/networks/<name>/host/<host>, as a reached upstream host on another
@@ -366,6 +371,8 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
   const [restart, setRestart] = useState(false);
   // Hosts deploy-network deploys at the same time (deploy_parallel, docs/plans/completed/PARALLEL-DEPLOY.md).
   const [parallel, setParallel] = useState(DEPLOY_PARALLEL_DEFAULT);
+  // On a transit network: also redeploy the attached networks' routers (deploy-network -e transit_routers=true).
+  const [transitRouters, setTransitRouters] = useState(false);
   const [confirm, setConfirm] = useState<null | { kind: "network" } | { kind: "host"; host: string }>(null);
   // Isolated networks whose upstream rules name a host, from the diagram model.
   const reachedFrom = (host: string) =>
@@ -386,8 +393,11 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
   const release = useLoad(api.selected, []);
   const releases = !!repo.data?.git;
   const afterSave = () => { file.reload(); diagram.reload(); release.reload(); };
+  const isTransit = d?.model.type === "transit";
+  const attachedNetworks = (d?.model.nodes ?? []).filter((n) => n.kind === "attachment").map((n) => n.network!);
   const deploy = (t: DeployTarget) => start(t.kind === "network"
-    ? { action: "deploy-network", network: name, options: { restart, parallel } }
+    ? { action: "deploy-network", network: name,
+        options: { restart, parallel, ...(isTransit && transitRouters ? { transit_routers: true } : {}) } }
     : { action: "deploy-host", network: name, host: t.host, options: { restart } });
   // With unsaved edits a deploy goes through the review: save first, then deploy.
   const deployOrReview = (t: DeployTarget) => (draft.dirty ? setReview({ focus: t }) : deploy(t));
@@ -476,6 +486,12 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
             <input type="checkbox" checked={restart} onChange={(e) => setRestart(e.target.checked)} />
             Restart VMs whose CPU or memory changed
           </label>
+          {isTransit && attachedNetworks.length > 0 && (
+            <label className="check small" title="For an attachment added or removed. A route table change needs only the gateway.">
+              <input type="checkbox" checked={transitRouters} onChange={(e) => setTransitRouters(e.target.checked)} />
+              Also redeploy the attached routers ({attachedNetworks.join(", ")})
+            </label>
+          )}
           <label className="check small" title="Hosts that don't depend on each other are deployed together. Deploy host always deploys one.">
             Hosts at a time
             <select value={parallel} onChange={(e) => setParallel(Number(e.target.value))}>
@@ -503,6 +519,10 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
           }}
         >
           <p>This stops and permanently deletes every VM of {name}, with all their disks and data. The network file stays.</p>
+          {isTransit && attachedNetworks.length > 0 && (
+            <p className="notice warn">{name} is the transit gateway for {attachedNetworks.join(", ")}, so the destroy stops
+              before deleting anything. Remove them from its <code>attachments:</code> and redeploy their routers first.</p>
+          )}
           <label className="check">
             <input type="checkbox" checked={removeBridge} onChange={(e) => setRemoveBridge(e.target.checked)} />
             Also remove the network's bridges from Proxmox
@@ -551,6 +571,8 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "topology"} onClick={() => setTab("topology")}>Topology</button>
         <button role="tab" aria-selected={tab === "hosts"} onClick={() => setTab("hosts")}>Hosts and connections</button>
+        {isTransit && <button role="tab" aria-selected={tab === "routes"} onClick={() => setTab("routes")}>Attachments and route tables</button>}
+        {isTransit && <button role="tab" aria-selected={tab === "lookup"} onClick={() => setTab("lookup")}>Route lookup</button>}
         <button role="tab" aria-selected={tab === "runs"} onClick={() => setTab("runs")}>Recent runs</button>
       </div>
 
@@ -686,6 +708,20 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
           </div>}
         </section>
       )}
+
+      {(tab === "routes" || tab === "lookup") && diagram.loading && !d && <p className="muted">Loading…</p>}
+      {(tab === "routes" || tab === "lookup") && diagram.error && <Failure error={diagram.error} />}
+      {tab === "routes" && d && <>
+        <DraftBar draft={draft} onReview={() => setReview({ focus: null })} />
+        {review && (
+          <ReviewDrawer draft={draft} network={name} focus={review.focus} canDeploy={canOperate} releases={releases}
+                        deployBlocked={busy} onSaved={afterSave} onDeploy={deploy}
+                        onClose={() => { setReview(null); release.reload(); }} />
+        )}
+        {draftView.note && <p className="muted small">{draftView.note}</p>}
+        <TransitTables model={(draftView.diagram ?? d).model} draft={draft} canEdit={canOperate} />
+      </>}
+      {tab === "lookup" && d && <RouteLookup network={name} attached={attachedNetworks} />}
 
       {tab === "runs" && (
         <section>

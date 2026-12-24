@@ -29,12 +29,12 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | Setting | Required | Meaning |
 |---|---|---|
 | `name` | yes | Same as the file name. Lowercase letters, digits and `-`. Not `nixlab`, whose domain, `nixlab.home.arpa`, is the web UI's machine; no network may use that domain either. |
-| `type` | yes | `home`: VMs on an existing LAN whose router is outside this project. `isolated`: a bridge with no physical port, whose only way out is this network's router host. |
+| `type` | yes | `home`: VMs on an existing LAN whose router is outside this project. `isolated`: a bridge with no physical port, whose only way out is this network's router host. `transit`: a transit gateway between isolated networks, with only its `transit_gateway` host; see [Transit networks](#transit-networks) for its settings. |
 | `bridge` | yes | Proxmox bridge, such as `vmbr1`. Each network has its own. A home bridge must already exist. An isolated bridge is created when its router is deployed, and must have no ports and no address if it already exists. |
 | `cidr` | yes | Subnet, such as `10.1.0.0/24`. Subnets of different networks may not overlap. |
 | `gateway` | yes | Default gateway for hosts. On an isolated network, the router's LAN address. |
 | `nameserver` | yes | DNS server for hosts. |
-| `upstream` | isolated only | The home network that the router's WAN side is on. |
+| `upstream` | isolated and transit | The home network that the router's WAN side is on (a transit network's: its gateway's management card). |
 | `dhcp` | isolated: yes. home: optional | `start`, `end` and `lease_time` (such as `12h`). On an isolated network the router serves this range. On a home network it records the home router's pool, so that no host is given an address from it. |
 | `reserved` | no | Addresses no host may use. The gateway and the template build's address (`template_build.address` in `site/proxmox.yaml`, used by the installer and a template being rebuilt) are always reserved. |
 | `dmz` | no, isolated only | A second bridge behind the router, for hosts that are published. See [DMZ](#dmz). |
@@ -47,7 +47,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | Setting | Required | Meaning |
 |---|---|---|
 | `name` | yes | VM name in Proxmox, and the host name. Unique within this network; other networks may use the same name. Across networks a host is identified as `<network>.<host>`, such as `lab.router`, which is also its name in the Ansible inventory. |
-| `type` | yes | Which kind of VM: `webserver`, `postgres`, `gitea`, `garage`, `router`, `proxy`, `ldap`, `nats`, `openbao`, `monitoring`, `workstation` or `gitea_runner`. |
+| `type` | yes | Which kind of VM: `webserver`, `postgres`, `gitea`, `garage`, `router`, `proxy`, `ldap`, `nats`, `openbao`, `monitoring`, `workstation`, `gitea_runner` or `transit_gateway` (only on a `transit` network, and its only host). |
 | `vm_id` | yes | Proxmox VM ID. Unique across all networks, and not a template's or a scratch ID (`template_build_vm_id` and `template_check_vm_id` in the settings, 998 and 999). An existing VM with this ID must have this name. |
 | `template` | no | The [NixOS template](#templates) a new VM is cloned from, and the release it should run. Defaults to its network's `template`, else `default` in `site/templates.yaml`. |
 | `skip_release_check` | no | `true` lets a move to another template skip a NixOS release (26.05 to 27.05). See [Templates](#templates). Defaults to `false`. |
@@ -193,7 +193,7 @@ hosts:
 - The router's DNS server also answers for each reached host's full names (`gitea.home.arpa`, and `git.home.arpa` for an alias), and no other upstream names.
 - The router holds the upstream host's address. When it changes, redeploy the routers that reach it: deploying the reached host lists them.
 
-Validation refuses a host on another network (isolated networks don't reach each other), an unknown host, a router, an `openbao` host (an isolated network gets what it needs from OpenBao at deploy time), `reach:` on a router, and a host ID on a home network, whose hosts reach each other already. It warns when the port isn't one the host is known to listen on (SSH, its type's port settings, its `proxy:` and `expose:` entries, and 443 and 80 for a gitea serving HTTPS), and when the router's `blocked_networks` doesn't cover the address, so the entry changes nothing.
+Validation refuses a host on another network (isolated networks don't reach each other, except across a [transit gateway](#transit-networks)), an unknown host, a router, an `openbao` host (an isolated network gets what it needs from OpenBao at deploy time), `reach:` on a router, and a host ID on a home network, whose hosts reach each other already. It warns when the port isn't one the host is known to listen on (SSH, its type's port settings, its `proxy:` and `expose:` entries, and 443 and 80 for a gitea serving HTTPS), and when the router's `blocked_networks` doesn't cover the address, so the entry changes nothing.
 
 Moving a host to the DMZ is a change of `zone` and `ip`. Redeploy the network: the router goes first and gets its DMZ card and rules, then the host moves to the DMZ bridge.
 
@@ -202,6 +202,77 @@ Validation warns, without stopping, about a host that is published but still on 
 `expose:` replaces the router's old `settings.port_forwards`. Each router port can be forwarded to only one host, and TCP 22 on the router can't be used: it is the router's own SSH.
 
 Postgres's `settings.allowed_networks` takes network names as well as subnets. Left unset, it is the host's own network, plus the upstream network when the host has `expose:` entries.
+
+## Transit networks
+
+A transit network connects isolated networks, as AWS Transit Gateway does ([docs/plans/TRANSIT-GATEWAY.md](../docs/plans/TRANSIT-GATEWAY.md)). It has one host, a [`transit_gateway`](../roles/transit_gateway/README.md), and says which networks attach to it and how their traffic is routed:
+
+```yaml
+# networks/transit.yaml
+network:
+  name: transit
+  type: transit
+  bridge: vmbr20            # VLAN-aware, made by the gateway's deploy
+  cidr: 10.255.0.0/24       # the attachments' links come from here
+  upstream: home            # where the gateway's management card is
+
+  attachments:
+    - network: lab
+      vlan: 101             # 2 to 4094, one per attachment
+      link: 10.255.0.0/30   # the gateway is .1, lab's router .2
+      route_table: spokes   # the table lab's traffic looks up
+      propagate: [lan]      # lab's subnets offered to tables: lan (the default), dmz
+    - network: shared
+      vlan: 103
+      link: 10.255.0.8/30
+      route_table: services
+
+  route_tables:
+    - name: spokes
+      propagations: [shared]           # shared's subnets, routed to shared
+    - name: services
+      propagations: [lab]
+      routes:
+        - {cidr: 10.1.0.128/25, blackhole: true}      # never
+        # - {cidr: 10.1.0.0/25, attachment: lab}      # a static route
+
+hosts:
+  - name: tgw
+    type: transit_gateway
+    vm_id: 120
+    ip: 192.168.1.20         # on upstream, for the deploy's SSH only
+```
+
+| Setting | Meaning |
+|---|---|
+| `attachments[].network` | An isolated network. It attaches to one transit gateway at most. |
+| `attachments[].vlan` | Its VLAN on the transit bridge. The router's `net3` is tagged with it. |
+| `attachments[].link` | A `/30` inside `cidr`: the gateway's address is the first, the router's the second. |
+| `attachments[].route_table` | The table its traffic looks up: the **association**. |
+| `attachments[].propagate` | Which of its subnets it offers to tables: `lan`, `dmz`, or both. Defaults to `[lan]`. |
+| `route_tables[].propagations` | The attached networks whose subnets the table routes to them. |
+| `route_tables[].routes` | Static routes: `cidr` and `attachment`, or `cidr` and `blackhole: true`. A `cidr` must be inside an attached network's subnets (inside the `attachment`'s, for one with an attachment): default routes, and anything outside the attached networks, aren't supported. |
+
+A table holds its propagated routes and its static routes. A static route replaces a propagated one with the same prefix, and the longest prefix wins. Anything a table doesn't hold is unreachable: a miss never falls through to another table or to the gateway's own route to home. A transit network has no `gateway`, `nameserver`, `dhcp`, `dmz` or `reserved`, since only its gateway is on it. Shared services go on an ordinary isolated network that is attached like any other.
+
+**A route doesn't open anything.** Each attached router still drops everything across the gateway except `reach:` entries naming a host on another attached network:
+
+```yaml
+# networks/lab.yaml
+  - name: web
+    reach:
+      - {host: shared.postgres, port: 5432}
+    uses:
+      - {host: shared.postgres, port: 5432}
+```
+
+- Validation accepts it only when the tables route both ways: lab's table to `shared.postgres`, and shared's table back to `web`. Otherwise the error names the table and what it's missing, or the blackhole in the way.
+- Both routers get a rule for it: out of `ens21` on lab's, in from `ens21` on shared's. Nothing is NATed, so `shared.postgres` sees `web`'s own address, and its `allowed_networks` lets that `/32` in by default.
+- lab's router answers DNS for `postgres.shared.home.arpa`.
+- Change one, and redeploy both routers: a deploy names them.
+- Routers, `openbao` hosts and the gateway can't be targets.
+
+Every other attached network's subnets are routed to the gateway, whatever the tables say, so a route table change needs only the gateway redeployed. Adding or removing an attachment also needs its router redeployed, which adds or removes its `net3`: `deploy-network -e network=transit -e transit_routers=true -e nixlab_lock_also=lab,shared` does both in one run (the UI's **Also redeploy the attached routers**). Deploy the gateway first: an attached router's deploy stops until the transit bridge exists. `destroy-network` and `destroy-host` refuse a gateway that still has attachments, unless `-e force=true`.
 
 ## Dependencies
 
@@ -222,8 +293,9 @@ Postgres's `settings.allowed_networks` takes network names as well as subnets. L
 | Hosts on the same network, LAN → DMZ, or between home networks | Nothing needed |
 | DMZ → LAN on the same network | A bare-name `reach:` entry, or a proxy route when the source is the DMZ proxy |
 | An isolated network's host → a host on its upstream | A `<upstream>.<host>` `reach:` entry |
+| An isolated network's host → a host on a network attached to the same transit gateway | A `<network>.<host>` `reach:` entry, with the gateway's tables routing both ways |
 | A home host → a host on an isolated network | An `expose:` entry on the target for the port |
-| An isolated network → any other network | Can't be opened: validation refuses it |
+| An isolated network → any other network | Can't be opened: validation refuses it, unless both are attached to one transit gateway |
 
 A use without a `port` is opened by any rule between the two hosts.
 
@@ -333,9 +405,11 @@ Validation rejects, among other things: an `instance` that isn't an `openbao` ho
 | The router's port forwards | `expose:` on the network's hosts |
 | The router's DNS records | Every host on the network, under `domain`, plus each proxy route at the proxy's address |
 | The proxy's sites | `proxy:` on the network's hosts |
-| Postgres password logins | `settings.allowed_networks`, or the networks that can reach the host, including DMZ hosts with a DMZ rule to it, the routers of isolated networks whose upstream rules name it, and home hosts on other networks whose `uses:` name it |
+| Postgres password logins | `settings.allowed_networks`, or the networks that can reach the host, including DMZ hosts with a DMZ rule to it, the routers of isolated networks whose upstream rules name it, hosts whose transit rules name it, and home hosts on other networks whose `uses:` name it |
 | The router's DMZ rules | Proxy routes from a DMZ proxy to LAN hosts, and `reach:` entries naming a LAN host |
 | The router's upstream rules, and DNS records for the upstream hosts they name | `reach:` entries naming `<upstream>.<host>` |
+| A router's transit card (`net3`, tagged), its routes to the other attached networks, and its transit rules out and in, with DNS records for the hosts it reaches | The transit network's `attachments:`, and `reach:` entries naming hosts on other attached networks, in every file |
+| A transit gateway's VLAN interfaces, kernel routing tables and anti-spoofing rules | Its network's `attachments:` and `route_tables:`, with each attached network's subnets |
 | Each host's `/etc/nixos/app-settings.json` and `app-settings.nix` | Its [application settings](#application-settings), `app-settings/<network>/<host>.yaml` |
 | The deploy order within a network | The router, then the `openbao` host, then each host after those it depends on ([Dependencies](#dependencies)); hosts that don't depend on each other go together, up to `deploy_parallel` at a time |
 | The diagrams in `docs/network-diagrams/` | Everything above, plus which hosts exist in Proxmox. Written by deploys and destroys, or by `playbooks/diagram-network.yaml` |
@@ -355,6 +429,7 @@ Checked in the files, by [plugins/filter/network_config.py](../plugins/filter/ne
 - Subnets don't overlap.
 - [Application settings](#application-settings): each file's network and host exist and its type takes them; the file's shape; no key the role sets, no secret-looking key, no value that reads a secret.
 - No `settings:` that moved to application settings (gitea's `migrations_*`).
+- A [transit network](#transit-networks): exactly one host, a `transit_gateway` (and that type nowhere else); its attachments are isolated networks, each attached once, to one gateway at most, with a unique VLAN from 2 to 4094 and a `/30` link inside `cidr` that overlaps no other; each names an existing table, and propagates only a DMZ it has; propagations name attachments; static routes stay inside an attached network's subnets and give either `attachment` or `blackhole: true`; no table has two routes to one prefix. A `reach:` or `uses:` across it is accepted only when the tables route both ways, and never to a router, an `openbao` host or the gateway.
 
 Reported as warnings, which stop only deploys of the host they name:
 
@@ -366,6 +441,7 @@ Reported as warnings, which don't stop a deploy:
 - A relationship detected but not declared, and a `uses_ignore` entry with nothing left to ignore ([Dependencies](#dependencies)).
 - Application settings keys their application's catalogue doesn't know, or of the wrong kind.
 - A template in `site/templates.yaml` that no host uses.
+- A transit network's route table that no attachment is associated with.
 - In the web UI's checks, before a save: each host whose template the change moves.
 
 - A host's `settings:` against its type's schema in [schema/](schema/) (`<type>.json`, JSON Schema): a setting the role doesn't know, which it would ignore (often a typo), or a value of the wrong type or outside its range. They're warnings because all the files are checked together, so an error in one would stop deploys of every network. Settings the checks above already validate, such as an `openbao` host's `tls` and `pki`, are reported there, as errors.
@@ -376,7 +452,7 @@ Checked against Proxmox:
 - No host asks for an older release than its VM runs, or skips a release without `skip_release_check: true` ([Templates](#templates)).
 - No declared VM ID belongs to a VM with another name.
 - No declared name already exists under another ID, on a VM tagged for the same network or not tagged at all. Otherwise deploying would clone a second copy. A VM with the same name tagged for another network is that network's host.
-- Home bridges exist, and an existing isolated bridge (including a DMZ bridge) really is isolated.
+- Home bridges exist, and an existing isolated bridge (including a DMZ bridge) really is isolated. An existing transit bridge is isolated and VLAN-aware.
 
 It also reports, per network, VMs tagged for it that no file lists any more, VMs moved to another file, and VMs not yet tagged. It fails if a removed VM still holds an address a file gives another host. See "Which VMs are the project's" in the main README.
 

@@ -35,8 +35,16 @@ proxmox_vm_tags: []
 
 # Extra network cards to add before the VM starts, for example
 #   - { interface: net1, bridge: vmbr1 }
-# net0 comes from the template.
+# with an optional tag (the card's VLAN, for a router's transit card) or
+# trunks (a list of VLANs, for a transit gateway's card). A card that is
+# there already is set to this, keeping its MAC address. net0 comes from
+# the template.
 proxmox_vm_nics: []
+
+# Cards to remove from an existing VM, such as [net3]: a router's transit
+# card once its network is no longer attached (docs/plans/TRANSIT-GATEWAY.md).
+# One that isn't there is ignored. Never net0.
+proxmox_vm_nics_absent: []
 
 # The bridge a new clone's net0 goes on before its first start (the
 # template's is vmbr0). Empty leaves it there. An existing VM's card is

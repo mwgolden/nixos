@@ -74,8 +74,14 @@ export function networkTraces(model: DiagramModel, boxes: Map<string, Box>, opts
     const b = boxes.get(e.to);
     if (!a || !b) return;
     const below = b.y > a.y;
-    const pa = portsOn(e.from).find((p) => p.side === (below ? "bottom" : "top"));
-    const pb = portsOn(e.to).find((p) => p.side === (below ? "top" : "bottom"));
+    // A router has two jacks on top: its transit jack goes to the transit gateway, its WAN to the upstream.
+    const kindOf = (id: string) => model.nodes.find((n) => n.id === id)?.kind;
+    const facing = (node: string, side: Port["side"], other: string) => {
+      const on = portsOn(node).filter((p) => p.side === side);
+      return on.find((p) => (p.role === "transit") === (kindOf(other) === "transit")) ?? on[0];
+    };
+    const pa = facing(e.from, below ? "bottom" : "top", e.to);
+    const pb = facing(e.to, below ? "top" : "bottom", e.from);
     if (!pa || !pb) return;
     wires.push({ id: `link${i}`, a: end(pa), b: end(pb), edge: i, edges: [i], ...link,
                  zone: pb.zone === "upstream" || pa.zone === "upstream" ? "upstream" : pb.zone, pinned: pinned.has(e.from) || pinned.has(e.to) });

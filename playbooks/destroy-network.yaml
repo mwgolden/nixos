@@ -14,6 +14,10 @@
 # an isolated network's bridge (and its DMZ bridge) is removed too, once no
 # VM uses it.
 #
+# A transit network with attachments is refused unless -e force=true: the
+# attached routers would keep a card on its bridge, and routes to a gateway
+# that is gone, until each is redeployed (docs/plans/TRANSIT-GATEWAY.md).
+#
 # The network file stays; deploying it again recreates everything. Its
 # diagram in docs/network-diagrams/ is deleted. Before deleting a network's
 # openbao host, a snapshot of it is saved to secrets/<network>/backups/
@@ -80,6 +84,34 @@
         destroy_core: >-
           {{ network_config.hosts | default([]) | selectattr('core', 'defined')
              | selectattr('core') | map(attribute='name') | list }}
+
+    - name: Note the network's transit gateway attachments
+      ansible.builtin.set_fact:
+        destroy_transit: >-
+          {{ (network_configs | network_config_inventory).networks[network] }}
+
+    - name: Refuse a transit network that still has attachments
+      ansible.builtin.assert:
+        that:
+          - destroy_transit.attachments | length == 0 or (force | default(false) | bool)
+        fail_msg: >-
+          {{ network }} is a transit gateway for
+          {{ destroy_transit.attachments | map(attribute='network') | join(', ') }}. Nothing was
+          deleted. Remove them from its attachments: and redeploy their routers
+          ({{ destroy_transit.attachments | map(attribute='router_id') | join(', ') }}) first, or run
+          again with -e force=true and redeploy those routers afterwards: until then they keep a
+          card on {{ destroy_transit.bridge }} and routes to a gateway that is gone.
+        quiet: true
+
+    - name: Say which transit gateway this network is attached to
+      ansible.builtin.debug:
+        msg: >-
+          {{ network }} is attached to transit gateway {{ destroy_transit.transit.gateway }}. Remove it
+          from that network's attachments: (and the route tables that name it) and redeploy
+          {{ destroy_transit.transit.gateway_id }}, so its tables stop routing to a router that is gone.
+          reach: entries on other networks that name {{ network }}'s hosts stop validating once the
+          file is deleted.
+      when: destroy_transit.transit | length > 0
 
     - name: Look up VMs on the node
       community.proxmox.proxmox_vm_info:
@@ -182,7 +214,7 @@
         loop_var: bridge
       when:
         - remove_bridge | default(false) | bool
-        - network_config.network.type == 'isolated'
+        - network_config.network.type in ['isolated', 'transit']
 
     # The upstream network's diagram shows this network's router.
     - name: Delete the network's diagram
@@ -192,11 +224,13 @@
       vars:
         network_diagram_remove: ["{{ network }}"]
         network_diagram_networks: >-
-          {{ [network_config.network.upstream] if network_config.network.type == 'isolated' else [] }}
+          {{ ([network_config.network.upstream] if network_config.network.type in ['isolated', 'transit'] else [])
+             + ([destroy_transit.transit.gateway] if destroy_transit.transit else [])
+             + (destroy_transit.attachments | map(attribute='network') | list) }}
 
     - name: Report
       ansible.builtin.debug:
         msg: >-
           Network {{ network }} is gone{{ ' (its bridges too)' if (remove_bridge | default(false) | bool
-          and network_config.network.type == 'isolated') else '' }}. networks/{{ network }}.yaml
+          and network_config.network.type in ['isolated', 'transit']) else '' }}. networks/{{ network }}.yaml
           is unchanged; deploy it again to recreate it, or delete the file.

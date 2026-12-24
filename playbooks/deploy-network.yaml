@@ -31,6 +31,12 @@
 # type the network name, or takes -e confirm_prune=<network>:
 #   ansible-playbook playbooks/deploy-network.yaml -e network=lab -e prune=true
 #
+# On a transit network, -e transit_routers=true also redeploys the routers of
+# its attached networks after the gateway, for an attachment added or
+# removed (docs/plans/TRANSIT-GATEWAY.md, decision 7). It locks those
+# networks too, so name them: -e nixlab_lock_also=lab,shared. A route table
+# change needs only the gateway.
+#
 # A VM whose CPU type, cores or memory changed gets them on its next stop
 # and start. To do that
 # during the deploy (each VM is down for its boot time):
@@ -69,6 +75,24 @@
       vars:
         network_config_name: "{{ network }}"
 
+    # transit_routers deploys other networks' routers too, so the run must
+    # hold their locks (plugins/callback/nixlab_lock.py, nixlab_lock_also).
+    - name: Require the attached networks' locks with transit_routers
+      ansible.builtin.assert:
+        that:
+          - transit_also | difference(nixlab_lock_also | default('') | string | split(',') | map('trim') | list) | length == 0
+        fail_msg: >-
+          With transit_routers, the run deploys the routers of {{ transit_also | join(', ') }}, so it locks
+          them too. Add -e nixlab_lock_also={{ transit_also | join(',') }}. Nothing was changed.
+        quiet: true
+      vars:
+        transit_also: >-
+          {{ (network_configs | network_config_inventory).networks[network].attachments
+             | map(attribute='network') | list }}
+      when:
+        - transit_routers | default(false) | bool
+        - nixlab_lock | default('network') | string | lower not in ['false', 'no', 'off', '0']
+
     # Before pruning, so nothing changes. A host's use that its router
     # would drop stops the whole network (docs/plans/completed/HOST-DEPENDENCIES.md,
     # section 4); fixing it is a change to the files.
@@ -101,7 +125,8 @@
       ansible.builtin.set_fact:
         deploy_plan: >-
           {{ network_configs | network_config_inventory
-             | network_config_deploy_batches(network, deploy_parallel | default(3) | int) }}
+             | network_config_deploy_batches(network, deploy_parallel | default(3) | int, none,
+                                             transit_routers | default(false) | bool) }}
 
     - name: Note the order
       ansible.builtin.set_fact:

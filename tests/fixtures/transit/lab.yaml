@@ -1,0 +1,39 @@
+# A spoke with a DMZ. Fixture for tests/test_transit.py.
+network:
+  name: lab
+  type: isolated
+  bridge: vmbr1
+  cidr: 10.1.0.0/24
+  gateway: 10.1.0.1
+  nameserver: 10.1.0.1
+  upstream: home
+  dhcp:
+    start: 10.1.0.100
+    end: 10.1.0.199
+    lease_time: 12h
+  dmz:
+    bridge: vmbr4
+    cidr: 10.1.1.0/24
+    gateway: 10.1.1.1
+
+hosts:
+  - name: router
+    type: router
+    vm_id: 113
+    ip: 10.1.0.1
+    wan_ip: 192.168.1.13
+
+  - name: web
+    type: webserver
+    vm_id: 120
+    ip: 10.1.0.20
+    reach:
+      - {host: shared.nats, port: 4222}
+    uses:
+      - {host: shared.nats, port: 4222}
+
+  - name: proxy
+    type: proxy
+    zone: dmz
+    vm_id: 116
+    ip: 10.1.1.10

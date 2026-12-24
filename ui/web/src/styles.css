@@ -167,13 +167,15 @@ td.wrap { white-space: normal; }
 /* The map's palette (docs/plans/NETWORK-MAP-LOOK.md 2.1), one set per mode. Inside the map the
    general tokens point at it, so the .g-* rules, the buttons, search, minimap and menu over the
    canvas all take it. scripts/contrast.mjs checks these pairs; run it after changing a value.
-   Zone colours: upstream (the home network), LAN, DMZ, VPN, and other (router, CA). */
+   Zone colours: upstream (the home network), LAN, DMZ, VPN, transit (a transit gateway and
+   what is across it), and other (router, CA). */
 .network-graph {
   --map-bg: #f6f8fa; --map-grid: #d5dbe3;
   --map-panel: #ffffff; --map-panel2: #f0f3f7; --map-chip: #e8edf3; --map-border: #c9d1db;
   --map-text: #1f2328; --map-muted: #57606a; --map-faint: #6e7781;
   --map-section: #bc4c00; --map-mono: #0860c8; --map-selection: #0969da;
   --zone-upstream: #1a7f37; --zone-lan: #0550ae; --zone-dmz: #9a6700; --zone-vpn: #8250df; --zone-other: #59636e;
+  --zone-transit: #0a6e75;
   --run: #1a7f37; --stop: #9a6700; --missing: #77818e;
   --edge-link: #59636e; --edge-flow: #0969da; --edge-blocked: #cf222e; --edge-uses: #8250df;
   --map-ok: #1a7f37; --map-ok-bg: #dafbe1; --map-warn: #8a5d00; --map-warn-bg: #fff4c2;
@@ -185,6 +187,7 @@ td.wrap { white-space: normal; }
   --map-text: #e6edf3; --map-muted: #8d9aab; --map-faint: #6e7b8d;
   --map-section: #f0883e; --map-mono: #79c0ff; --map-selection: #58a6ff;
   --zone-upstream: #3fb950; --zone-lan: #4493f8; --zone-dmz: #d29922; --zone-vpn: #a371f7; --zone-other: #7d8a9b;
+  --zone-transit: #39c5cf;
   --run: #3fb950; --stop: #d29922; --missing: #6e7681;
   --edge-link: #7d8a9b; --edge-flow: #58a6ff; --edge-blocked: #f85149; --edge-uses: #d2a8ff;
   --map-ok: #3fb950; --map-ok-bg: #12261a; --map-warn: #d29922; --map-warn-bg: #2b2111;
@@ -215,6 +218,7 @@ td.wrap { white-space: normal; }
 .g-group.group-net, .g-group-text.group-net { --zone: var(--zone-upstream); }
 .g-group.group-lan, .g-group-text.group-lan { --zone: var(--zone-lan); }
 .g-group.group-dmz, .g-group-text.group-dmz { --zone: var(--zone-dmz); }
+.g-group.group-transit, .g-group-text.group-transit { --zone: var(--zone-transit); }
 .g-group > rect { fill: color-mix(in srgb, var(--zone) 6%, transparent); stroke: var(--zone); stroke-width: 1.5; }
 .g-group-text .g-group-title { font-weight: 600; font-size: 13px; fill: var(--zone); }
 .g-group-text .g-line, .g-node .g-line { fill: var(--muted); }
@@ -226,6 +230,7 @@ td.wrap { white-space: normal; }
 .network-graph .zone-lan { --zone: var(--zone-lan); }
 .network-graph .zone-dmz { --zone: var(--zone-dmz); }
 .network-graph .zone-vpn { --zone: var(--zone-vpn); }
+.network-graph .zone-transit { --zone: var(--zone-transit); }
 .g-band { fill: none; stroke: var(--zone); stroke-width: 3; stroke-linecap: round; }
 .g-node .g-title { font-weight: 600; }
 .g-node .g-type { font-weight: 400; fill: var(--muted); }
@@ -252,6 +257,7 @@ td.wrap { white-space: normal; }
 .g-node.kind-router .g-body { stroke: var(--zone-other); }
 .g-node.kind-upstream .g-body, .g-node.kind-upstream_host .g-body, .g-node.kind-gateway .g-body { fill: var(--map-panel2); stroke: var(--zone-upstream); }
 .g-node.kind-vpn .g-body { stroke: var(--zone-vpn); stroke-dasharray: 2 3; }
+.g-node.kind-transit .g-body, .g-node.kind-transit_host .g-body, .g-node.kind-attachment .g-body { fill: var(--map-panel2); stroke: var(--zone-transit); }
 .g-node.kind-ca .g-body { stroke: var(--zone-other); }
 .g-node.state-missing .g-body { stroke-dasharray: 5 3; stroke: var(--missing); }
 .g-node.state-missing .g-title { fill: var(--muted); }
@@ -319,6 +325,7 @@ td.wrap { white-space: normal; }
 .graph-minimap .mini-group.group-net { --zone: var(--zone-upstream); }
 .graph-minimap .mini-group.group-lan { --zone: var(--zone-lan); }
 .graph-minimap .mini-group.group-dmz { --zone: var(--zone-dmz); }
+.graph-minimap .mini-group.group-transit { --zone: var(--zone-transit); }
 .graph-minimap .mini-node { fill: var(--muted); opacity: 0.5; }
 .graph-minimap .mini-trace { fill: none; stroke: var(--zone); stroke-width: 1; opacity: 0.8; }
 .graph-minimap .mini-trace:not(.kind-link) { stroke: var(--edge-flow); stroke-width: 0.6; opacity: 0.5; }
@@ -626,6 +633,23 @@ pre.diff > span { display: block; min-height: 1.2em; width: max-content; min-wid
 pre.diff .add { color: var(--ok); background: var(--ok-bg); }
 pre.diff .del { color: var(--bad); background: var(--bad-bg); }
 pre.diff .hunk { color: var(--muted); }
+
+/* A transit network's tabs (Transit.tsx) */
+/* One card per route table, side by side where there's room. */
+.route-tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(460px, 100%), 1fr)); gap: 14px; }
+.route-table { padding: 14px 16px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); }
+.route-table .section-head { margin-bottom: 6px; }
+.route-table h3 { margin: 0; }
+.route-table .facts { margin: 0 0 10px; }
+/* The lookup's two fields and its button on one row, wrapping when narrow. */
+.lookup-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 14px; }
+.lookup-form label { display: flex; flex-direction: column; gap: 4px; min-width: 260px; }
+.lookup-step dd .badge { margin-left: 4px; }
+/* Editing a table: its propagations as chips (forms.tsx's), and a row to add a static route. */
+.route-table .chips { border: 0; padding: 0; background: transparent; }
+.route-table .chips select { padding: 1px 4px; }
+.add-route { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.add-route input { flex: 1 1 140px; }
 
 /* SSH certificates page */
 .role-list { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0; }

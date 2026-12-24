@@ -45,6 +45,12 @@
       They reach the LAN only through {{ router_dmz_rules | length }} DMZ
       rule(s){{ (': ' ~ (router_dmz_rules | map(attribute='name') | join('; '))) if router_dmz_rules else '' }}.
       {% endif -%}
+      {% if router_transit_enabled -%}
+      It is attached to transit gateway {{ router_transit.gateway }} on ens21 (vlan
+      {{ router_transit.vlan }}, {{ router_transit.address }}), which routes it with route table
+      {{ router_transit.route_table }}. Hosts here reach {{ router_transit_rules_out | length }}
+      host port(s) across it, and are reached on {{ router_transit_rules_in | length }}.
+      {% endif -%}
       Its DNS server answers for
       {{ router_dns_records | map(attribute='name') | join(', ') }}, as the
       name alone or under {{ router_domain }}.

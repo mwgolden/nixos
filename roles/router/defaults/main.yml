@@ -72,3 +72,18 @@ router_upstream_rules: "{{ vm.network.upstream_rules }}"
 # The upstream hosts those rules name, which the DNS server answers for
 # too: names and ip.
 router_upstream_dns_records: "{{ vm.network.upstream_dns_records }}"
+# The link to a transit gateway (ens21, net3, tagged with the attachment's
+# vlan), when the network is attached to one (docs/plans/TRANSIT-GATEWAY.md):
+# gateway, gateway_id, bridge, vlan, link, prefix_length, address (the
+# router's), peer (the gateway's), route_table and routes (every other
+# attached network's subnets, sent to the gateway). {} when it isn't.
+router_transit: "{{ vm.network.transit }}"
+router_transit_enabled: "{{ vm.network.transit | length > 0 }}"
+# What hosts here may reach on other attached networks (out of ens21), and
+# what hosts there may reach here (in from ens21), from reach: entries
+# naming hosts across the gateway. Both come before the drops.
+router_transit_rules_out: "{{ vm.network.transit_rules_out }}"
+router_transit_rules_in: "{{ vm.network.transit_rules_in }}"
+# The hosts the outgoing rules reach, which the DNS server answers for:
+# names and ip.
+router_transit_dns_records: "{{ vm.network.transit_dns_records }}"

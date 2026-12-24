@@ -34,10 +34,10 @@ Draw what the server already computes. **Don't recompute network meaning in the 
   - `deployed_known`, false when Proxmox couldn't be read
 - `model.nodes` each have:
   - `id` and `lines` (the label's lines; the first is the title)
-  - `kind`: `upstream`, `gateway`, `router`, `host`, `router_ref`, `vpn`, `ca` or `empty`
+  - `kind`: `upstream`, `gateway`, `router`, `host`, `router_ref`, `upstream_host`, `vpn`, `ca` or `empty`, and for a transit gateway (docs/plans/TRANSIT-GATEWAY.md) `transit` (the gateway an isolated network is attached to), `transit_host` (a host across it) and `attachment` (an attached network, on a transit network's own diagram). `upstream_host`, `transit`, `transit_host` and `attachment` open their network rather than the panel.
   - `group`, `shape` (`box`, `circle` or `stadium`), and `pending`
   - for hosts, also `host` (`<network>.<host>`), `name`, `type` and `deployed`, and `deploy_blocked` (why deploying it would stop: a use its router drops) when any
-- `model.groups` are the boxes hosts sit in: `net` for a home network, `lan` and `dmz` for an isolated one.
+- `model.groups` are the boxes hosts sit in: `net` for a home network, `lan` and `dmz` for an isolated one, `transit` for a transit network (its gateway alone; it draws no bus). A transit network's model also has `route_tables`, which its tables tab reads.
 - `model.edges` are `{from, to, kind: link | flow | blocked | uses, lines}`. `uses` edges are hosts' `uses:` entries (dependencies, not firewall rules), drawn dash-dot and hidden with the **Uses** toggle. **`from` and `to` may be a group id, not just a node id.** Resolve both before you build links.
 - `Diagram.relations` are the `host_relations` edges of the network's hosts (declared uses, and what the files imply: router, OpenBao, runner, proxy, monitoring), each with `source`, and for uses `opened` and `blocked`. `Diagram.suggestions` are relationships found in settings but not declared. The Dependencies tab is drawn from these, not recomputed in the browser.
 - A node's state comes from `stateOf` in `state.ts`: `empty`, `unknown` (Proxmox unread or `deployed` undefined), `missing`, `stopped` or `running`. Use it rather than copying it.
@@ -66,6 +66,7 @@ The diagram should look the same every time it's opened and after each reload. C
 - LAN and DMZ side by side below the router, each a box with its hosts in rows
 - the VPN and CA beside the router
 - a home network: the gateway, then its hosts and other networks' routers in one box
+- a transit network: its upstream, the gateway in its box, then a row of the networks attached to it; an attached network has its transit gateway, and the hosts across it, left of its upstream, cabled to the router's transit jack
 
 Sort hosts in a group by `vm_id` or file order, never by layout. Use a force layout only for views where there is no fixed shape, such as across networks or for trust. The rules below apply to those.
 
@@ -159,6 +160,7 @@ The palette is a list beside the diagram. Each item shows the type's name and th
   - **"Port forward"** adds an `expose:` entry. It's for isolated networks only.
   - **"DMZ access"** adds a `reach:` entry. It's for a DMZ host only.
   - **"Upstream access"** adds a `reach:` entry naming `<upstream>.<host>`. It's for hosts of an isolated network.
+  - **"Transit access"** adds a `reach:` and a `uses:` entry naming a host on another network attached to the same transit gateway. It's offered only on an attached network. The palette isn't shown on a transit network, whose only host is its gateway.
   - **"Dependency"** adds a `uses:` entry, through the same dialog as the panel's Add use…, and offers the `reach:` its router needs.
 
 ### Drop targets

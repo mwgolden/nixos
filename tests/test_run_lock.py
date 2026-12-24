@@ -189,3 +189,34 @@ class Helpers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class AlsoLocks(RunLock):
+    """nixlab_lock_also: a network run that changes other networks' hosts
+    (deploy-network -e transit_routers=true, docs/plans/TRANSIT-GATEWAY.md)
+    locks them too."""
+
+    def test_takes_the_other_networks(self):
+        code, out = self.run_play("network", "-e", "network=transit", "-e", "nixlab_lock_also=lab,shared")
+        self.assertEqual(code, 0, out)
+        self.assertIn("RAN ", out)
+
+    def test_stops_when_another_is_busy(self):
+        self.fake_run(network="lab", playbook="deploy-host.yaml")
+        self.hold("lab.lock")
+        code, out = self.run_play("network", "-e", "network=transit", "-e", "nixlab_lock_also=lab")
+        self.assertNotEqual(code, 0)
+        self.assertIn("Network lab is busy: deploy-host.yaml for lab", out)
+
+    def test_names_only(self):
+        code, out = self.run_play("network", "-e", "network=transit", "-e", "nixlab_lock_also=lab,../x")
+        self.assertNotEqual(code, 0)
+        self.assertIn("nixlab_lock_also must be network names", out)
+
+    def test_also_shows_as_busy(self):
+        import nixlab_lock
+        self.assertEqual(nixlab_lock.also_networks(" lab, shared,lab "), ["lab", "shared"])
+        self.assertEqual(nixlab_lock.also_networks(None), [])
+        self.assertEqual([n for n, _ in nixlab_lock.wanted("network", "transit", ["lab", "transit"])],
+                         ["template.lock", "transit.lock", "lab.lock"])

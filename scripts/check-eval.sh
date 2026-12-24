@@ -72,7 +72,7 @@ else
 fi
 mkdir -p "$work/net"
 cp -r "$site/site" "$work/net/site"
-cp scripts/check-eval/eval.yaml scripts/check-eval/eval-upstream.yaml "$work/net/"
+cp scripts/check-eval/eval.yaml scripts/check-eval/eval-upstream.yaml scripts/check-eval/eval-transit.yaml "$work/net/"
 cp scripts/check-eval/eval.nix scripts/check-eval/evaluate.sh "$work/"
 
 # common.nix writes the deployment key into the admin user's

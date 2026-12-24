@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/transit_gateway",
+  "title": "settings: of a transit_gateway host",
+  "description": "The router between isolated networks attached to a transit network. It takes no settings: its attachments and route tables are in the transit network's file. See roles/transit_gateway/README.md.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

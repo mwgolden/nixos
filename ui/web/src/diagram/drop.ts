@@ -12,6 +12,7 @@ export type PaletteItem =
   | { kind: "forward" } // an expose: entry, forwarded from the router's WAN address
   | { kind: "reach" } // a reach: entry, from a DMZ host to a LAN host
   | { kind: "upstream_reach" } // a reach: entry naming <upstream>.<host>, from any host of an isolated network
+  | { kind: "transit_reach" } // a reach: and uses: entry naming a host across the network's transit gateway
   | { kind: "use" }; // a uses: entry, on the host that depends on another (Uses.tsx's dialog)
 
 export interface Target { id: string; label: string; ok: boolean; why?: string; zone?: "lan" | "dmz"; host?: string }
@@ -21,7 +22,8 @@ const ONE_PER_NETWORK = new Set(["proxy", "openbao", "router"]);
 
 export const itemLabel = (item: PaletteItem) =>
   item.kind === "vm" ? item.type : item.kind === "route" ? "Web route" : item.kind === "forward" ? "Port forward"
-    : item.kind === "reach" ? "DMZ access" : item.kind === "use" ? "Dependency" : "Upstream access";
+    : item.kind === "reach" ? "DMZ access" : item.kind === "use" ? "Dependency"
+    : item.kind === "transit_reach" ? "Transit access" : "Upstream access";
 
 const draftHosts = (data: Json): Json[] => (Array.isArray(data?.hosts) ? data.hosts : []);
 
@@ -53,6 +55,11 @@ export function targetsFor(item: PaletteItem, model: DiagramModel, data: Json): 
           : { id: n.id, label, ok: true, host: label };
       }
       if (item.kind === "use") return { id: n.id, label, ok: true, host: label };
+      if (item.kind === "transit_reach") {
+        return !model.nodes.some((m) => m.kind === "transit")
+          ? { id: n.id, label, ok: false, why: "This network isn't attached to a transit gateway", host: label }
+          : { id: n.id, label, ok: true, zone: dmz ? "dmz" as const : "lan" as const, host: label };
+      }
       if (item.kind === "upstream_reach") {
         return model.type !== "isolated" ? { id: n.id, label, ok: false, why: "Home hosts reach each other already", host: label }
           : { id: n.id, label, ok: true, zone: dmz ? "dmz" as const : "lan" as const, host: label };
@@ -125,10 +132,13 @@ export function changesFor(item: PaletteItem, target: Target, form: DropForm, da
     if (form.name) entry.name = form.name;
     return [{ op: "append", path: at("expose"), value: entry }];
   }
-  // DMZ access names a LAN host; upstream access a host ID, <upstream>.<host>.
+  // DMZ access names a LAN host; upstream and transit access a host ID, <network>.<host>.
   const entry: Record<string, unknown> = { host: form.host, port: Number(form.port) };
   if (form.proto && form.proto !== "tcp") entry.proto = form.proto;
-  return [{ op: "append", path: at("reach"), value: entry }];
+  const changes: Change[] = [{ op: "append", path: at("reach"), value: entry }];
+  // Across a transit gateway the host depends on the other, so the use is recorded with the rule.
+  if (item.kind === "transit_reach") changes.push({ op: "append", path: at("uses"), value: { ...entry } });
+  return changes;
 }
 
 /** Hosts of the upstream network a reach: entry may name, as host IDs: not
@@ -138,6 +148,17 @@ export function upstreamTargets(overview: Overview | null, upstream: string): { 
   return (net?.hosts ?? [])
     .filter((h) => typeof h.name === "string" && h.type !== "router" && h.type !== "openbao")
     .map((h) => ({ id: `${upstream}.${h.name}`, label: `${h.name} (${h.type}, ${h.ip})` }));
+}
+
+/** Hosts on the other networks attached to transit gateway gateway, as host IDs: not
+ * routers, OpenBao or the gateway (validation refuses them). From the overview: whether
+ * the route tables carry the connection is the preview's checks' to say. */
+export function transitTargets(overview: Overview | null, network: string, gateway: string): { id: string; label: string }[] {
+  return (overview?.networks ?? [])
+    .filter((n) => n.name !== network && n.transit === gateway)
+    .flatMap((n) => n.hosts
+      .filter((h) => typeof h.name === "string" && !["router", "openbao", "transit_gateway"].includes(h.type ?? ""))
+      .map((h) => ({ id: `${n.name}.${h.name}`, label: `${n.name}.${h.name} (${h.type}, ${h.ip})` })));
 }
 
 /** LAN hosts of the draft, for a reach: entry's target. */

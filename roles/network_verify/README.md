@@ -22,6 +22,7 @@ On each VM, over SSH (through the router on an isolated network):
 | Public DNS and internet | `cache.nixos.org` resolves and answers on TCP 443 |
 | Isolation | On an isolated network, the VM can't reach the home gateway, the Proxmox web interface or any other network's gateway. A dropped connection (timeout) passes; an answer or a refusal means the packet got through. |
 | DMZ | On a network with a DMZ: from the DMZ, SSH on each LAN host is dropped (unless a DMZ rule allows it), and each DMZ rule's port answers or refuses. From the LAN, SSH on each DMZ host answers. |
+| Transit gateway | On a network attached to one ([networks/README.md](../../networks/README.md#transit-networks)): each TCP `reach:` entry across it answers or refuses; SSH on each host those entries name, and their ports that only other hosts' entries allow, are dropped, so the rules are shown to be per host. On the gateway, its `ip rule`s and each route table match the files. On every isolated network's router, the `transit:` and `transit in:` forward rules and the routes out of `ens21` match the files, including none left from an old attachment; each difference names the host to redeploy. |
 | Listening services | Nothing listens on a non-loopback TCP port except 22 and the host type's own ports, from `roles/<type>/tasks/ports.yml` |
 | Proxy routes | On a proxy, each route answers over HTTPS. A 502 or 504 means its backend isn't answering. |
 | TLS certificate | On a network with `security.pki` from an OpenBao, the VM has a certificate for its names that hasn't expired. One that expires within 30 days, or comes from an older intermediate, is only a warning, with the command that renews it. |
@@ -30,7 +31,7 @@ From this machine:
 
 | Check | Passes when |
 |---|---|
-| Proxmox | Each VM exists, is running, and has `net0` (and a router's `net1`, and `net2` with a DMZ) on the right bridge |
+| Proxmox | Each VM exists, is running, and has `net0` (and a router's `net1`, `net2` with a DMZ, and `net3` when attached to a transit gateway) on the right bridge; a router's `net3` has its attachment's VLAN tag, and a transit gateway's `net1` carries every attachment's VLAN. A card the VM no longer needs, such as `net3` after its network is detached, is reported. |
 | Router ports | On an isolated network, the router's WAN address doesn't answer on any port that the network's hosts listen on but that no `expose:` entry or external route forwards |
 | Routes from home | When a network has external routes: external ones answer through the router's 443, and internal ones refuse |
 

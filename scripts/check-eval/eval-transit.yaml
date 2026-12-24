@@ -1,0 +1,26 @@
+# The transit network of scripts/check-eval/eval.yaml: its stub
+# transit_gateway, with eval attached so the gateway and eval's router
+# both render transit settings. Never deployed.
+network:
+  name: eval-transit
+  type: transit
+  bridge: vmbr29
+  cidr: 10.98.0.0/24
+  upstream: eval-upstream
+  attachments:
+    - network: eval
+      vlan: 101
+      link: 10.98.0.0/30
+      route_table: eval-table
+      propagate: [lan, dmz]
+  route_tables:
+    - name: eval-table
+      propagations: [eval]
+      routes:
+        - cidr: 10.99.0.128/25
+          blackhole: true
+hosts:
+  - name: transit-gateway
+    type: transit_gateway
+    vm_id: 9990
+    ip: 192.168.199.3

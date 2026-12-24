@@ -67,7 +67,7 @@ const PAGE = [
   ["--bad", "--surface", TEXT], ["--accent", "--code-bg", TEXT],
   ...["--run", "--stop", "--missing"].map((c) => [c, "--surface", MARK]),
 ];
-const ZONES = ["--zone-upstream", "--zone-lan", "--zone-dmz", "--zone-vpn", "--zone-other"];
+const ZONES = ["--zone-upstream", "--zone-lan", "--zone-dmz", "--zone-vpn", "--zone-transit", "--zone-other"];
 const MAP_PAIRS = [
   ...["--map-bg", "--map-panel", "--map-panel2"].flatMap((bg) => [
     ["--map-text", bg, TEXT], ["--map-muted", bg, TEXT], ["--map-mono", bg, TEXT], ["--map-section", bg, TEXT],

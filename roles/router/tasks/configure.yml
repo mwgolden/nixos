@@ -6,8 +6,8 @@
   ansible.builtin.wait_for_connection:
     timeout: 120
 
-# configuration.nix expects the LAN card as ens19 and the DMZ card as
-# ens20. Stop here rather than switch to a configuration that puts an
+# configuration.nix expects the LAN card as ens19, the DMZ card as ens20
+# and the transit card as ens21. Stop here rather than switch to a configuration that puts an
 # address on nothing. A DMZ card added to a running router is hotplugged,
 # so it should be there already.
 - name: Note the router's internal interfaces
@@ -17,7 +17,10 @@
            'address': router_lan_ip ~ '/' ~ router_lan_prefix_length}]
          + ([{'name': 'ens20', 'nic': 'net2', 'bridge': router_dmz.bridge,
               'address': router_dmz.gateway ~ '/' ~ router_dmz.prefix_length}]
-            if router_dmz_enabled else []) }}
+            if router_dmz_enabled else [])
+         + ([{'name': 'ens21', 'nic': 'net3', 'bridge': router_transit.bridge ~ ' (vlan ' ~ router_transit.vlan ~ ')',
+              'address': router_transit.address ~ '/' ~ router_transit.prefix_length}]
+            if router_transit_enabled else []) }}
 
 - name: Check the internal interfaces exist
   ansible.builtin.stat:
@@ -225,6 +228,54 @@
   loop: "{{ router_upstream_rules }}"
   loop_control:
     label: "{{ item.name }}"
+
+- name: Check each transit rule is in place
+  ansible.builtin.assert:
+    that:
+      - >-
+        ('"' ~ item.prefix ~ item.name ~ '"') in forward_rules.stdout
+      # Before the drops, or it never matches.
+      - >-
+        forward_rules.stdout.find('"' ~ item.prefix ~ item.name ~ '"')
+        < forward_rules.stdout.find('may not reach private networks')
+    fail_msg: "Transit rule '{{ item.name }}' is missing from the forward rules, or comes after the drops."
+    quiet: true
+  loop: >-
+    {{ router_transit_rules_out | map('combine', {'prefix': 'transit: '}) | list
+       + router_transit_rules_in | map('combine', {'prefix': 'transit in: '}) | list }}
+  loop_control:
+    label: "{{ item.prefix }}{{ item.name }}"
+
+- name: Check the rest of the transit gateway's traffic is dropped
+  ansible.builtin.assert:
+    that:
+      - "'Nothing else from the transit gateway' in forward_rules.stdout"
+    fail_msg: "The forward rules don't drop what else comes in from the transit gateway on ens21."
+    quiet: true
+  when: router_transit_enabled
+
+# Expected: "10.4.0.0 via 10.255.0.1 dev ens21 ...", for each other
+# attached network's subnet.
+- name: Look up the routes to the other attached networks
+  ansible.builtin.command:
+    cmd: ip -4 route get {{ item.split('/')[0] }}
+  register: transit_routes
+  changed_when: false
+  loop: "{{ router_transit.routes | default([]) }}"
+  when: router_transit_enabled
+
+- name: Require them to go to the transit gateway
+  ansible.builtin.assert:
+    that:
+      - ('via ' ~ router_transit.peer ~ ' dev ens21 ') in item.stdout
+    fail_msg: >-
+      {{ item.item }} should be routed via the transit gateway ({{ router_transit.peer }} on
+      ens21), but: {{ item.stdout }}
+    quiet: true
+  loop: "{{ transit_routes.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: router_transit_enabled
 
 - name: Read the port forward rules
   ansible.builtin.command:

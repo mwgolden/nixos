@@ -1,0 +1,9 @@
+# Makes sure the transit network's bridge exists, VLAN-aware, before
+# anything else changes. Runs on localhost from roles/host_deploy.
+
+- name: Make sure the transit bridge exists
+  ansible.builtin.include_role:
+    name: isolated_bridge
+  vars:
+    isolated_bridge_name: "{{ transit_gateway_bridge }}"
+    isolated_bridge_vlan_aware: true

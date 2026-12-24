@@ -86,11 +86,11 @@ class Validation(unittest.TestCase):
 
     def test_bare_name_on_a_lan_host_explains_host_ids(self):
         add_reach(self.configs, {"host": "gitea", "port": 3000})
-        self.assertError("a LAN host can only reach a host on the upstream network, named home.<host>.")
+        self.assertError("a LAN host can only reach a host on another network, named <network>.<host>: on the upstream (home)")
 
     def test_another_network(self):
         add_reach(self.configs, {"host": "lab2.gitea", "port": 3000})
-        self.assertError("must name a host on this network's upstream, home, not on lab2")
+        self.assertError("must name a host on this network's upstream, home, or on a network attached to the same transit gateway, not on lab2")
 
     def test_unknown_host(self):
         add_reach(self.configs, {"host": "home.nope", "port": 3000})

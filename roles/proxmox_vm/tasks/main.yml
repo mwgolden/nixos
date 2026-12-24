@@ -149,16 +149,30 @@
       ansible.builtin.include_tasks: data-disk.yml
       when: proxmox_vm_data_disk | length > 0
 
-    # A card that is already there is left as it is.
+    # A card that is already there is set to this, keeping its MAC
+    # address; one that matches is left alone.
     - name: Add network cards
       community.proxmox.proxmox_nic:
         vmid: "{{ proxmox_vm_id }}"
         interface: "{{ item.interface }}"
         model: virtio
         bridge: "{{ item.bridge }}"
+        tag: "{{ item.tag | default(omit) }}"
+        trunks: "{{ item.trunks | default(omit) }}"
       loop: "{{ proxmox_vm_nics }}"
       loop_control:
-        label: "{{ item.interface }} on {{ item.bridge }}"
+        label: >-
+          {{ item.interface }} on {{ item.bridge }}{{ (' vlan ' ~ item.tag) if item.tag is defined else '' }}{{
+          (' trunks ' ~ (item.trunks | join(','))) if item.trunks is defined else '' }}
+
+    # Only on an existing VM: a new clone has only the template's net0.
+    - name: Remove network cards it no longer has
+      community.proxmox.proxmox_nic:
+        vmid: "{{ proxmox_vm_id }}"
+        interface: "{{ item }}"
+        state: absent
+      loop: "{{ proxmox_vm_nics_absent | reject('equalto', 'net0') | list }}"
+      when: not proxmox_vm_new_clone
 
     # Before the first start of a new clone, so it boots with them.
     - name: Set the CPU type, cores and memory of the {{ proxmox_vm_name }} VM

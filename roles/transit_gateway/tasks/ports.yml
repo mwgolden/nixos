@@ -1,0 +1,6 @@
+# Ports a transit gateway may listen on, besides SSH (22): none. Used by
+# roles/network_verify to find unexpected services.
+
+- name: Note the ports transit_gateway listens on
+  ansible.builtin.set_fact:
+    verify_expected_ports: []

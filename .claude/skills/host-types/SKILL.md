@@ -18,7 +18,7 @@ Ask or work out:
 | Field | Rule |
 |---|---|
 | `name` | lowercase letters, digits and `-`; unique in its network. Its ID is `<network>.<name>`. On a home network it's also `<name>.home.arpa`, so it can't clash with another home host's name or alias. |
-| `type` | one of `HOST_TYPES` in `plugins/filter/network_config.py`. Not `router` (one per isolated network, made with the network). |
+| `type` | one of `HOST_TYPES` in `plugins/filter/network_config.py`. Not `router` (one per isolated network, made with the network), and not `transit_gateway`, which is the only host of a `type: transit` network and nowhere else (networks/README.md#transit-networks). |
 | `vm_id` | free in Proxmox and in every network file, not a template's (`vm_id` in `site/templates.yaml`, 110 today) or a scratch ID (998, 999). The web UI suggests the next free one (`next_vm_id`). |
 | `template` | optional: a name from `site/templates.yaml`. Leave it out to use the network's `template:`, else the site's `default`. A new VM is cloned from it; on an existing host, changing it asks for a move, never a reclone (`networks/README.md#templates`). |
 | `ip` | in the zone's subnet, outside DHCP, not the gateway, not in the home file's `reserved`, unique across all networks. |

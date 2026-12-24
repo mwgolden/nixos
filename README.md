@@ -441,6 +441,7 @@ Each host type is a role in [roles/](roles/), with a README that explains its se
 - [openbao](roles/openbao/README.md): OpenBao secrets manager (an open-source Vault) on a separate data disk, initialized and unsealed by the deploy. It can also be the SSH certificate authority for administrators and hosts, and the TLS root for every network
 - [monitoring](roles/monitoring/README.md): Prometheus and Grafana, with Prometheus as Grafana's data source, on a separate data disk
 - [workstation](roles/workstation/README.md): a headless machine to SSH into, with a non-root user account
+- [transit_gateway](roles/transit_gateway/README.md): routes between isolated networks attached to a transit network, as their route tables say (the only host of a `type: transit` network)
 
 A host's passwords and keys are made by its first deploy. They go in `secrets/<network>/<host>.env`, or in the network's OpenBao when it has one, as home does on the core. On the core, admins see and change them on the UI's **Secrets** page. See [secrets/README.md](secrets/README.md).
 
@@ -510,6 +511,10 @@ The DMZ has no DHCP, so a VM attached to `vmbr4` by hand gets no address.
 **DMZ rules** are the router's only openings from the DMZ into the LAN. Each lets one DMZ host reach one LAN host on one port. They're worked out from the files: when the proxy is in the DMZ, it may reach each route's backend on the route's port. In `lab` that's gitea on 3000 and webserver-lab on 80, and nothing else. Anything more is listed under the DMZ host's `reach:`.
 
 Validation warns, without stopping, about published hosts left on the LAN of a network with a DMZ. In `lab`, that's postgres, whose port 5432 is forwarded from home.
+
+### Transit gateway
+
+Isolated networks don't reach each other. To let some of them, add a network of `type: transit`: one gateway VM, the networks attached to it, and route tables that say where each one's traffic may go, as in AWS Transit Gateway. Each attached router gets a fourth card on the transit network's VLAN-aware bridge. A route only makes a path possible: a host still needs a `reach:` entry naming `<network>.<host>` and a port, which opens that port for that host on both routers. See [networks/README.md](networks/README.md#transit-networks) and [roles/transit_gateway](roles/transit_gateway/README.md).
 
 ### Reaching lab services from home
 

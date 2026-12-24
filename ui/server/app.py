@@ -857,6 +857,24 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 repo.push()
         return result
 
+    @api.get("/api/networks/{name}/transit/lookup")
+    def transit_lookup(name: str, src: str, dst: str):
+        """Where a transit network's gateway sends a connection from host
+        src to dst (a host ID or address) and its replies, from its route
+        tables. Only routing: the routers' reach: rules still decide."""
+        require_name(name)
+        try:
+            data = networks.transit_lookup(name, src, dst)
+        except InvalidNetworks as err:
+            return JSONResponse({"detail": "Fix the network files first: the route tables are read "
+                                           "the way the playbooks see them.", "errors": err.errors},
+                                status_code=409)
+        except ValueError as err:
+            raise HTTPException(400, str(err)) from None
+        if data is None:
+            raise HTTPException(404, f"There is no transit network {name}.")
+        return data
+
     @api.post("/api/networks/{name}/diagram/preview")
     def diagram_preview(name: str, request: PreviewRequest):
         """The diagram of an unsaved draft of the file, with the hosts'

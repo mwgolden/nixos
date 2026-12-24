@@ -1,0 +1,19 @@
+# Defaults for transit_gateway hosts (docs/plans/TRANSIT-GATEWAY.md). A
+# transit gateway takes no settings: its attachments and route tables are
+# in its transit network's file.
+
+transit_gateway_settings_defaults: {}
+
+transit_gateway_settings: "{{ transit_gateway_settings_defaults | combine(vm.settings) }}"
+
+# Its management address, on the upstream network (ens18, net0).
+transit_gateway_ip: "{{ vm.attach.ip }}"
+# The transit network's VLAN-aware bridge, and the card on it (net1).
+transit_gateway_bridge: "{{ vm.network.bridge }}"
+transit_gateway_trunk: ens19
+# From the network_config_inventory filter: each attachment's network,
+# vlan, interface, address, peer, prefix_length, route_table, kernel_table
+# and subnets; each route table's name, kernel_table, associations,
+# propagations and routes ({cidr, target, source, origin}).
+transit_gateway_attachments: "{{ vm.network.attachments }}"
+transit_gateway_route_tables: "{{ vm.network.route_tables }}"
