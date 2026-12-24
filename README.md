@@ -512,6 +512,10 @@ The DMZ has no DHCP, so a VM attached to `vmbr4` by hand gets no address.
 
 Validation warns, without stopping, about published hosts left on the LAN of a network with a DMZ. In `lab`, that's postgres, whose port 5432 is forwarded from home.
 
+### Transit gateway
+
+Isolated networks don't reach each other. To let some of them, add a network of `type: transit`: one gateway VM, the networks attached to it, and route tables that say where each one's traffic may go, as in AWS Transit Gateway. Each attached router gets a fourth card on the transit network's VLAN-aware bridge. A route only makes a path possible: a host still needs a `reach:` entry naming `<network>.<host>` and a port, which opens that port for that host on both routers. See [networks/README.md](networks/README.md#transit-networks) and [roles/transit_gateway](roles/transit_gateway/README.md).
+
 ### Reaching lab services from home
 
 There are three ways in, from narrowest to widest:

@@ -50,7 +50,7 @@ It specifies:
 - Optional network-level services.
 - Network-specific access and exposure policies.
 
-A network configuration may represent an isolated network or a home-network deployment.
+A network configuration may represent an isolated network, a home-network deployment, or a transit network that connects isolated networks ([§4.3](#43-transit-network)).
 
 ### 3.2 Host
 
@@ -167,7 +167,25 @@ The network configuration must identify this topology explicitly. The network or
 
 Existing home-network routing, DHCP, DNS, and access policies remain external dependencies unless the configuration explicitly assigns those responsibilities to this project.
 
-### 4.3 Network-type abstraction
+### 4.3 Transit network
+
+A transit network connects isolated networks, as AWS Transit Gateway does (decision 23, [plans/TRANSIT-GATEWAY.md](plans/TRANSIT-GATEWAY.md)). Its only host is a gateway VM. Each attached network's router gets a card on the transit network's VLAN-aware bridge, in a VLAN of its own, so attached networks can't see each other at layer 2 and reach each other only through the gateway.
+
+```text
+                 Home LAN (management only)
+                          |
+                  Transit gateway VM ---- route tables
+                   |      |      |
+               vlan 101  102    103      (one VLAN-aware bridge)
+                   |      |      |
+             lab router  ...  shared router
+                   |                |
+              lab hosts        shared hosts
+```
+
+Each attachment is associated with one route table, which decides where traffic from that network may go. Tables hold the subnets attachments propagate into them and static routes, including blackholes. Anything a table doesn't hold is unreachable. A route only makes a path possible: each router still drops everything across the gateway except the per-host, per-port `reach:` entries that name hosts on other attached networks, and validation accepts those only when the tables route both ways. Nothing is NATed. Home networks don't attach: their hosts use the home router, which this project doesn't manage.
+
+### 4.4 Network-type abstraction
 
 Network-specific infrastructure should be implemented through reusable roles or components selected by the network configuration.
 
@@ -413,6 +431,7 @@ The following requirements apply regardless of network type:
 - Isolated networks must not be bridged directly to the home LAN.
 - Firewall rules must be derived from explicit requirements rather than broad implicit permissions.
 - Public-facing services must not receive unrestricted access to other lab hosts.
+- Isolated networks reach each other only through a transit gateway, only where its route tables route both ways, and only on the host and port pairs that `reach:` entries name ([§4.3](#43-transit-network)). A route table never opens a port by itself.
 - Credentials and private keys must not be embedded in network configuration files.
 - Destructive operations must be identifiable and guarded.
 - The system must distinguish resources managed by this project from pre-existing resources.
@@ -501,6 +520,7 @@ These decisions were approved on 2026-10-28. The implementation steps are in [PL
 20. **Reaching upstream hosts:** (implemented 2026-12-15 with the recommended options; see [plans/UPSTREAM-REACH.md](plans/completed/UPSTREAM-REACH.md)) A host on an isolated network may reach one host and port on its network's upstream through a `reach:` entry naming `<upstream>.<host>`. Rules are per host, in the router's forward chain before the private-network drops, and masqueraded. The router answers DNS for the reached hosts only. Validation refuses other isolated networks and OpenBao, so section 8's separation holds: nothing else on the home LAN becomes reachable, and home still reaches isolated networks only through `expose:`. Deploying a reached host names the routers to redeploy when its address changes.
 21. **Application settings beside the network file:** (decided 2026-12-17, see [plans/APP-SETTINGS.md](plans/completed/APP-SETTINGS.md)) `settings:` stays for what the project works things out from. An application's own configuration (gitea's `app.ini`, `grafana.ini`, `postgresql.conf`, lldap's and Garage's TOML, nats-server's) is set per host in `app-settings/<network>/<host>.yaml` in the network repository, committed, released and reviewed with the network files, with no change to the project for a new key. Each type that takes them says how in `roles/<type>/app-settings.yml`: the NixOS option they're merged into, each value with `mkOverride 50` (a value at a time, never a section, which would replace the role's whole section), and the keys the role sets, which are refused. The values reach Nix as JSON, never as Nix source. Secret-looking keys, and values that would read a secret into a setting, are refused: the files are readable by every UI user, and secrets stay in OpenBao. Unknown keys are warned about against a catalogue of the pinned application's keys, where it has one. A deploy says what changed, and a service that fails its health check afterwards is rolled back to the previous NixOS generation and settings. Routers and OpenBao take none.
 22. **Declared dependencies:** (decided 2026-12-18, see [plans/completed/HOST-DEPENDENCIES.md](plans/completed/HOST-DEPENDENCIES.md)) A host's `uses:` entries say which hosts it depends on, and `reach:` and `expose:` stay the only things that open the firewall. A use a router would drop, with no rule to open it, is a warning when the file is saved and stops deploys of that host (`deploy_blocked`) before anything changes, so the files can be committed on the way to a fix but never put live broken. Uses no rule could open (sibling isolated networks) are refused. `host_relations` joins declared uses with what the files already imply (routers, OpenBao, runners, proxy routes, monitoring targets); deploy order within a network follows it. Validation also looks for relationships nothing declares (addresses and names in settings and application settings, clients listed by address, `reach:` without `uses:`) and warns about each, until it is declared or ignored with `uses_ignore`, which lives in the network file so the UI and the terminal agree.
+23. **Transit gateway:** (decided 2026-12-23, see [plans/TRANSIT-GATEWAY.md](plans/TRANSIT-GATEWAY.md)) A network of `type: transit` holds one `transit_gateway` VM, the isolated networks attached to it, and route tables, as in AWS: each attachment is associated with one table, attachments propagate their subnets into tables, and tables hold static routes and blackholes. Each attachment is a VLAN on the transit network's VLAN-aware bridge, with a `/30` link to its router's new `net3`. The gateway chooses a kernel routing table by the interface traffic came in on, each table ends with an unreachable default, and it drops packets whose source isn't the attachment's own. Routers route every other attached subnet to the gateway and drop everything from it except the `reach:` entries naming hosts across it, which validation accepts only when the tables route both ways: this amends section 8's separation and decisions 20 and 22, which allowed isolated networks no way to each other. Nothing is NATed. A network attaches to one gateway at most; default routes, home networks, VPN ranges and gateway failover are out of scope. A route table change redeploys only the gateway; an attachment change or a `reach:` across it names the routers to redeploy, or `deploy-network -e transit_routers=true` redeploys them with the gateway, taking their run locks too.
 
 ## 12. Identity, secrets and certificate authorities
 
@@ -666,7 +686,8 @@ Destroying a host or network never deletes its secrets, its OpenBao backups or i
 | Home OpenBao unavailable | TLS certificates keep working until they expire (a year); deploys can't renew them and say so. |
 | Network-local OpenBao unavailable | That network's deploys stop. Workloads reading secrets at runtime may fail. |
 | Home network unavailable | Isolated workloads keep running. |
-| One isolated network compromised | Others are unaffected: separate authorities, separate tokens, router rules. |
+| One isolated network compromised | Others are unaffected: separate authorities, separate tokens, router rules. Across a transit gateway it can reach only the host ports `reach:` entries open, from the hosts they name, and can't forge another attached network's addresses. |
+| Transit gateway unavailable | Traffic between attached networks stops. Each network, and its internet access, keeps working. |
 
 Each OpenBao has its own backups and recovery. Network-local instances are unsealed with their own keys, never through the home OpenBao.
 
