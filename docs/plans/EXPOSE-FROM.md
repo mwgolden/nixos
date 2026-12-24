@@ -11,7 +11,7 @@ The [transit gateway](TRANSIT-GATEWAY.md) gives isolated networks per-host, per-
 In progress on `feature/expose-from`. The recommended choice was taken for each decision in [section 3](#3-decisions).
 
 - [x] Phase 1: schema, validation and inventory
-- [ ] Phase 2: router
+- [x] Phase 2: router
 - [ ] Phase 3: checks, client networks and diagrams
 - [ ] Phase 4: web UI
 - [ ] Phase 5: docs

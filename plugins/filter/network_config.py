@@ -4555,9 +4555,19 @@ def unforwarded_ports(inventory, network, listening):
     return sorted(ports - forwarded - {22})
 
 
+def expose_from_allows(sources, address):
+    """Whether a port forward's from: (subnets, as in port_forwards) lets
+    address use it: always when it has none."""
+    if not sources:
+        return True
+    ip = _addr(address)
+    return ip is not None and any(ip in ipaddress.IPv4Network(s) for s in sources)
+
+
 class FilterModule:
     def filters(self):
         return {
+            "expose_from_allows": expose_from_allows,
             "network_config_errors": network_config_errors,
             "network_config_warnings": network_config_warnings,
             "network_config_proxmox_errors": network_config_proxmox_errors,

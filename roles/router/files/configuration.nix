@@ -17,7 +17,8 @@
 # LAN clients get an address by DHCP and reach the internet through NAT.
 # They can't reach private networks such as the home LAN, and on the router
 # itself they can only use DHCP, DNS and ping. The home LAN can reach LAN
-# VMs only through the port forwards in its network file.
+# VMs only through the port forwards in its network file, and a forward
+# limited with from: only from the sources it lists (table expose-from).
 #
 # DMZ hosts are treated like LAN hosts, except that the LAN can reach them
 # but they can't reach the LAN, apart from the ports in dmzRules.
@@ -61,6 +62,13 @@ let
     iifname "${transit}" oifname "${if rule.zone == "dmz" then dmz else lan}" ip saddr ${rule.srcAddress} ip daddr ${rule.dstAddress} ${rule.proto} dport ${toString rule.port} accept comment "transit in: ${rule.name}"
   '') vars.transitRulesIn;
   blocked = lib.concatStringsSep ", " vars.blockedNetworks;
+  # Port forwards limited with from: (docs/plans/EXPOSE-FROM.md). A new
+  # connection to one from any other source is dropped before the NAT
+  # module's DNAT, while its destination is still the WAN port.
+  limitedForwards = lib.filter (forward: (forward.from or [ ]) != [ ]) vars.portForwards;
+  exposeFromLines = lib.concatMapStrings (forward: ''
+    iifname "${wan}" ${forward.proto} dport ${toString forward.wanPort} ip saddr != { ${lib.concatStringsSep ", " forward.from} } ct state new counter drop comment "expose from: ${forward.name}"
+  '') limitedForwards;
 in
 {
   imports = [
@@ -114,6 +122,23 @@ in
       sourcePort = forward.wanPort;
       destination = "${forward.lanAddress}:${toString forward.lanPort}";
     }) vars.portForwards;
+  };
+
+  # The drops for limited port forwards. A filter chain on prerouting just
+  # before the NAT module's (priority dstnat): after the DNAT the forward
+  # chain's built-in "ct status dnat accept" would let the connection
+  # through before any rule added there. Not there at all when no forward
+  # is limited, so the ruleset is as it was.
+  networking.nftables.tables = lib.optionalAttrs (limitedForwards != [ ]) {
+    "expose-from" = {
+      family = "inet";
+      content = ''
+        chain prerouting {
+          type filter hook prerouting priority dstnat - 10; policy accept;
+          ${exposeFromLines}
+        }
+      '';
+    };
   };
 
   networking.firewall = {

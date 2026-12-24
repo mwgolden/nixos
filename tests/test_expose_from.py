@@ -5,10 +5,19 @@ configuration and the diagrams.
     .venv/bin/python -m unittest discover -s tests
 """
 
+import os
+import pathlib
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 from test_derived import host
 from test_network_config import TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+from test_transit_router import ANSIBLE_PLAYBOOK, render
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+ROLE = ROOT / "roles" / "router"
 
 
 def configs_with(mutate=None):
@@ -142,6 +151,123 @@ class ClientNetworks(unittest.TestCase):
         nets = self.networks(mutate)
         self.assertIn("192.168.1.0/24", nets)
         self.assertNotIn("192.168.1.14/32", nets)
+
+
+
+def two_limited(configs):
+    """postgres with a limited TCP forward, a limited UDP one and one for anyone."""
+    host(configs, "lab", "postgres")["expose"] = [
+        {"port": 5432, "from": ["home.gitea", "192.168.1.64/28"]},
+        {"name": "dns", "proto": "udp", "port": 53, "wan_port": 5353, "from": ["192.168.1.50"]},
+        {"name": "metrics", "port": 9187}]
+
+
+class Filter(unittest.TestCase):
+    def test_allows(self):
+        self.assertTrue(nc.expose_from_allows([], "192.168.1.2"))
+        self.assertTrue(nc.expose_from_allows(["192.168.1.0/28"], "192.168.1.2"))
+        self.assertFalse(nc.expose_from_allows(["192.168.1.14/32"], "192.168.1.2"))
+        self.assertFalse(nc.expose_from_allows(["192.168.1.14/32"], ""))
+
+
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class RouterVars(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = pathlib.Path(tempfile.mkdtemp())
+        cls.plain = render(inventory(), "lab.router", cls.dir)
+        cls.limited = render(inventory(two_limited), "lab.router", cls.dir)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.dir)
+
+    def test_from_in_vars(self):
+        self.assertIn('from = [ "192.168.1.14/32" "192.168.1.64/28" ];', self.limited)
+        self.assertIn('from = [ "192.168.1.50/32" ];', self.limited)
+        self.assertIn("from = [ ];", self.limited)
+
+    def test_anyone(self):
+        self.assertIn("from = [ ];", self.plain)
+        self.assertNotIn('from = [ "', self.plain)
+
+
+class RouterConfiguration(unittest.TestCase):
+    def setUp(self):
+        self.text = (ROLE / "files" / "configuration.nix").read_text()
+
+    def test_drop_before_dnat(self):
+        self.assertIn('"expose-from" = {', self.text)
+        self.assertIn("type filter hook prerouting priority dstnat - 10; policy accept;", self.text)
+        self.assertIn('ct state new counter drop comment "expose from: ${forward.name}"', self.text)
+
+    def test_no_table_without_limits(self):
+        self.assertIn("networking.nftables.tables = lib.optionalAttrs (limitedForwards != [ ])", self.text)
+
+    def test_deploy_checks_the_rules(self):
+        tasks = (ROLE / "tasks" / "configure.yml").read_text()
+        self.assertIn("nft list table inet expose-from", tasks)
+        self.assertIn("""('"expose from: ' ~ item.name ~ '"')""", tasks)
+
+
+NIX_BUILD = r"""
+set -e
+for d in "$@"; do
+  nix --extra-experimental-features "nix-command flakes" build --impure --no-link --print-out-paths --expr "
+    let f = builtins.getFlake \"path:/repo\"; pkgs = f.inputs.nixpkgs.legacyPackages.x86_64-linux;
+        c = (f.inputs.nixpkgs.lib.nixosSystem { system = \"x86_64-linux\";
+              modules = [ /cfg/$d/configuration.nix ]; }).config;
+    in pkgs.writeText \"nftables-start\" (toString c.systemd.services.nftables.serviceConfig.ExecStart)" \
+    > /cfg/$d.start
+  cat "$(sed 's/.* //' "$(cat /cfg/$d.start)")" > /cfg/$d.rules
+done
+"""
+
+
+@unittest.skipUnless(os.environ.get("NIXLAB_TEST_NIX") == "1", "set NIXLAB_TEST_NIX=1 to build with Nix")
+@unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+class RouterRuleset(unittest.TestCase):
+    """The router's nftables ruleset, built (and so checked with nft -c) in
+    the nixos-lab:nix container: with no limited forward it is the same as
+    main's configuration.nix gives, and with two it has their drops."""
+
+    def test_rulesets(self):
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        old = subprocess.run(["git", "show", "main:roles/router/files/configuration.nix"], cwd=ROOT,
+                             capture_output=True, text=True)
+        variants = {"new-plain": (None, None), "new-limited": (two_limited, None)}
+        if old.returncode == 0:
+            variants["old-plain"] = (None, old.stdout)
+        for name, (mutate, configuration) in variants.items():
+            d = tmp / name
+            d.mkdir()
+            render(inventory(mutate), "lab.router", d)
+            (d / "configuration.nix").write_text(configuration or (ROLE / "files" / "configuration.nix").read_text())
+            (d / "common.nix").write_text("{ ... }: { }\n")
+            (d / "network.nix").write_text('{ ... }: { networking.hostName = "router"; }\n')
+            (d / "hardware-configuration.nix").write_text(
+                '{ ... }: { fileSystems."/" = { device = "/dev/sda1"; fsType = "ext4"; };'
+                ' boot.loader.grub.devices = [ "/dev/sda" ]; system.stateVersion = "25.05"; }\n')
+        (tmp / "build.sh").write_text(NIX_BUILD)
+        image = subprocess.run(["docker", "image", "inspect", "-f", "{{.Id}}", "nixos-lab:nix"],
+                               capture_output=True, text=True).stdout.strip().removeprefix("sha256:")[:12]
+        result = subprocess.run(
+            ["docker", "run", "--rm", "-v", f"nixos-lab-nix-{image}:/nix", "-v", f"{ROOT}:/repo:ro",
+             "-v", f"{tmp}:/cfg", "nixos-lab:nix", "sh", "/cfg/build.sh", *variants],
+            capture_output=True, text=True, timeout=1800)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        plain = (tmp / "new-plain.rules").read_text()
+        limited = (tmp / "new-limited.rules").read_text()
+        self.assertNotIn("expose-from", plain)
+        if "old-plain" in variants:
+            self.assertEqual(plain, (tmp / "old-plain.rules").read_text())
+        self.assertIn("table inet expose-from", limited)
+        self.assertIn('iifname "ens18" tcp dport 5432 ip saddr != { 192.168.1.14/32, 192.168.1.64/28 } '
+                      'ct state new counter drop comment "expose from: postgres"', limited)
+        self.assertIn('iifname "ens18" udp dport 5353 ip saddr != { 192.168.1.50/32 } '
+                      'ct state new counter drop comment "expose from: postgres-dns"', limited)
+        self.assertNotIn("postgres-metrics", limited.split("table inet expose-from")[1].split("table ")[0])
 
 
 if __name__ == "__main__":
