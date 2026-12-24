@@ -254,6 +254,26 @@
         - verify_state_version.rc | default(1) == 0
         - verify_state_version_problem | length > 0
 
+    # A switch sets the running host name too (nixos_base's switch.yml,
+    # docs/plans/NEW-ROLES-DEVELOPMENT.md F9).
+    - name: Read the running host name
+      ansible.builtin.command:
+        cmd: uname -n
+      register: verify_hostname
+      changed_when: false
+      failed_when: false
+
+    # A warning: VMs switched before F9 keep the template's name until
+    # their next deploy or reboot, and nothing breaks for it.
+    - name: Warn about a running host name that isn't the host's
+      ansible.builtin.debug:
+        msg: >-
+          {{ vm.name }}: its running host name is {{ verify_hostname.stdout | trim }}, not
+          {{ vm.name }}. Redeploy it, or reboot it, to fix that.
+      when:
+        - verify_hostname.rc | default(1) == 0
+        - (verify_hostname.stdout | trim) != vm.name
+
     - name: Read the trusted SSH user CA
       ansible.builtin.command:
         cmd: cat /etc/ssh/trusted-user-ca.pub

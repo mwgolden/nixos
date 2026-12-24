@@ -254,6 +254,29 @@
   delay: 5
   when: connect.ip != final.ip
 
+# A switch writes the host's name to /etc/hostname, but the kernel's, the
+# one programs see (uname -n, the transient host name), is set only at
+# boot: without this, a new clone keeps the template's "nixos" until it
+# reboots (docs/plans/NEW-ROLES-DEVELOPMENT.md, F9). Services the switch
+# already started keep the name they read; those that name themselves
+# after the host (k3s) are given the network file's name instead.
+- name: Use the configured host name now
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      want=$(tr -d '[:space:]' < "$NIXLAB_HOSTNAME_FILE")
+      have=$(tr -d '[:space:]' < "$NIXLAB_KERNEL_HOSTNAME")
+      if [ -n "$want" ] && [ "$have" != "$want" ]; then
+        printf '%s' "$want" > "$NIXLAB_KERNEL_HOSTNAME"
+        echo "changed from $have to $want"
+      fi
+  environment:
+    NIXLAB_HOSTNAME_FILE: /etc/hostname
+    NIXLAB_KERNEL_HOSTNAME: /proc/sys/kernel/hostname
+  register: nixos_base_running_hostname
+  changed_when: "'changed' in nixos_base_running_hostname.stdout"
+  when: not ansible_check_mode
+
 # Placement looks for the address here first next time, even if this VM's
 # entry has moved to another network file by then. The DNS name is for
 # people reading the notes; it only works on the VM's own network. Other
