@@ -1,0 +1,6 @@
+# Checks the k3s agent once it's deployed. Runs on localhost from
+# roles/host_deploy. Filled in by docs/plans/K3S.md, story 1.3.
+
+- name: Note what isn't checked yet
+  ansible.builtin.debug:
+    msg: "k3s_agent's checks come with docs/plans/K3S.md, story 1.3."

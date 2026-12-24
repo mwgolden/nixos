@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/k3s_agent",
+  "title": "settings: of a k3s_agent host",
+  "description": "A k3s Kubernetes agent: runs pods for the cluster its first server is on. Defaults are in roles/k3s_agent/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "cluster": {
+      "type": "string",
+      "description": "The cluster's first server: a k3s_server host on this network, by its name.",
+      "x-host-ref": "k3s_server"
+    }
+  },
+  "additionalProperties": false
+}

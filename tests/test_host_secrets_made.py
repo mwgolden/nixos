@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT / "plugins" / "filter"))
 
 import host_secrets  # noqa: E402
 
-SPEC_TYPES = ["garage", "gitea", "ldap", "monitoring", "nats", "postgres"]
+SPEC_TYPES = ["garage", "gitea", "k3s_server", "ldap", "monitoring", "nats", "postgres"]
 
 
 def spec(kind):
@@ -102,6 +102,7 @@ class TestSpecs(unittest.TestCase):
             "GRAFANA_ADMIN_PASSWORD": r"^\S{12,}$", "GRAFANA_SECRET_KEY": r"^[A-Za-z0-9+/=_-]{32,}$",
             "NATS_USER": r"^[A-Za-z0-9_-]+$", "NATS_PASSWORD": r"^[A-Za-z0-9._~+/=-]{16,}$",
             "POSTGRES_ADMIN_USER": r"^[a-z_][a-z0-9_]*$", "POSTGRES_ADMIN_PASSWORD": r"^.+$",
+            "K3S_TOKEN": r"^[A-Za-z0-9]{32,}$", "K3S_AGENT_TOKEN": r"^[A-Za-z0-9]{32,}$",
         }
         for kind in SPEC_TYPES:
             for key, value in host_secrets.host_secrets_generate(spec(kind), {}, "h", "n")["values"].items():

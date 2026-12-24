@@ -11,7 +11,9 @@ The first user is the [Spark plan](SPARK.md)'s phase 5 (`manager: kubernetes`). 
 
 ## Progress
 
-Not started. Each story is committed and pushed on its own.
+Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
+
+Done so far: 1.1. `join:` is in `k3s_server`'s schema from 1.1, since the cluster model (F1) checks it; the role's side of it is 2.1.
 
 - [ ] Phase 1: one server, agents, API access
 - [ ] Phase 2: high availability, and removing nodes safely

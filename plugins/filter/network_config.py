@@ -19,7 +19,8 @@ import re
 NETWORK_TYPES = ("home", "isolated", "transit")
 # The one host of a transit network (docs/plans/completed/TRANSIT-GATEWAY.md).
 TRANSIT_GATEWAY = "transit_gateway"
-HOST_TYPES = ("webserver", "postgres", "gitea", "garage", "router", "proxy", "ldap", "nats", "openbao", "monitoring", "workstation", "gitea_runner", "transit_gateway")
+HOST_TYPES = ("webserver", "postgres", "gitea", "garage", "router", "proxy", "ldap", "nats", "openbao", "monitoring", "workstation", "gitea_runner", "transit_gateway",
+              "k3s_server", "k3s_agent")
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 # Hosts on a home network are named under this, directly: <name>.home.arpa
 # (and <alias>.home.arpa), so the home router's DNS needs only one record
@@ -173,7 +174,7 @@ _SCHEMAS = {}
 
 
 # Host types whose data lives on a second disk, which they must have.
-DATA_DISK_TYPES = ("postgres", "gitea", "garage", "nats", "openbao", "monitoring")
+DATA_DISK_TYPES = ("postgres", "gitea", "garage", "nats", "openbao", "monitoring", "k3s_server", "k3s_agent")
 
 
 def settings_schema(kind):
@@ -1890,6 +1891,53 @@ class _Checker:
             return None
         return target
 
+    def check_k3s(self, net, hosts):
+        """k3s clusters (docs/plans/K3S.md): pod and service ranges that
+        clash with nothing the project routes, a server or agent to run
+        pods, and enough memory. Runs once every network's subnets are
+        known (self.cidrs)."""
+        servers = [h for h in hosts if h.get("type") == "k3s_server" and "join" not in _cluster_settings(h)]
+        for first in servers:
+            where = f"host {first.get('name')} (network {net['name']})"
+            settings = _cluster_settings(first)
+            ranges = []
+            for key in ("cluster_cidr", "service_cidr"):
+                value = settings.get(key, K3S_DEFAULTS[key])
+                cidr = _net(value)
+                if cidr is None:
+                    self.error(where, f"settings.{key} must be a subnet like {K3S_DEFAULTS[key]} (host bits zero), "
+                                      f"not '{value}'.")
+                    continue
+                for other, other_where in self.cidrs:
+                    if cidr.overlaps(other):
+                        self.error(where, f"settings.{key} {cidr} overlaps {other} of {other_where}. Pods and "
+                                          "services use their own addresses, which mustn't clash with anything "
+                                          "the cluster's nodes reach.")
+                for other_key, other in ranges:
+                    if cidr.overlaps(other):
+                        self.error(where, f"settings.{key} {cidr} overlaps settings.{other_key} {other}.")
+                ranges.append((key, cidr))
+            agents = [h for h in hosts if h.get("type") == "k3s_agent"
+                      and _cluster_settings(h).get("cluster") == first.get("name")]
+            members = [h for h in hosts if h.get("type") == "k3s_server"
+                       and _cluster_settings(h).get("join") == first.get("name")]
+            if not agents and all(_cluster_settings(s).get("workloads", True) is False for s in [first] + members):
+                self.error(where, "every server has workloads: false and the cluster has no agents, so nothing "
+                                  "can run its pods. Add a k3s_agent, or let a server run them.")
+            api_port = _int(settings.get("api_port", K3S_DEFAULTS["api_port"]))
+            for entry in first.get("expose") or []:
+                if isinstance(entry, dict) and _int(entry.get("port")) == api_port and not entry.get("from"):
+                    self.warn(where, f"port {api_port}, the Kubernetes API, is forwarded without from:, so "
+                                     "anything that reaches the router can try it. Limit it to the machines "
+                                     "that run kubectl.")
+        for host in hosts:
+            if host.get("type") in ("k3s_server", "k3s_agent"):
+                memory = _int(host.get("memory_mb"))
+                if memory is not None and 0 < memory < 2048:
+                    self.warn(f"host {host.get('name')} (network {net['name']})",
+                              f"memory_mb is {memory}; a k3s node needs at least 2048 to run its own pods "
+                              "and some of yours.")
+
     def check_cluster(self, net, first, nodes):
         """One cluster's rules: zone, release, cluster-wide settings, quorum."""
         rule = CLUSTER_RULES.get(first.get("type"), {})
@@ -2335,6 +2383,8 @@ class _Checker:
         for net, config in parsed:
             if net["type"] == "transit":
                 self.check_transit(net, config)
+        for net, config in parsed:
+            self.check_k3s(net, self.hosts_by_network.get(net["name"], []))
         for net, where, label, target in self.pending_reach:
             hosts = {h.get("name"): h for h in self.hosts_by_network.get(net["name"], [])}
             other = hosts.get(target)
@@ -3483,7 +3533,7 @@ def _candidate(inventory, ip, bridge, delay, timeout):
 # Host types whose deploys read secrets (roles/host_secrets, from their
 # prepare.yml), so they use their network's secrets store. openbao makes
 # its own; gitea_runner reads its gitea's, which its runner edge covers.
-SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "workstation")
+SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "workstation", "k3s_server")
 # Edges in host_relations whose target must be up before the host that
 # uses it is deployed. The rest (a proxy's backends, monitoring targets)
 # only describe traffic: either side can be deployed first.
@@ -3618,6 +3668,18 @@ def _use_opening(src, dst, use):
 #                 or None
 # A type adds itself here with its role; nothing else names cluster types.
 CLUSTER_RULES = {}
+
+# k3s (docs/plans/K3S.md): agents attach to the first server; more servers
+# join it (phase 2), and every server votes in etcd.
+K3S_DEFAULTS = {"cluster_cidr": "10.42.0.0/16", "service_cidr": "10.43.0.0/16", "api_port": 6443}
+CLUSTER_RULES["k3s_server"] = {
+    "members": ("k3s_agent",),
+    "cluster_wide": ("cluster_cidr", "service_cidr"),
+    "voters": lambda nodes: [n for n in nodes if n.get("type") == "k3s_server"],
+    "two_voters": "error",
+    "why": "its k3s cluster's API",
+    "port": ("api_port", K3S_DEFAULTS["api_port"]),
+}
 
 
 def _cluster_settings(host):

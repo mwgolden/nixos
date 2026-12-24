@@ -1,0 +1,16 @@
+# Defaults for k3s_server hosts (docs/plans/K3S.md). Set any of
+# k3s_server_settings_defaults under the host's settings: in its network
+# file. The first server of a cluster sets its cluster-wide settings.
+
+k3s_server_settings_defaults:
+  # Port the Kubernetes API listens on.
+  api_port: 6443
+  # The pods' and the services' addresses, for the whole cluster.
+  cluster_cidr: 10.42.0.0/16
+  service_cidr: 10.43.0.0/16
+  # Whether this server runs pods, or only the control plane.
+  workloads: true
+
+k3s_server_settings: "{{ k3s_server_settings_defaults | combine(vm.settings, recursive=true) }}"
+
+data_disk_device: "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_k3s_server-data"

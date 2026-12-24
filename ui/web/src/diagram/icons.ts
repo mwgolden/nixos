@@ -70,6 +70,10 @@ export const TYPE_ICONS: Record<string, Icon> = {
   webserver: brand(nginx),
   // A screen on a stand.
   workstation: g("M2 3h12v8H2z M6 14h4 M8 11v3"),
+  // A ship's wheel, as Kubernetes is drawn: a server's hub is filled in,
+  // an agent's is open.
+  k3s_server: g("M8 3.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z M8 1.5v4.5 M8 10v4.5 M1.5 8H6 M10 8h4.5 M3.4 3.4l3.2 3.2 M9.4 9.4l3.2 3.2 M12.6 3.4 9.4 6.6 M6.6 9.4l-3.2 3.2 M7 8h2 M8 7v2"),
+  k3s_agent: g("M8 3.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z M8 1.5v5 M8 9.5v5 M1.5 8h5 M9.5 8h5 M3.4 3.4l3.5 3.5 M9.1 9.1l3.5 3.5 M12.6 3.4 9.1 6.9 M6.9 9.1l-3.5 3.5"),
   // A hub with spokes: routes between attached networks.
   transit_gateway: g("M8 6.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5z M8 2v4.25 M8 9.75V14 M2.5 4.5l4 2.5 M13.5 4.5l-4 2.5 M2.5 11.5l4-2.5 M13.5 11.5l-4-2.5"),
 };

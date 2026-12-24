@@ -1,0 +1,7 @@
+# Ports a k3s server may listen on, besides SSH (22). Used by
+# roles/network_verify to find unexpected services. The full list comes
+# with docs/plans/K3S.md, story 1.2.
+
+- name: Note the ports a k3s server listens on
+  ansible.builtin.set_fact:
+    verify_expected_ports: ["{{ k3s_server_settings.api_port | int }}"]

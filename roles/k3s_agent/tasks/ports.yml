@@ -1,0 +1,7 @@
+# Ports a k3s agent may listen on, besides SSH (22). Used by
+# roles/network_verify to find unexpected services. The list comes with
+# docs/plans/K3S.md, story 1.3.
+
+- name: Note the ports a k3s agent listens on
+  ansible.builtin.set_fact:
+    verify_expected_ports: []

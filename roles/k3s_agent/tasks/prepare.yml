@@ -1,0 +1,10 @@
+# Checks the k3s_agent host before anything changes. Runs on localhost
+# from roles/host_deploy.
+
+# The type is being built (docs/plans/NEW-ROLES-DEVELOPMENT.md, M1): its
+# network-file side is done, its VM side isn't yet.
+- name: Refuse to deploy until the role is finished
+  ansible.builtin.fail:
+    msg: >-
+      k3s_agent hosts can be planned in network files, but the role that
+      deploys them isn't finished yet (docs/plans/K3S.md, story 1.3).

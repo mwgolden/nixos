@@ -151,7 +151,7 @@
           ansible.builtin.stat:
             path: "{{ playbook_dir }}/../secrets/{{ network }}/{{ item.name }}.env"
           loop: "{{ destroy_inventory.hosts.values() | selectattr('network.name', 'equalto', network)
-                    | selectattr('type', 'in', ['gitea', 'postgres', 'garage', 'ldap', 'nats', 'monitoring', 'workstation'])
+                    | selectattr('type', 'in', ['gitea', 'postgres', 'garage', 'ldap', 'nats', 'monitoring', 'workstation', 'k3s_server'])
                     | list }}"
           loop_control:
             label: "{{ item.name }}"

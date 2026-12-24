@@ -95,3 +95,19 @@ hosts:
     type: workstation
     vm_id: 9912
     ip: 10.99.0.20
+  - name: k3s-server
+    type: k3s_server
+    vm_id: 9913
+    ip: 10.99.0.21
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+  - name: k3s-agent
+    type: k3s_agent
+    vm_id: 9914
+    ip: 10.99.0.22
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+    settings:
+      cluster: k3s-server

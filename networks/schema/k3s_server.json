@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/k3s_server",
+  "title": "settings: of a k3s_server host",
+  "description": "A k3s Kubernetes server: the control plane, and pods too unless workloads is false. The first server of a cluster sets its cluster-wide settings. Defaults are in roles/k3s_server/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "join": {
+      "type": "string",
+      "description": "The cluster's first server, a k3s_server host on this network, for a server that joins its cluster. Empty for the first server itself.",
+      "x-host-ref": "k3s_server",
+      "x-advanced": true
+    },
+    "api_port": {
+      "type": "integer",
+      "description": "Port the Kubernetes API listens on. kubectl and the cluster's agents connect to it.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 6443,
+      "x-advanced": true
+    },
+    "cluster_cidr": {
+      "type": "string",
+      "description": "The pods' addresses, for the whole cluster. It mustn't overlap any network's subnets.",
+      "default": "10.42.0.0/16",
+      "x-advanced": true
+    },
+    "service_cidr": {
+      "type": "string",
+      "description": "The services' addresses, for the whole cluster. It mustn't overlap any network's subnets or cluster_cidr.",
+      "default": "10.43.0.0/16",
+      "x-advanced": true
+    },
+    "workloads": {
+      "type": "boolean",
+      "description": "Whether this server runs pods. false keeps it to the control plane, so the cluster needs an agent.",
+      "default": true
+    }
+  },
+  "additionalProperties": false
+}
