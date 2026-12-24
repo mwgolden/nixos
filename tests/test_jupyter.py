@@ -203,7 +203,8 @@ class Connections(Base):
         self.assertEqual(nats["name"], "LAB_NATS")
         self.assertEqual(nats["hand"], {"user": "CONN_LAB_NATS_USER", "password": "CONN_LAB_NATS_PASSWORD"})
         self.assertEqual(sorted(got["hand_spec"]), ["CONN_LAB_NATS_PASSWORD", "CONN_LAB_NATS_USER"])
-        self.assertIn("bao kv get lab/nats", got["hand_spec"]["CONN_LAB_NATS_PASSWORD"]["hand"])
+        # lab keeps its secrets in files in the fixtures; with an OpenBao, the hint is bao kv get.
+        self.assertIn("NATS_PASSWORD in secrets/lab/nats.env", got["hand_spec"]["CONN_LAB_NATS_PASSWORD"]["hand"])
 
     def test_a_service_not_offered_or_unsupported(self):
         self.hub(network="lab", settings={"kernels": [{"name": "data", "packages": [], "connections": [{"host": "router"}]}]})

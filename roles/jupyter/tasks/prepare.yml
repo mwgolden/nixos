@@ -2,6 +2,14 @@
 # Runs on localhost from roles/host_deploy. Facts it sets land on the VM's
 # inventory entry, where configure.yml and verify.yml use them.
 
+# Worked out here, in this role: include_role's vars are evaluated in
+# host_secrets' own, where role_path is host_secrets'.
+- name: Note the secrets this host needs
+  ansible.builtin.set_fact:
+    jupyter_secrets_spec: >-
+      {{ (lookup('ansible.builtin.file', role_path ~ '/secrets.yaml') | from_yaml)
+         | combine(jupyter_net_connections.hand_spec) }}
+
 # From secrets/<network>/<host>.env, or the network's OpenBao host; see
 # roles/host_secrets. The first deploy makes the login.
 - name: Read the local login
@@ -12,9 +20,7 @@
     host_secrets_missing_hint: "Copy roles/jupyter/env.example there, or leave it out and the deploy makes the login."
     # The login, and the credentials for connections to other networks,
     # which are put in by hand (docs/plans/HOST-SECRETS-SHARING.md, story 3).
-    host_secrets_spec: >-
-      {{ (lookup('ansible.builtin.file', role_path ~ '/secrets.yaml') | from_yaml)
-         | combine(jupyter_net_connections.hand_spec) }}
+    host_secrets_spec: "{{ jupyter_secrets_spec }}"
 
 - name: Note the local login
   ansible.builtin.set_fact:

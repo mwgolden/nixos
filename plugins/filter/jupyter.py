@@ -68,9 +68,14 @@ def jupyter_connections(inventory, hid):
                     prefix = f"CONN_{_slug(t['network']['name'])}_{_slug(t['name'])}"
                     if conn.get("user"):
                         prefix += "_" + _slug(conn["user"])
-                    where = (f"{t['network']['name']}/{login['path']} on {t['network']['name']}'s secret store "
-                             f"(bao kv get {t['network']['name']}/{login['path']})" if login["kind"] == "secrets"
-                             else f"a login made by hand on {t['name']}")
+                    store = nc.network_secrets_store(inventory, t["network"]["name"])
+                    if login["kind"] != "secrets":
+                        where = f"a login made by hand on {t['name']}"
+                    elif store:
+                        where = (f"{t['network']['name']}/{login['path']} in {store['host_id']}'s OpenBao "
+                                 f"(bao kv get {t['network']['name']}/{login['path']})")
+                    else:
+                        where = f"secrets/{t['network']['name']}/{login['path']}.env"
                     hand = {"user": "" if (login.get("user") or conn.get("user")) else f"{prefix}_USER",
                             "password": f"{prefix}_PASSWORD"}
                     if hand["user"]:

@@ -8,7 +8,23 @@ The hub is useful on its own, for Python against the network's postgres, garage,
 
 Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress). Each story is committed and pushed on its own.
 
-Done so far: phase 1 (1.1 to 1.6).
+Done so far: phases 1 to 3, except 2.2 (the Spark kernel), which waits for the Spark plan's phase 2.
+
+3.4 (with 2.3's LDAP checks), live on the test networks (2026-12-24): F6's networks, with test-ldap, test-garage and test-jupyter on `test` (LDAP logins for group `jupyter`, `local_users: [alice]`, limits of 1G, 1 CPU and 10m idle, a `data` kernel connected to test-garage and, at first, to `test2.test2-nats`). Checked:
+  - The connection to test2-nats stopped the first deploy before anything changed, naming CONN_TEST2_TEST2_NATS_USER and _PASSWORD and where they are (H3). Copying them is a person's job, so that connection was then dropped.
+  - `deploy-network` on both networks, twice: everything `ok`, the second run changing only what every deploy changes; `verify-network` passed.
+  - Logins through the proxy: an lldap user in group `jupyter` logged in; one outside it, and a wrong password, got 403; hubadmin and alice logged in with PAM.
+  - Two users' servers ran as different dynamic users, each with its own home; systemd mounts each home id-mapped, so on disk the files are `nobody`'s and inside the server the user's, and `/var/lib/private` is root's only. Writing a file through a user's server worked.
+  - The server's unit had its limits (`MemoryMax` 1 GB, one CPU) and the connection's login (`nixlab_test_garage.json`); with them, the `data` kernel's Python listed garage's buckets through `nixlab.s3()`.
+  - With `idle: 1m`, a server stopped itself a minute after its last activity.
+  - F7: from test2-web, across the gateway, `notebooks.test.home.arpa` and `web.test.home.arpa` resolved to test's proxy and answered.
+  - The networks were destroyed, and their files and secrets deleted.
+
+  Fixed while doing it:
+  - The `ldap` role's `LLDAP_FORCE_LDAP_USER_PASS_RESET=true` made lldap 0.6.3 reset the admin password and stop; it's `always` now, which resets it and goes on. Not this plan's role, but it kept any ldap host from starting on the pin.
+  - The hub's secrets spec is worked out before including host_secrets: include_role's vars are evaluated in host_secrets' context, where `role_path` is host_secrets'.
+  - The limits check's `when:` gave a string where Ansible wants a boolean.
+  - A hand key's hint says `secrets/<network>/<host>.env` for a network without OpenBao, and `bao kv get` only with one.
 
 1.6, live on the test networks (2026-12-24): F6's `test`, `test2` and `test-tgw`, with test-jupyter (VM 904) on `test` behind an external route `notebooks`, with two kernels, `data` and `plots`. Checked:
   - `deploy-network` on `test`, twice: every host `ok`, and the second run changed only what every deploy changes. `verify-network` passed on both networks, the proxy's check of the `notebooks` route included.

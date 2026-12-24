@@ -65,7 +65,7 @@
         WANT_MEMORY: "{{ jupyter_limits.memory }}"
         WANT_CPUS: "{{ '0' if (jupyter_limits.cpus | float) == 0 else jupyter_limits.cpus }}"
       changed_when: false
-      when: jupyter_limits.memory or (jupyter_limits.cpus | float) > 0
+      when: (jupyter_limits.memory | length > 0) or (jupyter_limits.cpus | float) > 0
 
     # Each kernel the hub gives every server.
     - name: Run each kernel's Python
