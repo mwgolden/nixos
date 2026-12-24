@@ -1,0 +1,38 @@
+# A transit gateway joining lab, build and shared. Fixture for
+# tests/test_transit.py: the spokes reach shared, not each other, and
+# shared never reaches build's upper half.
+network:
+  name: transit
+  type: transit
+  bridge: vmbr20
+  cidr: 10.255.0.0/24
+  upstream: home
+
+  attachments:
+    - network: lab
+      vlan: 101
+      link: 10.255.0.0/30
+      route_table: spokes
+    - network: build
+      vlan: 102
+      link: 10.255.0.4/30
+      route_table: spokes
+    - network: shared
+      vlan: 103
+      link: 10.255.0.8/30
+      route_table: services
+
+  route_tables:
+    - name: spokes
+      propagations: [shared]
+    - name: services
+      propagations: [lab, build]
+      routes:
+        - cidr: 10.5.0.128/25
+          blackhole: true
+
+hosts:
+  - name: tgw
+    type: transit_gateway
+    vm_id: 130
+    ip: 192.168.1.30

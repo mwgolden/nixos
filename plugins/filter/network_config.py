@@ -16,7 +16,10 @@ import json
 import pathlib
 import re
 
-NETWORK_TYPES = ("home", "isolated")
+NETWORK_TYPES = ("home", "isolated", "transit")
+# The one host of a transit network (docs/plans/TRANSIT-GATEWAY.md). It
+# joins HOST_TYPES once its role exists.
+TRANSIT_GATEWAY = "transit_gateway"
 HOST_TYPES = ("webserver", "postgres", "gitea", "garage", "router", "proxy", "ldap", "nats", "openbao", "monitoring", "workstation", "gitea_runner")
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 # Hosts on a home network are named under this, directly: <name>.home.arpa
@@ -37,7 +40,15 @@ def host_id(network, name):
     return f"{network}.{name}"
 
 NETWORK_KEYS = {"name", "type", "bridge", "cidr", "gateway", "nameserver",
-                "upstream", "dhcp", "reserved", "domain", "dmz", "security", "template"}
+                "upstream", "dhcp", "reserved", "domain", "dmz", "security", "template",
+                "attachments", "route_tables"}
+# A transit network's block: no gateway, DHCP or DMZ of its own, since only
+# its gateway VM is on it. upstream is where that VM's management card is.
+TRANSIT_NETWORK_KEYS = {"name", "type", "bridge", "cidr", "upstream", "domain", "security", "template",
+                        "attachments", "route_tables"}
+TRANSIT_ATTACHMENT_KEYS = {"network", "vlan", "link", "route_table", "propagate"}
+TRANSIT_TABLE_KEYS = {"name", "propagations", "routes"}
+TRANSIT_ROUTE_KEYS = {"cidr", "attachment", "blackhole"}
 DMZ_KEYS = {"bridge", "cidr", "gateway", "dhcp", "reserved"}
 # Proxmox CPU types a VM may have (cpu: on a host, cpu_type in the settings:
 # site/proxmox.yaml or proxmox/defaults.yaml). The node com has SSE4.2 and AES but no AVX2, so
@@ -721,8 +732,18 @@ class _Checker:
             self.error(where, "needs a 'network:' block.")
             return None
         net = config["network"]
-        for key in sorted(set(net) - NETWORK_KEYS):
-            self.error(where, f"unknown setting network.{key}.")
+        if net.get("type") == "transit":
+            for key in sorted(set(net) - TRANSIT_NETWORK_KEYS):
+                why = ("only its gateway VM is on it" if key in NETWORK_KEYS - {"attachments", "route_tables"}
+                       else "")
+                self.error(where, f"unknown setting network.{key}"
+                                  + (f": a transit network has none, {why}." if why else "."))
+        else:
+            for key in sorted(set(net) - NETWORK_KEYS):
+                self.error(where, f"unknown setting network.{key}.")
+            for key in ("attachments", "route_tables"):
+                if key in net:
+                    self.error(where, f"network.{key} is only for a network of type transit.")
         if "template" in net:
             self.check_template_name(where, "network.template", net["template"])
         if "app_settings" in config:
@@ -773,9 +794,12 @@ class _Checker:
                   "where": where, "reserved": set(), "dhcp": None,
                   "upstream": net.get("upstream"),
                   # Checked in run(), once every network's hosts are known.
-                  "security": net.get("security")}
+                  "security": net.get("security"),
+                  # {"gateway": <transit network>} once check_transit finds
+                  # this network attached to one.
+                  "transit": None}
 
-        for key in ("gateway", "nameserver"):
+        for key in (("gateway", "nameserver") if kind != "transit" else ()):
             addr = _addr(net.get(key))
             if addr is None:
                 self.error(where, f"{key} must be an IPv4 address, not '{net.get(key)}'.")
@@ -784,7 +808,7 @@ class _Checker:
                 if cidr is not None and not self.usable(cidr, addr):
                     self.error(where, f"gateway {addr} is not a usable address in {cidr}.")
 
-        reserved = net.get("reserved", [])
+        reserved = net.get("reserved", []) if kind != "transit" else []
         if not isinstance(reserved, list):
             self.error(where, "reserved must be a list of addresses.")
             reserved = []
@@ -796,7 +820,7 @@ class _Checker:
                 parsed["reserved"].add(addr)
 
         dhcp = net.get("dhcp")
-        if dhcp is not None:
+        if dhcp is not None and kind != "transit":
             parsed["dhcp"] = self.check_dhcp(where, dhcp, cidr)
         elif kind == "isolated":
             self.error(where, "an isolated network needs a dhcp block: its router serves DHCP.")
@@ -804,11 +828,15 @@ class _Checker:
         if kind == "isolated":
             if not isinstance(parsed["upstream"], str):
                 self.error(where, "an isolated network needs upstream: the name of the network its router's WAN side is on.")
+        elif kind == "transit":
+            if not isinstance(parsed["upstream"], str):
+                self.error(where, "a transit network needs upstream: the name of the home network its gateway's "
+                                  "management card is on.")
         elif parsed["upstream"] is not None:
-            self.error(where, "upstream is only used by isolated networks.")
+            self.error(where, "upstream is only used by isolated and transit networks.")
 
         parsed["dmz"] = None
-        if net.get("dmz") is not None:
+        if net.get("dmz") is not None and kind != "transit":
             if kind != "isolated":
                 self.error(where, "dmz is only used on isolated networks; it is a second bridge behind their router.")
             else:
@@ -890,6 +918,13 @@ class _Checker:
             self.error(net["where"], "hosts must be a list.")
             return []
         routers = [h for h in hosts if isinstance(h, dict) and h.get("type") == "router"]
+        if net["type"] == "transit":
+            kinds = [h.get("type") if isinstance(h, dict) else None for h in hosts]
+            if kinds != [TRANSIT_GATEWAY]:
+                self.error(net["where"], f"a transit network has exactly one host, of type {TRANSIT_GATEWAY}, and "
+                                         f"nothing else. Shared services go on an isolated network attached to it.")
+        elif any(isinstance(h, dict) and h.get("type") == TRANSIT_GATEWAY for h in hosts):
+            self.error(net["where"], f"a {TRANSIT_GATEWAY} host only goes in a network of type transit.")
         if net["type"] == "isolated" and len(routers) != 1:
             self.error(net["where"], f"an isolated network needs exactly one host of type router, not {len(routers)}.")
         if net["type"] == "home" and routers:
@@ -917,8 +952,8 @@ class _Checker:
             self.check_template_name(where, "template", host["template"])
 
         kind = host.get("type")
-        if kind not in HOST_TYPES:
-            self.error(where, f"type must be one of {', '.join(HOST_TYPES)}, not '{kind}'.")
+        if kind not in HOST_TYPES and kind != TRANSIT_GATEWAY:
+            self.error(where, f"type must be one of {', '.join(HOST_TYPES + (TRANSIT_GATEWAY,))}, not '{kind}'.")
 
         vm_id = _int(host.get("vm_id"))
         if vm_id is None or not 100 <= vm_id <= 999999999:
@@ -933,6 +968,14 @@ class _Checker:
 
         zone = host.get("zone", "lan")
         zone_net = net
+        if kind == TRANSIT_GATEWAY:
+            # Its ip is its management address on the upstream network.
+            zone_net = self.networks.get(net.get("upstream"))
+            for key in ("zone", "reach", "uses", "expose", "proxy", "data_disk", "aliases", "core"):
+                if key in host:
+                    self.error(where, f"{key} isn't used on a {TRANSIT_GATEWAY}.")
+            if "zone" in host:
+                zone = "lan"
         if zone not in ZONES:
             self.error(where, f"zone must be lan or dmz, not '{zone}'.")
         elif zone == "dmz":
@@ -950,10 +993,10 @@ class _Checker:
         elif zone_net is not None:
             self.check_address(zone_net, where, "ip", ip, is_router=(kind == "router"))
 
-        if "reach" in host:
+        if "reach" in host and kind != TRANSIT_GATEWAY:
             self.check_reach(net, where, host, zone)
 
-        if "uses" in host:
+        if "uses" in host and kind != TRANSIT_GATEWAY:
             self.check_uses(net, where, host, kind)
 
         if "uses_ignore" in host:
@@ -1136,10 +1179,11 @@ class _Checker:
                     self.error(where, f"{label}: hosts on a home network reach each other already; "
                                       "reach with a host ID is for isolated networks.")
                 else:
-                    self.pending_upstream_reach.append((net, where, label, target, port, proto))
+                    self.pending_upstream_reach.append((net, where, label, target, port, proto, host))
             elif zone != "dmz":
-                self.error(where, f"{label}: a LAN host can only reach a host on the upstream network, "
-                                  f"named {net.get('upstream') or '<upstream>'}.<host>. "
+                self.error(where, f"{label}: a LAN host can only reach a host on another network, "
+                                  f"named <network>.<host>: on the upstream ({net.get('upstream') or '<upstream>'}) "
+                                  "or on a network attached to the same transit gateway. "
                                   "Bare names are for DMZ hosts reaching the LAN; LAN hosts already reach the DMZ.")
             else:
                 self.pending_reach.append((net, where, label, target))
@@ -1256,8 +1300,18 @@ class _Checker:
         if path is None:
             self.error(where, f"{label}: hosts on {net['name']} can't reach network {network}. An isolated "
                               f"network's router lets its hosts reach only its upstream "
-                              f"({net.get('upstream')}), with reach:. Isolated networks don't reach each other.")
+                              f"({net.get('upstream')}), with reach:, and the hosts of networks attached to the "
+                              "same transit gateway. Isolated networks don't reach each other otherwise.")
             return
+        if path == "transit" and other.get("type") == "openbao":
+            self.error(where, f"{label}: {target} is an OpenBao. Isolated networks have no business with "
+                              "another network's OpenBao (docs/plans/completed/NETWORK-SECURITY.md, 4.4).")
+            return
+        if path == "transit":
+            problem = self.transit_problem(net, host, network, other)
+            if problem:
+                self.error(where, f"{label}: {problem}")
+                return
         if port is not None and proto == "tcp" and port not in _known_ports(other, self.hosts_by_network.get(network, [])):
             self.warn(where, f"{label}: {target} isn't known to listen on tcp {port}. "
                              "Check the port, or ignore this if its role listens there without a setting.")
@@ -1289,16 +1343,29 @@ class _Checker:
                         f"{_short(entry['host'], h)}: nothing suggests {h['name']} uses it any more. "
                         "Remove the entry.")
 
-    def check_upstream_reach(self, net, where, label, target, port, proto):
+    def shares_transit(self, net, network):
+        """Whether net and the network named are attached to the same
+        transit gateway."""
+        other = self.networks.get(network)
+        mine = (net.get("transit") or {}).get("gateway")
+        return bool(mine) and other is not None and (other.get("transit") or {}).get("gateway") == mine
+
+    def check_upstream_reach(self, net, where, label, target, port, proto, host=None):
         """A reach: entry naming <network>.<host>: a host on this network's
         upstream, not a router or an openbao host. Warns when the port isn't
         one the host is known to listen on, or the router doesn't block the
-        address anyway."""
+        address anyway. A host on a network attached to the same transit
+        gateway goes to check_transit_reach."""
         network, _, name = target.partition(".")
         upstream = net.get("upstream")
+        if network != upstream and self.shares_transit(net, network):
+            self.check_transit_reach(net, where, label, target, port, proto, host)
+            return
         if network != upstream:
             self.error(where, f"{label}: a host ID in reach must name a host on this network's upstream, "
-                              f"{upstream}, not on {network}. Isolated networks don't reach each other.")
+                              f"{upstream}, or on a network attached to the same transit gateway, not on "
+                              f"{network}. Isolated networks don't reach each other otherwise "
+                              "(docs/plans/TRANSIT-GATEWAY.md).")
             return
         hosts = {h.get("name"): h for h in self.hosts_by_network.get(network, [])}
         other = hosts.get(name)
@@ -1325,6 +1392,230 @@ class _Checker:
         if ip is not None and nets and not any(ip in n for n in nets):
             self.warn(where, f"{label}: {other.get('ip')} isn't in the router's blocked_networks, "
                              "so it is reached anyway and this entry changes nothing.")
+
+    def check_transit(self, net, config):
+        """A transit network's attachments and route tables
+        (docs/plans/TRANSIT-GATEWAY.md). Marks each attached network with
+        its gateway, and keeps the file for transit reach: checks when it
+        is sound enough for the route model."""
+        where = net["where"]
+        block = config["network"]
+        sound = True
+        attachments = block.get("attachments", [])
+        if not isinstance(attachments, list):
+            self.error(where, "attachments must be a list.")
+            attachments, sound = [], False
+        tables = block.get("route_tables", [])
+        if not isinstance(tables, list):
+            self.error(where, "route_tables must be a list.")
+            tables, sound = [], False
+        table_names = [t.get("name") for t in tables if isinstance(t, dict)]
+
+        attached, vlans, links = {}, {}, []
+        for entry in attachments:
+            if not isinstance(entry, dict):
+                self.error(where, f"attachment {entry!r} must be a mapping with network, vlan, link and route_table.")
+                sound = False
+                continue
+            name = entry.get("network")
+            label = f"attachment {name}"
+            for key in sorted(set(entry) - TRANSIT_ATTACHMENT_KEYS):
+                self.error(where, f"{label}: unknown setting {key}.")
+                sound = False
+            other = self.networks.get(name) if isinstance(name, str) else None
+            if other is None:
+                self.error(where, f"{label}: network must be a network in networks/, not '{name}'.")
+                sound = False
+                continue
+            if other["type"] != "isolated":
+                self.error(where, f"{label}: only isolated networks attach to a transit gateway, and {name} "
+                                  f"is a {other['type']} network."
+                                  + (" Its hosts reach isolated networks' hosts through their routers' "
+                                     "expose: ports, and are reached with reach: <network>.<host>."
+                                     if other["type"] == "home" else ""))
+                sound = False
+                continue
+            if name in attached:
+                self.error(where, f"{label}: {name} is attached twice.")
+                sound = False
+                continue
+            if other.get("transit"):
+                self.error(where, f"{label}: {name} is already attached to {other['transit']['gateway']}. "
+                                  "A network attaches to one transit gateway at most.")
+                sound = False
+                continue
+            attached[name] = entry
+            vlan = entry.get("vlan")
+            if isinstance(vlan, bool) or not isinstance(vlan, int) or not 2 <= vlan <= 4094:
+                self.error(where, f"{label}: vlan must be a whole number from 2 to 4094, not {vlan!r}.")
+                sound = False
+            elif vlan in vlans:
+                self.error(where, f"{label}: vlan {vlan} is already {vlans[vlan]}'s.")
+                sound = False
+            else:
+                vlans[vlan] = name
+            link = _net(entry.get("link"))
+            if link is None or link.prefixlen != 30:
+                self.error(where, f"{label}: link must be a /30 like 10.255.0.4/30 (host bits zero), for the "
+                                  f"gateway's and the router's addresses, not '{entry.get('link')}'.")
+                sound = False
+            elif net["cidr"] is not None and not link.subnet_of(net["cidr"]):
+                self.error(where, f"{label}: link {link} isn't inside {net['cidr']}, the transit network's cidr.")
+                sound = False
+            else:
+                clash = next((n for other_link, n in links if link.overlaps(other_link)), None)
+                if clash:
+                    self.error(where, f"{label}: link {link} overlaps {clash}'s.")
+                    sound = False
+                links.append((link, name))
+            table = entry.get("route_table")
+            if table not in table_names:
+                self.error(where, f"{label}: route_table must name one of the route_tables "
+                                  f"({', '.join(map(str, table_names)) or 'none'}), not '{table}'.")
+                sound = False
+            propagate = entry.get("propagate", ["lan"])
+            if (not isinstance(propagate, list) or not propagate
+                    or not all(p in ("lan", "dmz") for p in propagate) or len(set(propagate)) != len(propagate)):
+                self.error(where, f"{label}: propagate must be a list of lan and dmz, not {propagate!r}.")
+                sound = False
+            elif "dmz" in propagate and other.get("dmz") is None:
+                self.error(where, f"{label}: propagate names dmz, but {name} has no dmz: block.")
+                sound = False
+
+        def subnets(name, kinds=("lan", "dmz")):
+            other = self.networks[name]
+            found = [other["cidr"]] if "lan" in kinds and other["cidr"] is not None else []
+            if "dmz" in kinds and other.get("dmz") and other["dmz"]["cidr"] is not None:
+                found.append(other["dmz"]["cidr"])
+            return found
+
+        seen_tables = set()
+        for table in tables:
+            if not isinstance(table, dict):
+                self.error(where, f"route table {table!r} must be a mapping with name, and propagations or routes.")
+                sound = False
+                continue
+            name = table.get("name")
+            label = f"route table {name}"
+            for key in sorted(set(table) - TRANSIT_TABLE_KEYS):
+                self.error(where, f"{label}: unknown setting {key}.")
+                sound = False
+            if not isinstance(name, str) or not NAME_RE.match(name):
+                self.error(where, f"{label}: name must be lowercase letters, digits and '-', starting with a letter.")
+                sound = False
+            elif name in seen_tables:
+                self.error(where, f"{label}: two route tables have this name.")
+                sound = False
+            seen_tables.add(name)
+            propagations = table.get("propagations", [])
+            if not isinstance(propagations, list):
+                self.error(where, f"{label}: propagations must be a list of attached networks.")
+                sound = False
+                propagations = []
+            for p in propagations:
+                if p not in attached:
+                    self.error(where, f"{label}: propagations names {p}, which isn't attached here.")
+                    sound = False
+            if len(set(map(str, propagations))) != len(propagations):
+                self.error(where, f"{label}: propagations lists a network twice.")
+                sound = False
+            routes = table.get("routes", [])
+            if not isinstance(routes, list):
+                self.error(where, f"{label}: routes must be a list.")
+                sound = False
+                routes = []
+            prefixes = set()
+            for route in routes:
+                if not isinstance(route, dict):
+                    self.error(where, f"{label}: route {route!r} must be a mapping with cidr, and attachment or "
+                                      "blackhole.")
+                    sound = False
+                    continue
+                cidr = _net(route.get("cidr"))
+                rlabel = f"{label}: route to {route.get('cidr')}"
+                for key in sorted(set(route) - TRANSIT_ROUTE_KEYS):
+                    self.error(where, f"{rlabel}: unknown setting {key}.")
+                    sound = False
+                if cidr is None:
+                    self.error(where, f"{rlabel}: cidr must be an IPv4 network like 10.2.0.0/24 (host bits zero).")
+                    sound = False
+                    continue
+                if cidr in prefixes:
+                    self.error(where, f"{rlabel}: the table has two routes to {cidr}.")
+                    sound = False
+                prefixes.add(cidr)
+                blackhole = route.get("blackhole", False)
+                target = route.get("attachment")
+                if not isinstance(blackhole, bool):
+                    self.error(where, f"{rlabel}: blackhole must be true or false.")
+                    sound = False
+                elif blackhole == ("attachment" in route):
+                    self.error(where, f"{rlabel}: give either attachment (the network it goes to) or "
+                                      "blackhole: true.")
+                    sound = False
+                elif blackhole:
+                    if not any(cidr.subnet_of(s) for n in attached for s in subnets(n)):
+                        self.error(where, f"{rlabel}: a blackhole must be inside an attached network's subnets. "
+                                          "Routes outside them, such as a default route, aren't supported.")
+                        sound = False
+                elif target not in attached:
+                    self.error(where, f"{rlabel}: attachment must name an attached network, not '{target}'.")
+                    sound = False
+                elif not any(cidr.subnet_of(s) for s in subnets(target)):
+                    self.error(where, f"{rlabel}: it must be inside {target}'s subnets "
+                                      f"({', '.join(map(str, subnets(target)))}), since that's where it goes. "
+                                      "Routes outside them, such as a default route, aren't supported.")
+                    sound = False
+
+        associated = {e.get("route_table") for e in attached.values()}
+        for name in table_names:
+            if isinstance(name, str) and name not in associated:
+                self.warn(where, f"route table {name}: no attachment is associated with it, so it routes nothing.")
+
+        for name in attached:
+            self.networks[name]["transit"] = {"gateway": net["name"]}
+        if sound:
+            self.transit_configs[net["name"]] = config
+
+    def transit_problem(self, net, src_host, network, dst_host):
+        """Why the transit gateway net shares with network won't carry a
+        connection from src_host to dst_host and its replies, or "" when it
+        will, or when the gateway's file has errors of its own."""
+        gateway = (net.get("transit") or {}).get("gateway")
+        config = self.transit_configs.get(gateway)
+        src_ip, dst_ip = _addr(src_host.get("ip")), _addr(dst_host.get("ip"))
+        if config is None or src_ip is None or dst_ip is None:
+            return ""
+        path = _transit_module().transit_path(config, self.raw_configs, net["name"], src_ip, network, dst_ip)
+        return path["problem"]
+
+    def check_transit_reach(self, net, where, label, target, port, proto, host):
+        """A reach: entry naming a host on a network attached to the same
+        transit gateway: an existing host, not a router, an OpenBao or a
+        transit gateway, that the gateway's route tables connect to this
+        host both ways."""
+        network, _, name = target.partition(".")
+        hosts = {h.get("name"): h for h in self.hosts_by_network.get(network, [])}
+        other = hosts.get(name)
+        if other is None:
+            self.error(where, f"{label}: {name} isn't a host of network {network}.")
+            return
+        if other.get("type") == "router":
+            self.error(where, f"{label}: {target} is a router; reach names the host that serves the port. "
+                              "Routers take nothing from the transit gateway.")
+            return
+        if other.get("type") == "openbao":
+            self.error(where, f"{label}: {target} is an OpenBao. Isolated networks have no business with "
+                              "another network's OpenBao (docs/plans/completed/NETWORK-SECURITY.md, 4.4); "
+                              "hosts get what they need from it at deploy time.")
+            return
+        problem = self.transit_problem(net, host or {}, network, other)
+        if problem:
+            self.error(where, f"{label}: {problem}")
+            return
+        if port is not None and proto == "tcp" and port not in _known_ports(other, self.hosts_by_network.get(network, [])):
+            self.warn(where, f"{label}: {target} isn't known to listen on tcp {port}. "
+                             "Check the port, or ignore this if its role listens there without a setting.")
 
     def check_proxy_routes(self, net, where, host, kind):
         routes = host.get("proxy")
@@ -1806,12 +2097,14 @@ class _Checker:
         self.pending_ignores = []
         parsed = []
         # Networks first, so hosts can check against any network's settings.
+        self.raw_configs = {item["file"]: item["config"] for item in network_files
+                            if isinstance(item.get("config"), dict)}
         for item in network_files:
             net = self.check_network(item["file"], item["config"])
             if net is not None:
                 parsed.append((net, item["config"]))
         for net, config in parsed:
-            if net["type"] == "isolated" and isinstance(net["upstream"], str):
+            if net["type"] in ("isolated", "transit") and isinstance(net["upstream"], str):
                 upstream = self.networks.get(net["upstream"])
                 if upstream is None:
                     self.error(net["where"], f"upstream '{net['upstream']}' is not a network in networks/.")
@@ -1850,6 +2143,10 @@ class _Checker:
                     self.error(f"host {owner} (network {net['name']})",
                                f"proxy route '{route}' has the same name as host {route}; "
                                "both would be the same DNS name.")
+        self.transit_configs = {}
+        for net, config in parsed:
+            if net["type"] == "transit":
+                self.check_transit(net, config)
         for net, where, label, target in self.pending_reach:
             hosts = {h.get("name"): h for h in self.hosts_by_network.get(net["name"], [])}
             other = hosts.get(target)
@@ -1972,6 +2269,22 @@ def _templates_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+_TRANSIT = []
+
+
+def _transit_module():
+    """transit.py beside this file, loaded as _templates_module loads
+    nixos_templates.py, once."""
+    if not _TRANSIT:
+        import importlib.util
+        path = pathlib.Path(__file__).resolve().parent / "transit.py"
+        spec = importlib.util.spec_from_file_location("nixlab_transit", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _TRANSIT.append(module)
+    return _TRANSIT[0]
 
 
 def template_proxmox_errors(network_configs, vms, templates, allow_unchecked=False):
@@ -2330,6 +2643,37 @@ def network_config_inventory(network_configs):
                      its router's DNS server answers too: the host's full
                      names (<name>.home.arpa and each alias), as in its
                      certificate. Nothing else of the upstream is published.
+      transit        on an isolated network attached to a transit gateway
+                     (docs/plans/TRANSIT-GATEWAY.md), its router's side of
+                     the link, else {}: gateway (the transit network),
+                     gateway_id (its transit_gateway host), bridge, vlan,
+                     link, prefix_length, address (the router's), peer (the
+                     gateway's), route_table, and routes: every other
+                     attached network's subnets, which the router sends to
+                     the gateway, whose tables decide.
+      transit_rules_out
+                     what its hosts may reach through the gateway, from
+                     reach: entries naming a host on an attached network:
+                     {name, src_host, src_ip, src_zone, dst_host (the host
+                     ID), dst_network, dst_ip, dst_zone, proto, port}
+      transit_rules_in
+                     what hosts on other attached networks may reach here:
+                     {name, src_host (the host ID), src_network, src_ip,
+                     dst_host, dst_ip, dst_zone, proto, port}
+      transit_dns_records
+                     {names, ip} for each host its transit rules reach, for
+                     its router's DNS server, as upstream_dns_records
+      attachments    on a transit network, its attachments: {network,
+                     router_id, vlan, link, prefix_length, interface (the
+                     gateway's, tgw<vlan>), address (the gateway's), peer
+                     (the router's), route_table, kernel_table, subnets
+                     (every subnet of the network, the only sources the
+                     gateway accepts from it)}; [] elsewhere
+      route_tables   on a transit network, {name, kernel_table,
+                     associations, propagations, routes}, routes being
+                     transit_effective_routes'; [] elsewhere
+      transit_gateway_id
+                     on a transit network, its transit_gateway host's ID
       vpn            its router's WireGuard VPN, or {}: cidr, prefix_length,
                      address (the router's), port, endpoint, peers
                      ({name, ip, public_key}; public_key "" means the deploy
@@ -2354,14 +2698,16 @@ def network_config_inventory(network_configs):
         cidr = ipaddress.IPv4Network(str(net["cidr"]))
         router = next((h["name"] for h in config.get("hosts") or [] if h["type"] == "router"), "")
         proxy = next((h["name"] for h in config.get("hosts") or [] if h["type"] == "proxy"), "")
+        tgw = next((h["name"] for h in config.get("hosts") or [] if h["type"] == TRANSIT_GATEWAY), "")
         networks[name] = {
             "name": name,
             "type": net["type"],
             "bridge": net["bridge"],
             "cidr": str(cidr),
             "prefix_length": cidr.prefixlen,
-            "gateway": str(net["gateway"]),
-            "nameserver": str(net["nameserver"]),
+            # A transit network has neither: only its gateway VM is on it.
+            "gateway": str(net.get("gateway") or ""),
+            "nameserver": str(net.get("nameserver") or ""),
             "upstream": net.get("upstream", ""),
             "dhcp": net.get("dhcp") or {},
             "router": router,
@@ -2379,6 +2725,13 @@ def network_config_inventory(network_configs):
             "dmz_rules": [],
             "upstream_rules": [],
             "upstream_dns_records": [],
+            "transit": {},
+            "transit_rules_out": [],
+            "transit_rules_in": [],
+            "transit_dns_records": [],
+            "attachments": [],
+            "route_tables": [],
+            "transit_gateway_id": host_id(name, tgw) if tgw else "",
             "security": _resolve_security(
                 name, net.get("security"),
                 next((h["name"] for h in config.get("hosts") or [] if h["type"] == "openbao"), None)),
@@ -2425,7 +2778,7 @@ def network_config_inventory(network_configs):
         if net["type"] != "isolated":
             continue
         upstream_hosts = (network_configs.get(net["upstream"]) or {}).get("hosts") or []
-        net["upstream_rules"] = _upstream_rules(config["hosts"], upstream_hosts)
+        net["upstream_rules"] = _upstream_rules(config["hosts"], upstream_hosts, net["upstream"])
         by_name = {h["name"]: h for h in upstream_hosts}
         for dst in dict.fromkeys(r["dst_host"] for r in net["upstream_rules"]):
             h = by_name[dst.partition(".")[2]]
@@ -2439,13 +2792,16 @@ def network_config_inventory(network_configs):
             if port not in entry["ports"]:
                 entry["ports"].append(port)
 
+    _transit_inventory(network_configs, networks)
+
     hosts = {}
     for name, config in network_configs.items():
         net = networks[name]
         for h in config.get("hosts") or []:
             is_router = h["type"] == "router"
+            is_tgw = h["type"] == TRANSIT_GATEWAY
             zone = _zone(h)
-            attach_net = networks[net["upstream"]] if is_router else net
+            attach_net = networks[net["upstream"]] if is_router or is_tgw else net
             # Where net0 sits: the bridge's settings, for the host's zone.
             segment = net["dmz"] if zone == "dmz" else attach_net
             disk = h.get("data_disk")
@@ -2481,9 +2837,7 @@ def network_config_inventory(network_configs):
                     "nameserver": segment["nameserver"],
                     "via_router": attach_net["router_id"] if attach_net["type"] == "isolated" else "",
                 },
-                "nics": (([{"interface": "net1", "bridge": net["bridge"]}]
-                          + ([{"interface": "net2", "bridge": net["dmz"]["bridge"]}] if net["dmz"] else []))
-                         if is_router else []),
+                "nics": _nics(net, is_router, is_tgw),
                 "expose": _expose_entries(h),
                 # From app-settings/<network>/<host>.yaml, and the option
                 # its type merges them into ("" when it takes none).
@@ -2519,6 +2873,94 @@ def network_config_inventory(network_configs):
         if e["blocked"]:
             hosts[e["from"]]["deploy_blocked"].append(e["blocked"])
     return inventory
+
+
+def _nics(net, is_router, is_tgw):
+    """A host's extra network cards. A router's LAN card (net1), its DMZ
+    card (net2) when the network has a DMZ, and its transit card (net3,
+    tagged with the attachment's vlan) when the network is attached to a
+    transit gateway. A transit gateway's one trunk card (net1), carrying
+    every attachment's vlan."""
+    if is_router:
+        return ([{"interface": "net1", "bridge": net["bridge"]}]
+                + ([{"interface": "net2", "bridge": net["dmz"]["bridge"]}] if net["dmz"] else [])
+                + ([{"interface": "net3", "bridge": net["transit"]["bridge"], "tag": net["transit"]["vlan"]}]
+                   if net["transit"] else []))
+    if is_tgw:
+        return [{"interface": "net1", "bridge": net["bridge"],
+                 "trunks": [a["vlan"] for a in net["attachments"]]}]
+    return []
+
+
+def _transit_inventory(network_configs, networks):
+    """Fills in the transit keys of network_config_inventory's networks:
+    each transit network's attachments and route tables, each attached
+    network's transit link and routes, and the transit rules and DNS
+    records from reach: entries naming hosts on attached networks."""
+    transit = _transit_module()
+    for name, config in network_configs.items():
+        net = networks[name]
+        if net["type"] != "transit":
+            continue
+        block = config["network"]
+        effective = transit.transit_effective_routes(config, network_configs)
+        kernel = transit.transit_kernel_tables(config)
+        attachments = block.get("attachments") or []
+        for a in attachments:
+            link = ipaddress.IPv4Network(str(a["link"]))
+            gw_address, router_address = (str(ip) for ip in link.hosts())
+            other = networks[a["network"]]
+            subnets = [cidr for _, cidr in transit.transit_attachment_subnets(network_configs, a["network"])]
+            routes = [cidr for b in attachments if b["network"] != a["network"]
+                      for _, cidr in transit.transit_attachment_subnets(network_configs, b["network"])]
+            net["attachments"].append({
+                "network": a["network"], "router_id": other["router_id"], "vlan": int(a["vlan"]),
+                "link": str(link), "prefix_length": link.prefixlen, "interface": f"tgw{int(a['vlan'])}",
+                "address": gw_address, "peer": router_address, "route_table": a["route_table"],
+                "kernel_table": kernel[a["route_table"]], "subnets": subnets})
+            other["transit"] = {
+                "gateway": name, "gateway_id": net["transit_gateway_id"], "bridge": net["bridge"],
+                "vlan": int(a["vlan"]), "link": str(link), "prefix_length": link.prefixlen,
+                "address": router_address, "peer": gw_address, "route_table": a["route_table"],
+                "routes": routes}
+        for t in block.get("route_tables") or []:
+            net["route_tables"].append({
+                "name": t["name"], "kernel_table": kernel[t["name"]],
+                "associations": [a["network"] for a in attachments if a["route_table"] == t["name"]],
+                "propagations": list(t.get("propagations") or []),
+                "routes": effective[t["name"]]})
+    for name, config in network_configs.items():
+        net = networks[name]
+        if not net["transit"]:
+            continue
+        seen = set()
+        for h in config.get("hosts") or []:
+            for e in h.get("reach") or []:
+                network, _, dst_name = str(e["host"]).partition(".")
+                if not dst_name or network == net["upstream"]:
+                    continue
+                dst_net = networks.get(network)
+                if not dst_net or dst_net["transit"].get("gateway") != net["transit"]["gateway"]:
+                    continue
+                proto, port = e.get("proto", "tcp"), int(e["port"])
+                key = (h["name"], e["host"], proto, port)
+                if key in seen:
+                    continue
+                seen.add(key)
+                dst = next(d for d in network_configs[network]["hosts"] if d["name"] == dst_name)
+                net["transit_rules_out"].append({
+                    "name": f"{h['name']} to {e['host']} {proto}/{port}",
+                    "src_host": h["name"], "src_ip": str(h["ip"]), "src_zone": _zone(h),
+                    "dst_host": e["host"], "dst_network": network, "dst_ip": str(dst["ip"]),
+                    "dst_zone": _zone(dst), "proto": proto, "port": port})
+                dst_net["transit_rules_in"].append({
+                    "name": f"{host_id(name, h['name'])} to {dst_name} {proto}/{port}",
+                    "src_host": host_id(name, h["name"]), "src_network": name, "src_ip": str(h["ip"]),
+                    "dst_host": dst_name, "dst_ip": str(dst["ip"]), "dst_zone": _zone(dst),
+                    "proto": proto, "port": port})
+                if not any(r["ip"] == str(dst["ip"]) for r in net["transit_dns_records"]):
+                    net["transit_dns_records"].append({"names": [f"{dst_name}.{dst_net['domain']}"],
+                                                       "ip": str(dst["ip"])})
 
 
 def _vpn(vpn, net, wan_ip):
@@ -2584,14 +3026,16 @@ def _dmz_rules(net, hosts):
     return rules
 
 
-def _upstream_rules(hosts, upstream_hosts):
+def _upstream_rules(hosts, upstream_hosts, upstream):
     """What a network's hosts may reach on its upstream: each host's reach:
-    entries naming <upstream>.<host>, in host order. Duplicates are dropped."""
+    entries naming <upstream>.<host>, in host order. Duplicates are dropped.
+    Entries naming another network's host go through a transit gateway
+    (_transit_inventory)."""
     by_name = {h["name"]: h for h in upstream_hosts}
     rules, seen = [], set()
     for h in hosts:
         for e in h.get("reach") or []:
-            if "." not in str(e["host"]):
+            if str(e["host"]).partition(".")[0] != upstream or "." not in str(e["host"]):
                 continue
             proto, port = e.get("proto", "tcp"), int(e["port"])
             key = (h["name"], e["host"], proto, port)
@@ -2627,6 +3071,11 @@ def host_client_networks(vm, inventory):
     for r in vm.get("reached_from") or []:
         if r["wan_ip"] and f"{r['wan_ip']}/32" not in cidrs:
             cidrs.append(f"{r['wan_ip']}/32")
+    # Hosts on other networks whose reach: entries name it through a
+    # transit gateway: nothing is NATed, so they arrive as themselves.
+    for r in net.get("transit_rules_in") or []:
+        if r["dst_host"] == vm["name"] and f"{r['src_ip']}/32" not in cidrs:
+            cidrs.append(f"{r['src_ip']}/32")
     # Hosts on home networks that use it from another network: they
     # connect with their own address, directly or through a port forward.
     # (Uses from isolated networks arrive as their router's wan_ip, above.)
@@ -2856,7 +3305,14 @@ def _use_path(src_net, src_zone, dst_net, dst_zone, dst_is_router):
     if src_net["name"] == dst_net["name"]:
         return "reach" if src_zone == "dmz" and dst_zone == "lan" and not dst_is_router else "open"
     if src_net["type"] == "isolated":
-        return "reach" if dst_net["name"] == src_net["upstream"] else None
+        if dst_net["name"] == src_net["upstream"]:
+            return "reach"
+        gateway = (src_net.get("transit") or {}).get("gateway")
+        if gateway and (dst_net.get("transit") or {}).get("gateway") == gateway and not dst_is_router:
+            return "transit"
+        return None
+    if src_net["type"] == "transit" or dst_net["type"] == "transit":
+        return None
     if dst_net["type"] == "home" or dst_is_router:
         return "open"
     return "expose"
@@ -2878,6 +3334,15 @@ def _use_opening(src, dst, use):
     port_text = port if port is not None else "<port>"
     lead = f"host {src['name']} (network {src['network']['name']}): uses {use['host']} ({what})"
     tail = f" Deploying {src['name']} stops until then."
+    if path == "transit":
+        if any(r["src_host"] == src["name"] and r["dst_host"] == dst["id"] and fits(r["port"], r["proto"])
+               for r in src["network"]["transit_rules_out"]):
+            return "transit", ""
+        router = src["network"]["router_id"]
+        proto_text = "" if proto == "tcp" else f", proto: {proto}"
+        return "", (f"{lead} through transit gateway {src['network']['transit']['gateway']}, which {router} "
+                    f"drops. Add {{host: {dst['id']}, port: {port_text}{proto_text}}} to its reach:, then redeploy "
+                    f"{router} and {dst['network']['router_id']}.{tail}")
     if path == "reach":
         same = src["network"]["name"] == dst["network"]["name"]
         rules, target = ((src["network"]["dmz_rules"], dst["name"]) if same
@@ -3707,7 +4172,7 @@ def blocked_targets(vm, inventory, proxmox_ip=""):
     if proxmox_ip:
         targets.append({"name": "the Proxmox web interface", "host": proxmox_ip, "port": 8006})
     for other in inventory["networks"].values():
-        if other["name"] not in (net["name"], net["upstream"]):
+        if other["name"] not in (net["name"], net["upstream"]) and other["type"] != "transit":
             targets.append({"name": f"{other['name']}'s gateway", "host": other["gateway"], "port": 53})
             if other.get("dmz"):
                 targets.append({"name": f"{other['name']}'s DMZ gateway", "host": other["dmz"]["gateway"],

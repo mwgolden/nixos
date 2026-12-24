@@ -15,7 +15,10 @@ This plan adds a **transit gateway**, modelled on AWS Transit Gateway:
 
 Approved 2026-12-23, taking the recommended option of each decision in [section 3](#3-decisions). A transit network holds only its `transit_gateway`: shared services go on an ordinary isolated network that is attached like any other.
 
-- [ ] Phase 1: schema, route model and validation
+- [x] Phase 1: schema, route model and validation. `plugins/filter/transit.py` (effective routes, lookup, both-way path), `check_transit` and `check_transit_reach` in `network_config.py`, the transit `uses:` path, and the inventory's `transit`, `transit_rules_out`/`_in`, `transit_dns_records`, `attachments`, `route_tables` and the routers' `net3` and gateway's trunk cards. 55 tests in `tests/test_transit.py` on fixtures in `tests/fixtures/transit/` (kept apart so the other fixture tests don't change). Changed from the text below while building it:
+  - The gateway's `ip` is its management address on the upstream, and it has no `wan_ip`. A transit network has `upstream` (the home network that card is on) and may have `security` (for administrators' SSH certificates). It still has no `gateway`, `nameserver`, `dhcp`, `dmz` or `reserved`.
+  - VPN ranges were already in the overlap check across every network, so nothing was added for them.
+  - `transit_gateway` isn't in `HOST_TYPES` yet: the validator accepts it on its own until phase 2 adds its role, schema and docs, which the host-types tests require of every type.
 - [ ] Phase 2: the transit gateway host type and its bridge
 - [ ] Phase 3: spoke routers
 - [ ] Phase 4: deploy, destroy and checks
@@ -35,6 +38,8 @@ network:
   bridge: vmbr20
   # Link subnets: each attachment's /30 comes from this range.
   cidr: 10.255.0.0/24
+  # The home network the gateway's management card is on.
+  upstream: home
 
   attachments:
     - network: lab
@@ -69,8 +74,9 @@ hosts:
   - name: tgw
     type: transit_gateway
     vm_id: 120
-    # Management only: Ansible's SSH. Nothing is forwarded to or from this card.
-    wan_ip: 192.168.1.20
+    # Its address on upstream, for management only: Ansible's SSH. Nothing
+    # is forwarded to or from this card.
+    ip: 192.168.1.20
 ```
 
 ```yaml
