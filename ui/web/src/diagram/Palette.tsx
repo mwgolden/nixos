@@ -8,8 +8,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type DiagramModel, type Overview, type Schemas } from "../api";
-import type { Json } from "../forms";
-import { itemLabel, lanHosts, newName, newVmId, suggestIp, targetsFor, transitTargets, upstreamTargets, type DropForm, type PaletteItem, type Target } from "./drop";
+import { Chips, type Json } from "../forms";
+import { itemLabel, lanHosts, newName, newVmId, sourceTargets, splitSources, suggestIp, targetsFor, transitTargets, upstreamTargets, type DropForm, type PaletteItem, type Target } from "./drop";
 import { paletteIcon, type Icon } from "./icons";
 
 /** An icon as HTML, 16 × 16: a glyph stroked in the map's colour, or a brand icon (each mode's, when it has two). */
@@ -110,7 +110,7 @@ export function DropDialog({ item, target, model, data, schemas, onSubmit, onClo
   const [form, setForm] = useState<DropForm>((): DropForm =>
     item.kind === "vm" ? { name: newName(data, item.type), vm_id: newVmId(data, schemas), ip: suggestion.ip, size_gb: needsDisk ? 20 : "", storage: "local-lvm" }
       : item.kind === "route" ? { name: "", port: "", external: false }
-      : item.kind === "forward" ? { port: "", wan_port: "", proto: "tcp", name: "" }
+      : item.kind === "forward" ? { port: "", wan_port: "", proto: "tcp", name: "", from: "" }
       : item.kind === "reach" ? { host: lanHosts(data)[0] ?? "", port: "", proto: "tcp" }
       : { host: "", port: "", proto: "tcp" });
   // Upstream access: the upstream network's hosts, from the overview.
@@ -118,7 +118,7 @@ export function DropDialog({ item, target, model, data, schemas, onSubmit, onClo
   const [overview, setOverview] = useState<Overview | null>(null);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   useEffect(() => {
-    if (item.kind !== "upstream_reach" && item.kind !== "transit_reach") return;
+    if (item.kind !== "upstream_reach" && item.kind !== "transit_reach" && item.kind !== "forward") return;
     api.networks().then(setOverview).catch((e) => setOverviewError(e.message));
   }, [item.kind]);
   // Transit access: hosts on the networks attached to the same gateway.
@@ -177,6 +177,11 @@ export function DropDialog({ item, target, model, data, schemas, onSubmit, onClo
           {field("wan_port", "Port on the router", <small className="muted">Empty: the same port.</small>, { inputMode: "numeric" })}
           <label>Protocol<select value={String(form.proto)} onChange={set("proto")}><option>tcp</option><option>udp</option></select></label>
           {field("name", "Name", <small className="muted">Needed when the host has more than one.</small>)}
+          <SourcesField value={String(form.from ?? "")} onChange={(from) => setForm((f) => ({ ...f, from }))}
+                        upstream={upstream} hosts={sourceTargets(overview, upstream)}
+                        note={overviewError ? `Couldn't list ${upstream}'s hosts: ${overviewError}.`
+                          : upstreamNet && !upstreamNet.valid ? `${upstream}'s file has errors, so its hosts aren't listed.`
+                          : !overview ? "Loading its hosts…" : ""} />
         </>}
         {item.kind === "upstream_reach" && <>
           {reachable.length > 0 ? (
@@ -230,5 +235,38 @@ export function DropDialog({ item, target, model, data, schemas, onSubmit, onClo
         </div>
       </form>
     </dialog>
+  );
+}
+
+/** A port forward's from: as chips, each a host ID on the upstream (picked
+ * from its hosts) or a typed address or subnet. Kept as one string of
+ * sources separated by spaces, which changesFor splits. Empty: anyone. */
+function SourcesField({ value, onChange, upstream, hosts, note }: {
+  value: string;
+  onChange: (value: string) => void;
+  upstream: string;
+  hosts: { id: string; label: string }[];
+  note: string; // why the hosts aren't listed, or ""
+}) {
+  const sources = splitSources(value);
+  const add = (source: string) => onChange([...new Set([...sources, ...splitSources(source)])].join(" "));
+  const left = hosts.filter((h) => !sources.includes(h.id));
+  return (
+    <div className="drop-sources">
+      <label htmlFor="forward-from">Only from</label>
+      <Chips id="forward-from" name="Only from" value={sources} placeholder={["anyone"]} onAdd={add}
+             onRemove={(i) => onChange(sources.filter((_, j) => j !== i).join(" "))} />
+      {left.length > 0 && (
+        <select value="" onChange={(e) => { if (e.target.value) add(e.target.value); }} aria-label={`Add a host on ${upstream}`}>
+          <option value="">Add a host on {upstream}…</option>
+          {left.map((h) => <option key={h.id} value={h.id}>{h.label}</option>)}
+        </select>
+      )}
+      <small className="muted">
+        {sources.length === 0 ? `Empty: anyone on ${upstream || "the upstream"} can use it. ` : ""}
+        Pick hosts, or type an address or subnet such as 192.168.1.50 or 192.168.1.64/28. The router drops
+        connections from anything else. {note}
+      </small>
+    </div>
   );
 }

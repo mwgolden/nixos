@@ -13,7 +13,7 @@ In progress on `feature/expose-from`. The recommended choice was taken for each 
 - [x] Phase 1: schema, validation and inventory
 - [x] Phase 2: router
 - [x] Phase 3: checks, client networks and diagrams (client networks were done in phase 1)
-- [ ] Phase 4: web UI
+- [x] Phase 4: web UI
 - [ ] Phase 5: docs
 - [ ] Phase 6: live, on the test network
 

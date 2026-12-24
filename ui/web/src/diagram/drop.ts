@@ -130,6 +130,9 @@ export function changesFor(item: PaletteItem, target: Target, form: DropForm, da
     if (form.wan_port) entry.wan_port = Number(form.wan_port);
     if (form.proto && form.proto !== "tcp") entry.proto = form.proto;
     if (form.name) entry.name = form.name;
+    // Only from these sources; none means anyone (docs/plans/EXPOSE-FROM.md).
+    const from = splitSources(form.from);
+    if (from.length) entry.from = from;
     return [{ op: "append", path: at("expose"), value: entry }];
   }
   // DMZ access names a LAN host; upstream and transit access a host ID, <network>.<host>.
@@ -139,6 +142,19 @@ export function changesFor(item: PaletteItem, target: Target, form: DropForm, da
   // Across a transit gateway the host depends on the other, so the use is recorded with the rule.
   if (item.kind === "transit_reach") changes.push({ op: "append", path: at("uses"), value: { ...entry } });
   return changes;
+}
+
+/** A port forward's sources as the form keeps them: one string, separated by spaces or commas. */
+export const splitSources = (value: unknown): string[] =>
+  [...new Set(String(value ?? "").split(/[\s,]+/).filter((s) => s !== ""))];
+
+/** Hosts of the upstream network a port forward's from: may name, as host
+ * IDs: any host but a router. From the overview. */
+export function sourceTargets(overview: Overview | null, upstream: string): { id: string; label: string }[] {
+  const net = overview?.networks.find((n) => n.name === upstream);
+  return (net?.hosts ?? [])
+    .filter((h) => typeof h.name === "string" && h.type !== "router")
+    .map((h) => ({ id: `${upstream}.${h.name}`, label: `${h.name} (${h.type}, ${h.ip})` }));
 }
 
 /** Hosts of the upstream network a reach: entry may name, as host IDs: not

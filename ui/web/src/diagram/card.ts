@@ -66,11 +66,17 @@ const afterType = (line: string) => line.slice(line.lastIndexOf(", ") + 2);
 const present = (lines: string[]) => lines.filter((l) => l.trim() !== "");
 const IFACE = /^(WAN|LAN|DMZ|TRANSIT) /;
 
+/** A limited forward's sources, short: ", from home.ws and 1 more"; "" for anyone. */
+export function sourcesText(from: string[]): string {
+  if (from.length === 0) return "";
+  return `, from ${from[0]}${from.length > 1 ? ` and ${from.length - 1} more` : ""}`;
+}
+
 /** A service as its tile shows it. */
 export function tileOf(s: DiagramService): ServiceTile {
   const base = { kind: s.kind, name: s.name, tag: `${s.proto} ${s.port}`, proto: s.proto, port: s.port };
   if (s.kind === "route") return { ...base, sub: `${s.fqdn}${s.external ? "" : " (internal)"}` };
-  if (s.kind === "forward") return { ...base, sub: `forwarded from WAN :${s.wan_port}` };
+  if (s.kind === "forward") return { ...base, sub: `forwarded from WAN :${s.wan_port}${sourcesText(s.from ?? [])}` };
   return { ...base, sub: `DMZ access from ${s.from}` };
 }
 
