@@ -299,7 +299,7 @@
   loop_control:
     label: "{{ item.name }}"
 
-# Forwards limited with from: (docs/plans/EXPOSE-FROM.md). The table is
+# Forwards limited with from: (docs/plans/completed/EXPOSE-FROM.md). The table is
 # there only when at least one is.
 - name: Read the rules that limit port forwards
   ansible.builtin.command:

@@ -203,7 +203,7 @@ Validation warns, without stopping, about a host that is published but still on 
 
 ### Limiting a port forward
 
-Without `from:`, a port forward can be used by anything that reaches the router's WAN address: every device on the home LAN, and the internet too if the home router forwards the port. `from:` limits it to the sources it lists ([docs/plans/EXPOSE-FROM.md](../docs/plans/EXPOSE-FROM.md)):
+Without `from:`, a port forward can be used by anything that reaches the router's WAN address: every device on the home LAN, and the internet too if the home router forwards the port. `from:` limits it to the sources it lists ([docs/plans/completed/EXPOSE-FROM.md](../docs/plans/completed/EXPOSE-FROM.md)):
 
 ```yaml
   - name: postgres

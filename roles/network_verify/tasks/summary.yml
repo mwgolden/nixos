@@ -40,7 +40,7 @@
   changed_when: false
   loop: "{{ nixlab | unforwarded_ports(network_verify_network, verify_listening) }}"
 
-# Forwards limited with from: (docs/plans/EXPOSE-FROM.md): from here,
+# Forwards limited with from: (docs/plans/completed/EXPOSE-FROM.md): from here,
 # each should answer if this machine is one of its sources, and time out
 # if it isn't. Only TCP can be tried.
 - name: Find this machine's address towards the router

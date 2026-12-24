@@ -68,7 +68,7 @@
                                                         network_config_ui_ip) }}
   vars:
     # The UI machine's address, so a forward limited with from: that leaves
-    # it out is pointed out (docs/plans/EXPOSE-FROM.md).
+    # it out is pointed out (docs/plans/completed/EXPOSE-FROM.md).
     network_config_ui_ip: >-
       {{ ((lookup('file', playbook_dir ~ '/../ui-host/settings.yaml', errors='ignore') or '{}')
           | from_yaml or {}).get('ip', '') }}

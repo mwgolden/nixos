@@ -130,7 +130,7 @@ export function changesFor(item: PaletteItem, target: Target, form: DropForm, da
     if (form.wan_port) entry.wan_port = Number(form.wan_port);
     if (form.proto && form.proto !== "tcp") entry.proto = form.proto;
     if (form.name) entry.name = form.name;
-    // Only from these sources; none means anyone (docs/plans/EXPOSE-FROM.md).
+    // Only from these sources; none means anyone (docs/plans/completed/EXPOSE-FROM.md).
     const from = splitSources(form.from);
     if (from.length) entry.from = from;
     return [{ op: "append", path: at("expose"), value: entry }];

@@ -1,4 +1,4 @@
-// Limiting a port forward with from: (docs/plans/EXPOSE-FROM.md): the
+// Limiting a port forward with from: (docs/plans/completed/EXPOSE-FROM.md): the
 // palette's Only from sources, the expose: entry they make, and the tile.
 
 import { describe, expect, it } from "vitest";

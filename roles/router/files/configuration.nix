@@ -62,7 +62,7 @@ let
     iifname "${transit}" oifname "${if rule.zone == "dmz" then dmz else lan}" ip saddr ${rule.srcAddress} ip daddr ${rule.dstAddress} ${rule.proto} dport ${toString rule.port} accept comment "transit in: ${rule.name}"
   '') vars.transitRulesIn;
   blocked = lib.concatStringsSep ", " vars.blockedNetworks;
-  # Port forwards limited with from: (docs/plans/EXPOSE-FROM.md). A new
+  # Port forwards limited with from: (docs/plans/completed/EXPOSE-FROM.md). A new
   # connection to one from any other source is dropped before the NAT
   # module's DNAT, while its destination is still the WAN port.
   limitedForwards = lib.filter (forward: (forward.from or [ ]) != [ ]) vars.portForwards;

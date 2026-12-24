@@ -575,7 +575,7 @@ def network_domain(net):
 def _expose_from(sources, upstream_hosts=()):
     """An expose: entry's from: as subnets: host IDs (<upstream>.<host>)
     resolved to <ip>/32, addresses to /32, sorted by address, without
-    duplicates. [] means anyone (docs/plans/EXPOSE-FROM.md)."""
+    duplicates. [] means anyone (docs/plans/completed/EXPOSE-FROM.md)."""
     by_name = {h.get("name"): h for h in upstream_hosts or []}
     nets = set()
     for source in sources or []:
@@ -1175,7 +1175,7 @@ class _Checker:
 
     def check_expose_from(self, net, where, label, sources):
         """from: on an expose: entry: a non-empty list of host IDs on the
-        upstream, addresses and subnets (docs/plans/EXPOSE-FROM.md). Host
+        upstream, addresses and subnets (docs/plans/completed/EXPOSE-FROM.md). Host
         IDs, and what needs the router's wan_ip and the upstream's cidr,
         are checked in run()."""
         if not isinstance(sources, list) or not sources:
@@ -3204,7 +3204,7 @@ def host_client_networks(vm, inventory):
         cidrs.append(net["vpn"]["cidr"])
     if vm.get("expose") and net["type"] == "isolated" and net["upstream"] in inventory["networks"]:
         # Narrowed to the from: sources when every entry has them
-        # (docs/plans/EXPOSE-FROM.md, decision 6).
+        # (docs/plans/completed/EXPOSE-FROM.md, decision 6).
         if all(e.get("from") for e in vm["expose"]):
             for source in sorted({s for e in vm["expose"] for s in e["from"]},
                                  key=lambda c: ipaddress.IPv4Network(c).network_address):

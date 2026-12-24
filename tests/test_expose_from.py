@@ -1,4 +1,4 @@
-"""Tests for from: on expose: entries (docs/plans/EXPOSE-FROM.md):
+"""Tests for from: on expose: entries (docs/plans/completed/EXPOSE-FROM.md):
 validation, the inventory's from, client networks, the router's
 configuration and the diagrams.
 
