@@ -42,6 +42,25 @@ Besides the steps every host goes through, it:
 
 On the VM, `sudo k3s kubectl get nodes`. The admin kubeconfig, `/etc/rancher/k3s/k3s.yaml`, is root's only.
 
+## Using the cluster
+
+[playbooks/k3s-kubeconfig.yaml](../../playbooks/k3s-kubeconfig.yaml) fetches the admin kubeconfig to this machine, to `~/.kube/<network>-<first server>.yaml`, readable only by you:
+
+```bash
+source proxmox/.env
+ansible-playbook playbooks/k3s-kubeconfig.yaml -e network=lab -e host=k3s-1
+KUBECONFIG=~/.kube/lab-k3s-1.yaml kubectl get nodes
+```
+
+It is the cluster's admin, so it's never kept in the repository or the network files. On a home network it points at the first server's address. On an isolated network it points at the router's port forward of the API, which the first server needs, limited to the machines that run kubectl:
+
+```yaml
+    expose:
+      - {port: 6443, from: [home.ws, 192.168.1.50]}
+```
+
+Validation warns about the forward without `from:`. The API's certificate names the server's address and names, and the router's address when the API is forwarded. Hosts on other networks reach it with `reach:` through a transit gateway or from an upstream, like any port; `-e api_address=<address>[:<port>]` points the kubeconfig there.
+
 ## Application settings
 
 Keys of k3s's `config.yaml`, its command-line flags without the dashes, go in `app-settings/<network>/<host>.yaml` ([networks/README.md](../../networks/README.md#application-settings)):

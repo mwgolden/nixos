@@ -87,6 +87,17 @@ What stays a file, on purpose: `<openbao>-init.json` (it unlocks OpenBao, so it 
 
 Destroying the openbao host deletes every secret in it: any host whose `.env` file you deleted after the import then has no secrets anywhere. Destroying a host leaves its `<network>/<host>` secret, as it leaves the file. Moving a host to another network, or renaming a network, means its secrets are looked up in the new network's store, as with files; see [MOVING-HOSTS.md](../docs/MOVING-HOSTS.md#secrets-are-found-by-name).
 
+## Secrets another host reads
+
+Some hosts' deploys read another host's secrets, on the same network, because their network file ties them together ([docs/plans/HOST-SECRETS-SHARING.md](../docs/plans/HOST-SECRETS-SHARING.md)):
+
+| Host | Reads | Why |
+|---|---|---|
+| gitea_runner | its gitea's `GITEA_ADMIN_USER` and `GITEA_ADMIN_PASSWORD` | to get a registration token |
+| k3s_agent | its cluster's first server's `K3S_AGENT_TOKEN` | to join the cluster |
+
+Nothing is made for the reader, so the host it reads must be deployed first; deploys put it first anyway. A secret changed on the host that's read only reaches the readers on their next deploy, and the host's deploy names them when it sees the change. Secrets are never read across networks: a host on another network that needs a credential gets its own copy, put in its own network's store by hand.
+
 ## On the home core
 
 The UI machine holds this folder and runs every deploy, so the files above are made there. Home's hosts keep their secrets in `home.openbao` (`home/<host>`), and their `.env` files are only a way to put values in.

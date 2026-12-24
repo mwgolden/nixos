@@ -3733,6 +3733,20 @@ def host_cluster(inventory, hid):
             "addresses": [hosts[n]["ip"] for n in nodes]}
 
 
+# host_relations sources whose host reads its target's secrets in its
+# deploy (docs/plans/HOST-SECRETS-SHARING.md, story 1): a gitea_runner its
+# gitea's admin login, a cluster's nodes their first node's.
+SECRET_READING_SOURCES = ("runner", "cluster")
+
+
+def host_secrets_readers(inventory, hid, relations=None):
+    """The host IDs whose deploys read hid's secrets: the hosts to redeploy
+    when hid's secrets change, sorted. A cluster's first node is read by
+    its other nodes, a gitea by its runners."""
+    relations = host_relations(inventory) if relations is None else relations
+    return sorted({e["from"] for e in relations if e["to"] == hid and e["source"] in SECRET_READING_SOURCES})
+
+
 def cluster_addresses(inventory, hid, kinds=None, without_self=False):
     """The addresses of the nodes of a host's cluster, optionally only
     those of the given types and without the host's own: for firewall
@@ -4859,6 +4873,7 @@ class FilterModule:
             "host_relations": host_relations,
             "host_cluster": host_cluster,
             "cluster_addresses": cluster_addresses,
+            "host_secrets_readers": host_secrets_readers,
             "host_relations_suggested": host_relations_suggested,
             "network_secrets_store": network_secrets_store,
             "network_security": network_security,

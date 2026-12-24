@@ -17,6 +17,11 @@
     group: root
     mode: "0700"
 
+- name: Look for join tokens from an earlier deploy
+  ansible.builtin.stat:
+    path: "{{ k3s_token_file }}"
+  register: k3s_server_tokens_before
+
 # Before the switch, so k3s finds them on its first start. A cluster keeps
 # the tokens it was made with: changing them later doesn't change the
 # cluster's (see README.md).
@@ -32,7 +37,16 @@
     - {dest: "{{ k3s_agent_token_file }}", value: "{{ k3s_agent_token }}"}
   loop_control:
     label: "{{ item.dest }}"
+  register: k3s_server_tokens
   no_log: true
+
+# Agents and joining servers read the tokens in their own deploys.
+- name: Say which nodes to redeploy for new tokens
+  ansible.builtin.include_role:
+    name: host_secrets
+    tasks_from: readers
+  vars:
+    host_secrets_readers_changed: "{{ k3s_server_tokens.changed and k3s_server_tokens_before.stat.exists }}"
 
 - name: Install the k3s configuration
   ansible.builtin.template:

@@ -12,6 +12,9 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] F2 ports open only to some sources: `nixos_base_source_firewall`, `tasks_from: source-firewall`, `source_firewall_lines` ([tests/test_source_firewall.py](../../tests/test_source_firewall.py))
   - [x] F3 family roles: `roles/k3s_common/` rendered by each k3s role and by check-eval
   - [x] K1.2 a single k3s server: `plugins/filter/k3s.py`, `roles/k3s_common/templates/k3s.nix.j2`, the server's tasks and application settings. Evaluates against both templates' nixpkgs; the listening ports are checked live in K1.6
+  - [x] H1 reading another host's secrets: `host_secrets_readers`, `host_secrets`' `tasks_from: readers`, docs ([tests/test_host_secrets_sharing.py](../../tests/test_host_secrets_sharing.py))
+  - [x] K1.3 k3s agents: join with the first server's agent token and check themselves with their own node credentials. The pod-to-pod check across nodes is part of K1.6's live test
+  - [x] K1.4 API access: `playbooks/k3s-kubeconfig.yaml`, `k3s_api_address`, `k3s_kubeconfig`
 - [ ] M2 k3s, high availability (F4, F5)
 - [ ] M3 Jupyter, one hub (F6, F7)
 - [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)

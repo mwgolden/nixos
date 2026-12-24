@@ -157,7 +157,7 @@ On the home core it runs on the UI machine. On a workstation, run it from this c
 | `playbooks/validate-network.yaml` | Checks the network files, and checks them against Proxmox |
 | `plugins/filter/`, `tests/`  | Network file checks and their tests: `.venv/bin/python -m unittest discover -s tests` |
 | `roles/`                     | One role per host type (its NixOS configuration and service setup), plus shared roles: creating and removing VMs, reading the network files, finding a VM and switching it to its network. See [roles/README.md](roles/README.md) |
-| `playbooks/`                 | `deploy-network.yaml`, `deploy-host.yaml`, `destroy-network.yaml`, `destroy-host.yaml`, `validate-network.yaml`, `verify-network.yaml`, `diagram-network.yaml`, `postgres-users.yaml`, `ui-host.yaml`, and `openbao-backup.yaml`, `openbao-check.yaml` and `openbao-restore.yaml` |
+| `playbooks/`                 | `deploy-network.yaml`, `deploy-host.yaml`, `destroy-network.yaml`, `destroy-host.yaml`, `validate-network.yaml`, `verify-network.yaml`, `diagram-network.yaml`, `postgres-users.yaml`, `k3s-kubeconfig.yaml`, `ui-host.yaml`, and `openbao-backup.yaml`, `openbao-check.yaml` and `openbao-restore.yaml` |
 | `secrets/`                   | Host passwords and keys, gitignored. See [secrets/README.md](secrets/README.md) |
 | `scripts/ssh-cert`           | Gets SSH certificates from an OpenBao SSH user CA. See [roles/openbao/README.md](roles/openbao/README.md#ssh-certificates) |
 | `docs/`                      | [ARCHITECTURE.md](docs/ARCHITECTURE.md), the design and its decisions; [MIGRATING-TO-HOME-CORE.md](docs/MIGRATING-TO-HOME-CORE.md) and [MOVING-HOSTS.md](docs/MOVING-HOSTS.md); and [plans/](docs/plans/) for changes to it |

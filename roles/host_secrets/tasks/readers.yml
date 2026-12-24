@@ -1,0 +1,16 @@
+# Says which hosts to redeploy after a host's secrets changed: those whose
+# deploys read them (the host_secrets_readers filter,
+# docs/plans/HOST-SECRETS-SHARING.md, story 1). A role includes it after
+# writing its secrets to its VM, with host_secrets_readers_changed true when
+# they changed there and weren't new. It changes nothing itself.
+
+- name: Say which hosts read these secrets
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }}'s secrets changed, and
+      {{ readers | map('regex_replace', '^' ~ vm.network.name ~ '\.', '') | join(', ') }}
+      read them in their deploys. Redeploy them too, or they keep the old values.
+  vars:
+    readers: "{{ nixlab | host_secrets_readers(vm.id) }}"
+  changed_when: true
+  when: host_secrets_readers_changed | default(false) | bool and readers | length > 0

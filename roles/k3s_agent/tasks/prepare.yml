@@ -1,10 +1,31 @@
 # Checks the k3s_agent host before anything changes. Runs on localhost
-# from roles/host_deploy.
+# from roles/host_deploy. Facts it sets land on the VM's inventory entry,
+# where configure.yml and verify.yml use them.
 
-# The type is being built (docs/plans/NEW-ROLES-DEVELOPMENT.md, M1): its
-# network-file side is done, its VM side isn't yet.
-- name: Refuse to deploy until the role is finished
-  ansible.builtin.fail:
-    msg: >-
-      k3s_agent hosts can be planned in network files, but the role that
-      deploys them isn't finished yet (docs/plans/K3S.md, story 1.3).
+# An agent joins with its first server's agent token: the first server's
+# secrets, on this network (docs/plans/HOST-SECRETS-SHARING.md, story 1).
+# Nothing is made for the agent itself.
+- name: Read the agent token from {{ k3s.first_name }}
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ k3s.first_name }}"
+    host_secrets_missing_hint: >-
+      An agent joins with its first server's agent token. Deploy
+      {{ k3s.first_name }} first; its deploy makes the token.
+
+- name: Note the agent token
+  ansible.builtin.set_fact:
+    k3s_agent_token: "{{ dotenv_values.K3S_AGENT_TOKEN | default('') }}"
+    k3s_agent_token_where: "{{ host_secrets_where }}"
+  no_log: true
+
+- name: Check the agent token
+  ansible.builtin.assert:
+    that:
+      - k3s_agent_token is match('^[A-Za-z0-9]{32,}$')
+    fail_msg: >-
+      K3S_AGENT_TOKEN in {{ k3s_agent_token_where }} must be at least 32
+      letters and digits. Deploy {{ k3s.first_name }}, which makes it.
+    quiet: true
+  no_log: true

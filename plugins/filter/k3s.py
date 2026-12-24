@@ -104,6 +104,60 @@ def k3s_node(inventory, hid):
     }
 
 
+def k3s_api_address(inventory, hid, override=""):
+    """Where this machine reaches a k3s cluster's API, for a kubeconfig:
+    {url, how, covered}. hid is any node of the cluster. override, an
+    address or address:port, wins (a VPN, a transit reach). Otherwise a
+    home network's first server is reached directly, and an isolated
+    network's through its router's port forward of the API port. url is ""
+    when there is no way: an isolated network without that forward.
+    covered says whether the API's certificate names that address."""
+    node = k3s_node(inventory, hid)
+    hosts = inventory["hosts"]
+    first = hosts[_first_id(inventory, hid)]
+    port = node["api_port"]
+    san = k3s_node(inventory, first["id"])["tls_san"]
+    if override:
+        address, _, given = str(override).partition(":")
+        url, how = f"https://{address}:{given or port}", "as given"
+    elif first["network"]["type"] != "isolated":
+        address, url, how = first["ip"], f"https://{first['ip']}:{port}", "directly"
+    else:
+        forward = next((e for e in first.get("expose") or [] if e.get("port") == port), None)
+        if forward is None:
+            return {"url": "", "how": "", "covered": False}
+        address = first["network"]["router_wan_ip"]
+        url, how = f"https://{address}:{forward['wan_port']}", "through the router's port forward"
+    return {"url": url, "how": how, "covered": address in san}
+
+
+def _first_id(inventory, hid):
+    cluster = _nc().host_cluster(inventory, hid)
+    if cluster is None:
+        raise ValueError(f"{hid} isn't in a k3s cluster.")
+    return cluster["first"]
+
+
+def k3s_kubeconfig(text, url, name):
+    """k3s's admin kubeconfig (/etc/rancher/k3s/k3s.yaml) for use from
+    another machine: its server is url, and its cluster, user and context,
+    all "default" in k3s's file, are called name, so several clusters'
+    files can be used together (KUBECONFIG=a:b)."""
+    import yaml
+
+    config = yaml.safe_load(text)
+    if not isinstance(config, dict) or not config.get("clusters") or not config.get("users"):
+        raise ValueError("that isn't a kubeconfig with a cluster and a user.")
+    for entry in config["clusters"]:
+        entry["name"] = name
+        entry["cluster"]["server"] = url
+    for entry in config["users"]:
+        entry["name"] = name
+    config["contexts"] = [{"name": name, "context": {"cluster": name, "user": name}}]
+    config["current-context"] = name
+    return yaml.safe_dump(config, default_flow_style=False, sort_keys=False)
+
+
 class FilterModule:
     def filters(self):
-        return {"k3s_node": k3s_node}
+        return {"k3s_node": k3s_node, "k3s_api_address": k3s_api_address, "k3s_kubeconfig": k3s_kubeconfig}

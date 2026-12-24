@@ -1,6 +1,11 @@
-# Checks the k3s agent once it's deployed. Runs on localhost from
-# roles/host_deploy. Filled in by docs/plans/K3S.md, story 1.3.
+# Says where the k3s agent's cluster is. Runs on localhost from
+# roles/host_deploy. configure.yml already saw the node join and be ready;
+# its only port, the kubelet's, takes connections from the cluster's
+# servers alone, so there's nothing more to try from here.
 
-- name: Note what isn't checked yet
+- name: Show where the agent's cluster is
   ansible.builtin.debug:
-    msg: "k3s_agent's checks come with docs/plans/K3S.md, story 1.3."
+    msg: >-
+      {{ vm.name }} runs pods for {{ k3s.first_name }}'s cluster
+      ({{ k3s.server_url }}). On {{ k3s.first_name }},
+      sudo k3s kubectl get nodes lists it.

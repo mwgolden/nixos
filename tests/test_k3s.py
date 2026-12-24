@@ -5,7 +5,9 @@ k3s has. The rules every cluster shares are in test_clusters.py.
     .venv/bin/python -m unittest discover -s tests
 """
 
+import os
 import pathlib
+import subprocess
 import sys
 import unittest
 
@@ -225,6 +227,85 @@ class Template(Base):
         self.assertIn('tokenFile = "/etc/nixlab/k3s/agent-token";', text)
         for absent in ("agentTokenFile", "allowedTCPPorts", "cluster-cidr", "disable ="):
             self.assertNotIn(absent, text)
+
+
+KUBECONFIG = """apiVersion: v1
+clusters:
+- cluster:
+    certificate-authority-data: Q0E=
+    server: https://127.0.0.1:6443
+  name: default
+contexts:
+- context:
+    cluster: default
+    user: default
+  name: default
+current-context: default
+kind: Config
+preferences: {}
+users:
+- name: default
+  user:
+    client-certificate-data: Q0VSVA==
+    client-key-data: S0VZ
+"""
+
+
+class ApiAccess(Base):
+    """K1.4: where this machine reaches the API, and the kubeconfig for it."""
+
+    def address(self, hid, override=""):
+        return k3s_filter.k3s_api_address(nc.network_config_inventory(self.configs), hid, override)
+
+    def test_home_directly(self):
+        self.cluster(network="home")
+        self.assertEqual(self.address("home.k3s-a1"),
+                         {"url": "https://192.168.1.30:6443", "how": "directly", "covered": True})
+
+    def test_isolated_through_the_forward(self):
+        self.cluster(expose=[{"port": 6443, "wan_port": 16443, "from": ["192.168.1.50"]}])
+        self.assertEqual(self.address("lab.k3s-1"), {"url": "https://192.168.1.13:16443",
+                                                     "how": "through the router's port forward", "covered": True})
+
+    def test_isolated_without_a_forward(self):
+        self.cluster()
+        self.assertEqual(self.address("lab.k3s-1")["url"], "")
+
+    def test_given(self):
+        self.cluster()
+        self.assertEqual(self.address("lab.k3s-1", "10.1.0.30"),
+                         {"url": "https://10.1.0.30:6443", "how": "as given", "covered": True})
+        self.assertFalse(self.address("lab.k3s-1", "10.200.0.1:443")["covered"])
+
+    def test_reach_to_the_api_from_an_isolated_network(self):
+        """A lab host (its postgres) may reach a home cluster's API, a port k3s_server is known to listen on."""
+        self.cluster(network="home", server_settings={"api_port": 7443})
+        web = next(h for h in self.configs["lab"]["hosts"] if h["type"] == "postgres")
+        web["reach"] = [{"host": "home.k3s-1", "port": 7443}]
+        web["uses"] = [{"host": "home.k3s-1", "port": 7443, "why": "kubectl"}]
+        self.assertEqual(self.errors(), [])
+        self.assertFalse([w for w in self.warnings() if "k3s-1" in w and "7443" in w])
+
+    def test_kubeconfig(self):
+        import yaml
+        out = yaml.safe_load(k3s_filter.k3s_kubeconfig(KUBECONFIG, "https://192.168.1.13:16443", "lab-k3s-1"))
+        self.assertEqual(out["clusters"], [{"cluster": {"certificate-authority-data": "Q0E=",
+                                                        "server": "https://192.168.1.13:16443"}, "name": "lab-k3s-1"}])
+        self.assertEqual(out["users"][0]["name"], "lab-k3s-1")
+        self.assertEqual(out["users"][0]["user"]["client-key-data"], "S0VZ")
+        self.assertEqual(out["contexts"], [{"name": "lab-k3s-1", "context": {"cluster": "lab-k3s-1", "user": "lab-k3s-1"}}])
+        self.assertEqual(out["current-context"], "lab-k3s-1")
+        with self.assertRaises(ValueError):
+            k3s_filter.k3s_kubeconfig("kind: Config\n", "https://x", "y")
+
+    @unittest.skipUnless((pathlib.Path(ROOT) / ".venv" / "bin" / "ansible-playbook").exists(), "needs .venv with Ansible")
+    def test_playbook_parses(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_"))}
+        result = subprocess.run([str(pathlib.Path(ROOT) / ".venv" / "bin" / "ansible-playbook"), "--syntax-check",
+                                 "playbooks/k3s-kubeconfig.yaml", "-e", "network=x", "-e", "host=y"],
+                                cwd=ROOT, env=dict(env, ANSIBLE_CONFIG=str(pathlib.Path(ROOT) / "ansible.cfg")),
+                                capture_output=True, text=True, timeout=300)
+        self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-2000:])
 
 
 if __name__ == "__main__":
