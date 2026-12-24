@@ -382,5 +382,19 @@ class NetworkVerify(unittest.TestCase):
         self.assertEqual(self.report("", "open"), [])
 
 
+
+class RoleRouterIp(unittest.TestCase):
+    """Roles whose verify shows the forward from home name router_ip, so
+    their defaults must define it (the webserver's didn't; phase 6)."""
+
+    def test_defined(self):
+        for verify in sorted((ROOT / "roles").glob("*/tasks/verify.yml")):
+            role = verify.parent.parent
+            if role.name == "router" or "router_ip" not in verify.read_text():
+                continue
+            with self.subTest(role=role.name):
+                self.assertIn("\nrouter_ip:", (role / "defaults" / "main.yml").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

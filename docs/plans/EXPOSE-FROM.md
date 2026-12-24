@@ -8,14 +8,22 @@ The [transit gateway](TRANSIT-GATEWAY.md) gives isolated networks per-host, per-
 
 ## Progress
 
-In progress on `feature/expose-from`. The recommended choice was taken for each decision in [section 3](#3-decisions).
+Done on `feature/expose-from`. The recommended choice was taken for each decision in [section 3](#3-decisions).
 
 - [x] Phase 1: schema, validation and inventory
 - [x] Phase 2: router
 - [x] Phase 3: checks, client networks and diagrams (client networks were done in phase 1)
 - [x] Phase 4: web UI
 - [x] Phase 5: docs
-- [ ] Phase 6: live, on the test network
+- [x] Phase 6: live, on the test network (2026-12-23), deployed from the workstation (192.168.1.114, not a managed host): `test` (VMs 901–903) with `test-web` exposing port 80 as the router's 8080, `from: [home.ws]`. Checked:
+  - Validation warned that the forward leaves out the UI machine's address (192.168.1.2).
+  - The router's deploy found the rule in `inet expose-from`, and its verify reported the forward "limited to 192.168.1.19/32; this machine, 192.168.1.114, isn't one, so it times out, as it should".
+  - By hand: from `home.ws`, `http://192.168.1.90:8080/` gave 200; from the workstation it timed out. The rule's counter went from 5 (the deploy's own check) to 10 (the workstation's SYN retries), and not for `home.ws`.
+  - `verify-network -e network=test` passed.
+  - With `from:` removed and the router redeployed, the deploy found no `expose-from` table, as it should, and both machines got 200.
+  - The network was destroyed, bridges included, and its file deleted.
+
+  Fixed while doing it: the webserver role's verify used `router_ip` without defining it, so a webserver with an `expose:` of port 80 failed its deploy (before this plan too). It is defined now, the message names a limited forward's sources, and `tests/test_expose_from.py` checks every role whose verify uses `router_ip` defines it.
 
 ## 1. Target
 
