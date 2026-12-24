@@ -86,7 +86,7 @@ Deploy the router before anything else on its network: every other VM there is r
 3. Adds net1 on the bridge, and checks the card shows up as `ens19`. With a [DMZ](#dmz), it also creates the DMZ bridge and adds net2 on it as `ens20`.
 4. Switches to the configuration. A live switch doesn't add the LAN address on its own, because NixOS only sets it when `ens19` appears, and `ens19` has been there since boot. The deploy starts that step (`network-addresses-ens19.service`) itself.
 5. Checks the LAN address, IP forwarding, dnsmasq, every DNS name, the blocking rule, each port forward and the VPN, and that the router reaches the upstream DNS servers over TCP. It doesn't use ping, because the home network drops outbound ping.
-6. Tries each TCP port forward from your machine, and writes the VPN's client files.
+6. Tries each TCP port forward from your machine (a limited one that doesn't list it should time out), and writes the VPN's client files.
 
 [proxmox/scripts/isolated-bridge.yaml](../../proxmox/scripts/isolated-bridge.yaml) creates a bridge on its own, if you want one before any router.
 
@@ -311,6 +311,7 @@ A port forward makes a service on a LAN VM, such as a website, reachable from th
         # wan_port: 15432   # the port on the router; defaults to port
         # proto: udp        # defaults to tcp
         # name: db          # needed when a host exposes more than one port
+        # from: [home.ws, 192.168.1.50, 192.168.1.64/28]   # only these may use it
 ```
 
 Then redeploy the router, which builds its forwards from every host's `expose:` entries:
@@ -320,7 +321,7 @@ source proxmox/.env
 ansible-playbook playbooks/deploy-host.yaml -e network=lab -e host=router
 ```
 
-The router is updated in place. Then each TCP forward is tried from your machine and the result is reported. A forward only answers once the service on the VM is running, so "not answering" usually means the VM or its service isn't up yet. UDP forwards can't be tested this way and are only listed.
+The router is updated in place. Then each TCP forward is tried from your machine and the result is reported. A forward only answers once the service on the VM is running, so "not answering" usually means the VM or its service isn't up yet. UDP forwards can't be tested this way and are only listed. A [limited forward](#limiting-a-forward) that doesn't list your machine is expected to time out, and is reported as such; if it answers, the deploy fails.
 
 An [external proxy route](../proxy/README.md#external-routes) on the network also forwards the router's TCP 443 and 80 to the proxy, without any `expose:` entry.
 
@@ -347,6 +348,20 @@ To see the forwards that are in place, on the router:
 sudo nft list chain ip nixos-nat pre
 ```
 
+### Limiting a forward
+
+`from:` on an `expose:` entry lets only those sources use the forward: host IDs on the upstream, addresses and subnets ([networks/README.md](../../networks/README.md#limiting-a-port-forward)). The router renders each as a subnet in `router-vars.nix` (`from = [ "192.168.1.19/32" ];`), and drops a new connection to the forward's WAN port from anything else, before the NAT module's DNAT. The drops are in a table of their own, `inet expose-from`: a filter chain on `prerouting` at priority `dstnat - 10`, just before `nixos-nat`'s. They can't go in the forward chain, whose `ct status dnat accept` lets every forwarded connection through before any rule added there. Replies and established connections are untouched.
+
+The table is there only when at least one forward is limited; without any, the ruleset is as it was. The deploy checks each limited forward's rule is in the table, and that there is no table when none is.
+
+To see the rules, and how many connections each has turned away, on the router:
+
+```bash
+sudo nft list table inet expose-from
+```
+
+A dropped connection times out, and the host never sees it.
+
 ## Firewall commands
 
 The firewall is nftables, generated from `files/configuration.nix`. Run these on the router (`ssh admin@192.168.1.13`).
@@ -359,6 +374,7 @@ sudo nft list table inet nixos-fw                # the firewall
 sudo nft list chain inet nixos-fw input-allow    # what may reach the router itself
 sudo nft list chain inet nixos-fw forward-allow  # what may pass through the router
 sudo nft list table ip nixos-nat                 # NAT (masquerade, port forwards)
+sudo nft list table inet expose-from             # drops for port forwards limited with from:
 ```
 
 Each chain lists its rules in order, and the first one that matches decides. The `input` and `forward` chains accept replies to existing connections first, and send new connections to `input-allow` or `forward-allow`. Anything those don't accept is dropped.

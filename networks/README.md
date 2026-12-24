@@ -64,7 +64,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `cores` | no | CPU cores, 1 to 64 and no more than the Proxmox node has. Not set: the VM keeps what it has; a new VM gets its template's (`cores` in `site/templates.yaml`, else the settings', 2). |
 | `memory_mb` | no | Memory in MB, 512 to 262144. Not set: the VM keeps what it has; a new VM gets its template's (`memory_mb` in `site/templates.yaml`, else the settings', 4096). |
 | `data_disk` | postgres, gitea, garage, nats, openbao, monitoring; optional for gitea_runner | `size_gb` and `storage`. It can grow but never shrink. |
-| `expose` | no, isolated networks only | Ports forwarded to this host from its router's WAN address. Each entry has `port` (on the host), and optionally `wan_port` (on the router, defaults to `port`), `proto` (`tcp` or `udp`, defaults to `tcp`) and `name` (needed when a host has more than one). Redeploy the router after changing these. |
+| `expose` | no, isolated networks only | Ports forwarded to this host from its router's WAN address. Each entry has `port` (on the host), and optionally `wan_port` (on the router, defaults to `port`), `proto` (`tcp` or `udp`, defaults to `tcp`), `name` (needed when a host has more than one) and `from`, the only sources that may use it: host IDs on the upstream (`home.ws`), addresses and subnets. Without `from`, anyone that reaches the router's WAN address may. Redeploy the router after changing these. See [Limiting a port forward](#limiting-a-port-forward). |
 | `proxy` | no | Web services on this host for the network's `proxy` host to serve over HTTPS. Each entry has `name`, one DNS label, served as `<name>.<domain>`, and `port`, the port on this host. `external: true` also publishes it through the router's TCP 443 and 80 (isolated networks only; off by default). Needs a host of type `proxy` on the same network. See [roles/proxy](../roles/proxy/README.md). |
 | `settings` | no | Settings for this host type. The defaults are in the host type's role, and [schema/](schema/) lists each type's settings with their types. The application's own configuration, such as gitea's `app.ini`, goes in its [application settings](#application-settings) instead. |
 
@@ -201,7 +201,30 @@ Validation warns, without stopping, about a host that is published but still on 
 
 `expose:` replaces the router's old `settings.port_forwards`. Each router port can be forwarded to only one host, and TCP 22 on the router can't be used: it is the router's own SSH.
 
-Postgres's `settings.allowed_networks` takes network names as well as subnets. Left unset, it is the host's own network, plus the upstream network when the host has `expose:` entries.
+### Limiting a port forward
+
+Without `from:`, a port forward can be used by anything that reaches the router's WAN address: every device on the home LAN, and the internet too if the home router forwards the port. `from:` limits it to the sources it lists ([docs/plans/EXPOSE-FROM.md](../docs/plans/EXPOSE-FROM.md)):
+
+```yaml
+  - name: postgres
+    type: postgres
+    ip: 10.1.0.12
+    expose:
+      - port: 5432
+        from:
+          - home.ws              # a host on the upstream network, by host ID
+          - 192.168.1.50         # an address: a laptop this project doesn't manage
+          - 192.168.1.64/28      # or a subnet
+      - port: 9187               # no from: anyone on home
+```
+
+The router drops a new connection to a limited forward from any other source, before it is forwarded, so it times out and never reaches the host. A host ID follows the host's address: redeploy the router when it changes. `from:` limits addresses, as a LAN firewall does; it doesn't authenticate anyone.
+
+Validation refuses a `from` that isn't a non-empty list or lists a source twice; a host ID that isn't a host on this network's upstream, or is a router; an address or subnet that doesn't parse, or a subnet with host bits set; and a source that covers the router's own `wan_ip`. It warns about a source outside the upstream's subnet (it works only if something routes it to the router, and is usually a typo), and, when `ui-host/settings.yaml` gives the UI machine's address, about a limited forward that leaves it out, since the deploy's checks run from there and can then only see it time out.
+
+External proxy routes' forwards (443 and 80 to the proxy) are always open: an external route is meant to be public.
+
+Postgres's `settings.allowed_networks` takes network names as well as subnets. Left unset, it is the host's own network, plus the upstream network when the host has `expose:` entries, or only their `from:` sources when every entry has them.
 
 ## Transit networks
 
@@ -402,7 +425,7 @@ Validation rejects, among other things: an `instance` that isn't an `openbao` ho
 
 | What | From |
 |---|---|
-| The router's port forwards | `expose:` on the network's hosts |
+| The router's port forwards, and the drops that limit them to their sources | `expose:` on the network's hosts, and their `from:` |
 | The router's DNS records | Every host on the network, under `domain`, plus each proxy route at the proxy's address |
 | The proxy's sites | `proxy:` on the network's hosts |
 | Postgres password logins | `settings.allowed_networks`, or the networks that can reach the host, including DMZ hosts with a DMZ rule to it, the routers of isolated networks whose upstream rules name it, hosts whose transit rules name it, and home hosts on other networks whose `uses:` name it |
@@ -418,7 +441,7 @@ Validation rejects, among other things: an `instance` that isn't an `openbao` ho
 
 Checked in the files, by [plugins/filter/network_config.py](../plugins/filter/network_config.py):
 
-- Every setting above, including `expose:`, `proxy:`, `domain`, `dmz`, `zone`, `reach:` and `uses:` (its target exists and isn't the host itself, and a rule could open the way to it).
+- Every setting above, including `expose:` (and its `from:`, as in [Limiting a port forward](#limiting-a-port-forward)), `proxy:`, `domain`, `dmz`, `zone`, `reach:` and `uses:` (its target exists and isn't the host itself, and a rule could open the way to it).
 - A DMZ's bridge and subnet are unique like a network's, and each host's `ip` is in its zone's subnet.
 - A network with `proxy:` routes has exactly one `proxy` host, and no route has a host's name.
 - A network's `security:` block, as in [Security](#security).

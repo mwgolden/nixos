@@ -14,7 +14,7 @@ In progress on `feature/expose-from`. The recommended choice was taken for each 
 - [x] Phase 2: router
 - [x] Phase 3: checks, client networks and diagrams (client networks were done in phase 1)
 - [x] Phase 4: web UI
-- [ ] Phase 5: docs
+- [x] Phase 5: docs
 - [ ] Phase 6: live, on the test network
 
 ## 1. Target
@@ -123,7 +123,7 @@ The server needs nothing new: the preview and the diagram model already run vali
    - from another home host, it times out
    - the router's `expose-from` counter went up for the second one only
    - `verify-network` passes from this machine
-   - removing `from:` and redeploying the router lets the second host in again, and the `expose-from` table is empty
+   - removing `from:` and redeploying the router lets the second host in again, and the `expose-from` table is gone (the router has it only while a forward is limited)
 
    Never use agent-developer or VMs 301–310.
 
