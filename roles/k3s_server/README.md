@@ -44,6 +44,10 @@ For a cluster that keeps working when a server is down, give it three servers (o
 - **Ports.** etcd's 2379 and 2380 are open only to the other servers.
 - **Agents** connect to the first server's address when they join, then keep a list of every server and use whichever answers.
 
+## Removing nodes
+
+`destroy-host` drains a server or agent (its pods move to the other nodes), deletes it from Kubernetes, and only then deletes its VM; a server's etcd member goes with it. If that fails, nothing is deleted, unless `-e force=true`. The first server is refused while other nodes join or attach to it: destroy them first, or pass `-e force=true` and the cluster goes with it. Remove the host from the network file too, or the next deploy creates it again; a cluster that goes from three servers to two is refused there, so remove or add a server to keep an odd number.
+
 
 Validation stops before anything changes if:
 

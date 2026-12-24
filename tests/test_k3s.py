@@ -298,6 +298,29 @@ class Servers(Base):
         self.assertEqual(nc.host_secrets_readers(inv, "lab.k3s-1"), ["lab.k3s-2", "lab.k3s-3", "lab.k3s-a1"])
 
 
+class Removing(unittest.TestCase):
+    """K2.3: both roles take a node out of its cluster before destroy-host deletes it."""
+
+    def test_both_roles_use_the_shared_steps(self):
+        import yaml
+        for role in ("k3s_server", "k3s_agent"):
+            tasks = yaml.safe_load((pathlib.Path(ROOT) / "roles" / role / "tasks" / "before-destroy.yml").read_text())
+            self.assertEqual(tasks[0]["ansible.builtin.include_role"], {"name": "k3s_common", "tasks_from": "before-destroy"})
+
+    def test_drains_then_deletes_on_the_first_server(self):
+        import yaml
+        tasks = yaml.safe_load((pathlib.Path(ROOT) / "roles" / "k3s_common" / "tasks" / "before-destroy.yml").read_text())
+        block = next(t for t in tasks if "block" in t)["block"]
+        cmds = [t["ansible.builtin.command"]["cmd"] for t in block if "ansible.builtin.command" in t]
+        self.assertIn("get node", cmds[0])
+        self.assertIn("drain", cmds[1])
+        self.assertIn("--ignore-daemonsets", cmds[1])
+        self.assertIn("delete node", cmds[2])
+        for t in block:
+            if "ansible.builtin.command" in t:
+                self.assertEqual(t["delegate_to"], "{{ k3s_destroy_first }}")
+
+
 KUBECONFIG = """apiVersion: v1
 clusters:
 - cluster:

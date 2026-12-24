@@ -1,0 +1,7 @@
+# Before destroy-host deletes the VM: drain the node and remove it from
+# its cluster. Shared by the k3s roles (roles/k3s_common).
+
+- name: Take the node out of its cluster
+  ansible.builtin.include_role:
+    name: k3s_common
+    tasks_from: before-destroy
