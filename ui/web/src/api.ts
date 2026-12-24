@@ -178,7 +178,7 @@ export interface DiagramNode {
 /** What reaches a host: a proxy route to it, a port forward to it, or DMZ access to it. */
 export type DiagramService =
   | { kind: "route"; name: string; proto: string; port: number; fqdn: string; external: boolean }
-  | { kind: "forward"; name: string; proto: string; port: number; wan_port: number }
+  | { kind: "forward"; name: string; proto: string; port: number; wan_port: number; from?: string[] } // from: its sources as the file names them; empty for anyone
   | { kind: "reach"; name: string; proto: string; port: number | string; from: string };
 
 /** A VM's size as its network file sets it; null where it keeps its own (its template's). */

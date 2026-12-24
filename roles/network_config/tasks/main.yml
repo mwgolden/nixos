@@ -64,7 +64,14 @@
   ansible.builtin.set_fact:
     network_config_warnings: >-
       {{ network_config_files | network_config_warnings(nixlab_templates, nixlab_site.template_build.address,
-                                                        network_config_app_settings, nixlab_scratch_vm_ids) }}
+                                                        network_config_app_settings, nixlab_scratch_vm_ids,
+                                                        network_config_ui_ip) }}
+  vars:
+    # The UI machine's address, so a forward limited with from: that leaves
+    # it out is pointed out (docs/plans/completed/EXPOSE-FROM.md).
+    network_config_ui_ip: >-
+      {{ ((lookup('file', playbook_dir ~ '/../ui-host/settings.yaml', errors='ignore') or '{}')
+          | from_yaml or {}).get('ip', '') }}
 
 - name: Show likely mistakes in the network files
   ansible.builtin.debug:

@@ -858,6 +858,10 @@ pre.run-log:focus-visible { outline: 2px solid var(--accent); }
 .g-mark.mark-blocked text { fill: var(--bad); }
 dialog.drop-dialog { max-width: 440px; }
 dialog.drop-dialog label small { display: block; margin-top: 2px; }
+/* A port forward's sources (Palette.tsx's SourcesField): chips, then a picker of the upstream's hosts. */
+dialog.drop-dialog .drop-sources { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
+dialog.drop-dialog .drop-sources > label { margin-top: 0; }
+dialog.drop-dialog .drop-sources small { display: block; }
 dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6px 8px; font: inherit; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
 @media (max-width: 900px) {
   .palette { flex-basis: auto; width: auto; max-height: none; min-height: 0; border-right: 1px solid var(--border); border-bottom: 0; border-radius: 10px 10px 0 0; }

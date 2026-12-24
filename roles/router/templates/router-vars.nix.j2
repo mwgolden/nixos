@@ -161,6 +161,8 @@
       wanPort = {{ forward.wan_port | int }};
       lanAddress = "{{ forward.lan_ip }}";
       lanPort = {{ forward.lan_port | int }};
+      # Sources that may use it; empty for anyone (expose: from:).
+      from = [ {% for source in forward.from | default([]) %}"{{ source }}" {% endfor %}];
     }
 {% endfor %}
   ];

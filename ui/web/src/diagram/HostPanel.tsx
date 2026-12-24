@@ -187,6 +187,9 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
 }
 
 /** The tabs drawn from the draft: the host's settings, its application settings and its dependencies. */
+// Hosts whose open port forwards get a hint to limit them with from:.
+const LIMIT_HINT_TYPES = new Set(["postgres", "openbao"]);
+
 function Settings({ tab, name, draft, canEdit, model, hostId, network, appPending, appApplied, relations, suggestions }: {
   tab: Exclude<Tab, "history" | "yaml">;
   name: string; draft: Draft; canEdit: boolean; model: DiagramModel; hostId: string; network: string;
@@ -239,6 +242,9 @@ function Settings({ tab, name, draft, canEdit, model, hostId, network, appPendin
     .filter((n) => n?.kind === "transit_host")
     .map((n) => n!.network!))];
   const gateway = model.nodes.find((n) => n.kind === "transit")?.network;
+  // Port forwards to it that anyone on the upstream can use (no from:).
+  const upstream = typeof state.data?.network?.upstream === "string" ? state.data.network.upstream : "";
+  const openForwards = (node?.services ?? []).flatMap((s) => s.kind === "forward" && !(s.from ?? []).length ? [s] : []);
   return (
     <>
       {problems.length > 0 && <ul className="inline-messages error">{problems.map((m, i) => <li key={i}>{m}</li>)}</ul>}
@@ -260,6 +266,15 @@ function Settings({ tab, name, draft, canEdit, model, hostId, network, appPendin
             </li>
           ))}
         </ul>
+      )}
+      {openForwards.length > 0 && (
+        <p className="muted small">
+          {openForwards.map((f) => `${f.name} (${f.proto} :${f.wan_port})`).join(", ")}: anyone on {upstream || "the upstream"} can
+          use {openForwards.length === 1 ? "this port forward" : "these port forwards"}.
+          {LIMIT_HINT_TYPES.has(type) && <> Limit {openForwards.length === 1 ? "it" : "them"} to the machines
+            that need {type === "postgres" ? "the database" : "OpenBao"} with <code>from:</code> on the <code>expose:</code> entry,
+            in the YAML tab.</>}
+        </p>
       )}
       {reachedFrom.length > 0 && (
         <div className="notice">

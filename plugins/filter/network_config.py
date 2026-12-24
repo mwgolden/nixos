@@ -95,7 +95,7 @@ USES_IGNORE_KEYS = {"host", "why"}
 # Settings that list who may connect to a host, not whom it connects to.
 # host_relations_suggested reads them the other way round.
 CLIENT_SETTINGS = {"postgres": "allowed_networks", "openbao": "admin_sources"}
-EXPOSE_KEYS = {"name", "proto", "port", "wan_port"}
+EXPOSE_KEYS = {"name", "proto", "port", "wan_port", "from"}
 PROXY_KEYS = {"name", "port", "external"}
 # Router ports forwarded to the proxy when a route on its network is external.
 EXTERNAL_PROXY_PORTS = (("https", 443), ("http", 80))
@@ -572,8 +572,28 @@ def network_domain(net):
     return net.get("domain") or f"{net['name']}.{DEFAULT_DOMAIN_SUFFIX}"
 
 
-def _expose_entries(host):
-    """A host's expose: entries with the defaults filled in."""
+def _expose_from(sources, upstream_hosts=()):
+    """An expose: entry's from: as subnets: host IDs (<upstream>.<host>)
+    resolved to <ip>/32, addresses to /32, sorted by address, without
+    duplicates. [] means anyone (docs/plans/completed/EXPOSE-FROM.md)."""
+    by_name = {h.get("name"): h for h in upstream_hosts or []}
+    nets = set()
+    for source in sources or []:
+        text = str(source)
+        if "/" not in text and _addr(text) is None:
+            host = by_name.get(text.partition(".")[2])
+            if host is None:
+                continue
+            text = str(host.get("ip"))
+        net = _net(text if "/" in text else f"{text}/32")
+        if net is not None:
+            nets.add(net)
+    return [str(n) for n in sorted(nets, key=lambda n: (n.network_address, n.prefixlen))]
+
+
+def _expose_entries(host, upstream_hosts=()):
+    """A host's expose: entries with the defaults filled in. upstream_hosts:
+    the upstream network's hosts, to resolve from: host IDs."""
     entries = []
     for e in host.get("expose") or []:
         port = _int(e.get("port"))
@@ -583,6 +603,10 @@ def _expose_entries(host):
             "proto": e.get("proto", "tcp"),
             "port": port,
             "wan_port": _int(e.get("wan_port", port)),
+            # Who may use it, as subnets; [] for anyone.
+            "from": _expose_from(e.get("from"), upstream_hosts),
+            # from: as written, for labels.
+            "from_names": [str(x) for x in e.get("from") or []],
         })
     return entries
 
@@ -1145,6 +1169,78 @@ class _Checker:
             if (proto, wan_port) in ports:
                 self.error(where, f"{label}: the router's {proto}/{wan_port} is already forwarded to {ports[(proto, wan_port)]}.")
             ports[(proto, wan_port)] = host["name"]
+            if "from" in entry:
+                self.check_expose_from(net, where, label, entry["from"])
+                self.limited_forwards.append((net, where, label, entry["from"]))
+
+    def check_expose_from(self, net, where, label, sources):
+        """from: on an expose: entry: a non-empty list of host IDs on the
+        upstream, addresses and subnets (docs/plans/completed/EXPOSE-FROM.md). Host
+        IDs, and what needs the router's wan_ip and the upstream's cidr,
+        are checked in run()."""
+        if not isinstance(sources, list) or not sources:
+            self.error(where, f"{label}: from must be a non-empty list of host IDs, addresses or subnets. "
+                              "Leave it out to let anyone on the upstream use the forward.")
+            return
+        seen = set()
+        for source in sources:
+            if not isinstance(source, str):
+                self.error(where, f"{label}: from entry {source!r} must be a host ID, an address or a subnet.")
+                continue
+            if source in seen:
+                self.error(where, f"{label}: from lists {source} twice.")
+                continue
+            seen.add(source)
+            if "/" in source:
+                if _net(source) is None:
+                    loose = None
+                    try:
+                        loose = ipaddress.IPv4Network(source, strict=False)
+                    except ValueError:
+                        pass
+                    if loose is not None:
+                        self.error(where, f"{label}: from subnet {source} has host bits set; did you mean {loose}?")
+                    else:
+                        self.error(where, f"{label}: from entry {source} isn't a subnet like 192.168.1.64/28.")
+                    continue
+                self.pending_expose_from.append((net, where, label, source, _net(source)))
+            elif _addr(source) is not None:
+                self.pending_expose_from.append((net, where, label, source, _net(f"{source}/32")))
+            elif re.match(r"^[A-Za-z][^.\s/]*\.[^.\s/]+$", source):
+                self.pending_expose_from.append((net, where, label, source, None))
+            else:
+                self.error(where, f"{label}: from entry {source} isn't a host ID (<network>.<host>), "
+                                  "an address or a subnet.")
+
+    def check_expose_from_source(self, net, where, label, source, subnet):
+        """One from: source, once every network's hosts are known."""
+        upstream = net.get("upstream")
+        if subnet is None:
+            network, _, name = source.partition(".")
+            if network != upstream:
+                self.error(where, f"{label}: from host {source} must be on this network's upstream, {upstream}; "
+                                  "only hosts there reach the router's WAN address.")
+                return
+            other = {h.get("name"): h for h in self.hosts_by_network.get(network, [])}.get(name)
+            if other is None:
+                self.error(where, f"{label}: from host {name} isn't a host of network {network}.")
+                return
+            if other.get("type") == "router":
+                self.error(where, f"{label}: from host {source} is a router.")
+                return
+            subnet = _net(f"{other.get('ip')}/32")
+            if subnet is None:
+                return
+        router = next((h for h in self.hosts_by_network.get(net["name"], []) if h.get("type") == "router"), None)
+        wan_ip = _addr((router or {}).get("wan_ip"))
+        if wan_ip is not None and wan_ip in subnet:
+            self.error(where, f"{label}: from {source} covers the router's own WAN address {wan_ip}; "
+                              "the router never forwards to itself.")
+            return
+        upstream_net = (self.networks.get(upstream) or {}).get("cidr")
+        if isinstance(upstream_net, ipaddress.IPv4Network) and not subnet.subnet_of(upstream_net):
+            self.warn(where, f"{label}: from {source} is outside {upstream}'s subnet {upstream_net}. "
+                             "That works only if something routes it to the router's WAN address; check for a typo.")
 
     def check_reach(self, net, where, host, zone):
         """reach: entries. A bare host name is a LAN host of the same
@@ -2092,6 +2188,9 @@ class _Checker:
         self.pending_vpn_ports = []
         self.pending_reach = []
         self.pending_upstream_reach = []
+        self.pending_expose_from = []
+        # (net, where, label, from: as written), for the UI machine warning.
+        self.limited_forwards = []
         self.pending_uses = []
         self.pending_ignores = []
         parsed = []
@@ -2156,6 +2255,8 @@ class _Checker:
                                   "DMZ hosts already reach each other.")
         for args in self.pending_upstream_reach:
             self.check_upstream_reach(*args)
+        for args in self.pending_expose_from:
+            self.check_expose_from_source(*args)
         for args in self.pending_uses:
             self.check_use_target(*args)
         for args in self.pending_ignores:
@@ -2188,10 +2289,20 @@ def network_config_errors(network_files, templates=None, template_ip=None, app_s
 
 
 def network_config_warnings(network_files, templates=None, template_ip=None, app_settings=None,
-                            scratch_vm_ids=None):
-    """Things in valid files that work but are likely mistakes."""
+                            scratch_vm_ids=None, ui_ip=None):
+    """Things in valid files that work but are likely mistakes. ui_ip: the
+    UI machine's address (ui-host/settings.yaml), when known: a forward
+    limited with from: that leaves it out can't be checked from there."""
     checker = _Checker(templates, template_ip, scratch_vm_ids)
     checker.run(network_files, app_settings)
+    ui = _addr(ui_ip) if ui_ip else None
+    if ui is not None:
+        for net, where, label, sources in checker.limited_forwards:
+            subnets = [ipaddress.IPv4Network(c) for c in
+                       _expose_from(sources, checker.hosts_by_network.get(net.get("upstream"), []))]
+            if subnets and not any(ui in n for n in subnets):
+                checker.warn(where, f"{label}: from doesn't list the UI machine's address {ui}, so the "
+                                    "deploy's checks can't reach the forward from there; they expect it to time out.")
     return checker.warnings
 
 
@@ -2764,10 +2875,12 @@ def network_config_inventory(network_configs):
             net = networks[name]
             net["dns_records"].append({"name": h["name"], "fqdn": f"{h['name']}.{net['domain']}",
                                        "ip": str(h["ip"])})
-            for e in _expose_entries(h):
+            upstream_hosts = (network_configs.get(config["network"].get("upstream")) or {}).get("hosts") or []
+            for e in _expose_entries(h, upstream_hosts):
                 net["port_forwards"].append({"name": e["name"], "host": h["name"], "zone": _zone(h),
                                              "proto": e["proto"], "wan_port": e["wan_port"],
-                                             "lan_ip": str(h["ip"]), "lan_port": e["port"]})
+                                             "lan_ip": str(h["ip"]), "lan_port": e["port"],
+                                             "from": e["from"], "from_names": e["from_names"]})
             for r in h.get("proxy") or []:
                 net["proxy_routes"].append({"name": r["name"], "fqdn": f"{r['name']}.{net['domain']}",
                                             "host": h["name"], "backend_ip": str(h["ip"]),
@@ -2783,7 +2896,8 @@ def network_config_inventory(network_configs):
                 for label, port in EXTERNAL_PROXY_PORTS:
                     net["port_forwards"].append({"name": f"{net['proxy']}-{label}", "host": net["proxy"],
                                                  "zone": proxy_zone, "proto": "tcp", "wan_port": port,
-                                                 "lan_ip": proxy_ip, "lan_port": port})
+                                                 "lan_ip": proxy_ip, "lan_port": port, "from": [],
+                                                 "from_names": []})
         # The DMZ isn't included: a DMZ host could otherwise use internal
         # routes to get around the router's DMZ → LAN rules.
         net["proxy_internal_sources"] = ([net["cidr"]] + ([net["vpn"]["cidr"]] if net["vpn"] else [])
@@ -2858,7 +2972,8 @@ def network_config_inventory(network_configs):
                 "nics": _nics(net, is_router, is_tgw),
                 # A router's transit card, once its network is detached.
                 "nics_absent": ["net3"] if is_router and not net["transit"] else [],
-                "expose": _expose_entries(h),
+                "expose": _expose_entries(
+                    h, (network_configs.get(config["network"].get("upstream")) or {}).get("hosts") or []),
                 # From app-settings/<network>/<host>.yaml, and the option
                 # its type merges them into ("" when it takes none).
                 "app_settings": (config.get("app_settings") or {}).get(h["name"], {}),
@@ -3074,7 +3189,8 @@ def host_client_networks(vm, inventory):
     """Subnets that can reach a host: its own network's, its router's VPN
     when there is one, and the upstream network's when the host exposes
     ports through its router (forwarded connections keep their upstream
-    source address). A LAN host also gets each DMZ host that a DMZ rule lets
+    source address), or only the from: sources when every expose: entry
+    has them. A LAN host also gets each DMZ host that a DMZ rule lets
     reach it, as a /32. A DMZ host also gets its DMZ subnet. A host that
     isolated networks' upstream rules name gets each of their routers'
     WAN addresses as a /32: the source address it sees."""
@@ -3087,7 +3203,15 @@ def host_client_networks(vm, inventory):
     if net.get("vpn"):
         cidrs.append(net["vpn"]["cidr"])
     if vm.get("expose") and net["type"] == "isolated" and net["upstream"] in inventory["networks"]:
-        cidrs.append(inventory["networks"][net["upstream"]]["cidr"])
+        # Narrowed to the from: sources when every entry has them
+        # (docs/plans/completed/EXPOSE-FROM.md, decision 6).
+        if all(e.get("from") for e in vm["expose"]):
+            for source in sorted({s for e in vm["expose"] for s in e["from"]},
+                                 key=lambda c: ipaddress.IPv4Network(c).network_address):
+                if source not in cidrs:
+                    cidrs.append(source)
+        else:
+            cidrs.append(inventory["networks"][net["upstream"]]["cidr"])
     for r in vm.get("reached_from") or []:
         if r["wan_ip"] and f"{r['wan_ip']}/32" not in cidrs:
             cidrs.append(f"{r['wan_ip']}/32")
@@ -4432,9 +4556,19 @@ def unforwarded_ports(inventory, network, listening):
     return sorted(ports - forwarded - {22})
 
 
+def expose_from_allows(sources, address):
+    """Whether a port forward's from: (subnets, as in port_forwards) lets
+    address use it: always when it has none."""
+    if not sources:
+        return True
+    ip = _addr(address)
+    return ip is not None and any(ip in ipaddress.IPv4Network(s) for s in sources)
+
+
 class FilterModule:
     def filters(self):
         return {
+            "expose_from_allows": expose_from_allows,
             "network_config_errors": network_config_errors,
             "network_config_warnings": network_config_warnings,
             "network_config_proxmox_errors": network_config_proxmox_errors,

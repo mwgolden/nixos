@@ -33,6 +33,7 @@ From this machine:
 |---|---|
 | Proxmox | Each VM exists, is running, and has `net0` (and a router's `net1`, `net2` with a DMZ, and `net3` when attached to a transit gateway) on the right bridge; a router's `net3` has its attachment's VLAN tag, and a transit gateway's `net1` carries every attachment's VLAN. A card the VM no longer needs, such as `net3` after its network is detached, is reported. |
 | Router ports | On an isolated network, the router's WAN address doesn't answer on any port that the network's hosts listen on but that no `expose:` entry or external route forwards |
+| Limited port forwards | On an isolated network, each TCP forward limited with `from:` answers if this machine is one of its sources, and times out if it isn't. A limited forward that answers or refuses a machine it doesn't list is a problem. Only this machine's view is checked: testing from a source that isn't listed needs another machine. |
 | Routes from home | When a network has external routes: external ones answer through the router's 443, and internal ones refuse |
 
 UDP isn't checked.

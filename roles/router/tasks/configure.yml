@@ -299,6 +299,36 @@
   loop_control:
     label: "{{ item.name }}"
 
+# Forwards limited with from: (docs/plans/completed/EXPOSE-FROM.md). The table is
+# there only when at least one is.
+- name: Read the rules that limit port forwards
+  ansible.builtin.command:
+    cmd: nft list table inet expose-from
+  register: expose_from_rules
+  changed_when: false
+  failed_when: false
+
+- name: Check each limited port forward's rule is in place
+  ansible.builtin.assert:
+    that:
+      - expose_from_rules.rc == 0
+      - "('\"expose from: ' ~ item.name ~ '\"') in expose_from_rules.stdout"
+    fail_msg: >-
+      Port forward '{{ item.name }}' is limited to {{ item.from | join(', ') }}, but its rule is
+      missing from the router's table inet expose-from.
+    quiet: true
+  loop: "{{ router_port_forwards | rejectattr('from', 'falsy') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Check no port forward is left limited
+  ansible.builtin.assert:
+    that:
+      - expose_from_rules.rc != 0
+    fail_msg: "No port forward is limited with from:, but the router still has a table inet expose-from."
+    quiet: true
+  when: router_port_forwards | rejectattr('from', 'falsy') | list | length == 0
+
 - name: Check the VPN
   when: router_vpn_enabled
   block:

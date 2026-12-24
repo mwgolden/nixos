@@ -6,8 +6,24 @@
     msg: "No host in networks/{{ vm.network.name }}.yaml has expose: entries. Nothing is forwarded."
   when: router_port_forwards | length == 0
 
+# The address this machine reaches the router from, to know what a forward
+# limited with from: should do (docs/plans/completed/EXPOSE-FROM.md).
+- name: Find this machine's address towards the router
+  ansible.builtin.command:
+    cmd: ip -4 -o route get {{ router_ip }}
+  register: router_route
+  changed_when: false
+  failed_when: false
+  when: router_port_forwards | rejectattr('from', 'falsy') | list | length > 0
+
+- name: Note this machine's address towards the router
+  ansible.builtin.set_fact:
+    router_verify_source: >-
+      {{ router_route.stdout | default('') | regex_findall('src (\S+)') | first | default('') }}
+
 # Only TCP can be tested this way. A TCP forward only answers once the
 # service on the VM is running, so a failure here is reported, not fatal.
+# A limited forward that doesn't list this machine should time out.
 - name: Try each TCP forward from this machine
   ansible.builtin.wait_for:
     host: "{{ router_ip }}"
@@ -24,13 +40,39 @@
     msg: >-
       {{ item.name }}: {{ item.proto }} {{ router_ip }}:{{ item.wan_port }}
       -> {{ item.host }} {{ item.lan_ip }}:{{ item.lan_port }}
+      {%- if item.from and (allowed or item.proto == 'udp') %} (only from {{ item.from | join(', ') }}){% endif %}
       {%- if item.proto == 'udp' %} (UDP, not tested)
-      {%- elif (forward_tests.results | selectattr('item.name', 'equalto', item.name) | first) is succeeded %} (answering)
+      {%- elif not allowed %}
+      {%- if answered %} (answering, but this machine, {{ router_verify_source or 'whose address is unknown' }}, isn't one of its sources: the limit isn't working)
+      {%- else %} (limited to {{ item.from | join(', ') }}; this machine{{ (', ' ~ router_verify_source ~ ',') if router_verify_source else '' }} isn't one, so it times out, as it should)
+      {%- endif %}
+      {%- elif answered %} (answering)
       {%- else %} (not answering: is {{ item.host }} deployed, and listening on port {{ item.lan_port }}?)
       {%- endif %}
+  vars:
+    allowed: "{{ item.from | expose_from_allows(router_verify_source) }}"
+    answered: "{{ item.proto == 'tcp' and (forward_tests.results | selectattr('item.name', 'equalto', item.name) | first) is succeeded }}"
   loop: "{{ router_port_forwards }}"
   loop_control:
     label: "{{ item.name }}"
+
+# A limited forward that answers a source it doesn't list lets in what it
+# shouldn't.
+- name: Require limited forwards to turn this machine away
+  ansible.builtin.assert:
+    that:
+      - allowed or not answered
+    fail_msg: >-
+      Port forward '{{ item.name }}' answered this machine ({{ router_verify_source }}), which isn't
+      one of its sources ({{ item.from | join(', ') }}). Check nft list table inet expose-from on the router.
+    quiet: true
+  vars:
+    allowed: "{{ item.from | expose_from_allows(router_verify_source) }}"
+    answered: "{{ (forward_tests.results | selectattr('item.name', 'equalto', item.name) | first) is succeeded }}"
+  loop: "{{ router_port_forwards | selectattr('proto', 'equalto', 'tcp') | rejectattr('from', 'falsy') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: router_verify_source | length > 0
 
 - name: Show router details
   ansible.builtin.debug:

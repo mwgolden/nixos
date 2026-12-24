@@ -390,7 +390,7 @@ function Duration({ id, name, prop, tip, value, reset, problem, commit }: {
 const UNIT_NAMES: Record<string, string> = { s: "seconds", m: "minutes", h: "hours", d: "days", w: "weeks", y: "years" };
 
 /** A list of strings as chips; Enter or a comma adds what's typed. */
-function Chips({ id, name, value, placeholder, onAdd, onRemove }: {
+export function Chips({ id, name, value, placeholder, onAdd, onRemove }: {
   id: string; name: string; value: string[]; placeholder?: unknown; onAdd: (v: string) => void; onRemove: (i: number) => void;
 }) {
   const [text, setText] = useState("");
