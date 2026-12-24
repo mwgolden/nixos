@@ -55,7 +55,7 @@ The rest comes from the other hosts in the file: [DNS names](#dns-names) for eve
 
 Everything is in `configuration.nix`:
 
-- **Interfaces:** `ens18` keeps the static home-LAN address from `network.nix`, like every other VM. `ens19` gets the LAN address, and `ens20` the [DMZ's](#dmz) when there is one.
+- **Interfaces:** `ens18` keeps the static home-LAN address from `network.nix`, like every other VM. `ens19` gets the LAN address, `ens20` the [DMZ's](#dmz) when there is one, and `ens21` the router's side of its [transit gateway](#transit-gateway) link when the network is attached to one.
 - **NAT:** `networking.nat` masquerades LAN traffic leaving through `ens18` and turns on IPv4 forwarding. IPv6 isn't forwarded, so LAN clients have IPv4 only.
 - **Forwarding firewall:** `networking.firewall.filterForward` drops forwarded traffic unless a rule accepts it. Rules, in order:
   1. Replies to connections the LAN started are accepted.
@@ -64,7 +64,7 @@ Everything is in `configuration.nix`:
 
   The only traffic from the WAN side let into the LAN is the [port forwards](#port-forwards) from the hosts' `expose:` entries. Without any, home-LAN machines can't reach LAN VMs at all.
 
-  A [DMZ](#dmz) adds its own rules around rule 2, and [upstream rules](#upstream-rules) come just before it.
+  A [DMZ](#dmz) adds its own rules around rule 2, and [upstream rules](#upstream-rules) and [transit rules](#transit-gateway) come just before it.
 - **Firewall on the router itself:** from the LAN, only DHCP (UDP 67), DNS (53) and ping are allowed. SSH is only open on the WAN side.
 - **DHCP and DNS:** dnsmasq listens only on `ens19` (and `ens20` with a DMZ, `wg0` with the VPN on). It hands out addresses with `10.1.0.1` as gateway and DNS server, answers for the [network's hosts](#dns-names), and forwards other DNS queries to `settings.dns_servers`.
 
@@ -134,6 +134,34 @@ sudo nft list chain inet nixos-fw forward-allow | grep -E 'upstream|private'
 ```
 
 The DNS server also answers for each upstream host the rules name, by its full names (`gitea.home.arpa`, and each alias), so certificates for those names verify from here.
+
+## Transit gateway
+
+A network attached to a [transit gateway](../transit_gateway/README.md) (docs/plans/TRANSIT-GATEWAY.md) gets a fourth card, `net3`, on the transit network's bridge and tagged with the attachment's vlan. As `ens21` it has the router's side of the attachment's `/30` link. Every other attached network's subnets are routed to the gateway's side of the link, whatever the route tables say: the gateway decides what gets through, so a route table change doesn't need the routers redeployed. Nothing on `ens21` is NATed, and nothing on the router itself answers there except ping.
+
+A `reach:` entry naming `<network>.<host>` on another attached network opens one host's port to one host, on both routers:
+
+- here, an accept from the host's interface out of `ens21`, with the comment `transit: <host> to <network>.<host> <proto>/<port>`
+- on the target's router, an accept in from `ens21` to the target's interface, for that source address, with the comment `transit in: <network>.<host> to <host> <proto>/<port>`
+
+The forward chain then reads:
+
+1. DMZ rules, then LAN to DMZ (with a DMZ)
+2. Upstream rules
+3. **Transit rules out, then in**
+4. LAN, then DMZ, to private networks: dropped
+5. **Anything else from the transit gateway: dropped**
+6. VPN clients to the LAN and DMZ
+7. LAN and DMZ out through the WAN: accepted, masqueraded
+
+The transit rules have to come before the drops, because every attached network's address is a private one. So both routers need redeploying when a `reach:` entry across the gateway changes, and a network's router when its attachment is added or removed (the deploy adds or removes `net3`). The gateway's own deploy makes the transit bridge; deploying a router whose network is attached stops until it exists.
+
+The deploy checks `ens21` has its address, every other attached network's subnet goes out of it via the gateway, and each transit rule is in `forward-allow` ahead of the drops. The DNS server also answers for each host the outgoing rules reach, by its full name (`nats.shared.home.arpa`).
+
+```bash
+sudo nft list chain inet nixos-fw forward-allow | grep -E 'transit|private'
+ip -4 route show dev ens21
+```
 
 ## DNS names
 

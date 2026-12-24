@@ -81,6 +81,62 @@
 {% endfor %}
   ];
 
+  # The link to a transit gateway (ens21), and the subnets routed to it,
+  # when the network is attached to one. The gateway's route tables decide
+  # what gets through.
+  transit = {
+    enable = {{ 'true' if router_transit else 'false' }};
+{% if router_transit %}
+    gateway = "{{ router_transit.gateway }}";
+    address = "{{ router_transit.address }}";
+    prefixLength = {{ router_transit.prefix_length | int }};
+    peer = "{{ router_transit.peer }}";
+    routes = [
+{% for cidr in router_transit.routes %}
+      { address = "{{ cidr.split('/')[0] }}"; prefixLength = {{ cidr.split('/')[1] | int }}; }
+{% endfor %}
+    ];
+{% endif %}
+  };
+
+  # Hosts here reaching hosts on other attached networks: reach: entries
+  # naming <network>.<host>. zone is the source's, lan or dmz.
+  transitRulesOut = [
+{% for rule in router_transit_rules_out %}
+    {
+      name = "{{ rule.name }}";
+      zone = "{{ rule.src_zone }}";
+      srcAddress = "{{ rule.src_ip }}";
+      dstAddress = "{{ rule.dst_ip }}";
+      proto = "{{ rule.proto }}";
+      port = {{ rule.port | int }};
+    }
+{% endfor %}
+  ];
+
+  # Hosts on other attached networks reaching hosts here. zone is the
+  # destination's, lan or dmz.
+  transitRulesIn = [
+{% for rule in router_transit_rules_in %}
+    {
+      name = "{{ rule.name }}";
+      zone = "{{ rule.dst_zone }}";
+      srcAddress = "{{ rule.src_ip }}";
+      dstAddress = "{{ rule.dst_ip }}";
+      proto = "{{ rule.proto }}";
+      port = {{ rule.port | int }};
+    }
+{% endfor %}
+  ];
+
+  # Hosts the outgoing transit rules reach: { names, ip }, answered by
+  # their full names.
+  transitHostRecords = [
+{% for record in router_transit_dns_records %}
+    { names = [ {% for name in record.names %}"{{ name }}" {% endfor %}]; ip = "{{ record.ip }}"; }
+{% endfor %}
+  ];
+
   # WireGuard. The private key is in {{ router_vpn_key_path }}, not here.
   vpn = {
     enable = {{ 'true' if router_vpn else 'false' }};

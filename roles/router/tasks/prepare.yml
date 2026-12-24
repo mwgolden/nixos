@@ -1,5 +1,6 @@
 # Makes sure the router's LAN bridge (and DMZ bridge) exists before anything else changes,
-# creating it if it is missing, and makes the VPN's keys. Port forwards are
+# creating it if it is missing, checks its transit gateway's bridge is there
+# when the network is attached to one, and makes the VPN's keys. Port forwards are
 # checked with the network files. Runs on localhost from roles/host_deploy.
 
 - name: Make sure the router's LAN bridge exists
@@ -14,6 +15,38 @@
   vars:
     isolated_bridge_name: "{{ router_dmz.bridge }}"
   when: router_dmz_enabled
+
+# The transit gateway's deploy makes the transit bridge (VLAN-aware); the
+# router only puts a card on it, so stop here rather than make an ordinary
+# bridge of the same name.
+- name: Check the transit bridge exists
+  when: router_transit_enabled
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+  block:
+    - name: Look up {{ router_transit.bridge }}
+      community.proxmox.proxmox_node_network_info:
+        node: "{{ proxmox_node }}"
+        iface: "{{ router_transit.bridge }}"
+      register: router_transit_bridge
+
+    - name: Require {{ router_transit.bridge }}
+      ansible.builtin.assert:
+        that:
+          - router_transit_bridge.proxmox_node_networks | length == 1
+          - router_transit_bridge.proxmox_node_networks[0].bridge_vlan_aware | default(false) | bool
+        fail_msg: >-
+          {{ vm.network.name }} is attached to transit gateway {{ router_transit.gateway }},
+          whose bridge {{ router_transit.bridge }} isn't on {{ proxmox_node }} yet, or isn't
+          VLAN-aware. Deploy {{ router_transit.gateway_id }} first:
+          ansible-playbook playbooks/deploy-host.yaml -e network={{ router_transit.gateway }}
+          -e host={{ router_transit.gateway_id.split('.')[1] }}
+        quiet: true
 
 - name: Make the VPN's keys
   ansible.builtin.include_tasks: vpn-keys.yml

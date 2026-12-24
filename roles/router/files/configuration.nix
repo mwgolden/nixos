@@ -9,6 +9,9 @@
 #   WAN  ens18  Proxmox net0, on vmbr0 (the home LAN)
 #   LAN  ens19  Proxmox net1, on the isolated bridge
 #   DMZ  ens20  Proxmox net2, on the DMZ bridge, when the network has a dmz:
+#   TGW  ens21  Proxmox net3, on a transit network's bridge (tagged with
+#               the attachment's vlan), when the network is attached to a
+#               transit gateway
 #   VPN  wg0    WireGuard, when settings.vpn is set
 #
 # LAN clients get an address by DHCP and reach the internet through NAT.
@@ -22,6 +25,13 @@
 # upstreamRules let one LAN or DMZ host reach one host and port on the
 # upstream network (reach: entries naming <upstream>.<host>), masqueraded
 # like internet traffic. They come before the drops of blockedNetworks.
+#
+# transitRulesOut and transitRulesIn let one host reach one host and port on
+# another network attached to the same transit gateway, out of and in from
+# ens21, without NAT (docs/plans/TRANSIT-GATEWAY.md). They come before the
+# drops too. Every other attached network's subnets are routed to the
+# gateway, whose route tables decide what gets through; anything else
+# arriving from it is dropped.
 
 { config, lib, pkgs, ... }:
 
@@ -31,6 +41,7 @@ let
   lan = "ens19";
   vpn = "wg0";
   dmz = "ens20";
+  transit = "ens21";
 
   # One accept per DMZ rule: this DMZ host to this LAN host and port.
   dmzRuleLines = lib.concatMapStrings (rule: ''
@@ -41,6 +52,14 @@ let
   upstreamRuleLines = lib.concatMapStrings (rule: ''
     iifname "${if rule.zone == "dmz" then dmz else lan}" oifname "${wan}" ip saddr ${rule.srcAddress} ip daddr ${rule.dstAddress} ${rule.proto} dport ${toString rule.port} accept comment "upstream: ${rule.name}"
   '') vars.upstreamRules;
+  # One accept per transit rule: out to a host on another attached network,
+  # or in from one.
+  transitRuleOutLines = lib.concatMapStrings (rule: ''
+    iifname "${if rule.zone == "dmz" then dmz else lan}" oifname "${transit}" ip saddr ${rule.srcAddress} ip daddr ${rule.dstAddress} ${rule.proto} dport ${toString rule.port} accept comment "transit: ${rule.name}"
+  '') vars.transitRulesOut;
+  transitRuleInLines = lib.concatMapStrings (rule: ''
+    iifname "${transit}" oifname "${if rule.zone == "dmz" then dmz else lan}" ip saddr ${rule.srcAddress} ip daddr ${rule.dstAddress} ${rule.proto} dport ${toString rule.port} accept comment "transit in: ${rule.name}"
+  '') vars.transitRulesIn;
   blocked = lib.concatStringsSep ", " vars.blockedNetworks;
 in
 {
@@ -64,6 +83,17 @@ in
       address = vars.dmz.address;
       prefixLength = vars.dmz.prefixLength;
     }];
+  };
+
+  # The link to the transit gateway, and the other attached networks'
+  # subnets through it. Not NATed: it is in neither of NAT's lists below.
+  networking.interfaces.${transit} = lib.mkIf vars.transit.enable {
+    useDHCP = false;
+    ipv4.addresses = [{
+      address = vars.transit.address;
+      prefixLength = vars.transit.prefixLength;
+    }];
+    ipv4.routes = map (route: route // { via = vars.transit.peer; }) vars.transit.routes;
   };
 
   # The firewall and NAT below use nftables instead of iptables.
@@ -97,13 +127,16 @@ in
     # rules. The home LAN is also reached through the WAN, so the drops have
     # to come first (mkBefore). The DMZ's subnet is a private network too,
     # so LAN to DMZ and the DMZ rules have to come before the drops. So do
-    # the upstream rules: every upstream address is a private one.
+    # the upstream rules: every upstream address is a private one. And the
+    # transit rules: every other attached network's address is too.
     extraForwardRules = lib.mkBefore (lib.optionalString vars.dmz.enable (dmzRuleLines + ''
       iifname "${lan}" oifname "${dmz}" accept comment "LAN may reach the DMZ"
-    '') + upstreamRuleLines + ''
+    '') + upstreamRuleLines + transitRuleOutLines + transitRuleInLines + ''
       iifname "${lan}" ip daddr { ${blocked} } counter drop comment "LAN may not reach private networks"
     '' + lib.optionalString vars.dmz.enable ''
       iifname "${dmz}" ip daddr { ${blocked} } counter drop comment "DMZ may not reach private networks"
+    '' + lib.optionalString vars.transit.enable ''
+      iifname "${transit}" counter drop comment "Nothing else from the transit gateway"
     '' + lib.optionalString vars.vpn.enable (''
       iifname "${vpn}" oifname "${lan}" accept comment "VPN clients may reach the LAN"
     '' + lib.optionalString vars.dmz.enable ''
@@ -184,7 +217,9 @@ in
       host-record = map (r: "${r.name},${r.name}.${vars.domain},${r.ip}") vars.hostRecords
         # Upstream hosts the upstream rules let hosts here reach, and no
         # others: their full names, which their certificates carry.
-        ++ map (r: "${lib.concatStringsSep "," r.names},${r.ip}") vars.upstreamHostRecords;
+        ++ map (r: "${lib.concatStringsSep "," r.names},${r.ip}") vars.upstreamHostRecords
+        # Likewise the hosts the transit rules let hosts here reach.
+        ++ map (r: "${lib.concatStringsSep "," r.names},${r.ip}") vars.transitHostRecords;
 
       # The router and DNS options default to the address of the interface
       # the request came in on.
