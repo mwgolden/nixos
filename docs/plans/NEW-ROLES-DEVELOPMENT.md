@@ -9,6 +9,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
 - [ ] M1 k3s, one server and agents (F1, F2, F3, H1)
   - [x] F1 the cluster model: `CLUSTER_RULES`, `check_clusters`, `host_cluster`, `cluster_addresses`, `cluster` edges ([tests/test_clusters.py](../../tests/test_clusters.py))
   - [x] K1.1 k3s types, schemas and validation ([tests/test_k3s.py](../../tests/test_k3s.py)); the roles refuse to deploy until K1.2 and K1.3
+  - [x] F2 ports open only to some sources: `nixos_base_source_firewall`, `tasks_from: source-firewall`, `source_firewall_lines` ([tests/test_source_firewall.py](../../tests/test_source_firewall.py))
 - [ ] M2 k3s, high availability (F4, F5)
 - [ ] M3 Jupyter, one hub (F6, F7)
 - [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)

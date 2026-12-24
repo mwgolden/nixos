@@ -141,6 +141,7 @@
         - {src: roles/nixos_base/templates/pki-trust.nix.j2, dest: pki-trust.nix}
         - {src: roles/nixos_base/templates/ssh-trust.nix.j2, dest: ssh-trust.nix}
         - {src: roles/nixos_base/templates/openbao-client.nix.j2, dest: openbao-client.nix}
+        - {src: roles/nixos_base/templates/source-firewall.nix.j2, dest: source-firewall.nix}
       loop_control:
         label: "{{ item.dest }}"
       vars:

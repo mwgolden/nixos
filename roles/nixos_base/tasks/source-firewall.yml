@@ -1,0 +1,11 @@
+# Writes /etc/nixos/source-firewall.nix from nixos_base_source_firewall:
+# ports open only to the sources listed (docs/plans/NEW-ROLES-DEVELOPMENT.md,
+# F2). A role that uses it includes this file before its switch, and
+# imports ./source-firewall.nix in its configuration.nix. The rules are
+# described in plugins/filter/source_firewall.py.
+
+- name: Install the ports open only to some sources
+  ansible.builtin.template:
+    src: source-firewall.nix.j2
+    dest: "{{ nixos_base_etc_dir }}/source-firewall.nix"
+    mode: "0644"

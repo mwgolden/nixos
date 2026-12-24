@@ -135,6 +135,7 @@ imports = [
 Keep it in this repository's style:
 
 - Open the service's ports in `networking.firewall.allowedTCPPorts`. The firewall is on, and SSH is already open.
+- For a port only some hosts may use, such as a cluster's own ports, list it in `nixos_base_source_firewall` instead, with the addresses allowed in (often from the `cluster_addresses` filter), include `nixos_base`'s `tasks_from: source-firewall` before the switch, and import `./source-firewall.nix`. Anything else that reaches the port is dropped. The rules are described in [plugins/filter/source_firewall.py](../plugins/filter/source_firewall.py). A port goes in one place or the other, never both.
 - Keep secrets out of the Nix store, which every user on the VM can read. Write them to a root-only file in `configure.yml` and point the service at it, as `nats` does with `EnvironmentFile`.
 - Put anything that changes with settings in a template, and keep `configuration.nix` a plain file.
 

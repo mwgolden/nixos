@@ -43,3 +43,7 @@ nixos_base_tls_dir: /etc/nixlab/tls
 nixos_base_tls_renew_days: 30
 # -e pki_renew=true: a new key and certificate even if the old one is fine.
 nixos_base_pki_renew: "{{ pki_renew | default(false) }}"
+
+# Ports open only to some sources, for roles that include
+# tasks/source-firewall.yml (plugins/filter/source_firewall.py).
+nixos_base_source_firewall: []
