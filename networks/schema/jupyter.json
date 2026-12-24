@@ -13,10 +13,38 @@
       "default": 8000,
       "x-advanced": true
     },
+    "auth": {
+      "type": "string",
+      "description": "Who can log in: local (the local user only) or ldap (the users of an ldap host, and the local user).",
+      "enum": [
+        "local",
+        "ldap"
+      ],
+      "default": "local"
+    },
+    "ldap": {
+      "type": "object",
+      "description": "With auth: ldap, the host that offers ldap (by name, or <network>.<host>) and the group whose members may log in (empty: every user).",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "A host that offers ldap: its name on this network, or <network>.<host>.",
+          "x-host-ref": "ldap"
+        },
+        "group": {
+          "type": "string",
+          "description": "The LDAP group whose members may log in. Empty lets every LDAP user in.",
+          "default": ""
+        }
+      },
+      "additionalProperties": false
+    },
     "admins": {
       "type": "array",
       "description": "More hub admins, besides the local user. An admin can open any user's server and read their notebooks.",
-      "items": {"type": "string"},
+      "items": {
+        "type": "string"
+      },
       "default": [],
       "x-advanced": true
     },
@@ -37,12 +65,25 @@
           "packages": {
             "type": "array",
             "description": "python3Packages names, such as pandas or matplotlib.",
-            "items": {"type": "string"}
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false
       },
-      "default": [{"name": "data", "display_name": "Python 3", "packages": ["numpy", "pandas", "matplotlib", "requests"]}]
+      "default": [
+        {
+          "name": "data",
+          "display_name": "Python 3",
+          "packages": [
+            "numpy",
+            "pandas",
+            "matplotlib",
+            "requests"
+          ]
+        }
+      ]
     }
   },
   "additionalProperties": false

@@ -99,12 +99,37 @@ class Validation(Base):
         self.hub(settings={"kernels": [{"name": "data", "packages": ["pyspark"]}]})
         self.assertWarning("packages has pyspark")
 
+    def test_ldap_names_a_host_offering_it(self):
+        self.configs["home"]["hosts"].append({"name": "ldap", "type": "ldap", "vm_id": 945, "ip": "192.168.1.45"})
+        self.hub(settings={"auth": "ldap", "ldap": {"host": "ldap", "group": "jupyter"}})
+        self.assertEqual(self.errors(), [])
+        inv = nc.network_config_inventory(self.configs)
+        edges = [e for e in nc.host_relations(inv) if e["source"] == "service"]
+        self.assertEqual([(e["from"], e["to"], e["port"]) for e in edges], [("home.jupyter", "home.ldap", 3890)])
+        self.assertEqual(nc.service_target(inv, "home.jupyter", "ldap"), "home.ldap")
+
+    def test_ldap_needs_a_host(self):
+        self.hub(settings={"auth": "ldap"})
+        self.assertError("auth is ldap, so settings.ldap.host must name a host that offers ldap")
+
+    def test_ldap_by_service(self):
+        self.hub(settings={"auth": "ldap", "ldap": {"host": "gitea"}})
+        self.assertError("'gitea', which doesn't offer ldap")
+
+    def test_ldap_on_another_network(self):
+        self.configs["lab"]["hosts"].append({"name": "ldap", "type": "ldap", "vm_id": 945, "ip": "10.1.0.45"})
+        self.hub(settings={"auth": "ldap", "ldap": {"host": "lab.ldap"}})
+        self.assertWarning("is on another network: LDAP logins are plain")
+
     def test_registered(self):
         for names in (nc.HOST_TYPES, nc.DATA_DISK_TYPES, nc.SECRET_TYPES):
             self.assertIn("jupyter", names)
 
 
-def render(settings=None, user="hubadmin"):
+LDAP = {"host": "lab.ldap", "address": "10.1.0.60", "port": 3890, "extras": {"base_dn": "dc=lab,dc=home,dc=arpa"}}
+
+
+def render(settings=None, user="hubadmin", ldap=None):
     """roles/jupyter/templates/jupyter.nix.j2 with the role's defaults."""
     defaults = yaml.safe_load((pathlib.Path(ROOT) / "roles" / "jupyter" / "defaults" / "main.yml").read_text())
     merged = dict(defaults["jupyter_settings_defaults"], **(settings or {}))
@@ -112,8 +137,10 @@ def render(settings=None, user="hubadmin"):
                              trim_blocks=True, keep_trailing_newline=True)
     env.filters["to_json"] = json.dumps
     admins = list(dict.fromkeys([user] + list(merged.get("admins") or [])))
+    ldap_settings = dict(defaults["jupyter_settings_defaults"]["ldap"], **(merged.get("ldap") or {}))
     return env.get_template("jupyter.nix.j2").render(
         jupyter_settings=merged, jupyter_user=user, jupyter_admins=admins,
+        jupyter_ldap=ldap or {}, jupyter_ldap_settings=ldap_settings,
         jupyter_verify_token_file=defaults["jupyter_verify_token_file"])
 
 
@@ -146,6 +173,30 @@ class Template(unittest.TestCase):
         self.assertIn("--MappingKernelManager.default_kernel_name=data", python)
         self.assertIn('"--KernelSpecManager.allowed_kernelspecs=data",', python)
         self.assertIn("c.Spawner.pre_spawn_hook = _nixlab_runtime_link", python)
+
+    def test_ldap(self):
+        text = render({"auth": "ldap", "ldap": {"host": "ldap", "group": "jupyter"}}, ldap=LDAP)
+        python = re.search(r"extraConfig = ''\n(.*?)\n      '';", text, re.S).group(1)
+        python = "\n".join(line[8:] for line in python.splitlines()).replace("${appSettings}", "/x.json")
+        compile(python, "jupyterhub_config.py", "exec")
+        for line in ('c.LDAPAuthenticator.server_address = "10.1.0.60"', "c.LDAPAuthenticator.server_port = 3890",
+                     'c.LDAPAuthenticator.bind_dn_template = ["uid={username},ou=people,dc=lab,dc=home,dc=arpa"]',
+                     'c.LDAPAuthenticator.search_filter = "(&({userattr}={username})(memberOf=cn=jupyter,ou=groups,dc=lab,dc=home,dc=arpa))"',
+                     "c.Authenticator.allow_all = True", "c.JupyterHub.authenticator_class = NixlabAuthenticator",
+                     'if data.get("username") == "hubadmin":'):
+            self.assertIn(line, python)
+        self.assertNotIn("allowed_users", python)
+        self.assertIn("p.jupyterhub-ldapauthenticator", text)
+
+    def test_ldap_without_a_group(self):
+        python = render({"auth": "ldap", "ldap": {"host": "ldap"}}, ldap=LDAP)
+        self.assertNotIn("search_filter", python)
+        self.assertIn("c.Authenticator.allow_all = True", python)
+
+    def test_local_only(self):
+        text = render()
+        self.assertIn('c.Authenticator.allowed_users = {"hubadmin"}', text)
+        self.assertNotIn("LDAP", text.split("extraConfig")[1].split("'';")[0])
 
     def test_port(self):
         self.assertIn("port = 8123;", render({"port": 8123}))

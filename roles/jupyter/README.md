@@ -16,6 +16,7 @@ hosts:
     settings:
       # All optional; these are the defaults.
       port: 8000
+      auth: local          # or ldap, with ldap: {host, group}
       admins: []
       kernels:
         - name: data
@@ -28,6 +29,20 @@ hosts:
 ## Rules
 
 Validation stops before anything changes if a kernel's name isn't valid or is used twice, a kernel has no `packages` list, a package isn't a python3Packages-style name, or the hub's port has an `expose:` entry (it's plain HTTP, carrying passwords: reach it from outside through an external `proxy:` route). It warns when the host has no `proxy:` route, since nothing else can reach it, and when a kernel lists `pyspark`.
+
+## LDAP logins
+
+With `auth: ldap`, the users of a host that offers `ldap` (an [ldap](../ldap/README.md) host, by its contract) log in with their own LDAP password:
+
+```yaml
+    settings:
+      auth: ldap
+      ldap:
+        host: ldap          # a host on this network, or <network>.<host>
+        group: jupyter      # only its members; empty lets every LDAP user in
+```
+
+Users bind as themselves (`uid=<name>,ou=people,<base DN>`), and the group is checked on their own entry (`memberOf`), so no search account or extra secret is needed. Create the group in lldap and add the users to it. The local user still logs in with its own password, so the hub can be used while LDAP is down. LDAP is plain: validation warns when the ldap host is on another network, since passwords would cross the gateway in clear.
 
 ## Kernels
 

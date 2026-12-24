@@ -121,6 +121,10 @@ hosts:
     data_disk:
       size_gb: 10
       storage: local-lvm
+    # LDAP logins, so the LDAP authenticator's configuration is evaluated too.
+    settings:
+      auth: ldap
+      ldap: {host: ldap, group: jupyter}
     proxy:
       - name: notebooks
         port: 8000

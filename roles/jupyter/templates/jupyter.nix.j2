@@ -38,6 +38,9 @@ in
   config = {
     services.jupyterhub = {
       enable = true;
+{% if jupyter_settings.auth == 'ldap' %}
+      jupyterhubEnv = pkgs.python3.withPackages (p: [ p.jupyterhub p.jupyterhub-systemdspawner p.jupyterhub-ldapauthenticator ]);
+{% endif %}
       port = {{ jupyter_settings.port }};
       kernels = {
 {% for kernel in jupyter_settings.kernels %}
@@ -75,9 +78,38 @@ in
             "--MappingKernelManager.default_kernel_name={{ jupyter_settings.kernels[0].name }}",
         ]
 
-        c.Authenticator.allowed_users = {{ '{' }}{% for u in [jupyter_user] %}{{ u | to_json }}{% endfor %}{{ '}' }}
         c.Authenticator.admin_users = {{ '{' }}{% for u in jupyter_admins %}{{ u | to_json }}{{ ', ' if not loop.last else '' }}{% endfor %}{{ '}' }}
         c.PAMAuthenticator.open_sessions = False
+{% if jupyter_settings.auth == 'ldap' %}
+
+        # LDAP logins, against {{ jupyter_ldap.host }}'s ldap service, with
+        # the local user still logging in with PAM, so the hub can be used
+        # while LDAP is down. Users bind as themselves; the group, if any, is
+        # checked on their own entry (memberOf), so no search account is
+        # needed.
+        from jupyterhub.auth import PAMAuthenticator
+        from ldapauthenticator import LDAPAuthenticator
+
+        class NixlabAuthenticator(LDAPAuthenticator):
+            async def authenticate(self, handler, data):
+                if data.get("username") == {{ jupyter_user | to_json }}:
+                    return await PAMAuthenticator(parent=self, open_sessions=False).authenticate(handler, data)
+                return await super().authenticate(handler, data)
+
+        c.JupyterHub.authenticator_class = NixlabAuthenticator
+        c.LDAPAuthenticator.server_address = {{ jupyter_ldap.address | to_json }}
+        c.LDAPAuthenticator.server_port = {{ jupyter_ldap.port }}
+        c.LDAPAuthenticator.tls_strategy = "insecure"
+        c.LDAPAuthenticator.bind_dn_template = [{{ ('uid={username},ou=people,' ~ jupyter_ldap.extras.base_dn) | to_json }}]
+        c.LDAPAuthenticator.user_search_base = {{ ('ou=people,' ~ jupyter_ldap.extras.base_dn) | to_json }}
+        c.LDAPAuthenticator.user_attribute = "uid"
+{% if jupyter_ldap_settings.group %}
+        c.LDAPAuthenticator.search_filter = {{ ('(&({userattr}={username})(memberOf=cn=' ~ jupyter_ldap_settings.group ~ ',ou=groups,' ~ jupyter_ldap.extras.base_dn ~ '))') | to_json }}
+{% endif %}
+        c.Authenticator.allow_all = True
+{% else %}
+        c.Authenticator.allowed_users = {{ '{' }}{% for u in [jupyter_user] %}{{ u | to_json }}{% endfor %}{{ '}' }}
+{% endif %}
 
         # The deploy's checks use the hub's API with this token, from a
         # root-only file the role writes; it may start and stop servers.

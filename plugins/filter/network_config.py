@@ -1982,6 +1982,14 @@ class _Checker:
                 if "pyspark" in packages:
                     self.warn(where, f"{label}.packages has pyspark: the pin's is newer than its Spark, so a kernel "
                                      "gets Spark's own through spark: (docs/plans/JUPYTER.md, phase 2).")
+            ldap = settings.get("ldap") if isinstance(settings.get("ldap"), dict) else {}
+            if settings.get("auth") == "ldap" and not ldap.get("host"):
+                self.error(where, "auth is ldap, so settings.ldap.host must name a host that offers ldap.")
+            elif settings.get("auth") == "ldap" and "." in str(ldap.get("host")):
+                self.warn(where, f"settings.ldap.host {ldap.get('host')} is on another network: LDAP logins are "
+                                 "plain, so users' passwords cross the transit gateway or the upstream in clear.")
+            if ldap.get("group") and not re.match(r"^[A-Za-z0-9_.-]+$", str(ldap.get("group"))):
+                self.error(where, "settings.ldap.group must be a group's name: letters, digits, '.', '_' and '-'.")
             port = _int(settings.get("port", JUPYTER_DEFAULT_PORT))
             for entry in host.get("expose") or []:
                 if isinstance(entry, dict) and _int(entry.get("port")) == port:
@@ -3768,7 +3776,16 @@ def _use_opening(src, dst, use):
 # A type adds itself here with its role; nothing else names cluster types.
 CLUSTER_RULES = {}
 
-# jupyter (docs/plans/JUPYTER.md).
+# jupyter (docs/plans/JUPYTER.md): with auth: ldap, it logs users in
+# against a host that offers ldap.
+def _jupyter_uses(host):
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    ldap = settings.get("ldap") if isinstance(settings.get("ldap"), dict) else {}
+    if settings.get("auth") == "ldap" and ldap.get("host"):
+        return [{"ref": ldap["host"], "service": "ldap", "setting": "ldap.host", "why": "logs its users in"}]
+    return []
+
+
 JUPYTER_DEFAULT_PORT = 8000
 JUPYTER_DEFAULT_KERNELS = [{"name": "data", "display_name": "Python 3",
                             "packages": ["numpy", "pandas", "matplotlib", "requests"]}]
@@ -3930,13 +3947,19 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
 # host entry returning [{ref, service, setting, why}], ref a host name on
 # its network or <network>.<host>. A consuming type adds itself here with
 # its role; host_relations and validation do the rest.
-SERVICE_USES = {}
+SERVICE_USES = {"jupyter": _jupyter_uses}
 
 
 def _service_target(network, ref, hosts_by_id):
     """The host ID a service reference names, or None."""
     hid = ref if "." in str(ref) else host_id(network, ref)
     return hid if hid in hosts_by_id else None
+
+
+def service_target(inventory, consumer, ref):
+    """The host ID a consumer's reference names: a bare name on its own
+    network, or <network>.<host>. For roles, with service_endpoint."""
+    return _service_target(inventory["hosts"][consumer]["network"]["name"], ref, inventory["hosts"])
 
 
 # host_relations sources whose host reads its target's secrets in its
@@ -5096,6 +5119,7 @@ class FilterModule:
             "cluster_addresses": cluster_addresses,
             "host_secrets_readers": host_secrets_readers,
             "service_endpoint": service_endpoint,
+            "service_target": service_target,
             "type_offers": type_offers,
             "host_relations_suggested": host_relations_suggested,
             "network_secrets_store": network_secrets_store,
