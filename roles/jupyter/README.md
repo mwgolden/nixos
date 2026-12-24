@@ -29,6 +29,21 @@ hosts:
 
 Validation stops before anything changes if a kernel's name isn't valid or is used twice, a kernel has no `packages` list, a package isn't a python3Packages-style name, or the hub's port has an `expose:` entry (it's plain HTTP, carrying passwords: reach it from outside through an external `proxy:` route). It warns when the host has no `proxy:` route, since nothing else can reach it, and when a kernel lists `pyspark`.
 
+## Kernels
+
+Each kernel is a Python environment with `ipykernel` and its `packages`, attribute names of the pin's `python3Packages` (search them at [search.nixos.org](https://search.nixos.org/packages?channel=unstable&query=python3Packages), as `python3Packages.<name>`). Every user gets the same kernels:
+
+```yaml
+    settings:
+      kernels:
+        - {name: python, display_name: Python 3, packages: [numpy, pandas, matplotlib, requests]}
+        - {name: ml, display_name: Machine learning, packages: [scikit-learn, xgboost]}
+```
+
+To add a package, add it here and redeploy: users get it after restarting their kernel. A name that isn't in `python3Packages` stops the deploy's build with `kernel <name> lists <package>, which isn't in python3Packages`, and nothing on the VM changes.
+
+`pip install --user` in a notebook works, into the user's home, but isn't supported: it isn't rebuilt, isn't the same for other users, and can hide a kernel's own packages.
+
 ## What the deploy does
 
 Besides the steps every host goes through, it:

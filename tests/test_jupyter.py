@@ -4,8 +4,11 @@
 """
 
 import json
+import os
 import pathlib
 import re
+import subprocess
+import tempfile
 import unittest
 
 import jinja2
@@ -135,6 +138,44 @@ class Template(unittest.TestCase):
 
     def test_port(self):
         self.assertIn("port = 8123;", render({"port": 8123}))
+
+
+@unittest.skipUnless(os.environ.get("NIXLAB_TEST_NIX") == "1", "set NIXLAB_TEST_NIX=1 to evaluate with Nix")
+class Kernels(unittest.TestCase):
+    """J1.3: the kernels evaluate against the pin, and a missing package names its kernel."""
+
+    def evaluate(self, kernels, attr):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = pathlib.Path(tmp)
+            (cfg / "jupyter.nix").write_text(render({"kernels": kernels}))
+            (cfg / "configuration.nix").write_text(
+                '{ imports = [ ./jupyter.nix ];'
+                ' fileSystems."/" = { device = "/dev/sda1"; fsType = "ext4"; };'
+                ' boot.loader.grub.devices = [ "/dev/sda" ]; system.stateVersion = "25.05"; }\n')
+            expr = ('let f = builtins.getFlake "path:/repo"; c = (f.inputs.nixpkgs.lib.nixosSystem { system = "x86_64-linux"; '
+                    f'modules = [ /cfg/configuration.nix ]; }}).config; in {attr}')
+            return subprocess.run(
+                ["docker", "run", "--rm", "-v", f"{ROOT}:/repo:ro", "-v", f"{cfg}:/cfg:ro", "nixos-lab:nix",
+                 "nix", "--extra-experimental-features", "nix-command flakes", "eval", "--json", "--impure",
+                 "--expr", expr], capture_output=True, text=True, timeout=1200)
+
+    def test_two_kernels(self):
+        result = self.evaluate([{"name": "python", "display_name": "Python 3", "packages": ["pandas"]},
+                                {"name": "plots", "packages": ["matplotlib"]}],
+                               "builtins.mapAttrs (n: k: { inherit (k) displayName language; py = builtins.elemAt k.argv 0; })"
+                               " c.services.jupyterhub.kernels")
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        got = json.loads(result.stdout)
+        self.assertEqual({n: (k["displayName"], k["language"]) for n, k in got.items()},
+                         {"python": ("Python 3", "python"), "plots": ("plots", "python")})
+        self.assertNotEqual(got["python"]["py"], got["plots"]["py"])
+        self.assertTrue(got["python"]["py"].endswith("/bin/python3.13") or "/bin/python" in got["python"]["py"])
+
+    def test_a_missing_package(self):
+        result = self.evaluate([{"name": "data", "packages": ["pandas", "no-such-package"]}],
+                               "builtins.mapAttrs (n: k: builtins.elemAt k.argv 0) c.services.jupyterhub.kernels")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("kernel data lists no-such-package, which isn't in python3Packages", result.stderr)
 
 
 if __name__ == "__main__":
