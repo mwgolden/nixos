@@ -158,6 +158,7 @@ class Node(Base):
                          {"role": "server", "first": True, "first_name": "k3s-1", "server_url": "",
                           "api_port": 7443, "cluster_cidr": "10.50.0.0/16", "service_cidr": "10.43.0.0/16",
                           "workloads": True, "node_ip": "10.1.0.30"})
+        self.assertEqual(node["node_name"], "k3s-1")
         # Its address and names; lab's domain is lab.home.arpa.
         self.assertEqual(node["tls_san"][:2], ["10.1.0.30", "k3s-1"])
         self.assertIn("k3s-1.lab.home.arpa", node["tls_san"])

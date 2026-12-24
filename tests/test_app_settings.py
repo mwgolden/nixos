@@ -429,7 +429,7 @@ class Rollback(unittest.TestCase):
         fake.chmod(0o755)
         self.path = f"{bin_dir}:" + __import__("os").environ["PATH"]
 
-    def health(self, url):
+    def health(self, url, **extra):
         vm = {"id": "home.gitea", "name": "gitea", "network": {"name": "home"}}
         change = {"changed": True, "lines": ["~ [ui] A: 1 -> 2"]}
         tasks = [{"ansible.builtin.include_role": {"name": "nixos_base", "tasks_from": "app-settings-health"}}]
@@ -438,8 +438,25 @@ class Rollback(unittest.TestCase):
                                           "nixos_base_app_settings_change": change,
                                           "nixos_base_app_settings_health": url,
                                           "nixos_base_app_settings_health_retries": 1,
-                                          "nixos_base_app_settings_health_delay": 0},
+                                          "nixos_base_app_settings_health_delay": 0, **extra},
                         env={"PATH": self.path})
+
+    def test_failed_switch_rolls_back(self):
+        """A service that won't start fails the switch itself (k3s): rolled back
+        as for a failed check, even while something answers the check."""
+        import http.server
+        import threading
+        server = http.server.HTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        result = self.health(f"http://127.0.0.1:{server.server_address[1]}/", nixos_base_switch_failed=True,
+                             nixos_base_switch_error="k3s.service failed")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.dir / "rebuild.log").read_text(), "switch --rollback\n")
+        self.assertEqual(json.loads((self.etc / "app-settings.json").read_text()), {"ui": {"A": 1}})
+        out = " ".join(result.stdout.split())
+        self.assertIn("home.gitea failed to start its services", out)
+        self.assertIn("and the service is healthy again", out)
 
     def test_failing_check_rolls_back(self):
         import socket

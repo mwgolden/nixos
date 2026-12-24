@@ -85,7 +85,7 @@
   ansible.builtin.command:
     cmd: >-
       k3s kubectl get node {{ vm.name }}
-      -o jsonpath={.status.conditions[?(@.type=="Ready")].status}
+      -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
   register: k3s_server_ready
   changed_when: false
   failed_when: false

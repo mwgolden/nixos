@@ -13,7 +13,20 @@ The first user is the [Spark plan](SPARK.md)'s phase 5 (`manager: kubernetes`). 
 
 Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
 
-Done so far: 1.1 to 1.5. 1.2's ports list, and 1.3's pod-to-pod check across nodes, are confirmed by 1.6's live deploy. `join:` is in `k3s_server`'s schema from 1.1, since the cluster model (F1) checks it; the role's side of it is 2.1.
+Done so far: phase 1 (1.1 to 1.6).
+
+1.6, live on the test network (2026-12-24), from the workstation (192.168.1.114): `test` with test-router (VM 901), the server test-k3s-1 (904, with `expose: [{port: 6443, from: [192.168.1.114]}]`) and the agents test-k3s-a1 and test-k3s-a2 (905, 906), each with a 20 GB data disk. Checked:
+  - `deploy-network` brought up all three nodes `Ready`, with CoreDNS, local-path and metrics-server running; a second run changed only what every deploy changes (the build link and the switch).
+  - `verify-network` passed. What listens matched `ports.yml`: the API (6443) and kubelet (10250) on the server, the kubelet on agents, flannel on UDP 8472, everything else on loopback. The source firewall let in the kubelet only from the server and flannel only from the cluster's other nodes.
+  - `playbooks/k3s-kubeconfig.yaml` wrote `~/.kube/test-test-k3s-1.yaml` for `https://192.168.1.90:6443`, and `kubectl get nodes` worked from the workstation through the forward.
+  - A three-replica nginx deployment spread over the three nodes. From a pod on test-k3s-a1: the service resolved by name and answered, each replica's pod address answered (so pod traffic crossed flannel to both other nodes), and the internet was reachable.
+  - `secrets-encryption: true` as an application setting reached k3s's config and turned encryption on. `etcd-snapshot-retention: many` made k3s fail to start; the deploy rolled the VM back, reported the key, and the cluster was healthy again.
+  - The network was destroyed, bridge included, and its file, application settings, secrets file and kubeconfig deleted.
+
+  Fixed while doing it:
+  - The node registered under the template's host name, `nixos`: a switch leaves the running host name as the template's until a reboot. Nodes now get `nodeName` from the network file, and the running host name itself is [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md)'s F9.
+  - The readiness checks' jsonpath lost its quotes in Ansible's command splitting; it's quoted now.
+  - A service that won't start with new application settings fails the switch itself (rc 4), which stopped the deploy before the health check could roll back, leaving the VM on the broken generation. `nixos_base`'s switch now hands that case to the health check, which rolls back as for a failed check (`tests/test_app_settings.py`, `test_failed_switch_rolls_back`). This affected any type whose service is `Type=notify`, not only k3s. 1.2's ports list, and 1.3's pod-to-pod check across nodes, are confirmed by 1.6's live deploy. `join:` is in `k3s_server`'s schema from 1.1, since the cluster model (F1) checks it; the role's side of it is 2.1.
 
 - [ ] Phase 1: one server, agents, API access
 - [ ] Phase 2: high availability, and removing nodes safely

@@ -111,9 +111,19 @@
   ansible.builtin.meta: end_host
   when: nixos_base_build_only | bool
 
+# With new application settings and a health check, a service that won't
+# start fails the switch itself (rc 4, a unit that didn't start, for a
+# Type=notify service such as k3s). That is for the health check below to
+# judge: it rolls back, as for a service that starts and then fails.
 - name: Switch to NixOS configuration
   ansible.builtin.command:
     argv: "{{ ['nixos-rebuild', 'switch'] + nixos_base_nixpkgs_args }}"
+  register: nixos_base_switch
+  failed_when: nixos_base_switch.rc != 0 and not nixos_base_switch_judged_by_health | bool
+  vars:
+    nixos_base_switch_judged_by_health: >-
+      {{ not ansible_check_mode and nixos_base_app_settings_health | length > 0
+         and (nixos_base_app_settings_change | default({})).changed | default(false) }}
   when:
     - connect.ip == final.ip
     - nixos_base_switch_result | length == 0
@@ -160,6 +170,9 @@
 # it recorded, so a move never rolls back twice.
 - name: Check the service with its new application settings
   ansible.builtin.include_tasks: app-settings-health.yml
+  vars:
+    nixos_base_switch_failed: "{{ (nixos_base_switch.rc | default(0)) != 0 }}"
+    nixos_base_switch_error: "{{ (nixos_base_switch.stderr_lines | default([])) | select('search', '[Ff]ailed') | list | unique | join(' ') }}"
   when:
     - connect.ip == final.ip
     - nixos_base_switch_result | length == 0

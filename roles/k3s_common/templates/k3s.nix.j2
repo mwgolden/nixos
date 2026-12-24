@@ -34,6 +34,7 @@ in
       enable = true;
       role = "{{ k3s.role }}";
       configPath = configFile;
+      nodeName = "{{ k3s.node_name }}";
       nodeIP = "{{ k3s.node_ip }}";
 {% if k3s.server_url %}
       serverAddr = "{{ k3s.server_url }}";

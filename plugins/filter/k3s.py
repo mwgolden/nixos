@@ -41,6 +41,7 @@ def k3s_node(inventory, hid):
       api_port      the cluster's API port
       cluster_cidr, service_cidr   the cluster's pod and service ranges
       workloads     whether it runs pods (agents always do)
+      node_name     its node's name: its host name in the network file
       node_ip       its own address
       tls_san       the names and addresses its API certificate covers
                     (servers; [] for agents)
@@ -98,6 +99,10 @@ def k3s_node(inventory, hid):
         "cluster_cidr": str(first_settings["cluster_cidr"]),
         "service_cidr": str(first_settings["service_cidr"]),
         "workloads": role == "agent" or settings.get("workloads", True) is not False,
+        # The network file's name, not the kernel's: a switch sets the
+        # static host name, but the running one stays the template's until
+        # a reboot, and k3s would register the node under that.
+        "node_name": vm["name"],
         "node_ip": vm["ip"],
         "tls_san": tls_san,
         "firewall": firewall,
