@@ -1,0 +1,55 @@
+# How jupyter hosts take application settings: per-host JupyterHub traits,
+# kept in app-settings/<network>/<host>.yaml beside the network files
+# (docs/plans/completed/APP-SETTINGS.md), as a section per class and a key
+# per trait:
+#
+#   Spawner:
+#     default_url: /lab
+#     http_timeout: 60
+#   JupyterHub:
+#     shutdown_on_logout: true
+#
+# The module's configuration is Python, so roles/jupyter's template
+# declares nixlab.jupyterhub.settings, writes the values as JSON, and the
+# configuration sets each trait from that file when the hub starts: no
+# value is ever written into Python source.
+
+option: nixlab.jupyterhub.settings
+depth: 2
+docs: https://jupyterhub.readthedocs.io/en/stable/reference/api/app.html
+
+no_catalogue: jupyterhub --help-all lists only the hub's own classes, not SystemdSpawner's or an authenticator's, so a catalogue from it would warn about keys that are valid.
+
+reserved:
+  - {path: [JupyterHub, bind_url], use: settings.port}
+  - {path: [JupyterHub, port], use: settings.port}
+  - {path: [JupyterHub, ip]}
+  - {path: [JupyterHub, hub_ip]}
+  - {path: [JupyterHub, hub_port]}
+  - {path: [JupyterHub, hub_bind_url]}
+  - {path: [JupyterHub, authenticator_class]}
+  - {path: [JupyterHub, spawner_class]}
+  - {path: [JupyterHub, db_url]}
+  - {path: [JupyterHub, services]}
+  - {path: [JupyterHub, load_roles]}
+  - {path: [JupyterHub, cookie_secret_file]}
+  - {path: [Authenticator, allowed_users]}
+  - {path: [Authenticator, admin_users], use: settings.admins}
+  - {path: [Authenticator, enable_auth_state]}
+  - {path: [PAMAuthenticator]}
+  - {path: [LDAPAuthenticator]}
+  - {path: [SystemdSpawner, dynamic_users]}
+  - {path: [SystemdSpawner, unit_extra_properties]}
+  - {path: [SystemdSpawner, mem_limit]}
+  - {path: [SystemdSpawner, cpu_limit]}
+  - {path: [SystemdSpawner, user_workingdir]}
+  - {path: [SystemdSpawner, default_shell]}
+  - {path: [SystemdSpawner, cmd]}
+  - {path: [SystemdSpawner, environment]}
+  - {path: [Spawner, ip]}
+  - {path: [Spawner, port]}
+  - {path: [Spawner, cmd]}
+  - {path: [Spawner, environment]}
+  - {path: [ConfigurableHTTPProxy]}
+
+not_secret: []

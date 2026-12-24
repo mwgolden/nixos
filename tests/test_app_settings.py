@@ -559,7 +559,7 @@ class Endpoints(UiTestCase if UiTestCase else unittest.TestCase):
 
     def test_schema_describes_gitea(self):
         spec = self.client.get("/api/schema").json()["app_settings"]
-        self.assertEqual(sorted(spec), ["garage", "gitea", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres"])
+        self.assertEqual(sorted(spec), ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres"])
         self.assertEqual(spec["gitea"]["option"], "services.gitea.settings")
         self.assertIn("migrations", spec["gitea"]["catalogue"]["keys"])
 
@@ -679,7 +679,7 @@ class MoreTypes(unittest.TestCase):
 
     def test_every_type_with_a_spec(self):
         kinds = sorted(k for k in nc.HOST_TYPES if nc.app_settings_spec(k))
-        self.assertEqual(kinds, ["garage", "gitea", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres"])
+        self.assertEqual(kinds, ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres"])
         for k in ("router", "openbao"):
             self.assertIsNone(nc.app_settings_spec(k))
 
@@ -732,6 +732,12 @@ class MoreTypes(unittest.TestCase):
         self.assertError("k3s_server", {"tls-san": "x"}, "tls-san")
         self.assertError("k3s_agent", {"server": "https://x:6443"}, "server")
         self.assertOk("k3s_agent", {"protect-kernel-defaults": True})
+        self.assertOk("jupyter", {"Spawner": {"default_url": "/lab", "http_timeout": 60},
+                                  "JupyterHub": {"shutdown_on_logout": True}})
+        self.assertError("jupyter", {"JupyterHub": {"port": 9000}}, "use settings.port")
+        self.assertError("jupyter", {"Authenticator": {"admin_users": "x"}}, "use settings.admins")
+        self.assertError("jupyter", {"PAMAuthenticator": {"service": "x"}}, "can't be changed here")
+        self.assertError("jupyter", {"JupyterHub": {"cookie_secret": "abc"}}, "looks like a secret")
         self.assertOk("nats", {"max_payload": 2097152, "write_deadline": "10s"})
         self.assertError("nats", {"jetstream": {"max_file_store": 1}}, "use settings.jetstream")
         self.assertError("nats", {"port": 4223}, "use settings.port")

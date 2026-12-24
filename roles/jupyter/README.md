@@ -55,6 +55,21 @@ Besides the steps every host goes through, it:
 
 Each user's server is a systemd unit, `jupyter-<user>-singleuser`, with a dynamic user, and its home is `/var/lib/<user>` (kept in `/var/lib/private`, the data disk). Destroying the host, or its data disk, deletes every user's notebooks.
 
+## Application settings
+
+JupyterHub's traits go in `app-settings/<network>/<host>.yaml` ([networks/README.md](../../networks/README.md#application-settings)), a section per class and a key per trait:
+
+```yaml
+# app-settings/lab/jupyter.yaml
+Spawner:
+  default_url: /lab
+  http_timeout: 60
+JupyterHub:
+  shutdown_on_logout: true
+```
+
+They're written as JSON and set when the hub starts, so no value is ever Python source. [app-settings.yml](app-settings.yml) lists the traits the role sets, which are refused: the port (`settings.port`), the hub's addresses, the authenticator and spawner and their logins, the admins (`settings.admins`), the spawner's users, limits and command, and the proxy. Secret-looking traits (`cookie_secret`, `api_token`) are refused too. Traits that take a list or a mapping can't be set this way. After a deploy that changes them, `/hub/health` must answer within a minute, or the VM is rolled back.
+
 ## Secrets
 
 The first deploy makes the local login, `JUPYTER_USER` (`hubadmin` by default, a hub admin) and `JUPYTER_PASSWORD`. See [env.example](env.example).
@@ -64,6 +79,7 @@ The first deploy makes the local login, `JUPYTER_USER` (`hubadmin` by default, a
 | File | What it is |
 |---|---|
 | [defaults/main.yml](defaults/main.yml) | Settings and their defaults |
+| [app-settings.yml](app-settings.yml) | How it takes application settings |
 | [files/configuration.nix](files/configuration.nix) | The VM's NixOS configuration |
 | [secrets.yaml](secrets.yaml), [env.example](env.example) | The local login |
 | [templates/jupyter.nix.j2](templates/jupyter.nix.j2) | The hub, its users and kernels |
