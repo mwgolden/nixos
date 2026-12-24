@@ -30,6 +30,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] J1.2 the role: JupyterHub with PAM for the local user (a system user with no shell, denied over SSH, password set by `chpasswd` after the switch), SystemdSpawner's dynamic users with homes on the data disk, the port open to the proxy only, a user's server started and each kernel run through the hub's API. The pinned SystemdSpawner names a dynamic user after its unit, so local and LDAP users get the same kind of home (decision 3). Checked live in J1.6
   - [x] J1.3 kernels: from `settings.kernels`, and a missing package's build error names the kernel (a `throw` in the template, so no rewriting is needed); evaluated against the pin (`NIXLAB_TEST_NIX=1`, `tests/test_jupyter.py`)
   - [x] J1.4 application settings: `roles/jupyter/app-settings.yml` (`nixlab.jupyterhub.settings`, depth 2, read from JSON when the hub starts). No catalogue: `jupyterhub --help-all` leaves out SystemdSpawner's and the authenticators' traits, so it would warn about valid keys
+  - [x] J1.5 docs: the role's README (kernels, what the deploy does, application settings, homes), the root README, and the rows J1.1 added
 - [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)
 - [ ] M5 k3s, ingress, registry, images
 - [ ] M6 Spark, standalone, Connect, S3
