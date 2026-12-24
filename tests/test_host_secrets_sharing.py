@@ -5,9 +5,17 @@ filter, and which secrets the roles read.
     .venv/bin/python -m unittest discover -s tests -p test_host_secrets_sharing.py
 """
 
+import json
+import os
 import pathlib
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
+
+import yaml
 
 from test_network_config import ROOT, load_networks, network_config as nc
 
@@ -60,6 +68,66 @@ class RolesRead(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn(name, ALLOWED_NAMES, f"{where} read {name!r}: add it to ALLOWED_NAMES with why, "
                                                    "or read it through a contract (NEW-ROLES-DEVELOPMENT.md, F8)")
+
+
+sys.path.insert(0, str(pathlib.Path(ROOT) / "plugins" / "filter"))
+import host_secrets as hs  # noqa: E402
+
+ANSIBLE_PLAYBOOK = pathlib.Path(ROOT) / ".venv" / "bin" / "ansible-playbook"
+
+
+class EntriesSpec(unittest.TestCase):
+    """Story 2: one secret per declared entry, at <host>-users."""
+
+    def test_keys(self):
+        self.assertEqual(hs.host_secrets_key("JUPYTER_USER", "alice"), "JUPYTER_USER_ALICE_PASSWORD")
+        self.assertEqual(hs.host_secrets_key("RABBITMQ_USER", "data-team.1"), "RABBITMQ_USER_DATA_TEAM_1_PASSWORD")
+
+    def test_spec(self):
+        self.assertEqual(hs.host_secrets_entries_spec(["alice", "bob"], "JUPYTER_USER", length=24),
+                         {"JUPYTER_USER_ALICE_PASSWORD": {"generate": "password", "length": 24},
+                          "JUPYTER_USER_BOB_PASSWORD": {"generate": "password", "length": 24}})
+
+    def test_names_that_clash(self):
+        with self.assertRaises(ValueError) as caught:
+            hs.host_secrets_entries_spec(["data-team", "data_team"], "X")
+        self.assertIn("data-team and data_team would share the secret X_DATA_TEAM_PASSWORD", str(caught.exception))
+
+    @unittest.skipUnless(ANSIBLE_PLAYBOOK.exists(), "needs .venv with Ansible")
+    def test_host_secrets_makes_them(self):
+        """roles/host_secrets, given the spec, makes <host>-users without OpenBao and keeps it after."""
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        users_file = tmp / "secrets" / "hstest" / "hub-users.env"
+
+        def run(names):
+            play = tmp / "play.yaml"
+            play.write_text(yaml.safe_dump([{
+                "hosts": "localhost", "gather_facts": False,
+                "vars": {"vm": {"name": "hub", "type": "jupyter", "network": {"name": "hstest"}},
+                         "host_secrets_store": {}, "host_secrets_file": str(users_file),
+                         "host_secrets_init_file": str(tmp / "init.json"),
+                         "host_secrets_deploy_token_file": str(tmp / "none")},
+                "tasks": [{"ansible.builtin.include_role": {"name": "host_secrets"},
+                           "vars": {"host_secrets_name": "hub-users",
+                                    "host_secrets_spec": "{{ " + json.dumps(names) + " | host_secrets_entries_spec('JUPYTER_USER') }}"}},
+                          {"ansible.builtin.copy": {"content": "{{ dotenv_values | to_json }}", "dest": str(tmp / "values.json")}}],
+            }]))
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("ANSIBLE_", "NIXLAB_"))}
+            env.update(ANSIBLE_NOCOLOR="1", ANSIBLE_CONFIG=str(pathlib.Path(ROOT) / "ansible.cfg"))
+            result = subprocess.run([str(ANSIBLE_PLAYBOOK), str(play)], cwd=ROOT, env=env, capture_output=True,
+                                    text=True, timeout=300)
+            self.assertEqual(result.returncode, 0, result.stdout[-3000:])
+            return json.loads((tmp / "values.json").read_text())
+
+        first = run(["alice", "bob"])
+        self.assertEqual(sorted(first), ["JUPYTER_USER_ALICE_PASSWORD", "JUPYTER_USER_BOB_PASSWORD"])
+        self.assertEqual(users_file.stat().st_mode & 0o777, 0o600)
+        # A new entry gets its own; the others are kept, as is a removed one's.
+        second = run(["alice", "carol"])
+        self.assertEqual(second["JUPYTER_USER_ALICE_PASSWORD"], first["JUPYTER_USER_ALICE_PASSWORD"])
+        self.assertIn("JUPYTER_USER_CAROL_PASSWORD", second)
+        self.assertEqual(second["JUPYTER_USER_BOB_PASSWORD"], first["JUPYTER_USER_BOB_PASSWORD"])
 
 
 if __name__ == "__main__":

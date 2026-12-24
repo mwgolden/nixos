@@ -14,6 +14,8 @@ Nothing here returns a value: differences are reported by key name only,
 so they can go into messages.
 """
 
+import re
+
 
 def host_secrets_diff(file_values, store_values):
     """Names of the keys whose values differ between the file and OpenBao,
@@ -99,9 +101,32 @@ def host_secrets_appended(existing, values, kind=""):
     return head + host_secrets_lines(values)
 
 
+def host_secrets_key(prefix, name, suffix="PASSWORD"):
+    """The secret key for one declared entry (docs/plans/HOST-SECRETS-SHARING.md,
+    story 2): <PREFIX>_<NAME>_<SUFFIX>, the name upper-cased with anything
+    but letters and digits as '_'."""
+    return "_".join(part for part in (prefix, re.sub(r"[^A-Z0-9]", "_", str(name).upper()), suffix) if part)
+
+
+def host_secrets_entries_spec(names, prefix, suffix="PASSWORD", length=32):
+    """A host_secrets spec making one random password per declared entry,
+    for a role to pass as host_secrets_spec with host_secrets_name
+    <host>-users. Raises ValueError when two names give the same key."""
+    spec, seen = {}, {}
+    for name in names or []:
+        key = host_secrets_key(prefix, name, suffix)
+        if key in seen:
+            raise ValueError(f"{seen[key]} and {name} would share the secret {key}; rename one.")
+        seen[key] = name
+        spec[key] = {"generate": "password", "length": int(length)}
+    return spec
+
+
 class FilterModule:
     def filters(self):
         return {
+            "host_secrets_key": host_secrets_key,
+            "host_secrets_entries_spec": host_secrets_entries_spec,
             "host_secrets_diff": host_secrets_diff,
             "host_secrets_decide": host_secrets_decide,
             "host_secrets_generate": host_secrets_generate,

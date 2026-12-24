@@ -88,6 +88,10 @@ What stays a file, on purpose: `<openbao>-init.json` (it unlocks OpenBao, so it 
 
 Destroying the openbao host deletes every secret in it: any host whose `.env` file you deleted after the import then has no secrets anywhere. Destroying a host leaves its `<network>/<host>` secret, as it leaves the file. Moving a host to another network, or renaming a network, means its secrets are looked up in the new network's store, as with files; see [MOVING-HOSTS.md](../docs/MOVING-HOSTS.md#secrets-are-found-by-name).
 
+## Secrets per declared entry
+
+Hosts that declare users in their settings keep one password per user in a second set, `<host>-users` (`secrets/<network>/<host>-users.env`, or `<network>/<host>-users` in OpenBao), made random by the first deploy that declares the user and kept after: postgres's users (filled by hand), and those of later types ([docs/plans/HOST-SECRETS-SHARING.md](../docs/plans/HOST-SECRETS-SHARING.md), story 2). A removed user's password stays there until you delete it.
+
 ## Secrets another host reads
 
 Some hosts' deploys read another host's secrets, on the same network, because their network file ties them together ([docs/plans/HOST-SECRETS-SHARING.md](../docs/plans/HOST-SECRETS-SHARING.md)):
