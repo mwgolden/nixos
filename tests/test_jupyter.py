@@ -3,9 +3,15 @@
     .venv/bin/python -m unittest discover -s tests -p test_jupyter.py
 """
 
+import json
+import pathlib
+import re
 import unittest
 
-from test_network_config import TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+import jinja2
+import yaml
+
+from test_network_config import ROOT, TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
 
 DISK = {"size_gb": 50, "storage": "local-lvm"}
 
@@ -86,6 +92,49 @@ class Validation(Base):
     def test_registered(self):
         for names in (nc.HOST_TYPES, nc.DATA_DISK_TYPES, nc.SECRET_TYPES):
             self.assertIn("jupyter", names)
+
+
+def render(settings=None, user="hubadmin"):
+    """roles/jupyter/templates/jupyter.nix.j2 with the role's defaults."""
+    defaults = yaml.safe_load((pathlib.Path(ROOT) / "roles" / "jupyter" / "defaults" / "main.yml").read_text())
+    merged = dict(defaults["jupyter_settings_defaults"], **(settings or {}))
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(pathlib.Path(ROOT) / "roles" / "jupyter" / "templates")),
+                             trim_blocks=True, keep_trailing_newline=True)
+    env.filters["to_json"] = json.dumps
+    admins = list(dict.fromkeys([user] + list(merged.get("admins") or [])))
+    return env.get_template("jupyter.nix.j2").render(
+        jupyter_settings=merged, jupyter_user=user, jupyter_admins=admins,
+        jupyter_verify_token_file=defaults["jupyter_verify_token_file"])
+
+
+class Template(unittest.TestCase):
+    """J1.2: the hub's NixOS configuration."""
+
+    def test_kernels(self):
+        text = render({"kernels": [{"name": "python", "display_name": "Python 3", "packages": ["pandas", "scikit-learn"]},
+                                   {"name": "bare", "packages": []}]})
+        self.assertIn('"python" = kernelOf "python" "Python 3"\n          [ "pandas" "scikit-learn" ];', text)
+        self.assertIn('"bare" = kernelOf "bare" "bare"\n          [ ];', text)
+
+    def test_logins(self):
+        text = render({"admins": ["alice"]})
+        self.assertIn('c.Authenticator.allowed_users = {"hubadmin"}', text)
+        self.assertIn('c.Authenticator.admin_users = {"hubadmin", "alice"}', text)
+        self.assertIn('services.openssh.settings.DenyUsers = [ "hubadmin" ];', text)
+        self.assertIn('shell = "${pkgs.shadow}/bin/nologin";', text)
+        self.assertNotIn("hashedPassword", text)
+
+    def test_the_python_compiles(self):
+        """extraConfig is Python the hub runs when it starts."""
+        text = render({"admins": ["alice"]})
+        python = re.search(r"extraConfig = ''\n(.*?)\n      '';", text, re.S).group(1)
+        python = "\n".join(line[8:] for line in python.splitlines()).replace("${appSettings}", "/x.json")
+        compile(python, "jupyterhub_config.py", "exec")
+        self.assertIn("c.SystemdSpawner.dynamic_users = True", python)
+        self.assertIn('c.JupyterHub.hub_ip = "127.0.0.1"', python)
+
+    def test_port(self):
+        self.assertIn("port = 8123;", render({"port": 8123}))
 
 
 if __name__ == "__main__":

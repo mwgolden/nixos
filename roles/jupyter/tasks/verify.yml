@@ -1,6 +1,16 @@
-# Checks the hub once it's deployed. Runs on localhost from
-# roles/host_deploy. Filled in by docs/plans/JUPYTER.md, story 1.2.
+# Says where the hub is. Runs on localhost from roles/host_deploy.
+# configure.yml already started a user's server and ran each kernel; the
+# hub's port takes connections from the network's proxy only, whose
+# routes network_verify tries over HTTPS.
 
-- name: Note what isn't checked yet
+- name: Show where the hub is
   ansible.builtin.debug:
-    msg: "jupyter's checks come with docs/plans/JUPYTER.md, story 1.2."
+    msg: >-
+      {% set route = vm.network.proxy_routes | selectattr('host', 'equalto', vm.name) | first | default(none) -%}
+      {% if route -%}
+      JupyterHub is up at https://{{ route.fqdn }}/, through the network's proxy.
+      {%- else -%}
+      JupyterHub is up on {{ vm.name }}, but it has no proxy: route, so nothing can reach it.
+      {%- endif %}
+      Log in as {{ jupyter_user }} (password in {{ host_secrets_where }}).
+      Kernels: {{ jupyter_settings.kernels | map(attribute='name') | join(', ') }}.

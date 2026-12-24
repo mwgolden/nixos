@@ -2,7 +2,7 @@
 
 A NixOS VM running [JupyterHub](https://jupyterhub.readthedocs.io/) with JupyterLab: notebooks for several users, each with their own server and home directory, and kernels declared in the network file and built from the pin.
 
-**Being built** ([docs/plans/JUPYTER.md](../../docs/plans/JUPYTER.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). Network files can plan jupyter hosts, and validation checks them, but the deploy refuses until story 1.2 is done.
+**Being built** ([docs/plans/JUPYTER.md](../../docs/plans/JUPYTER.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). LDAP logins, a Spark kernel, connections to other hosts and limits come with the plan's phases 2 and 3.
 
 ```yaml
 hosts:
@@ -29,9 +29,20 @@ hosts:
 
 Validation stops before anything changes if a kernel's name isn't valid or is used twice, a kernel has no `packages` list, a package isn't a python3Packages-style name, or the hub's port has an `expose:` entry (it's plain HTTP, carrying passwords: reach it from outside through an external `proxy:` route). It warns when the host has no `proxy:` route, since nothing else can reach it, and when a kernel lists `pyspark`.
 
+## What the deploy does
+
+Besides the steps every host goes through, it:
+
+1. Renders `jupyter.nix`: JupyterHub with PAM logins for the local user, JupyterLab, and each kernel as its own Python environment from the pin. A package name that isn't in python3Packages stops the build with the kernel's name, before anything on the VM changes.
+2. Opens the hub's port to the network's proxy only (`source-firewall.nix`).
+3. Switches, with the hub's `/hub/health` as the health check, and sets the local user's password (`chpasswd`, only when it changed). The user has no shell and can't log in over SSH.
+4. Starts the local user's server through the hub's API, checks it's ready with its home on the data disk, runs each kernel's Python, and stops it again.
+
+Each user's server is a systemd unit, `jupyter-<user>-singleuser`, with a dynamic user, and its home is `/var/lib/<user>` (kept in `/var/lib/private`, the data disk). Destroying the host, or its data disk, deletes every user's notebooks.
+
 ## Secrets
 
-The first deploy makes the local login, `JUPYTER_USER` (`admin` by default, a hub admin) and `JUPYTER_PASSWORD`. See [env.example](env.example).
+The first deploy makes the local login, `JUPYTER_USER` (`hubadmin` by default, a hub admin) and `JUPYTER_PASSWORD`. See [env.example](env.example).
 
 ## Files
 
@@ -40,4 +51,5 @@ The first deploy makes the local login, `JUPYTER_USER` (`admin` by default, a hu
 | [defaults/main.yml](defaults/main.yml) | Settings and their defaults |
 | [files/configuration.nix](files/configuration.nix) | The VM's NixOS configuration |
 | [secrets.yaml](secrets.yaml), [env.example](env.example) | The local login |
-| [tasks/](tasks/) | prepare, configure, verify and ports |
+| [templates/jupyter.nix.j2](templates/jupyter.nix.j2) | The hub, its users and kernels |
+| [tasks/](tasks/) | prepare, configure (and server-check, the start of a user's server), verify and ports |

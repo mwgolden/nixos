@@ -1,0 +1,77 @@
+# Starts the local user's server through the hub's API, checks it's ready
+# with its home on the data disk and that each kernel's Python runs, then
+# stops it. Runs on the VM, from configure.yml, with the token only the
+# deploy's checks use.
+
+- name: Read the token for the hub's API
+  ansible.builtin.slurp:
+    src: "{{ jupyter_verify_token_file }}"
+  register: jupyter_token
+  no_log: true
+
+- name: Check the user's server
+  vars:
+    jupyter_api: "http://127.0.0.1:{{ jupyter_settings.port }}/hub/api"
+    jupyter_auth: "token {{ jupyter_token.content | b64decode | trim }}"
+  block:
+    # 201 started, 202 starting, 400 already running.
+    - name: Start {{ jupyter_user }}'s server
+      ansible.builtin.uri:
+        url: "{{ jupyter_api }}/users/{{ jupyter_user }}/server"
+        method: POST
+        headers: {Authorization: "{{ jupyter_auth }}"}
+        status_code: [201, 202, 400]
+      no_log: true
+
+    - name: Wait for the server to be ready
+      ansible.builtin.uri:
+        url: "{{ jupyter_api }}/users/{{ jupyter_user }}"
+        headers: {Authorization: "{{ jupyter_auth }}"}
+        return_content: true
+      register: jupyter_user_state
+      retries: 40
+      delay: 3
+      until: (jupyter_user_state.json.servers[''] | default({})).ready | default(false)
+      no_log: true
+
+    - name: Check the home is on the data disk
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          home=/var/lib/private/$USER_NAME
+          [ -d "$home" ] || { echo "$home doesn't exist" >&2; exit 1; }
+          on=$(findmnt --noheadings --output SOURCE --target "$home")
+          [ "$on" = "$(readlink -f "$DISK")" ] || { echo "$home is on $on, not the data disk" >&2; exit 1; }
+      environment:
+        USER_NAME: "{{ jupyter_user }}"
+        DISK: "{{ data_disk_device }}"
+      changed_when: false
+
+    # The kernels the server sees: JUPYTER_PATH in its unit.
+    - name: Run each kernel's Python
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          path=$(systemctl show "jupyter-$USER_NAME-singleuser" -p Environment | tr ' ' '\n' \
+                 | sed -n 's/^JUPYTER_PATH=//p')
+          for name in $KERNELS; do
+            python=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["argv"][0])' \
+                     "$path/kernels/$name/kernel.json")
+            out=$("$python" -c 'import ipykernel; print(1 + 1)')
+            [ "$out" = 2 ] || { echo "kernel $name answered '$out'" >&2; exit 1; }
+            echo "kernel $name: ok"
+          done
+      environment:
+        USER_NAME: "{{ jupyter_user }}"
+        KERNELS: "{{ jupyter_settings.kernels | map(attribute='name') | join(' ') }}"
+      register: jupyter_kernels_run
+      changed_when: false
+
+  always:
+    - name: Stop {{ jupyter_user }}'s server
+      ansible.builtin.uri:
+        url: "{{ jupyter_api }}/users/{{ jupyter_user }}/server"
+        method: DELETE
+        headers: {Authorization: "{{ jupyter_auth }}"}
+        status_code: [202, 204, 400]
+      no_log: true

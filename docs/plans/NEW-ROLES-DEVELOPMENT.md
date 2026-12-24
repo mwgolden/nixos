@@ -27,6 +27,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] K2.4 live: rolling deploys, failover with the first server off, the restart refused without quorum, removal and rejoin ([K3S.md](K3S.md#progress))
 - [ ] M3 Jupyter, one hub (F6, F7)
   - [x] J1.1 the jupyter type, its schema (kernels as a list of objects, which the UI's forms already handle, as monitoring's scrape) and validation ([tests/test_jupyter.py](../../tests/test_jupyter.py)); the role refuses to deploy until J1.2
+  - [x] J1.2 the role: JupyterHub with PAM for the local user (a system user with no shell, denied over SSH, password set by `chpasswd` after the switch), SystemdSpawner's dynamic users with homes on the data disk, the port open to the proxy only, a user's server started and each kernel run through the hub's API. The pinned SystemdSpawner names a dynamic user after its unit, so local and LDAP users get the same kind of home (decision 3). Checked live in J1.6
 - [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)
 - [ ] M5 k3s, ingress, registry, images
 - [ ] M6 Spark, standalone, Connect, S3

@@ -1,6 +1,6 @@
-# Installs and switches to the jupyter host's NixOS configuration. Runs on
-# the VM with become: true, from roles/host_deploy. Filled in by
-# docs/plans/JUPYTER.md, story 1.2; prepare.yml refuses to deploy until then.
+# Installs and switches to the jupyter host's NixOS configuration, sets the
+# local user's password, then checks a user's server starts. Runs on the
+# VM with become: true, from roles/host_deploy.
 
 - name: Install the shared NixOS configuration
   ansible.builtin.include_role:
@@ -9,13 +9,100 @@
     nixos_base_hostname: "{{ vm.name }}"
     nixos_base_data_disk_serial: jupyter-data
 
+- name: Create the folder for the hub's files
+  ansible.builtin.file:
+    path: "{{ jupyter_verify_token_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# Made on the VM once and kept: the hub reads it when it starts. Only the
+# deploy's checks use it.
+- name: Make the token for the deploy's checks
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      if [ ! -s "$FILE" ]; then
+        umask 077
+        head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$FILE"
+        echo made
+      fi
+  environment:
+    FILE: "{{ jupyter_verify_token_file }}"
+  register: jupyter_token_made
+  changed_when: "'made' in jupyter_token_made.stdout"
+
+- name: Install JupyterHub's configuration
+  ansible.builtin.template:
+    src: jupyter.nix.j2
+    dest: /etc/nixos/jupyter.nix
+    mode: "0644"
+
+- name: Install the hub's port, for the network's proxy only
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: source-firewall
+  vars:
+    nixos_base_source_firewall:
+      - name: jupyter-hub
+        port: "{{ jupyter_settings.port | int }}"
+        sources: "{{ [jupyter_proxy_ip] if jupyter_proxy_ip else [] }}"
+
 - name: Install the jupyter host's NixOS configuration
   ansible.builtin.copy:
     src: configuration.nix
     dest: /etc/nixos/configuration.nix
     mode: "0644"
 
-- name: Switch to the configuration
+- name: Switch to the configuration and move to the jupyter host's address
   ansible.builtin.include_role:
     name: nixos_base
     tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop the hub answering.
+    nixos_base_app_settings_health: "http://127.0.0.1:{{ jupyter_settings.port }}/hub/health"
+
+- name: Check the data disk is mounted
+  ansible.builtin.command:
+    cmd: findmnt --source {{ data_disk_device }} --target /var/lib/private
+  changed_when: false
+
+# After the switch, which made the user. The sum says whether the password
+# changed since the last deploy; the password itself is only ever on stdin.
+- name: Set the local user's password
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      sum=$(printf '%s' "$PASSWORD" | sha256sum | cut -d' ' -f1)
+      if [ "$(cat "$SUM_FILE" 2>/dev/null || true)" != "$sum" ]; then
+        printf '%s:%s\n' "$USER_NAME" "$PASSWORD" | chpasswd
+        umask 077
+        printf '%s\n' "$sum" > "$SUM_FILE"
+        echo changed
+      fi
+  environment:
+    USER_NAME: "{{ jupyter_user }}"
+    PASSWORD: "{{ jupyter_password }}"
+    SUM_FILE: "{{ jupyter_password_sum_file }}"
+  register: jupyter_password_set
+  changed_when: "'changed' in jupyter_password_set.stdout"
+  no_log: true
+
+# A token made just now is only read when the hub starts.
+- name: Restart the hub for its new token
+  ansible.builtin.systemd_service:
+    name: jupyterhub
+    state: restarted
+  when: jupyter_token_made.changed
+
+- name: Wait for the hub
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ jupyter_settings.port }}/hub/health"
+  register: jupyter_health
+  retries: 30
+  delay: 3
+  until: jupyter_health is succeeded
+
+- name: Check a user's server starts
+  ansible.builtin.include_tasks: server-check.yml

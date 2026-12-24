@@ -21,20 +21,12 @@
   ansible.builtin.assert:
     that:
       - jupyter_user is match('^[a-z_][a-z0-9_-]{0,31}$')
-      - jupyter_user not in ['root', 'admin-ssh', 'operator']
+      - jupyter_user not in ['root', 'admin', 'nobody', 'jupyterhub']
       - jupyter_password | length >= 12
       - jupyter_password != 'change-me-to-a-long-random-value'
     fail_msg: >-
       In {{ host_secrets_where }}, JUPYTER_USER must be a user name
-      (lowercase letters, digits, '-' and '_') and JUPYTER_PASSWORD at least
-      12 characters. roles/jupyter/env.example shows how to generate one.
+      (lowercase letters, digits, '-' and '_', not one the VM already has:
+      root, admin) and JUPYTER_PASSWORD at least 12 characters. roles/jupyter/env.example shows how to generate one.
     quiet: true
   no_log: true
-
-# The type is being built (docs/plans/NEW-ROLES-DEVELOPMENT.md, M3): its
-# network-file side is done, its VM side isn't yet.
-- name: Refuse to deploy until the role is finished
-  ansible.builtin.fail:
-    msg: >-
-      jupyter hosts can be planned in network files, but the role that
-      deploys them isn't finished yet (docs/plans/JUPYTER.md, story 1.2).

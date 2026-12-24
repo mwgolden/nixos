@@ -42,3 +42,5 @@ gitea_runner_proxy_ca: false
 workstation_password_hash: "$6$evalstub$notarealhash"
 workstation_ssh_keys:
   - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEvalStubKeyNotUsedAnywhere0000000000000000 check-eval"
+# jupyter: the local login's name (from its secrets).
+jupyter_user: hubadmin
