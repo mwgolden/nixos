@@ -67,6 +67,19 @@ class Examples(unittest.TestCase):
                 files, _ = with_example(load_networks(), path)
                 self.assertEqual(errors(files), [])
 
+    def test_example_folders_are_valid_together(self):
+        """A folder in examples/ is networks that go together, such as two
+        networks and the transit gateway between them (test-transit)."""
+        for folder in sorted(p for p in (ROOT / "networks" / "examples").iterdir() if p.is_dir()):
+            with self.subTest(example=folder.name):
+                files = load_networks()
+                for path in sorted(folder.glob("*.yaml")):
+                    files, _ = with_example(files, path)
+                self.assertEqual(errors(files), [])
+                found = network_config.network_config_warnings(files, TEMPLATE_VM_ID, TEMPLATE_IP)
+                names = {yaml.safe_load(p.read_text())["network"]["name"] for p in folder.glob("*.yaml")}
+                self.assertEqual([w for w in found if any(f"(network {n})" in w for n in names)], [])
+
     def test_examples_are_valid_next_to_your_networks(self):
         """Your own network files are not committed; this checks the
         examples against them only when there are some."""

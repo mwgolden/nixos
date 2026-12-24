@@ -1,0 +1,35 @@
+# One side of the test-transit example (README.md here): a router, a
+# reverse proxy and a web server it serves as web.test.home.arpa.
+network:
+  name: test
+  type: isolated
+  bridge: vmbr2
+  cidr: 10.9.0.0/24
+  gateway: 10.9.0.1
+  nameserver: 10.9.0.1
+  upstream: home
+  dhcp:
+    start: 10.9.0.100
+    end: 10.9.0.199
+    lease_time: 12h
+
+hosts:
+  - name: test-router
+    type: router
+    vm_id: 901
+    ip: 10.9.0.1
+    # Must be free on the home LAN.
+    wan_ip: 192.168.1.90
+
+  - name: test-proxy
+    type: proxy
+    vm_id: 903
+    ip: 10.9.0.10
+
+  - name: test-web
+    type: webserver
+    vm_id: 902
+    ip: 10.9.0.11
+    proxy:
+      - name: web
+        port: 80

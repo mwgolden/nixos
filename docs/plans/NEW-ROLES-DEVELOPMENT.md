@@ -31,6 +31,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] J1.3 kernels: from `settings.kernels`, and a missing package's build error names the kernel (a `throw` in the template, so no rewriting is needed); evaluated against the pin (`NIXLAB_TEST_NIX=1`, `tests/test_jupyter.py`)
   - [x] J1.4 application settings: `roles/jupyter/app-settings.yml` (`nixlab.jupyterhub.settings`, depth 2, read from JSON when the hub starts). No catalogue: `jupyterhub --help-all` leaves out SystemdSpawner's and the authenticators' traits, so it would warn about valid keys
   - [x] J1.5 docs: the role's README (kernels, what the deploy does, application settings, homes), the root README, and the rows J1.1 added
+  - [x] F6 the test pair: `networks/examples/test-transit/` (test, test2 and the gateway test-tgw), validated together by `tests/test_network_config.py`. It showed validation didn't know a proxy listens on 443 and 80, so a `reach:` to one warned; it does now
 - [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)
 - [ ] M5 k3s, ingress, registry, images
 - [ ] M6 Spark, standalone, Connect, S3
