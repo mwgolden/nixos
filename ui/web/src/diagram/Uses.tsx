@@ -10,7 +10,7 @@ import type { Draft } from "../draft";
 import type { Json } from "../forms";
 
 const SOURCE: Record<Relation["source"], string> = {
-  uses: "uses:", router: "its router", secrets: "secrets", pki: "certificate", runner: "runner",
+  uses: "uses:", router: "its router", secrets: "secrets", pki: "certificate", runner: "runner", cluster: "cluster",
   proxy: "proxy route", monitoring: "monitoring",
 };
 

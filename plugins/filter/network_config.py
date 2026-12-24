@@ -1835,6 +1835,95 @@ class _Checker:
                                   + (f"There are {len(giteas)} ({', '.join(giteas)}); name one in settings.gitea."
                                      if giteas else "There is none."))
 
+    def check_clusters(self, net, hosts):
+        """Clusters (CLUSTER_RULES, docs/plans/NEW-ROLES-DEVELOPMENT.md F1):
+        each join: and cluster: names a first node on this network, of a
+        type it may join or attach to, and each cluster's nodes follow
+        its rules."""
+        by_name = {h.get("name"): h for h in hosts}
+        firsts = {}  # first node's name -> [nodes that name it]
+        for host in hosts:
+            kind = host.get("type")
+            peer_of, member_of = _cluster_roles(kind)
+            if not peer_of and not member_of:
+                continue
+            where = f"host {host.get('name')} (network {net['name']})"
+            settings = _cluster_settings(host)
+            if member_of:
+                target = self.cluster_target(net, where, "cluster", settings.get("cluster"), member_of, by_name)
+                if settings.get("cluster") is None:
+                    self.error(where, f"settings.cluster must name the first node of the cluster it attaches to: "
+                                      f"a host of type {' or '.join(member_of)} on this network.")
+            elif settings.get("join") is not None:
+                target = self.cluster_target(net, where, "join", settings.get("join"), peer_of, by_name)
+            else:
+                firsts.setdefault(host.get("name"), [])
+                continue
+            if target is not None:
+                firsts.setdefault(target.get("name"), []).append(host)
+        for name, nodes in firsts.items():
+            first = by_name[name]
+            self.check_cluster(net, first, nodes)
+
+    def cluster_target(self, net, where, key, value, kinds, by_name):
+        """The first node a join: or cluster: names, or None after an error."""
+        if not isinstance(value, str) or not value:
+            if value is not None:
+                self.error(where, f"settings.{key} must be a host's name, not {value!r}.")
+            return None
+        if "." in value:
+            self.error(where, f"settings.{key} is '{value}': a cluster is on one network, so name a host of "
+                              f"network {net['name']} by its bare name. Hosts on other networks are reached as "
+                              "services, not joined.")
+            return None
+        target = by_name.get(value)
+        if target is None:
+            self.error(where, f"settings.{key} is '{value}', which isn't a host on network {net['name']}.")
+            return None
+        if target.get("type") not in kinds:
+            self.error(where, f"settings.{key} is '{value}', a {target.get('type')} host; it must name a host of "
+                              f"type {' or '.join(kinds)}.")
+            return None
+        if _cluster_settings(target).get("join") is not None:
+            self.error(where, f"settings.{key} is '{value}', which itself joins "
+                              f"{_cluster_settings(target).get('join')}. Name the cluster's first node instead.")
+            return None
+        return target
+
+    def check_cluster(self, net, first, nodes):
+        """One cluster's rules: zone, release, cluster-wide settings, quorum."""
+        rule = CLUSTER_RULES.get(first.get("type"), {})
+        first_where = f"host {first.get('name')} (network {net['name']})"
+        first_zone = first.get("zone", "lan")
+        first_release = self.host_release(net["name"], first)
+        for node in nodes:
+            where = f"host {node.get('name')} (network {net['name']})"
+            if rule.get("same_zone", True) and node.get("zone", "lan") != first_zone:
+                self.error(where, f"it is in zone {node.get('zone', 'lan')}, but its cluster's first node, "
+                                  f"{first.get('name')}, is in {first_zone}. A cluster's nodes reach each other "
+                                  "on many ports, so they share a zone.")
+            release = self.host_release(net["name"], node)
+            if rule.get("same_release", True) and release and first_release and release != first_release:
+                self.error(where, f"its template is release {release}, but its cluster's first node, "
+                                  f"{first.get('name')}, is on {first_release}. A cluster's nodes run one "
+                                  "release; move them together.")
+            for key in rule.get("cluster_wide", ()):
+                if key in _cluster_settings(node):
+                    self.error(where, f"settings.{key} is set for the whole cluster on its first node, "
+                                      f"{first.get('name')}; remove it here.")
+        voters_of = rule.get("voters")
+        if voters_of is None:
+            return
+        voters = voters_of([first] + list(nodes))
+        count = len(voters)
+        if count == 2:
+            message = (f"its cluster has two voting nodes ({', '.join(v.get('name') for v in voters)}). A quorum "
+                       "needs a majority, so it stops when either is down; use one, or three or more.")
+            (self.error if rule.get("two_voters", "warn") == "error" else self.warn)(first_where, message)
+        elif count > 2 and count % 2 == 0:
+            self.warn(first_where, f"its cluster has {count} voting nodes. A quorum of {count} tolerates no more "
+                                   f"failures than {count - 1}; an odd number is the usual choice.")
+
     def check_secrets_mount(self, net, openbao):
         """The network's name is also the KV mount its openbao host keeps
         the network's secrets in (network_secrets_store), so it must be a
@@ -2222,6 +2311,7 @@ class _Checker:
             elif openbaos:
                 self.check_secrets_mount(net, openbaos[0])
             self.check_gitea_runners(net, hosts)
+            self.check_clusters(net, hosts)
             routes =self.routes.get(net["name"], {})
             if routes and not proxies:
                 self.error(net["where"], f"hosts here have proxy: routes ({', '.join(sorted(routes))}) "
@@ -3397,7 +3487,7 @@ SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "wo
 # Edges in host_relations whose target must be up before the host that
 # uses it is deployed. The rest (a proxy's backends, monitoring targets)
 # only describe traffic: either side can be deployed first.
-ORDERING_SOURCES = ("uses", "router", "secrets", "pki", "runner")
+ORDERING_SOURCES = ("uses", "router", "secrets", "pki", "runner", "cluster")
 DEFAULT_GITEA_HTTP_PORT = 3000
 
 
@@ -3507,6 +3597,92 @@ def _use_opening(src, dst, use):
                 f"redeploy {router}.{tail}")
 
 
+# ---- Clusters (docs/plans/NEW-ROLES-DEVELOPMENT.md, F1) ----
+# A cluster is named by its first node. Hosts of a peer type join it with
+# settings.join; hosts of a member type attach to it with settings.cluster.
+# Both name a host on the same network by its bare name: a cluster never
+# spans networks. CLUSTER_RULES has one entry per type that can be a first
+# node, each a dict with:
+#   peers         types that join with join: (default: the first node's own)
+#   members       types that attach with cluster:
+#   cluster_wide  settings only the first node may set; the rest follow it
+#   same_zone     every node in the first node's zone (default True)
+#   same_release  every node on the first node's template release (default True)
+#   voters        a function(nodes as host dicts, first first) returning the
+#                 nodes that vote in the cluster's quorum, or None for none
+#   two_voters    "error" or "warn" for exactly two voters (default "warn");
+#                 other even counts only warn
+#   why           a few words for an edge to the first node, such as "joins
+#                 its k3s cluster"
+#   port          (setting, default) on the first node that the edge names,
+#                 or None
+# A type adds itself here with its role; nothing else names cluster types.
+CLUSTER_RULES = {}
+
+
+def _cluster_settings(host):
+    return host.get("settings") if isinstance(host.get("settings"), dict) else {}
+
+
+def _cluster_roles(kind):
+    """How a host type takes part in clusters: (first-node types it may
+    join as a peer, first-node types it may attach to as a member)."""
+    peer_of = [first for first, rule in CLUSTER_RULES.items() if kind in rule.get("peers", (first,))]
+    member_of = [first for first, rule in CLUSTER_RULES.items() if kind in rule.get("members", ())]
+    return peer_of, member_of
+
+
+def _cluster_first_name(host):
+    """The name of the first node a host names (join: or cluster:), the
+    host's own name when it is a first node, or None when it is in no
+    cluster. No checks: validation has made sure the names are right."""
+    kind = host.get("type")
+    peer_of, member_of = _cluster_roles(kind)
+    settings = _cluster_settings(host)
+    if member_of:
+        return settings.get("cluster")
+    if peer_of:
+        return settings.get("join") or host.get("name")
+    return None
+
+
+def host_cluster(inventory, hid):
+    """The cluster a host is in, or None: {first, peers, members, nodes,
+    addresses}. first is the first node's host ID; peers the hosts that
+    join it, in file order; members those that attach to it; nodes all of
+    them, first node first; addresses each node's address, in that order."""
+    hosts = inventory["hosts"]
+    h = hosts.get(hid)
+    if h is None:
+        return None
+    first_name = _cluster_first_name(h)
+    if not first_name:
+        return None
+    first = host_id(h["network"]["name"], first_name)
+    if first not in hosts:
+        return None
+    peers, members = [], []
+    for oid, o in hosts.items():
+        if oid == first or o["network"]["name"] != h["network"]["name"] or _cluster_first_name(o) != first_name:
+            continue
+        (members if _cluster_roles(o["type"])[1] else peers).append(oid)
+    nodes = [first] + peers + members
+    return {"first": first, "peers": peers, "members": members, "nodes": nodes,
+            "addresses": [hosts[n]["ip"] for n in nodes]}
+
+
+def cluster_addresses(inventory, hid, kinds=None, without_self=False):
+    """The addresses of the nodes of a host's cluster, optionally only
+    those of the given types and without the host's own: for firewall
+    rules that let in the cluster and nothing else (F2)."""
+    cluster = host_cluster(inventory, hid)
+    if cluster is None:
+        return []
+    hosts = inventory["hosts"]
+    return [hosts[n]["ip"] for n in cluster["nodes"]
+            if (kinds is None or hosts[n]["type"] in kinds) and not (without_self and n == hid)]
+
+
 def host_relations(inventory):
     """Every relationship between hosts that the network files declare,
     name or imply (docs/plans/completed/HOST-DEPENDENCIES.md, section 2), as edges:
@@ -3516,7 +3692,8 @@ def host_relations(inventory):
               or the connection is made by the deploy (OpenBao)
       proto   tcp or udp
       source  where the edge comes from: router, secrets, pki, runner,
-              proxy or monitoring
+              cluster (a join: or cluster: to its first node), proxy or
+              monitoring
       why     a few words for diagrams and messages
       where   the setting it comes from, for messages
       order   whether to has to be up before from is deployed
@@ -3575,6 +3752,18 @@ def host_relations(inventory):
                 if route and hosts[gitea]["network"]["proxy_id"]:
                     add(hid, hosts[gitea]["network"]["proxy_id"], "runner", "jobs clone through it",
                         f"{file}: host {h['name']}, its gitea's proxy route", port=443)
+        cluster = host_cluster(inventory, hid)
+        if cluster and cluster["first"] != hid:
+            first = hosts[cluster["first"]]
+            rule = CLUSTER_RULES.get(first["type"], {})
+            joins = hid in cluster["peers"]
+            port = None
+            if rule.get("port"):
+                setting, default = rule["port"]
+                port = _int((first.get("settings") or {}).get(setting, default))
+            add(hid, cluster["first"], "cluster", rule.get("why") or ("joins its cluster" if joins else
+                                                                       "attaches to its cluster"),
+                f"{file}: host {h['name']}, settings.{'join' if joins else 'cluster'}", port=port)
         if h["type"] == "monitoring":
             for job in (h.get("settings") or {}).get("scrape") or []:
                 if not isinstance(job, dict):
@@ -4606,6 +4795,8 @@ class FilterModule:
             "network_config_deploy_batches": network_config_deploy_batches,
             "deploy_parallel_error": deploy_parallel_error,
             "host_relations": host_relations,
+            "host_cluster": host_cluster,
+            "cluster_addresses": cluster_addresses,
             "host_relations_suggested": host_relations_suggested,
             "network_secrets_store": network_secrets_store,
             "network_security": network_security,
