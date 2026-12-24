@@ -1,0 +1,193 @@
+# Plan: RabbitMQ
+
+A new host type, `rabbitmq`, runs [RabbitMQ](https://www.rabbitmq.com/) (`pkgs.rabbitmq-server`), a message broker for AMQP 0-9-1 and 1.0, and with plugins MQTT, STOMP and streams. It works as one node, or as a cluster of peers.
+
+It sits beside `nats`. Use nats for lightweight subjects and JetStream. Use RabbitMQ when an application speaks AMQP, or needs RabbitMQ's routing (exchanges, bindings, dead-lettering) or quorum queues.
+
+## Progress
+
+Not started. Each story is committed and pushed on its own.
+
+- [ ] Phase 1: one node
+- [ ] Phase 2: clusters
+- [ ] Phase 3: users, vhosts and plugins
+
+## 1. Target
+
+```yaml
+hosts:
+  - name: mq-1
+    type: rabbitmq
+    data_disk: {size_gb: 20, storage: local-lvm}   # /var/lib/rabbitmq: metadata, quorum queues, streams
+    settings:
+      # All optional; these are the defaults.
+      port: 5672               # AMQP, plain; 0 turns it off
+      tls_port: 5671           # AMQPS, with the network's PKI certificate, where it has one
+      management: {enabled: true, port: 15672}
+      prometheus: {enabled: true, port: 15692}
+      plugins: []              # phase 3: mqtt, stomp, stream, web_mqtt, shovel, federation
+    proxy:
+      - {name: rabbit, port: 15672}   # the management UI
+
+  - name: mq-2                 # phase 2: a peer that joins mq-1's cluster
+    type: rabbitmq
+    data_disk: {size_gb: 20, storage: local-lvm}
+    settings:
+      join: mq-1
+  - name: mq-3
+    type: rabbitmq
+    data_disk: {size_gb: 20, storage: local-lvm}
+    settings:
+      join: mq-1
+```
+
+A cluster is named by its first node, the one without `join:`. Cluster-wide settings (`plugins`, and the `users` and `vhosts` of phase 3) sit on the first node, and the others follow it.
+
+## 2. What exists and what has to change
+
+### What nixpkgs gives (nixos-26.05, `cf9d2fb`)
+
+| Piece | What's there | Consequence |
+|---|---|---|
+| `pkgs.rabbitmq-server` | 4.2.9 | RabbitMQ 4: classic mirrored queues are gone. Replicated queues are quorum queues or streams, and both need a majority of nodes up. |
+| `services.rabbitmq` | `listenAddress`, `port`, `dataDir`, `configItems` (free-form `rabbitmq.conf` keys), `config` (advanced.config, Erlang terms), `plugins`, `pluginDirs`, `managementPlugin.{enable,port}`, `unsafeCookie` | `configItems` is the application-settings option, as `services.postgresql.settings` is postgres's. The old `cookie` option was removed for putting the cookie in the store. `unsafeCookie` still does, so the role writes `.erlang.cookie` itself, root-only, from the host's secrets (decision 3). The module sets logs to stdout (the journal) and `listeners.tcp.1` with `mkDefault`. |
+
+### The project
+
+| Area | Change |
+|---|---|
+| `plugins/filter/network_config.py` | `HOST_TYPES` and `DATA_DISK_TYPES` get `rabbitmq`, and so does `SECRET_TYPES`. Plus `check_rabbitmq` ([Validation](#validation)) and a `host_relations` edge from each joining node to the first node. |
+| `networks/schema/rabbitmq.json` | Ports, management, prometheus, plugins, `join`. In phase 3 also `users` and `vhosts`, with `x-advanced: true` on the rarely changed ones. |
+| `roles/rabbitmq/` | README, defaults, `files/configuration.nix`, `templates/rabbitmq.nix.j2`, the four task files, `secrets.yaml` and `env.example`, `app-settings.yml`. It's one role for single nodes and cluster members alike (decision 1). |
+| TLS | Where the network has a PKI, `nixos_base`'s certificate tasks issue the node a certificate for its names. `ssl_options.*` points at it, and listeners come up on `tls_port` and, for management, on HTTPS. Without a PKI, only the plain ports are open. |
+| Application settings | `option: services.rabbitmq.configItems`, `depth: 1`. `rabbitmq.conf` is flat `dotted.key = value`, so each key is one entry, dots and all. [Reserved keys](#reserved-application-settings). |
+| Catalogue | RabbitMQ's keys are defined by cuttlefish schema files in the package (`priv/schema/*.schema`, one per plugin). `scripts/app-settings-keys rabbitmq` reads their `mapping` names, so unknown keys are warned about with the closest known one, as for gitea and postgres (story 1.3). |
+| Health check | `nixos_base_app_settings_health: http://127.0.0.1:<prometheus port>/metrics` when prometheus is on (no login, answers 200 once the node is up), else `tcp://127.0.0.1:<port>`. |
+| Monitoring | Nothing new: a monitoring host's `settings.scrape` naming `mq-1:15692` is already detected as a relationship. The README shows the scrape job, and Grafana's RabbitMQ dashboards work with it. |
+| UI | Nothing type-specific to build: the palette and forms come from the schema. Check it in the headless harness. |
+
+### Ports
+
+| Port | Setting | Open to |
+|---|---|---|
+| 5672 AMQP | `port` (0 = off) | the network, plus `expose:`/`reach:` |
+| 5671 AMQPS | `tls_port` | the network, plus `expose:`/`reach:` |
+| 15672 management (HTTP/HTTPS) | `management.port` | the network and the proxy |
+| 15692 Prometheus | `prometheus.port` | the network |
+| 4369 epmd, 25672 distribution (`port` + 20000) | worked out by the role | the cluster's nodes only (phase 2); loopback only on a single node |
+| 5552 / 5551 streams, 1883 / 8883 MQTT, 61613 / 61614 STOMP, 15675 Web MQTT | per plugin, phase 3 | the network, plus `expose:`/`reach:`; only when the plugin is on |
+
+The CLI tools (`rabbitmqctl`) open a short-lived port in 35672–35682 while they run. The role binds them to loopback with `RABBITMQ_CTL_DIST_PORT_MIN`/`MAX` and the distribution's `inet_dist_use_interface` where that works for local CLI use. Story 1.2 confirms that `verify-network` doesn't see them.
+
+### Validation
+
+`check_rabbitmq` refuses:
+
+- a `join:` that isn't a `rabbitmq` host without `join:` on the same network;
+- a node in another zone than its first node. Erlang distribution needs every node to reach every other on 4369 and 25672, and to resolve their names;
+- a cluster's nodes on different template releases (decision 6);
+- a cluster-wide setting on a joining node;
+- `port: 0` with no TLS listener: the node would take no AMQP clients;
+- two ports of one node that are the same, including a plugin's;
+- in phase 3: a user naming a vhost not in `vhosts`, a permission that isn't a valid regex, or a reserved user name (`guest`, and the role's admin).
+
+It warns:
+
+- when a cluster has two nodes. Quorum queues and streams need a majority, so a two-node cluster stops accepting writes to them when either node is down. One node, or three or more, is the intent;
+- when plain AMQP (5672) is reachable from outside the network, through `expose:` or a transit or upstream `reach:`. Passwords cross the wire in clear; `tls_port` is the one to open;
+- when management is exposed without `from:`.
+
+### Reserved application settings
+
+What the role or the module works out, with `use:` naming the setting to change instead:
+
+- `listeners.*`, `management.tcp.*`, `management.ssl.*`, `prometheus.tcp.*`, `prometheus.ssl.*`, and the plugins' listeners (`mqtt.listeners.*`, `stomp.listeners.*`, `stream.listeners.*`, `web_mqtt.*.port`);
+- `ssl_options.*`;
+- `cluster_formation.*`, `cluster_name`;
+- `default_user`, `default_pass`, `default_vhost`, `default_permissions.*`, `default_user_tags.*`, `loopback_users.*`;
+- `load_definitions`, `definitions.*`;
+- `auth_backends.*`, `auth_ldap.*` (the role sets them if LDAP comes later);
+- `log.file*`, `log.dir`.
+
+Left open, because people tune them: `vm_memory_high_watermark.*`, `disk_free_limit.*`, `heartbeat`, `channel_max`, `frame_max`, `consumer_timeout`, `default_queue_type`, `quorum_queue.*`, `queue_leader_locator`, `collect_statistics_interval`, `log.console.level`, `max_message_size`.
+
+`advanced.config` (the module's `config`) isn't taken. Erlang terms don't fit the checker's values, and anything that needs it is the role's to add.
+
+## 3. Decisions
+
+1. **One type, not a server/peer split.** Unlike Spark and k3s, every RabbitMQ node runs the same daemon on the same ports with the same settings. The only difference is whether it joins another. Recommended: **one `rabbitmq` type with `join:`**, the way garage's nodes are all one type.
+
+2. **How a cluster forms.** Recommended: **classic peer discovery (`cluster_formation.classic_config.nodes`) listing every node of the cluster**, with node names `rabbit@<name>.<domain>` (long names, resolved by the router's DNS, or `.home.arpa` on a home network). A node with data from another cluster refuses to join, and the deploy stops and says so. It never resets a node's data by itself. RabbitMQ 4.2's metadata store (Khepri or Mnesia, whichever 4.2.9 defaults to) is left at its default. Story 2.1 records which one it is.
+
+3. **Secrets.** In `secrets.yaml`, made on the first deploy:
+   - `RABBITMQ_ERLANG_COOKIE` (`generate: password`, 64): written to `/var/lib/rabbitmq/.erlang.cookie`, mode 0400, owned by `rabbitmq`, before the switch. Never in the store, so `unsafeCookie` stays unset.
+   - `RABBITMQ_ADMIN_USER` (`default: admin`), `RABBITMQ_ADMIN_PASSWORD`: the management login, tagged `administrator`.
+   - `RABBITMQ_USER` (`default: app`), `RABBITMQ_PASSWORD`: one application user on `/`, as nats has.
+
+   Joining nodes use the first node's cookie and users, read with `host_secrets_name` as `gitea_runner` does ([HOST-SECRETS-SHARING.md](HOST-SECRETS-SHARING.md), story 1). A cluster is on one network, so nothing crosses one. Clients on other networks get their login into their own store by hand. `guest` is deleted (it only works from localhost anyway).
+
+4. **How users get applied.** Recommended: **a definitions file**: users with password hashes, plus vhosts and permissions (phase 3). `prepare.yml` writes it root-only outside the store, and `configure.yml` imports it after the switch with `rabbitmqctl import_definitions`. RabbitMQ also loads it at boot (`load_definitions`). Importing only adds and updates, so the role then deletes users and vhosts it doesn't list. The role owns them, the way the postgres role owns its roles. A user made by hand in the management UI goes on the next deploy. The README says so, and the deploy names what it removes.
+
+5. **Deploying a cluster safely.** `deploy-network` deploys in parallel, and restarting two of three nodes at once loses quorum. Recommended: **cluster members deploy one at a time, and each waits before restarting**. It waits until `rabbitmq-diagnostics check_if_node_is_quorum_critical` passes and the other nodes report running. Joining nodes already depend on the first node through their edge. The others are serialised in the same way, as a chain. A deploy that would take a quorum-critical node down stops, unless `-e force=true`.
+
+6. **Same release across a cluster.** RabbitMQ allows mixing versions only one minor apart during a rolling upgrade, and gates newer features behind feature flags. Recommended: **refuse mixed template releases in a cluster**, and move the whole cluster one node at a time (decision 5). After every node is on the new release, the deploy enables the new stable feature flags (`rabbitmqctl enable_feature_flag all`) and says which.
+
+7. **TLS and plain AMQP.** Recommended: **both on by default on a network with a PKI, plain only without one**, and the warning above when plain AMQP leaves the network. Turning plain off (`port: 0`) is one setting. Client certificates (mutual TLS) are out of scope.
+
+## 4. Phases
+
+Each story is committed and pushed when done. `scripts/run-tests.sh` passes after every one. The live stories use a copy of `networks/examples/test.yaml` and destroy it afterwards. Never use agent-developer or VMs 301–310.
+
+### Phase 1: one node
+
+- **1.1 Registration, schema, validation.** `HOST_TYPES`, `DATA_DISK_TYPES`, `SECRET_TYPES`, `networks/schema/rabbitmq.json`, and the single-node rules of `check_rabbitmq`. A stub in `scripts/check-eval/eval.yaml` (with a data disk) and `facts.yml`, and the types-with-secrets lists in `playbooks/destroy-host.yaml` and `ui/web/src/Secrets.tsx`. Tests in a new `tests/test_rabbitmq.py`, plus `tests/test_host_secrets_made.py`'s `SPEC_TYPES`.
+- **1.2 The role.**
+  - `services.rabbitmq` on the host's address, with `dataDir` on the data disk (`RequiresMountsFor`), and management and prometheus per settings.
+  - The cookie and definitions written root-only before the switch (decisions 3 and 4), and `guest` deleted.
+  - TLS listeners from the network's certificate.
+  - The firewall, with epmd and distribution on loopback only.
+  - `ports.yml`, confirming nothing else listens.
+  - `verify.yml`: `rabbitmq-diagnostics check_running` and `check_port_connectivity`; through the management API, publish a message to a `nixlab-verify` queue as the app user and get it back; the admin login works; `guest` doesn't exist.
+- **1.3 Application settings.** `app-settings.yml` with the reserved list above. The catalogue: `scripts/app-settings-keys rabbitmq` reads the package's cuttlefish schemas and writes `roles/rabbitmq/app-settings-keys.<release>.json`, run for every template's release. The health check. `tests/test_app_settings.py`'s `MoreTypes`, and its lists of types with application settings.
+- **1.4 Docs.** The role's README: what it runs, settings, secrets and logins, TLS, connecting (Python `pika` and the management UI), application settings, monitoring's scrape job, and a Files table. Also the root `README.md` (host types, Services), `networks/README.md` (`type` and `data_disk` rows), `secrets/README.md`, `roles/README.md` and `docs/ARCHITECTURE.md`.
+- **1.5 Live.**
+  - One node on the test network. Deploy twice; the second run changes nothing important. `verify-network`.
+  - From the workstation through `expose:` of 5671 with `from:`: publish and consume with `pika` over TLS, checking the certificate against the network's CA.
+  - The management UI through the proxy.
+  - Change `vm_memory_high_watermark.relative` and redeploy. Then a bad value: the rollback happens.
+
+### Phase 2: clusters
+
+- **2.1 Joining.**
+  - `join:`, its validation and the two-node warning.
+  - The joining nodes' cookie and users from the first node (decision 3; [HOST-SECRETS-SHARING.md](HOST-SECRETS-SHARING.md), story 1, built here if no other plan has yet).
+  - `cluster_formation.classic_config.nodes`, long names, and epmd and distribution opened between the cluster's nodes only.
+  - `verify.yml` checks `cluster_status` lists exactly the file's nodes, all running.
+  - Record the metadata store in use (decision 2).
+- **2.2 Deploying one at a time.** The chain of deploy edges and the quorum-critical wait (decision 5). `deploy-network` on a cluster restarts one node at a time, and a quorum queue keeps accepting publishes throughout. Feature flags after a release move (decision 6).
+- **2.3 Removing nodes.**
+  - `destroy-host` on a joining node: first `rabbitmq-queues shrink` it out of its quorum queues and streams, then `rabbitmqctl forget_cluster_node` from a remaining node.
+  - It refuses the first node while others still name it, unless `-e force=true`.
+  - It refuses a removal that would leave a two-node cluster, unless `-e force=true`.
+- **2.4 Docs and live.**
+  - Three nodes.
+  - A quorum queue with a publisher running while: `deploy-network` restarts the nodes one at a time; one node is powered off (writes continue); `destroy-host` removes a joining node (the queue shrinks and stays writable).
+  - Add the node back, and `rabbitmq-queues grow` puts it back in the queue's members. Document that last step.
+
+### Phase 3: users, vhosts and plugins
+
+- **3.1 Declared users and vhosts.**
+  - On the first node: `vhosts: [name, …]`, and `users: [{name, vhost, configure, write, read, tags}]`.
+  - Each user's password is at `<network>/<first node>-users` (`RABBITMQ_USER_<NAME>_PASSWORD`), made on the first deploy from a spec built from `users` ([HOST-SECRETS-SHARING.md](HOST-SECRETS-SHARING.md), story 2, built here if no other plan has yet, with an `openbao-ops` review).
+  - The definitions file gains them. The phase 1 app user stays as the default when `users` is empty.
+- **3.2 Plugins.** `plugins:` from an allowed list: `mqtt`, `stomp`, `stream`, `web_mqtt`, `web_stomp`, `shovel`, `federation`. Each one turns on its listeners and ports (settings with schema defaults, TLS variants where the network has a PKI), `ports.yml` and the firewall. `verify.yml` checks each enabled plugin is running and listening.
+- **3.3 LDAP login (optional).** If the network has an `ldap` host, `auth: ldap` on the first node uses `rabbitmq_auth_backend_ldap` against it: a `host_relations` edge, the bind password in secrets, and the internal backend kept for the admin and declared users. Skip it if lldap's LDAP doesn't give RabbitMQ the group lookups it needs; that is the first thing to check.
+- **3.4 Docs and live.** A second vhost with its own user, which can't see the first vhost's queues. MQTT over TLS through `expose:` from the workstation. A user added by hand in the UI is removed by the next deploy, which names it.
+
+## 5. Out of scope
+
+- Mutual TLS (client certificates) and OAuth 2.
+- `advanced.config`.
+- Federation or shovels between clusters on different networks, beyond turning the plugins on: each link is application config, set through the management UI or definitions by hand.
+- Automatic backups of definitions or messages. Definitions come from the file. Message durability is the cluster's job, and RabbitMQ has no consistent online backup.
+- A RabbitMQ operator on the k3s cluster ([K3S.md](K3S.md)). This type runs on VMs.
