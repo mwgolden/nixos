@@ -236,5 +236,38 @@ class RestartHook(unittest.TestCase):
         self.assertEqual(tasks[hook]["ansible.builtin.include_role"]["tasks_from"], "safe-to-restart")
 
 
+class DestroyHook(unittest.TestCase):
+    """F5: destroy-host refuses a first node others use, and runs a type's
+    before-destroy.yml, before deleting anything."""
+
+    def tasks(self):
+        import yaml
+        from test_network_config import ROOT
+        return yaml.safe_load((ROOT / "playbooks" / "destroy-host.yaml").read_text())[0]["tasks"]
+
+    def test_order(self):
+        names = [t.get("name") for t in self.tasks()]
+        refuse = names.index("Refuse a cluster's first node while others use it")
+        hook = next(i for i, n in enumerate(names) if n and n.startswith("Take ") and "out of what" in n)
+        inventory = names.index("Add the VM and its router to the inventory")
+        delete = names.index("Delete the VM")
+        self.assertLess(refuse, inventory)
+        self.assertLess(inventory, hook)
+        self.assertLess(hook, delete)
+
+    def test_the_hook_stops_unless_forced(self):
+        hook = next(t for t in self.tasks() if (t.get("name") or "").startswith("Take "))
+        self.assertIn("before-destroy.yml') is file", hook["when"])
+        self.assertEqual(hook["block"][0]["ansible.builtin.include_role"]["tasks_from"], "before-destroy")
+        stop = hook["rescue"][0]
+        self.assertEqual(stop["when"], "not (force | default(false) | bool)")
+        self.assertIn("nothing was deleted", stop["ansible.builtin.fail"]["msg"])
+
+    def test_the_first_node_comes_too(self):
+        add = next(t for t in self.tasks() if t.get("name") == "Add the VM and its router to the inventory")
+        self.assertIn("destroy_first", add["loop"])
+        self.assertIn("host_cluster(destroy_vm.id)", add["vars"]["destroy_first"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,8 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
 - [ ] M2 k3s, high availability (F4, F5)
   - [x] F4 one node at a time: `rolling` in `CLUSTER_RULES` and `rolling` edges, `safe-to-restart.yml` before every switch ([tests/test_clusters.py](../../tests/test_clusters.py))
   - [x] K2.1 joining servers: etcd with more than one server (or `cluster_init`), the first server's tokens, etcd's ports between servers, `safe-to-restart.yml` waiting for the other etcd members, the members checked against the file
+  - [x] K2.2 agents keep every server: nothing to build; checked live in K2.4
+  - [x] F5 before a node is destroyed: `before-destroy.yml` and the first-node refusal in `destroy-host` ([tests/test_clusters.py](../../tests/test_clusters.py))
 - [ ] M3 Jupyter, one hub (F6, F7)
 - [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)
 - [ ] M5 k3s, ingress, registry, images

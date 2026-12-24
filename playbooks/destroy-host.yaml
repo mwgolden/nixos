@@ -13,7 +13,11 @@
 # next deploy creates it again. A router can't be deleted while other VMs
 # of its network still exist, since they would lose their only way out.
 # A transit gateway with attachments needs -e force=true, since the
-# attached routers keep routes to it until each is redeployed.
+# attached routers keep routes to it until each is redeployed. So does a
+# cluster's first node while other nodes join or attach to it. A type
+# whose hosts must leave something first (a k3s node drained out of its
+# cluster) has roles/<type>/tasks/before-destroy.yml, run before the VM is
+# deleted; if it fails nothing is deleted, unless -e force=true.
 # An openbao host holds the other hosts' secrets (see secrets/README.md):
 # before deleting it, the hosts whose .env file is gone are listed, since
 # their secrets go with it, and a snapshot is saved to
@@ -144,6 +148,22 @@
         quiet: true
       when: destroy_vm.type == 'transit_gateway'
 
+    # docs/plans/NEW-ROLES-DEVELOPMENT.md, F5. Its nodes would be left
+    # pointing at a first node that's gone.
+    - name: Refuse a cluster's first node while others use it
+      ansible.builtin.assert:
+        that:
+          - destroy_cluster is none or destroy_cluster.first != destroy_vm.id
+            or destroy_cluster.nodes | length == 1 or (force | default(false) | bool)
+        fail_msg: >-
+          {{ host }} is the first node of a cluster, and
+          {{ destroy_cluster.nodes[1:] | map('regex_replace', '^' ~ network ~ '\.', '') | join(', ') }}
+          join or attach to it. Nothing was deleted. Destroy them first, or run again with
+          -e force=true and the cluster goes with it.
+        quiet: true
+      vars:
+        destroy_cluster: "{{ destroy_inventory | host_cluster(destroy_vm.id) }}"
+
     - name: Say which hosts' secrets go with the OpenBao
       when: destroy_vm.type == 'openbao'
       block:
@@ -168,7 +188,8 @@
             missing: "{{ destroy_secrets_files.results | rejectattr('stat.exists') | map(attribute='item.name') | list }}"
           when: missing | length > 0
 
-    # Over SSH, through the router on an isolated network.
+    # Over SSH, through the router on an isolated network. A cluster's node
+    # brings its first node too, for its before-destroy.yml.
     - name: Add the VM and its router to the inventory
       ansible.builtin.add_host:
         name: "{{ item.id }}"
@@ -180,11 +201,38 @@
              | nixlab_ssh_args(key) }}
       loop: >-
         {{ [destroy_vm] + ([destroy_inventory.hosts[destroy_vm.network.router_id]]
-                           if destroy_vm.network.router_id and destroy_vm.type != 'router' else []) }}
+                           if destroy_vm.network.router_id and destroy_vm.type != 'router' else [])
+           + ([destroy_inventory.hosts[destroy_first]] if destroy_first not in ['', destroy_vm.id] else []) }}
       loop_control:
         label: "{{ item.id }}"
       vars:
         key: "{{ lookup('env', 'NIXOS_DEPLOYMENT_PRIVATE_KEY') }}"
+        destroy_first: "{{ (destroy_inventory | host_cluster(destroy_vm.id) or {}).first | default('') }}"
+
+    # The type's own steps before its VM goes, on localhost: the VM and its
+    # cluster's first node are in the inventory by their host IDs, for the
+    # role to delegate to (docs/plans/NEW-ROLES-DEVELOPMENT.md, F5).
+    - name: Take {{ host }} out of what it's part of
+      when: (playbook_dir ~ '/../roles/' ~ destroy_vm.type ~ '/tasks/before-destroy.yml') is file
+      block:
+        - name: Run {{ destroy_vm.type }}'s steps before the VM goes
+          ansible.builtin.include_role:
+            name: "{{ destroy_vm.type }}"
+            tasks_from: before-destroy
+          vars:
+            vm: "{{ destroy_vm }}"
+            nixlab: "{{ destroy_inventory }}"
+      rescue:
+        - name: Stop before deleting anything
+          ansible.builtin.fail:
+            msg: >-
+              {{ host }}'s steps before it's deleted failed ({{ ansible_failed_result.msg | default('') }}),
+              so nothing was deleted. Fix that, or run again with -e force=true to delete it anyway.
+          when: not (force | default(false) | bool)
+
+        - name: Go on without them
+          ansible.builtin.debug:
+            msg: "{{ host }}'s steps before it's deleted failed; deleting it anyway (-e force=true)."
 
     # Deleting the VM deletes everything OpenBao stores. -e
     # openbao_skip_backup=true deletes it without (a VM that won't start).
