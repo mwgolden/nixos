@@ -2,6 +2,16 @@
 # changes. Runs on localhost from roles/host_deploy. Facts it sets land on
 # the VM's inventory entry, where configure.yml and verify.yml use them.
 
+# A joining server reads its first server's tokens, so the whole cluster
+# has one pair (docs/plans/HOST-SECRETS-SHARING.md, story 1). Comes with
+# docs/plans/K3S.md, story 2.1.
+- name: Refuse joining servers until they're supported
+  ansible.builtin.fail:
+    msg: >-
+      {{ vm.name }} joins {{ k3s.first_name }}'s cluster, but joining servers
+      come with docs/plans/K3S.md, story 2.1. Deploy a single server for now.
+  when: not k3s.first
+
 # From secrets/<network>/<host>.env, or the network's OpenBao host; see
 # roles/host_secrets. The first deploy makes both tokens.
 - name: Read the join tokens
@@ -31,11 +41,3 @@
       shows how to generate them.
     quiet: true
   no_log: true
-
-# The type is being built (docs/plans/NEW-ROLES-DEVELOPMENT.md, M1): its
-# network-file side is done, its VM side isn't yet.
-- name: Refuse to deploy until the role is finished
-  ansible.builtin.fail:
-    msg: >-
-      k3s_server hosts can be planned in network files, but the role that
-      deploys them isn't finished yet (docs/plans/K3S.md, story 1.2).

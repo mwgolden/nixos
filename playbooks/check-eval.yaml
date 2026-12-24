@@ -151,9 +151,15 @@
         host_gateway: "{{ final.gateway }}"
         host_nameserver: "{{ final.nameserver }}"
 
+    # A family of roles (k3s_server and k3s_agent) shares the Nix in
+    # roles/<family>_common/templates (docs/plans/NEW-ROLES-DEVELOPMENT.md, F3).
     - name: Find the {{ vm.type }} role's Nix files
       ansible.builtin.find:
-        paths: "{{ eval_code }}/roles/{{ vm.type }}/templates"
+        paths: >-
+          {{ [eval_code ~ '/roles/' ~ vm.type ~ '/templates']
+             + ([eval_code ~ '/roles/' ~ (vm.type.split('_') | first) ~ '_common/templates']
+                if (eval_code ~ '/roles/' ~ (vm.type.split('_') | first) ~ '_common/templates') is directory
+                else []) }}
         patterns: "*.nix.j2"
       register: eval_role_templates
 

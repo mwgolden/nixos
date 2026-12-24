@@ -2,7 +2,7 @@
 
 A NixOS VM running a [k3s](https://k3s.io/) Kubernetes server: the cluster's control plane, and its pods too unless `workloads` is false. A cluster is named by its first server. Agents ([k3s_agent](../k3s_agent/README.md)) attach to it with `settings.cluster`, and, from phase 2, more servers join it with `settings.join`.
 
-**Being built** ([docs/plans/K3S.md](../../docs/plans/K3S.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). Network files can plan k3s hosts, and validation checks them, but the deploy refuses until story 1.2 is done.
+**Being built** ([docs/plans/K3S.md](../../docs/plans/K3S.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). A single server deploys. Joining servers come with story 2.1, and the deploy refuses them until then. The Nix it shares with agents is in [k3s_common](../k3s_common/README.md).
 
 ```yaml
 hosts:
@@ -31,15 +31,39 @@ Validation stops before anything changes if:
 
 It warns when the API port is forwarded with `expose:` but no `from:`, and when a node has less than 2048 MB of memory.
 
+## What the deploy does
+
+Besides the steps every host goes through, it:
+
+1. Writes the join tokens to `/etc/nixlab/k3s/`, root-only, before the switch.
+2. Renders `k3s.nix` from [k3s_common](../k3s_common/README.md), and `source-firewall.nix`: the kubelet (10250) open to the cluster's servers, flannel (UDP 8472) to its other nodes, and etcd (2379-2380) to its other servers. The API port is open to the network.
+3. Switches, then waits up to 5 minutes for the node to be `Ready`, and on the first server for CoreDNS, the local volumes' provisioner and metrics-server.
+4. Checks the API port answers from this machine (through the router on an isolated network).
+
+On the VM, `sudo k3s kubectl get nodes`. The admin kubeconfig, `/etc/rancher/k3s/k3s.yaml`, is root's only.
+
+## Application settings
+
+Keys of k3s's `config.yaml`, its command-line flags without the dashes, go in `app-settings/<network>/<host>.yaml` ([networks/README.md](../../networks/README.md#application-settings)):
+
+```yaml
+# app-settings/lab/k3s-1.yaml
+secrets-encryption: true
+etcd-snapshot-retention: 10
+```
+
+[app-settings.yml](app-settings.yml) lists the keys the role sets, which are refused: the ports and ranges (use the settings), the tokens, addresses and names, `tls-san`, `disable`, the data directory and the kubeconfig. Flags that take a list (`kube-apiserver-arg`) can't be set this way. After a deploy that changes them, the API must answer within a minute, or the VM is rolled back.
+
 ## Secrets
 
-The first server's deploy makes `K3S_TOKEN` (servers join with it) and `K3S_AGENT_TOKEN` (agents join with it). See [env.example](env.example).
+The first server's deploy makes `K3S_TOKEN` (servers join with it) and `K3S_AGENT_TOKEN` (agents join with it). See [env.example](env.example). A cluster keeps the tokens it was made with: changing them later doesn't change the cluster's, and nodes deployed with the new ones can't join.
 
 ## Files
 
 | File | What it is |
 |---|---|
 | [defaults/main.yml](defaults/main.yml) | Settings and their defaults |
+| [app-settings.yml](app-settings.yml) | How it takes application settings |
 | [files/configuration.nix](files/configuration.nix) | The VM's NixOS configuration |
 | [secrets.yaml](secrets.yaml), [env.example](env.example) | The join tokens |
 | [tasks/](tasks/) | prepare, configure, verify and ports |

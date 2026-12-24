@@ -10,6 +10,8 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] F1 the cluster model: `CLUSTER_RULES`, `check_clusters`, `host_cluster`, `cluster_addresses`, `cluster` edges ([tests/test_clusters.py](../../tests/test_clusters.py))
   - [x] K1.1 k3s types, schemas and validation ([tests/test_k3s.py](../../tests/test_k3s.py)); the roles refuse to deploy until K1.2 and K1.3
   - [x] F2 ports open only to some sources: `nixos_base_source_firewall`, `tasks_from: source-firewall`, `source_firewall_lines` ([tests/test_source_firewall.py](../../tests/test_source_firewall.py))
+  - [x] F3 family roles: `roles/k3s_common/` rendered by each k3s role and by check-eval
+  - [x] K1.2 a single k3s server: `plugins/filter/k3s.py`, `roles/k3s_common/templates/k3s.nix.j2`, the server's tasks and application settings. Evaluates against both templates' nixpkgs; the listening ports are checked live in K1.6
 - [ ] M2 k3s, high availability (F4, F5)
 - [ ] M3 Jupyter, one hub (F6, F7)
 - [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)

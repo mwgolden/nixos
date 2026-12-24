@@ -255,7 +255,7 @@ def app_settings_catalogues(kind):
     roles/<kind>/app-settings-keys.<release>.json; {} when it has none."""
     if kind not in _APP_CATALOGUES:
         found = {}
-        if isinstance(kind, str) and re.match(r"^[a-z_]+$", kind) and (ROLES_DIR / kind).is_dir():
+        if isinstance(kind, str) and re.match(r"^[a-z][a-z0-9_]*$", kind) and (ROLES_DIR / kind).is_dir():
             for path in (ROLES_DIR / kind).iterdir():
                 match = APP_CATALOGUE_RE.match(path.name)
                 if match:
@@ -286,7 +286,7 @@ def app_settings_spec(kind):
     own release's catalogue (app_settings_catalogue)."""
     if kind not in _APP_SPECS:
         spec = None
-        if isinstance(kind, str) and re.match(r"^[a-z_]+$", kind):
+        if isinstance(kind, str) and re.match(r"^[a-z][a-z0-9_]*$", kind):
             path = ROLES_DIR / kind / "app-settings.yml"
             if path.is_file():
                 import yaml

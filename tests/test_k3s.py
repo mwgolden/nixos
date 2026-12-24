@@ -5,9 +5,17 @@ k3s has. The rules every cluster shares are in test_clusters.py.
     .venv/bin/python -m unittest discover -s tests
 """
 
+import pathlib
+import sys
 import unittest
 
-from test_network_config import TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+import jinja2
+
+from test_network_config import ROOT, TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+
+sys.path.insert(0, str(pathlib.Path(ROOT) / "plugins" / "filter"))
+import k3s as k3s_filter  # noqa: E402
+import source_firewall  # noqa: E402
 
 DISK = {"size_gb": 40, "storage": "local-lvm"}
 
@@ -132,6 +140,91 @@ class Inventory(Base):
         self.assertIn("k3s_server", nc.SECRET_TYPES)
         self.assertNotIn("k3s_agent", nc.SECRET_TYPES)
         self.assertEqual({"k3s_server", "k3s_agent"} - set(nc.DATA_DISK_TYPES), set())
+
+
+class Node(Base):
+    """plugins/filter/k3s.py: what each node gets from the network files."""
+
+    def node(self, hid):
+        return k3s_filter.k3s_node(nc.network_config_inventory(self.configs), hid)
+
+    def test_the_first_server(self):
+        self.cluster(server_settings={"api_port": 7443, "cluster_cidr": "10.50.0.0/16"})
+        node = self.node("lab.k3s-1")
+        self.assertEqual({k: node[k] for k in ("role", "first", "first_name", "server_url", "api_port",
+                                                "cluster_cidr", "service_cidr", "workloads", "node_ip")},
+                         {"role": "server", "first": True, "first_name": "k3s-1", "server_url": "",
+                          "api_port": 7443, "cluster_cidr": "10.50.0.0/16", "service_cidr": "10.43.0.0/16",
+                          "workloads": True, "node_ip": "10.1.0.30"})
+        # Its address and names; lab's domain is lab.home.arpa.
+        self.assertEqual(node["tls_san"][:2], ["10.1.0.30", "k3s-1"])
+        self.assertIn("k3s-1.lab.home.arpa", node["tls_san"])
+
+    def test_an_agent_follows_its_first_server(self):
+        self.cluster(server_settings={"api_port": 7443, "cluster_cidr": "10.50.0.0/16"})
+        node = self.node("lab.k3s-a1")
+        self.assertEqual((node["role"], node["first"], node["first_name"], node["server_url"], node["cluster_cidr"]),
+                         ("agent", False, "k3s-1", "https://10.1.0.30:7443", "10.50.0.0/16"))
+        self.assertEqual(node["tls_san"], [])
+        self.assertTrue(node["workloads"])
+
+    def test_the_routers_address_when_the_api_is_forwarded(self):
+        self.cluster(expose=[{"port": 6443, "from": ["192.168.1.50"]}])
+        self.assertIn("192.168.1.13", self.node("lab.k3s-1")["tls_san"])
+
+    def test_only_the_cluster_reaches_its_ports(self):
+        self.cluster()
+        self.add("lab", "k3s-a2", "k3s_agent", 932, "10.1.0.32", settings={"cluster": "k3s-1"})
+        rules = {r["name"]: r for r in self.node("lab.k3s-a1")["firewall"]}
+        self.assertEqual(rules["k3s-kubelet"]["sources"], ["10.1.0.30"])
+        self.assertEqual(rules["k3s-flannel"]["sources"], ["10.1.0.30", "10.1.0.32"])
+        self.assertNotIn("k3s-etcd", rules)
+        rules = {r["name"]: r for r in self.node("lab.k3s-1")["firewall"]}
+        self.assertEqual(rules["k3s-flannel"]["sources"], ["10.1.0.31", "10.1.0.32"])
+        # A lone server's etcd and kubelet ports are open to nobody.
+        self.assertEqual(rules["k3s-etcd"]["sources"], [])
+        self.assertEqual(rules["k3s-kubelet"]["sources"], [])
+        source_firewall.source_firewall_lines(self.node("lab.k3s-1")["firewall"])
+
+    def test_not_a_k3s_host(self):
+        with self.assertRaises(ValueError):
+            self.node("lab.postgres")
+
+
+class Template(Base):
+    """roles/k3s_common/templates/k3s.nix.j2, as both roles render it."""
+
+    def render(self, hid):
+        node = k3s_filter.k3s_node(nc.network_config_inventory(self.configs), hid)
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(pathlib.Path(ROOT) / "roles" / "k3s_common" / "templates")),
+                                 trim_blocks=True, keep_trailing_newline=True)
+        return env.get_template("k3s.nix.j2").render(k3s=node, k3s_token_file="/etc/nixlab/k3s/token",
+                                                     k3s_agent_token_file="/etc/nixlab/k3s/agent-token")
+
+    def test_server(self):
+        self.cluster()
+        text = self.render("lab.k3s-1")
+        for line in ('role = "server";', 'tokenFile = "/etc/nixlab/k3s/token";',
+                     'agentTokenFile = "/etc/nixlab/k3s/agent-token";', 'disable = [ "traefik" "servicelb" ];',
+                     '"https-listen-port" = 6443;', '"cluster-cidr" = "10.42.0.0/16";',
+                     'networking.firewall.allowedTCPPorts = [ 6443 ];', 'nodeIP = "10.1.0.30";'):
+            self.assertIn(line, text)
+        self.assertNotIn("serverAddr", text)
+        self.assertNotIn("nodeTaint", text)
+
+    def test_server_without_workloads(self):
+        self.cluster(server_settings={"workloads": False})
+        self.assertIn('nodeTaint = [ "node-role.kubernetes.io/control-plane=true:NoSchedule" ];',
+                      self.render("lab.k3s-1"))
+
+    def test_agent(self):
+        self.cluster()
+        text = self.render("lab.k3s-a1")
+        self.assertIn('role = "agent";', text)
+        self.assertIn('serverAddr = "https://10.1.0.30:6443";', text)
+        self.assertIn('tokenFile = "/etc/nixlab/k3s/agent-token";', text)
+        for absent in ("agentTokenFile", "allowedTCPPorts", "cluster-cidr", "disable ="):
+            self.assertNotIn(absent, text)
 
 
 if __name__ == "__main__":

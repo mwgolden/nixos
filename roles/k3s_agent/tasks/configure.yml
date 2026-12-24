@@ -19,3 +19,6 @@
   ansible.builtin.include_role:
     name: nixos_base
     tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop the kubelet answering.
+    nixos_base_app_settings_health: "tcp://127.0.0.1:10250"

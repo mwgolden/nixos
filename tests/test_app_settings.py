@@ -542,7 +542,7 @@ class Endpoints(UiTestCase if UiTestCase else unittest.TestCase):
 
     def test_schema_describes_gitea(self):
         spec = self.client.get("/api/schema").json()["app_settings"]
-        self.assertEqual(sorted(spec), ["garage", "gitea", "ldap", "monitoring", "nats", "postgres"])
+        self.assertEqual(sorted(spec), ["garage", "gitea", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres"])
         self.assertEqual(spec["gitea"]["option"], "services.gitea.settings")
         self.assertIn("migrations", spec["gitea"]["catalogue"]["keys"])
 
@@ -662,7 +662,7 @@ class MoreTypes(unittest.TestCase):
 
     def test_every_type_with_a_spec(self):
         kinds = sorted(k for k in nc.HOST_TYPES if nc.app_settings_spec(k))
-        self.assertEqual(kinds, ["garage", "gitea", "ldap", "monitoring", "nats", "postgres"])
+        self.assertEqual(kinds, ["garage", "gitea", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres"])
         for k in ("router", "openbao"):
             self.assertIsNone(nc.app_settings_spec(k))
 
@@ -709,6 +709,12 @@ class MoreTypes(unittest.TestCase):
         self.assertError("garage", {"admin": {"api_bind_addr": "0.0.0.0:3903"}}, "admin is set by the garage role")
 
     def test_nats(self):
+        self.assertOk("k3s_server", {"etcd-snapshot-retention": 10, "secrets-encryption": True})
+        self.assertError("k3s_server", {"https-listen-port": 7443}, "use settings.api_port")
+        self.assertError("k3s_server", {"cluster-cidr": "10.50.0.0/16"}, "use settings.cluster_cidr")
+        self.assertError("k3s_server", {"tls-san": "x"}, "tls-san")
+        self.assertError("k3s_agent", {"server": "https://x:6443"}, "server")
+        self.assertOk("k3s_agent", {"protect-kernel-defaults": True})
         self.assertOk("nats", {"max_payload": 2097152, "write_deadline": "10s"})
         self.assertError("nats", {"jetstream": {"max_file_store": 1}}, "use settings.jetstream")
         self.assertError("nats", {"port": 4223}, "use settings.port")
