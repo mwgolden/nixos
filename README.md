@@ -441,6 +441,7 @@ Each host type is a role in [roles/](roles/), with a README that explains its se
 - [openbao](roles/openbao/README.md): OpenBao secrets manager (an open-source Vault) on a separate data disk, initialized and unsealed by the deploy. It can also be the SSH certificate authority for administrators and hosts, and the TLS root for every network
 - [monitoring](roles/monitoring/README.md): Prometheus and Grafana, with Prometheus as Grafana's data source, on a separate data disk
 - [workstation](roles/workstation/README.md): a headless machine to SSH into, with a non-root user account
+- [transit_gateway](roles/transit_gateway/README.md): routes between isolated networks attached to a transit network, as their route tables say (the only host of a `type: transit` network)
 
 A host's passwords and keys are made by its first deploy. They go in `secrets/<network>/<host>.env`, or in the network's OpenBao when it has one, as home does on the core. On the core, admins see and change them on the UI's **Secrets** page. See [secrets/README.md](secrets/README.md).
 

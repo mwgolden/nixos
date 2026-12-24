@@ -19,7 +19,9 @@ Approved 2026-12-23, taking the recommended option of each decision in [section 
   - The gateway's `ip` is its management address on the upstream, and it has no `wan_ip`. A transit network has `upstream` (the home network that card is on) and may have `security` (for administrators' SSH certificates). It still has no `gateway`, `nameserver`, `dhcp`, `dmz` or `reserved`.
   - VPN ranges were already in the overlap check across every network, so nothing was added for them.
   - `transit_gateway` isn't in `HOST_TYPES` yet: the validator accepts it on its own until phase 2 adds its role, schema and docs, which the host-types tests require of every type.
-- [ ] Phase 2: the transit gateway host type and its bridge
+- [x] Phase 2: the transit gateway host type and its bridge. `roles/transit_gateway` (VLANs on a trunk card, a kernel table per route table chosen by `ip rule iif`, an `unreachable default` ending each table so a miss never reaches the main table's route to home, forwarding only between attachments), `transit_gateway` in `HOST_TYPES` with its schema and docs, `isolated_bridge_vlan_aware`, and `tag`, `trunks` and `proxmox_vm_nics_absent` in `proxmox_vm`. A stub gateway in `scripts/check-eval/eval-transit.yaml` with `eval` attached: `scripts/check-eval.sh transit_gateway router` evaluates on both templates (26.05, 26.11), and the nftables ruleset builds, so NixOS's `nft -c` passes. Policy routing itself is left for phase 8. Changed from the text below while building it:
+  - Anti-spoofing is in its own table, `transit-antispoof`, at `prerouting` priority `raw`, not in the forward chain. The forward chain only sees new connections, so a forged packet matching another network's established connection would have got past it.
+  - The reverse path check is off on the gateway: with policy routing it would drop every reply, since an attachment's table has no route back to its own network.
 - [ ] Phase 3: spoke routers
 - [ ] Phase 4: deploy, destroy and checks
 - [ ] Phase 5: diagrams

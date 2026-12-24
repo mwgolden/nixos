@@ -372,7 +372,8 @@ The target layout, reached in stages (see [PLAN.md](plans/completed/PLAN.md)):
 │   ├── nats/                    # NATS with JetStream (type: nats)
 │   ├── openbao/                 # OpenBao secrets manager (type: openbao)
 │   ├── monitoring/              # Prometheus and Grafana (type: monitoring)
-│   └── workstation/             # SSH machine with a non-root user
+│   ├── workstation/             # SSH machine with a non-root user
+│   └── transit_gateway/         # routes between attached isolated networks (type: transit_gateway)
 ├── modules/                     # NixOS modules shared by every VM
 └── proxmox/                     # template bootstrap
 ```

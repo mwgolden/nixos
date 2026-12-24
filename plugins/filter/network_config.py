@@ -17,10 +17,9 @@ import pathlib
 import re
 
 NETWORK_TYPES = ("home", "isolated", "transit")
-# The one host of a transit network (docs/plans/TRANSIT-GATEWAY.md). It
-# joins HOST_TYPES once its role exists.
+# The one host of a transit network (docs/plans/TRANSIT-GATEWAY.md).
 TRANSIT_GATEWAY = "transit_gateway"
-HOST_TYPES = ("webserver", "postgres", "gitea", "garage", "router", "proxy", "ldap", "nats", "openbao", "monitoring", "workstation", "gitea_runner")
+HOST_TYPES = ("webserver", "postgres", "gitea", "garage", "router", "proxy", "ldap", "nats", "openbao", "monitoring", "workstation", "gitea_runner", "transit_gateway")
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 # Hosts on a home network are named under this, directly: <name>.home.arpa
 # (and <alias>.home.arpa), so the home router's DNS needs only one record
@@ -952,8 +951,8 @@ class _Checker:
             self.check_template_name(where, "template", host["template"])
 
         kind = host.get("type")
-        if kind not in HOST_TYPES and kind != TRANSIT_GATEWAY:
-            self.error(where, f"type must be one of {', '.join(HOST_TYPES + (TRANSIT_GATEWAY,))}, not '{kind}'.")
+        if kind not in HOST_TYPES:
+            self.error(where, f"type must be one of {', '.join(HOST_TYPES)}, not '{kind}'.")
 
         vm_id = _int(host.get("vm_id"))
         if vm_id is None or not 100 <= vm_id <= 999999999:
@@ -2598,7 +2597,13 @@ def network_config_inventory(network_configs):
                For a router that is the upstream network at wan_ip; for
                everything else its own network's bridge for its zone, at ip.
       nics     extra network cards: a router's LAN card (net1) on its own
-               bridge, and its DMZ card (net2) when the network has a DMZ
+               bridge, its DMZ card (net2) when the network has a DMZ, and
+               its transit card (net3, with tag) when the network is
+               attached to a transit gateway; a transit gateway's trunk
+               card (net1, with trunks)
+      nics_absent
+               cards to take off: a router's net3 when its network isn't
+               attached to a transit gateway
       expose   ports forwarded to it from its router's WAN address
       reached_from
                the isolated networks whose upstream rules name it:
@@ -2838,6 +2843,8 @@ def network_config_inventory(network_configs):
                     "via_router": attach_net["router_id"] if attach_net["type"] == "isolated" else "",
                 },
                 "nics": _nics(net, is_router, is_tgw),
+                # A router's transit card, once its network is detached.
+                "nics_absent": ["net3"] if is_router and not net["transit"] else [],
                 "expose": _expose_entries(h),
                 # From app-settings/<network>/<host>.yaml, and the option
                 # its type merges them into ("" when it takes none).

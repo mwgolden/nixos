@@ -39,12 +39,22 @@
         network_config_name: eval
         network_config_check_proxmox: false
 
+    # eval's hosts, and the transit gateway of eval-transit, which can only
+    # be on a transit network.
+    - name: Note the stub hosts
+      ansible.builtin.set_fact:
+        eval_stubs: >-
+          {% set out = [] -%}
+          {% for net in ['eval', 'eval-transit'] if net in network_configs -%}
+          {% for h in network_configs[net].hosts -%}
+          {% set _ = out.append({'id': net ~ '.' ~ h.name, 'type': h.type}) -%}
+          {% endfor %}{% endfor %}{{ out }}
+
     - name: Note the hosts to render
       ansible.builtin.set_fact:
         eval_hosts: >-
-          {{ network_config.hosts
-             | selectattr('type', 'in', eval_types or (network_config.hosts | map(attribute='type') | list))
-             | map(attribute='name') | map('regex_replace', '^', 'eval.') | list }}
+          {{ eval_stubs | selectattr('type', 'in', eval_types or (eval_stubs | map(attribute='type') | list))
+             | map(attribute='id') | list }}
         eval_ui_host: "{{ not eval_types or 'ui-host' in eval_types }}"
       vars:
         eval_types: "{{ types | default('') | split(',') | select | list }}"
@@ -59,7 +69,7 @@
           Types: {{ eval_known | sort | join(', ') }}.
         quiet: true
       vars:
-        eval_known: "{{ network_config.hosts | map(attribute='type') | list + ['ui-host'] }}"
+        eval_known: "{{ eval_stubs | map(attribute='type') | list + ['ui-host'] }}"
 
     - name: Add the hosts to the inventory
       ansible.builtin.include_role:

@@ -1,0 +1,157 @@
+# Installs and switches to the transit gateway's NixOS configuration (VLAN
+# interfaces, route tables, forwarding rules) and checks it. Runs on the
+# gateway with become: true, from roles/host_deploy.
+
+- name: Wait for login
+  ansible.builtin.wait_for_connection:
+    timeout: 120
+
+# configuration.nix puts every attachment's VLAN on ens19. Stop here rather
+# than switch to a configuration that puts addresses on nothing. A card
+# added to a running VM is hotplugged, so it should be there already.
+- name: Check the trunk interface exists
+  ansible.builtin.stat:
+    path: /sys/class/net/{{ transit_gateway_trunk }}
+  register: transit_gateway_trunk_stat
+
+- name: Require the trunk interface
+  ansible.builtin.assert:
+    that:
+      - transit_gateway_trunk_stat.stat.exists
+    fail_msg: >-
+      The gateway has no {{ transit_gateway_trunk }} interface. Check that net1 on
+      VM {{ vm.vm_id }} is attached to {{ transit_gateway_bridge }}, and see 'ip link'
+      on the gateway for the name it got. A card added while the VM was running
+      needs the VM's Hotplug option to include Network, or a reboot.
+    quiet: true
+
+- name: Install the shared NixOS configuration
+  ansible.builtin.include_role:
+    name: nixos_base
+  vars:
+    nixos_base_hostname: "{{ vm.name }}"
+
+- name: Install the attachments and route tables
+  ansible.builtin.template:
+    src: transit-gateway-vars.nix.j2
+    dest: /etc/nixos/transit-gateway-vars.nix
+    mode: "0644"
+
+- name: Install the transit gateway's NixOS configuration
+  ansible.builtin.copy:
+    src: configuration.nix
+    dest: /etc/nixos/configuration.nix
+    mode: "0644"
+
+- name: Switch to the configuration
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: switch
+
+# As on the router: a live switch doesn't start an interface's address unit
+# the first time, since the interface has been there all along. Then the
+# tables, which need the addresses. Already running, this does nothing.
+- name: Put the addresses on the attachment interfaces
+  ansible.builtin.systemd_service:
+    name: network-addresses-{{ item.interface }}.service
+    state: started
+  loop: "{{ transit_gateway_attachments }}"
+  loop_control:
+    label: "{{ item.interface }} {{ item.address }}/{{ item.prefix_length }} ({{ item.network }})"
+
+- name: Load the route tables
+  ansible.builtin.systemd_service:
+    name: transit-routes.service
+    state: started
+
+- name: Check the attachment addresses
+  ansible.builtin.command:
+    cmd: ip -4 -br addr show dev {{ item.interface }}
+  register: transit_gateway_address
+  changed_when: false
+  failed_when: (item.address ~ '/' ~ item.prefix_length) not in transit_gateway_address.stdout
+  loop: "{{ transit_gateway_attachments }}"
+  loop_control:
+    label: "{{ item.interface }}"
+
+- name: Read the routing rules
+  ansible.builtin.command:
+    cmd: ip -4 rule show
+  register: transit_gateway_rules
+  changed_when: false
+
+# "1000:	from all iif tgw101 lookup 100"
+- name: Check each attachment looks up its route table
+  ansible.builtin.assert:
+    that:
+      - ('iif ' ~ item.interface ~ ' lookup ' ~ item.kernel_table) in transit_gateway_rules.stdout
+    fail_msg: >-
+      No rule sends traffic from {{ item.network }} ({{ item.interface }}) to route table
+      {{ item.route_table }} (kernel table {{ item.kernel_table }}). Rules:
+      {{ transit_gateway_rules.stdout }}. See 'journalctl -u transit-routes' on the gateway.
+    quiet: true
+  loop: "{{ transit_gateway_attachments }}"
+  loop_control:
+    label: "{{ item.network }} → {{ item.route_table }}"
+
+- name: Read the route tables
+  ansible.builtin.command:
+    cmd: ip -4 route show table {{ item.kernel_table }}
+  register: transit_gateway_tables
+  changed_when: false
+  loop: "{{ transit_gateway_route_tables }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# ip prints "blackhole 10.5.0.128/25", "10.4.0.0/24 via 10.255.0.10 dev
+# tgw103 onlink" and "unreachable default", and a /32 without its prefix.
+- name: Check each route table
+  ansible.builtin.assert:
+    that:
+      - item.stdout_lines | map('split') | map('first') | list | sort
+        == (wanted + ['unreachable']) | sort
+    fail_msg: >-
+      Route table {{ item.item.name }} (kernel table {{ item.item.kernel_table }}) should
+      hold {{ item.item.routes | map(attribute='cidr') | join(', ') or 'no routes' }} and an
+      unreachable default, but has: {{ item.stdout_lines | join('; ') }}.
+    quiet: true
+  vars:
+    wanted: >-
+      {{ item.item.routes | rejectattr('target', 'equalto', 'blackhole') | map(attribute='cidr')
+         | map('regex_replace', '/32$', '') | list
+         + (['blackhole'] * (item.item.routes | selectattr('target', 'equalto', 'blackhole') | list | length)) }}
+  loop: "{{ transit_gateway_tables.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Check IPv4 forwarding is on
+  ansible.builtin.command:
+    cmd: sysctl -n net.ipv4.conf.all.forwarding
+  register: transit_gateway_forwarding
+  changed_when: false
+  failed_when: transit_gateway_forwarding.stdout | trim != '1'
+
+- name: Read the anti-spoofing rules
+  ansible.builtin.command:
+    cmd: nft list table inet transit-antispoof
+  register: transit_gateway_forward
+  changed_when: false
+  when: transit_gateway_attachments | length > 0
+
+- name: Check each attachment's anti-spoofing rule is in place
+  ansible.builtin.assert:
+    that:
+      - ('"transit: only ' ~ item.network ~ "'s addresses from " ~ item.interface ~ '"') in transit_gateway_forward.stdout
+    fail_msg: "The forward rules don't drop packets from {{ item.interface }} with addresses that aren't {{ item.network }}'s."
+    quiet: true
+  loop: "{{ transit_gateway_attachments }}"
+  loop_control:
+    label: "{{ item.network }}"
+
+- name: Check the forward rules let attachments through
+  ansible.builtin.command:
+    cmd: nft list chain inet nixos-fw forward-allow
+  register: transit_gateway_allow
+  changed_when: false
+  failed_when: "'transit: between attachments' not in transit_gateway_allow.stdout"
+  when: transit_gateway_attachments | length > 0

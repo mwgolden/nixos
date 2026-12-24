@@ -28,10 +28,17 @@ class StubNetwork(unittest.TestCase):
 
     def test_one_host_of_every_type(self):
         # A new host type needs a stub host here, or check-eval.sh skips it.
-        eval_net = next(f["config"] for f in stub_files() if f["file"] == "eval")
-        types = [h["type"] for h in eval_net["hosts"]]
+        # The transit gateway is in eval-transit, the only kind of network
+        # it can be on.
+        types = [h["type"] for f in stub_files() if f["file"] in ("eval", "eval-transit")
+                 for h in f["config"]["hosts"]]
         self.assertEqual(sorted(types), sorted(nc.HOST_TYPES))
         self.assertEqual(len(types), len(set(types)))
+
+    def test_check_eval_copies_every_stub_file(self):
+        script = (ROOT / "scripts" / "check-eval.sh").read_text()
+        for f in stub_files():
+            self.assertIn(f"scripts/check-eval/{f['file']}.yaml", script)
 
     def test_every_type_has_a_configuration(self):
         for host_type in nc.HOST_TYPES:
@@ -42,8 +49,8 @@ class StubNetwork(unittest.TestCase):
 
     def test_never_deployed_ids(self):
         # Nowhere near the IDs real networks, templates or scratch VMs use.
-        eval_net = next(f["config"] for f in stub_files() if f["file"] == "eval")
-        self.assertTrue(all(9900 < h["vm_id"] < 10000 for h in eval_net["hosts"]))
+        for f in stub_files():
+            self.assertTrue(all(9900 < h["vm_id"] < 10000 for h in f["config"]["hosts"]), f["file"])
 
 
 class Files(unittest.TestCase):

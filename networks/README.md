@@ -47,7 +47,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | Setting | Required | Meaning |
 |---|---|---|
 | `name` | yes | VM name in Proxmox, and the host name. Unique within this network; other networks may use the same name. Across networks a host is identified as `<network>.<host>`, such as `lab.router`, which is also its name in the Ansible inventory. |
-| `type` | yes | Which kind of VM: `webserver`, `postgres`, `gitea`, `garage`, `router`, `proxy`, `ldap`, `nats`, `openbao`, `monitoring`, `workstation` or `gitea_runner`. |
+| `type` | yes | Which kind of VM: `webserver`, `postgres`, `gitea`, `garage`, `router`, `proxy`, `ldap`, `nats`, `openbao`, `monitoring`, `workstation`, `gitea_runner` or `transit_gateway` (only on a `transit` network, and its only host). |
 | `vm_id` | yes | Proxmox VM ID. Unique across all networks, and not a template's or a scratch ID (`template_build_vm_id` and `template_check_vm_id` in the settings, 998 and 999). An existing VM with this ID must have this name. |
 | `template` | no | The [NixOS template](#templates) a new VM is cloned from, and the release it should run. Defaults to its network's `template`, else `default` in `site/templates.yaml`. |
 | `skip_release_check` | no | `true` lets a move to another template skip a NixOS release (26.05 to 27.05). See [Templates](#templates). Defaults to `false`. |

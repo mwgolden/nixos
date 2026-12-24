@@ -44,6 +44,7 @@
                                             ~ vm.network.name ~ '.yaml'})
          if vm.data_disk else {} }}
     proxmox_vm_nics: "{{ vm.nics }}"
+    proxmox_vm_nics_absent: "{{ vm.nics_absent | default([]) }}"
     # A new clone starts on its own bridge and address (vm.attach): the
     # router's WAN on the home bridge, every other host on its segment.
     proxmox_vm_net0_bridge: "{{ vm.attach.bridge }}"
