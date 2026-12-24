@@ -233,6 +233,12 @@ function Settings({ tab, name, draft, canEdit, model, hostId, network, appPendin
   const traffic = model.edges.filter((e) => e.kind !== "link" && e.kind !== "uses" && (e.from === nodeId || e.to === nodeId));
   const nodeName = (id: string) => model.nodes.find((n) => n.id === id)?.lines[0]
     ?? model.groups.find((g) => g.id === id)?.lines[0] ?? id;
+  // Hosts across a transit gateway this host reaches or is reached from: their rules are on both routers.
+  const across = [...new Set(traffic.flatMap((e) => [e.from, e.to])
+    .map((id) => model.nodes.find((n) => n.id === id))
+    .filter((n) => n?.kind === "transit_host")
+    .map((n) => n!.network!))];
+  const gateway = model.nodes.find((n) => n.kind === "transit")?.network;
   return (
     <>
       {problems.length > 0 && <ul className="inline-messages error">{problems.map((m, i) => <li key={i}>{m}</li>)}</ul>}
@@ -263,8 +269,16 @@ function Settings({ tab, name, draft, canEdit, model, hostId, network, appPendin
           redeploy {reachedFrom.length === 1 ? "that router" : "those routers"} too.
         </div>
       )}
+      {across.length > 0 && (
+        <div className="notice">
+          {name}'s connections across transit gateway <a href={`#/networks/${gateway}`}>{gateway}</a> are rules on this
+          network's router and on the router{across.length === 1 ? "" : "s"} of{" "}
+          {across.map((n, i) => <span key={n}>{i > 0 ? ", " : ""}<a href={`#/networks/${n}`}>{n}</a></span>)}. After
+          changing them, or {name}'s address, redeploy both.
+        </div>
+      )}
       <p className="muted small">
-        Add web routes, port forwards, and DMZ or upstream access with the palette. expose:, proxy: and
+        Add web routes, port forwards, and DMZ, upstream or transit access with the palette. expose:, proxy: and
         reach: are changed or removed in the YAML tab.
       </p>
     </>

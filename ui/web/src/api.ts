@@ -19,6 +19,12 @@ export interface NetworkSummary {
   cidr: string | null;
   upstream: string | null;
   hosts: Host[];
+  // A transit network's attachments and route tables, by name; [] elsewhere
+  // (docs/plans/TRANSIT-GATEWAY.md). transit: the transit network a network
+  // is attached to, or null. Older servers lack them.
+  attachments?: string[];
+  route_tables?: string[];
+  transit?: string | null;
 }
 
 export interface Overview {
@@ -136,7 +142,8 @@ export interface FileCommit {
 
 export interface DiagramNode {
   id: string;
-  kind: "upstream" | "gateway" | "router" | "host" | "router_ref" | "upstream_host" | "vpn" | "ca" | "empty";
+  kind: "upstream" | "gateway" | "router" | "host" | "router_ref" | "upstream_host" | "vpn" | "ca" | "empty"
+    | "transit" | "transit_host" | "attachment";
   group: string | null;
   shape: "box" | "circle" | "stadium";
   lines: string[];
@@ -145,7 +152,15 @@ export interface DiagramNode {
   name?: string;
   type?: string;
   deployed?: boolean;
-  network?: string; // router_ref, upstream and upstream_host: the network it opens
+  network?: string; // router_ref, upstream, upstream_host, transit, transit_host and attachment: the network it opens
+  // transit (the gateway a network is attached to) and attachment (a network on a transit network's diagram)
+  vlan?: number;
+  link?: string;
+  address?: string;
+  peer?: string;
+  route_table?: string;
+  subnets?: string[]; // attachment
+  router?: string; // attachment: its router's host ID
   reached_from?: string[]; // isolated networks whose upstream rules name this host
   deploy_blocked?: string[]; // why deploying it stops, though the files are valid
   // Structured fields beside lines (network_diagram_model, docs/plans/completed/NETWORK-MAP-LOOK.md 2.6): on hosts,
@@ -157,7 +172,7 @@ export interface DiagramNode {
   ports?: { proto: string; port: number | string }[];
   services?: DiagramService[];
   hardware?: DiagramHardware;
-  interfaces?: { name: string; role: "wan" | "lan" | "dmz"; ip: string; bridge: string }[]; // the router's
+  interfaces?: { name: string; role: "wan" | "lan" | "dmz" | "transit"; ip: string; bridge: string; vlan?: number }[]; // the router's
 }
 
 /** What reaches a host: a proxy route to it, a port forward to it, or DMZ access to it. */
@@ -186,7 +201,7 @@ export interface DiagramEdge {
 export interface DiagramGroup {
   id: string;
   lines: string[];
-  zone?: "home" | "lan" | "dmz";
+  zone?: "home" | "lan" | "dmz" | "transit";
   cidr?: string;
   bridge?: string;
   gateway?: string;
@@ -200,6 +215,32 @@ export interface DiagramModel {
   nodes: DiagramNode[];
   edges: DiagramEdge[];
   pending: string[];
+  route_tables?: TransitRouteTable[]; // a transit network's
+}
+
+/** A transit network's route table, with its effective routes (transit_effective_routes). */
+export interface TransitRouteTable {
+  name: string;
+  kernel_table: number;
+  associations: string[];
+  propagations: string[];
+  routes: { cidr: string; target: string; source: "propagated" | "static"; origin: string }[];
+}
+
+/** Where a transit gateway's table sends a packet (transit_lookup). */
+export interface TransitLookupStep {
+  table: string;
+  route: { cidr: string; target: string; source: string; origin: string } | null;
+  result: string; // a network, "blackhole" or "no route"
+}
+
+export interface TransitLookup {
+  src: { host: string | null; network: string | null; ip: string };
+  dst: { host: string | null; network: string | null; ip: string };
+  forward: TransitLookupStep;
+  back: TransitLookupStep | null;
+  ok: boolean;
+  problem: string;
 }
 
 export interface HostState {
@@ -824,6 +865,8 @@ export const api = {
   endSession: (id: string) => call<AccountsState>(`/api/accounts/sessions/${encodeURIComponent(id)}/end`, { method: "POST" }),
   networks: () => call<Overview>("/api/networks"),
   network: (name: string) => call<NetworkFile>(`/api/networks/${encodeURIComponent(name)}`),
+  transitLookup: (name: string, src: string, dst: string) =>
+    call<TransitLookup>(`/api/networks/${encodeURIComponent(name)}/transit/lookup?src=${encodeURIComponent(src)}&dst=${encodeURIComponent(dst)}`),
   diagram: (name: string, refresh = false) =>
     call<Diagram>(`/api/networks/${encodeURIComponent(name)}/diagram${refresh ? "?refresh=true" : ""}`),
   schema: () => call<Schemas>("/api/schema"),

@@ -39,6 +39,12 @@ export const GLYPHS: Record<DiagramNode["kind"], Glyph> = {
   vpn: g("M4 7.5h8v6H4z M5.5 7.5V5.5a2.5 2.5 0 0 1 5 0v2 M8 10v1.5"),
   // A shield with a tick: what the CA signs.
   ca: g("M8 2 13 4v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z M5.8 8l1.6 1.6L10.5 6.5"),
+  // A hub with spokes: the transit gateway a network is attached to.
+  transit: g("M8 6.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5z M8 2v4.25 M8 9.75V14 M2.5 4.5l4 2.5 M13.5 4.5l-4 2.5 M2.5 11.5l4-2.5 M13.5 11.5l-4-2.5"),
+  // A host across the transit gateway.
+  transit_host: g("M2.5 2.5h11v4.5h-11z M2.5 9h11v4.5h-11z M5 4.75h.01 M5 11.25h.01"),
+  // Two boxes joined: a network attached to the gateway.
+  attachment: g("M2 2.5h5v4H2z M9 9.5h5v4H9z M4.5 6.5v5H9"),
   // A plus: an empty group's placeholder.
   empty: g("M8 4v8 M4 8h8"),
 };
@@ -64,6 +70,8 @@ export const TYPE_ICONS: Record<string, Icon> = {
   webserver: brand(nginx),
   // A screen on a stand.
   workstation: g("M2 3h12v8H2z M6 14h4 M8 11v3"),
+  // A hub with spokes: routes between attached networks.
+  transit_gateway: g("M8 6.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5z M8 2v4.25 M8 9.75V14 M2.5 4.5l4 2.5 M13.5 4.5l-4 2.5 M2.5 11.5l4-2.5 M13.5 11.5l-4-2.5"),
 };
 
 /** Glyphs for the service tiles. */

@@ -25,12 +25,18 @@ taken. Each run also holds a lock on its own run file, which tells a live
 run's file from one left by a crashed run.
 
 -e nixlab_lock=false skips the locks.
+
+A network run that also changes other networks' hosts (deploy-network of a
+transit network with -e transit_routers=true redeploys its attached
+networks' routers, docs/plans/TRANSIT-GATEWAY.md) names them in
+-e nixlab_lock_also=<network>,<network>, and takes their locks too.
 """
 
 import datetime
 import fcntl
 import json
 import os
+import re
 import secrets
 import socket
 
@@ -109,8 +115,25 @@ def describe(run):
             f"from {run.get('source', 'a terminal')} (pid {run.get('pid')} on {run.get('host')})")
 
 
-def wanted(kind, network):
-    """[(lock file name, flock mode)] for a kind of run."""
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
+
+
+def also_networks(value):
+    """nixlab_lock_also as a sorted list of network names: a comma-separated
+    string or a list. Raises ValueError for anything that isn't a name."""
+    if value in (None, ""):
+        return []
+    items = value if isinstance(value, (list, tuple)) else str(value).split(",")
+    names = sorted({str(i).strip() for i in items if str(i).strip()})
+    bad = [n for n in names if not NAME_RE.match(n)]
+    if bad:
+        raise ValueError(f"nixlab_lock_also must be network names separated by commas, not {', '.join(bad)}.")
+    return names
+
+
+def wanted(kind, network, also=()):
+    """[(lock file name, flock mode)] for a kind of run; also: more networks
+    a network run locks."""
     if kind == "template":
         return [("template.lock", fcntl.LOCK_EX)]
     if kind == "template-build":
@@ -119,20 +142,23 @@ def wanted(kind, network):
         return [("iso.lock", fcntl.LOCK_EX)]
     if kind == "iso-upload":
         return [("iso.lock", fcntl.LOCK_SH)]
-    return [("template.lock", fcntl.LOCK_SH), (f"{network}.lock", fcntl.LOCK_EX)]
+    return [("template.lock", fcntl.LOCK_SH), (f"{network}.lock", fcntl.LOCK_EX)] + [
+        (f"{n}.lock", fcntl.LOCK_EX) for n in sorted(set(also) - {network})]
 
 
-def acquire(directory, kind, network):
+def acquire(directory, kind, network, also=()):
     """Takes the locks for a run. Returns (open files, None) on success, or
     ([], a message naming what holds them)."""
     os.makedirs(directory, exist_ok=True)
     held = []
-    for name, mode in wanted(kind, network):
+    for name, mode in wanted(kind, network, also):
         fd = _try_lock(os.path.join(directory, name), mode)
         if fd is None:
             for other in held:
                 os.close(other)
-            return [], blocked_message(directory, kind, network, name)
+            # Another network's lock: say that network is busy.
+            busy = name[:-len(".lock")] if name not in ("template.lock", "iso.lock") else network
+            return [], blocked_message(directory, kind, busy, name)
         held.append(fd)
     return held, None
 
@@ -146,7 +172,7 @@ def blocked_message(directory, kind, network, name):
     else:
         holders = [r for r in live_runs(directory) if r.get("locked")
                    and (r.get("kind") in ("template", "template-build") or name == "template.lock"
-                        or r.get("network") == network)]
+                        or r.get("network") == network or network in (r.get("also") or []))]
     if name == "iso.lock":
         pass
     elif name == "template.lock" and kind == "network":
@@ -186,10 +212,15 @@ class CallbackModule(CallbackBase):
         if kind in (None, ""):
             return
         self.done = True  # only the first play that asks
-        status = self.take(kind, extra.get("network"))
+        try:
+            also = also_networks(extra.get("nixlab_lock_also"))
+        except ValueError as err:
+            self.write({"ok": False, "locked": False, "message": str(err)})
+            return
+        status = self.take(kind, extra.get("network"), also)
         self.write(status)
 
-    def take(self, kind, network):
+    def take(self, kind, network, also=()):
         if skipped(kind):
             return {"ok": True, "locked": False, "message": "Locks skipped (nixlab_lock=false)."}
         if kind not in KINDS:
@@ -199,12 +230,14 @@ class CallbackModule(CallbackBase):
             # The playbook's own check for -e network fails next.
             return {"ok": True, "locked": False, "message": "No network given."}
         directory = lock_dir()
-        self.held, problem = acquire(directory, kind, str(network))
-        self.info = {"kind": kind, "network": network if kind == "network" else None}
+        also = list(also) if kind == "network" else []
+        self.held, problem = acquire(directory, kind, str(network), also)
+        self.info = {"kind": kind, "network": network if kind == "network" else None, "also": also}
         if problem:
             return {"ok": False, "locked": False, "message": problem}
         shown = {"template": "the template", "template-build": "the template and the ISOs (shared)",
-                 "iso": "the ISOs", "iso-upload": "the ISOs (shared)"}.get(kind, f"network {network}")
+                 "iso": "the ISOs", "iso-upload": "the ISOs (shared)"}.get(
+                     kind, f"network {network}" + (f" and {', '.join(also)}" if also else ""))
         return {"ok": True, "locked": True, "message": f"Locked {shown}."}
 
     def write(self, status):
@@ -217,6 +250,7 @@ class CallbackModule(CallbackBase):
         record = {
             "id": run_id, "pid": os.getpid(), "host": socket.gethostname(),
             "playbook": self.playbook, "kind": info.get("kind"), "network": info.get("network"),
+            "also": info.get("also") or [],
             "source": os.environ.get("NIXLAB_RUN_SOURCE", "a terminal"),
             "started": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             **status,

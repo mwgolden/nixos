@@ -105,7 +105,7 @@ class Spokes(unittest.TestCase):
         router = nodes["h_router"]
         self.assertIn({"name": "ens21", "role": "transit", "ip": "10.255.0.2", "bridge": "vmbr20", "vlan": 101},
                       router["interfaces"])
-        self.assertIn("transit 10.255.0.2", router["lines"])
+        self.assertIn("TRANSIT 10.255.0.2", router["lines"])
 
     def test_shared_sees_the_source(self):
         m, nodes = model(self.inv, "shared")

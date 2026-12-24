@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type DiagramModel, type Overview, type Schemas } from "../api";
 import type { Json } from "../forms";
-import { itemLabel, lanHosts, newName, newVmId, suggestIp, targetsFor, upstreamTargets, type DropForm, type PaletteItem, type Target } from "./drop";
+import { itemLabel, lanHosts, newName, newVmId, suggestIp, targetsFor, transitTargets, upstreamTargets, type DropForm, type PaletteItem, type Target } from "./drop";
 import { paletteIcon, type Icon } from "./icons";
 
 /** An icon as HTML, 16 × 16: a glyph stroked in the map's colour, or a brand icon (each mode's, when it has two). */
@@ -33,14 +33,16 @@ const SERVICES: { item: PaletteItem; text: string }[] = [
   { item: { kind: "forward" }, text: "A port forwarded to a host from the router's WAN address." },
   { item: { kind: "reach" }, text: "Lets a DMZ host connect to a LAN host on one port." },
   { item: { kind: "upstream_reach" }, text: "Lets a host connect to one host on the upstream network on one port." },
+  { item: { kind: "transit_reach" }, text: "Lets a host connect to one host on another network attached to the same transit gateway, on one port." },
   { item: { kind: "use" }, text: "Records that a host depends on another. Drop it on the host that uses the other." },
 ];
 
 const firstSentence = (s?: string) => (s ? s.split(/(?<=\.)\s/)[0] : "");
 
-export function Palette({ schemas, upstream, onPointerDown, onAdd }: {
+export function Palette({ schemas, upstream, transit, onPointerDown, onAdd }: {
   schemas: Schemas;
   upstream: string | null; // the network's upstream; Upstream access is only offered with one
+  transit: string | null; // the transit gateway it's attached to; Transit access is only offered with one
   onPointerDown: (item: PaletteItem, e: React.PointerEvent) => void;
   onAdd: (item: PaletteItem) => void;
 }) {
@@ -49,6 +51,7 @@ export function Palette({ schemas, upstream, onPointerDown, onAdd }: {
   const toggle = () => setOpen((o) => { localStorage.setItem("nixlab.palette", o ? "closed" : "open"); return !o; });
   const vms = schemas.host_types.filter((t) => t !== "router" && t.includes(filter.trim().toLowerCase()));
   const services = SERVICES.filter((s) => (s.item.kind !== "upstream_reach" || !!upstream)
+    && (s.item.kind !== "transit_reach" || !!transit)
     && itemLabel(s.item).toLowerCase().includes(filter.trim().toLowerCase()));
   if (!open) {
     return (
@@ -115,12 +118,16 @@ export function DropDialog({ item, target, model, data, schemas, onSubmit, onClo
   const [overview, setOverview] = useState<Overview | null>(null);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   useEffect(() => {
-    if (item.kind !== "upstream_reach") return;
+    if (item.kind !== "upstream_reach" && item.kind !== "transit_reach") return;
     api.networks().then(setOverview).catch((e) => setOverviewError(e.message));
   }, [item.kind]);
-  const reachable = useMemo(() => upstreamTargets(overview, upstream), [overview, upstream]);
+  // Transit access: hosts on the networks attached to the same gateway.
+  const gateway = model.nodes.find((n) => n.kind === "transit")?.network ?? "";
+  const reachable = useMemo(() => item.kind === "transit_reach" ? transitTargets(overview, model.network, gateway)
+    : upstreamTargets(overview, upstream), [item.kind, overview, model.network, gateway, upstream]);
   useEffect(() => {
-    if (item.kind === "upstream_reach" && reachable.length && !form.host) setForm((f) => ({ ...f, host: reachable[0].id }));
+    if ((item.kind === "upstream_reach" || item.kind === "transit_reach") && reachable.length && !form.host)
+      setForm((f) => ({ ...f, host: reachable[0].id }));
   }, [item.kind, reachable, form.host]);
   const upstreamNet = overview?.networks.find((n) => n.name === upstream);
   // The suggested address follows the zone picked, until the user types one.
@@ -190,6 +197,27 @@ export function DropDialog({ item, target, model, data, schemas, onSubmit, onClo
             { inputMode: "numeric", autoFocus: !!target })}
           <label>Protocol<select value={String(form.proto)} onChange={set("proto")}><option>tcp</option><option>udp</option></select></label>
           <p className="muted small">Its connections come from this network's router address, not the host's own.</p>
+        </>}
+        {item.kind === "transit_reach" && <>
+          {reachable.length > 0 ? (
+            <label>Host across {gateway}<select value={String(form.host)} onChange={set("host")}>
+              {reachable.map((h) => <option key={h.id} value={h.id}>{h.label}</option>)}</select>
+              <small className="muted">Hosts on the other networks attached to {gateway}. The checks say whether its route
+                tables carry the connection both ways.</small>
+            </label>
+          ) : (
+            field("host", `Host across ${gateway || "the transit gateway"}`,
+              <small className={overviewError ? "field-problem" : "muted"}>
+                {overviewError ? `Couldn't list the attached networks' hosts: ${overviewError}. `
+                  : !overview ? "Loading the attached networks' hosts… " : "No other network attached to it has hosts yet. "}
+                Type its host ID, such as shared.postgres.
+              </small>)
+          )}
+          {field("port", "Port", <small className="muted">On that host. Both routers' rules allow only this port, from this host.</small>,
+            { inputMode: "numeric", autoFocus: !!target })}
+          <label>Protocol<select value={String(form.proto)} onChange={set("proto")}><option>tcp</option><option>udp</option></select></label>
+          <p className="muted small">Nothing is NATed: the other host sees this host's own address. It's also added to this
+            host's <code>uses:</code>. Saving needs both routers redeployed.</p>
         </>}
         {item.kind === "reach" && <>
           <label>LAN host<select value={String(form.host)} onChange={set("host")}>{lanHosts(data).map((h) => <option key={h}>{h}</option>)}</select></label>

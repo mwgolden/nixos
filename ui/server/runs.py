@@ -78,8 +78,12 @@ ACTIONS = {
     "verify": ("playbooks/verify-network.yaml", ("network",), {}, "network"),
     # parallel: hosts deployed at the same time, as the playbook's
     # deploy_parallel_error allows (docs/plans/completed/PARALLEL-DEPLOY.md).
+    # transit_routers: on a transit network, its attached networks' routers
+    # after its gateway (docs/plans/TRANSIT-GATEWAY.md); the run then locks
+    # those networks too (nixlab_lock_also, set in check).
     "deploy-network": ("playbooks/deploy-network.yaml", ("network",),
-                       {"restart": "proxmox_vm_restart", "parallel": ("deploy_parallel", 1, 8)}, "network"),
+                       {"restart": "proxmox_vm_restart", "parallel": ("deploy_parallel", 1, 8),
+                        "transit_routers": "transit_routers"}, "network"),
     "deploy-host": ("playbooks/deploy-host.yaml", ("network", "host"),
                     {"restart": "proxmox_vm_restart"}, "network"),
     "destroy-host": ("playbooks/destroy-host.yaml", ("network", "host", "confirm"), {}, "network"),
@@ -411,6 +415,11 @@ class Runs:
                 flags.append(allowed[name])
             elif value:
                 extra[allowed[name]] = _flag(value)
+        if extra.get("transit_routers") == "true":
+            attached = nets.attachments(network)
+            if not attached:
+                raise RunError(f"{network} isn't a transit network with attachments, so it has no routers to redeploy.")
+            extra["nixlab_lock_also"] = ",".join(sorted(attached))
         if "confirm-force" in needs and ((options or {}).get("force") or (options or {}).get("rebuild")) \
                 and confirm != typed_name:
             raise RunError(f"Type '{typed_name}' to confirm.")

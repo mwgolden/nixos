@@ -395,7 +395,7 @@ def network_diagram_model(inventory, network, deployed):
                 interfaces.append({"name": ROUTER_NICS["dmz"], "role": "dmz", "ip": net["dmz"]["gateway"],
                                    "bridge": net["dmz"]["bridge"]})
             if net["transit"]:
-                lines.insert(lines.index("NAT, firewall, DHCP, DNS"), f"transit {net['transit']['address']}")
+                lines.insert(lines.index("NAT, firewall, DHCP, DNS"), f"TRANSIT {net['transit']['address']}")
                 interfaces.append({"name": ROUTER_NICS["transit"], "role": "transit",
                                    "ip": net["transit"]["address"], "bridge": net["transit"]["bridge"],
                                    "vlan": net["transit"]["vlan"]})

@@ -165,6 +165,20 @@ export function DeleteNetworkDialog({ name, onClose, onDeleted, onStarted }: {
         ) : (
           <div className="notice warn">None of its VMs exist, so this only deletes <code>{name}.yaml</code> (and its diagram layout) and commits that.</div>
         ))}
+        {diagram?.model.type === "transit" && diagram.model.nodes.some((n) => n.kind === "attachment") && (
+          <div className="notice warn">
+            {name} is the transit gateway for{" "}
+            {diagram.model.nodes.filter((n) => n.kind === "attachment").map((n) => n.network).join(", ")}, so its destroy
+            stops before deleting anything. Remove them from its <code>attachments:</code> and redeploy their routers first.
+          </div>
+        )}
+        {diagram?.model.nodes.some((n) => n.kind === "transit") && (
+          <div className="notice warn">
+            {name} is attached to transit gateway{" "}
+            {diagram.model.nodes.find((n) => n.kind === "transit")?.network}. Remove it from that network's{" "}
+            <code>attachments:</code> and route tables afterwards, and redeploy its gateway.
+          </div>
+        )}
         <p className="muted small">The files in <code>secrets/{name}/</code> stay. The release deploys use still has the network until you make a new one.</p>
         {deployed.length > 0 && (
           <label className="check"><input type="checkbox" checked={removeBridge} onChange={(e) => setRemoveBridge(e.target.checked)} />

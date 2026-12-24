@@ -3,7 +3,10 @@
 // has the same shape: the upstream network (and the hosts on it that
 // upstream rules reach, beside it), the router, then the LAN and DMZ with
 // their hosts. A home network is one box with its gateway, hosts
-// and the routers of isolated networks on it.
+// and the routers of isolated networks on it. A transit network is its
+// upstream, its gateway in a box, and a row of the networks attached to it
+// (docs/plans/TRANSIT-GATEWAY.md); an attached network has its transit
+// gateway, and the hosts across it, left of its upstream.
 //
 // portsOf gives the jacks cables end at (docs/plans/completed/NETWORK-MAP-LOOK.md 2.3):
 // the router's interfaces, each host's NIC, and each group's bus.
@@ -66,13 +69,40 @@ export function layout(model: DiagramModel, level: Level = 3): Map<string, Box> 
     return boxes;
   }
 
+  if (model.type === "transit") {
+    const up = loose("upstream");
+    const attached = model.nodes.filter((n) => n.kind === "attachment");
+    const rowW = Math.max(attached.length * NODE_W + (attached.length - 1) * GAP_X, NODE_W);
+    const upH = up ? nodeHeight(up) : 0;
+    const box = placeGroup("transit", 0, upH + ROW_GAP, 1);
+    const width = Math.max(rowW, box.w);
+    // The gateway's box, centred over the row of attachments.
+    const shift = (width - box.w) / 2;
+    for (const id of ["transit", ...members("transit").map((n) => n.id)]) {
+      const b = boxes.get(id)!;
+      boxes.set(id, { ...b, x: b.x + shift });
+    }
+    if (up) boxes.set(up.id, { x: width / 2 - NODE_W / 2, y: 0, w: NODE_W, h: upH });
+    const rowY = box.y + box.h + ROW_GAP;
+    let x = (width - rowW) / 2;
+    for (const n of attached) {
+      boxes.set(n.id, { x, y: rowY, w: NODE_W, h: nodeHeight(n) });
+      x += NODE_W + GAP_X;
+    }
+    return boxes;
+  }
+
   const up = loose("upstream");
   const router = loose("router");
   const vpn = loose("vpn");
   const ca = loose("ca");
   // Hosts on the upstream network that hosts here may reach.
   const reached = model.nodes.filter((n) => n.kind === "upstream_host");
-  const top = Math.max(up ? nodeHeight(up) : 0, ...reached.map(nodeHeight));
+  // The transit gateway and the hosts across it, left of the upstream.
+  const transit = loose("transit");
+  const across = model.nodes.filter((n) => n.kind === "transit_host");
+  const top = Math.max(up ? nodeHeight(up) : 0, ...reached.map(nodeHeight), ...across.map(nodeHeight),
+                       transit ? nodeHeight(transit) : 0);
   const routerY = top + ROW_GAP;
   const routerH = router ? nodeHeight(router) : 0;
   const groupsY = routerY + routerH + ROW_GAP;
@@ -86,6 +116,8 @@ export function layout(model: DiagramModel, level: Level = 3): Map<string, Box> 
   const mid = right / 2 - NODE_W / 2;
   if (up) boxes.set(up.id, { x: mid, y: 0, w: NODE_W, h: top });
   reached.forEach((n, i) => boxes.set(n.id, { x: mid + (i + 1) * (NODE_W + GAP_X), y: 0, w: NODE_W, h: nodeHeight(n) }));
+  if (transit) boxes.set(transit.id, { x: mid - (NODE_W + GAP_X), y: 0, w: NODE_W, h: nodeHeight(transit) });
+  across.forEach((n, i) => boxes.set(n.id, { x: mid - (i + 2) * (NODE_W + GAP_X), y: 0, w: NODE_W, h: nodeHeight(n) }));
   if (router) boxes.set(router.id, { x: mid, y: routerY, w: NODE_W, h: routerH });
   if (vpn) boxes.set(vpn.id, { x: mid - NODE_W - 80, y: routerY, w: NODE_W, h: nodeHeight(vpn) });
   if (ca) boxes.set(ca.id, { x: mid + NODE_W + 80, y: routerY, w: NODE_W, h: nodeHeight(ca) });
@@ -150,7 +182,7 @@ export function applyPins(boxes: Map<string, Box>, model: DiagramModel, pins: Pi
 export interface Port {
   id: string; // `${node}:${role}`
   node: string;
-  role: "wan" | "lan" | "dmz" | "nic" | "out";
+  role: "wan" | "lan" | "dmz" | "transit" | "nic" | "out";
   side: "top" | "bottom";
   x: number;
   y: number;
@@ -170,14 +202,15 @@ export interface Bus {
 
 /** Hosts' NICs: ens18 on every VM (modules/network.nix.j2). */
 export const HOST_NIC = "ens18";
-const ROLE_ZONE: Record<"wan" | "lan" | "dmz", Zone> = { wan: "upstream", lan: "lan", dmz: "dmz" };
+type Role = "wan" | "lan" | "dmz" | "transit";
+const ROLE_ZONE: Record<Role, Zone> = { wan: "upstream", lan: "lan", dmz: "dmz", transit: "transit" };
 
 /**
  * The router's interface names: from its interfaces field, or in an older model from its link
  * edges' labels ("ens19 LAN 10.1.0.1"). A role without one is named by its role.
  */
-function interfaceNames(model: DiagramModel, router: DiagramNode): Record<"wan" | "lan" | "dmz", string> {
-  const names = { wan: "WAN", lan: "LAN", dmz: "DMZ" };
+function interfaceNames(model: DiagramModel, router: DiagramNode): Record<Role, string> {
+  const names = { wan: "WAN", lan: "LAN", dmz: "DMZ", transit: "TRANSIT" };
   if (router.interfaces?.length) {
     for (const i of router.interfaces) names[i.role] = `${i.name} ${i.role.toUpperCase()}`;
     return names;
@@ -205,11 +238,19 @@ export function portsOf(model: DiagramModel, boxes: Map<string, Box>): { ports: 
     const names = interfaceNames(model, router);
     const dmz = model.groups.some((g) => g.id === "dmz");
     port(router, "wan", "top", 0.5, names.wan, ROLE_ZONE.wan);
+    // Up to the transit gateway, left of the upstream.
+    if (model.nodes.some((n) => n.kind === "transit")) port(router, "transit", "top", 0.18, names.transit, ROLE_ZONE.transit);
     port(router, "lan", "bottom", dmz ? 1 / 3 : 0.5, names.lan, ROLE_ZONE.lan);
     if (dmz) port(router, "dmz", "bottom", 2 / 3, names.dmz, ROLE_ZONE.dmz);
   }
   for (const n of model.nodes) {
     if (n.kind === "host" || n.kind === "router_ref") port(n, "nic", "top", 0.5, HOST_NIC, zoneOf(n));
+    // A transit gateway's trunk, down to the networks attached to it.
+    if (n.kind === "host" && n.type === "transit_gateway") port(n, "out", "bottom", 0.5, "ens19 trunk", "transit");
+    // The attached network's router, at its end of the link.
+    if (n.kind === "attachment") port(n, "nic", "top", 0.5, n.vlan !== undefined ? `vlan ${n.vlan}` : "", "transit");
+    // An attached network's gateway, down to the router's ens21.
+    if (n.kind === "transit") port(n, "out", "bottom", 0.5, n.vlan !== undefined ? `vlan ${n.vlan}` : "", "transit");
     if (n.kind === "upstream") {
       // "home 192.168.1.0/24 on vmbr0": the cable leaves the upstream network on its bridge.
       const bridge = n.lines[0]?.match(/ on (\S+)$/)?.[1] ?? "";
@@ -220,7 +261,8 @@ export function portsOf(model: DiagramModel, boxes: Map<string, Box>): { ports: 
 
   for (const g of model.groups) {
     const b = boxes.get(g.id);
-    if (!b) continue;
+    // A transit network's box holds only its gateway, cabled node to node.
+    if (!b || g.id === "transit") continue;
     const zone: Zone = g.id === "net" ? "upstream" : g.id === "dmz" ? "dmz" : "lan";
     let y = b.y + BUS_Y;
     let feed: string | null = router && (g.id === "lan" || g.id === "dmz") ? `${router.id}:${g.id}` : null;

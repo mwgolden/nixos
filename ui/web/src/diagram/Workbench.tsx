@@ -107,8 +107,10 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
 
   return (
     <>
-      <div className={`network-work${selected ? " with-panel" : ""}${editable ? " with-palette" : ""}${drag?.moved ? " dragging" : ""}`}>
-        {editable && <Palette schemas={schemas!} upstream={d.model.type === "isolated" && typeof data?.network?.upstream === "string" ? data.network.upstream : null}
+      <div className={`network-work${selected ? " with-panel" : ""}${editable && d.model.type !== "transit" ? " with-palette" : ""}${drag?.moved ? " dragging" : ""}`}>
+        {editable && d.model.type !== "transit" && <Palette schemas={schemas!}
+                              upstream={d.model.type === "isolated" && typeof data?.network?.upstream === "string" ? data.network.upstream : null}
+                              transit={d.model.nodes.find((n) => n.kind === "transit")?.network ?? null}
                               onPointerDown={startDrag} onAdd={(item) => setDialog({ item, target: null })} />}
         <NetworkGraph model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={onSelect}
                       activity={activity} marks={marks} drop={dropState} hitRef={hit}

@@ -40,11 +40,14 @@ type Detail = "auto" | "compact" | "full";
 /** text cut to fit width pixels in font, with "…" (measure.ts). */
 const cut = (text: string, width: number, font: string = FONTS.line) => measure.cut(text, width, font);
 
-/** Another network's router, the upstream network or a host on it opens that network's page. */
-const opensNetwork = (n: DiagramNode) =>
-  !!n.network && (n.kind === "router_ref" || n.kind === "upstream" || n.kind === "upstream_host");
+/** Another network's router, the upstream network or a host on it, a transit gateway, a host across
+ * it, or a network attached to one, opens that network's page. */
+const OPENS = new Set<DiagramNode["kind"]>(["router_ref", "upstream", "upstream_host", "transit", "transit_host", "attachment"]);
+const opensNetwork = (n: DiagramNode) => !!n.network && OPENS.has(n.kind);
+/** A host on another network: its page opens with it selected. */
+const elsewhere = (n: DiagramNode) => n.kind === "upstream_host" || n.kind === "transit_host";
 /** Hosts this page's panel shows: not the CA, and not a host on another network. */
-const selectable = (n: DiagramNode) => !!n.host && n.kind !== "ca" && n.kind !== "upstream_host";
+const selectable = (n: DiagramNode) => !!n.host && n.kind !== "ca" && !elsewhere(n);
 
 /** The drop target under a point on the screen, among candidate node or group ids; null if none. */
 export type HitTest = (clientX: number, clientY: number, candidates: Set<string>) => string | null;
@@ -345,7 +348,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   const activate = (n: DiagramNode) => {
     if (justDragged.current) return;
     if (opensNetwork(n)) {
-      window.location.hash = n.kind === "upstream_host" && n.name
+      window.location.hash = elsewhere(n) && n.name
         ? `#/networks/${n.network}/host/${encodeURIComponent(n.name)}` : `#/networks/${n.network}`;
     }
     else onSelect(selectable(n) ? n.host! : null);
@@ -764,7 +767,8 @@ function MapTitle({ model }: { model: DiagramModel }) {
     <div className="map-panel map-title">
       <strong>{model.network}</strong>
       <span className="muted small">
-        {model.type === "home" ? "Home network" : `Isolated network${upstream ? `, on ${upstream}` : ""}`}
+        {model.type === "home" ? "Home network"
+          : `${model.type === "transit" ? "Transit" : "Isolated"} network${upstream ? `, on ${upstream}` : ""}`}
       </span>
     </div>
   );
