@@ -1,0 +1,11 @@
+# What an ldap host offers other hosts (docs/plans/NEW-ROLES-DEVELOPMENT.md,
+# F8). Other roles learn about it only from this file, through the
+# service_endpoint filter. Plain LDAP; a client binds as its users, or with
+# a search account made by hand in lldap.
+services:
+  ldap:
+    port: ldap_port
+    tls: none
+    login: hand
+    extras:
+      base_dn: {setting: base_dn, or: domain_dn}

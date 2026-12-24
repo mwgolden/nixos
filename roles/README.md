@@ -54,6 +54,7 @@ roles/<type>/
   tasks/ports.yml           required
   tasks/safe-to-restart.yml for a cluster's nodes, if a restart can hurt the cluster (see below)
   tasks/before-destroy.yml  steps before the VM is deleted, such as leaving its cluster (see below)
+  offers.yml                the services it offers other hosts, if any (see below)
 ```
 
 ### The four task files
@@ -68,6 +69,10 @@ roles/<type>/
 | `tasks/ports.yml` | localhost, from `network_verify` | Set `verify_expected_ports` to the TCP ports the VM may listen on, other than SSH. Anything else listening is reported as a problem. Ports bound only to loopback don't count. |
 
 Between `prepare` and `configure`, the shared roles create or update the VM and find it, so `configure` always starts on a running VM that's been checked to be the right one.
+
+### Services other hosts use
+
+What a type offers hosts outside its own cluster goes in `offers.yml`: each service's port (the name of its setting; the schema has the default), TLS, the login a client may use, and extras such as LDAP's base DN ([docs/plans/NEW-ROLES-DEVELOPMENT.md](../docs/plans/NEW-ROLES-DEVELOPMENT.md), F8, and [postgres's](postgres/offers.yml)). A role that uses another host's service finds it with the `service_endpoint` filter, never by reading that host's settings, defaults or secret keys, and its type adds what it uses to `SERVICE_USES` in [network_config.py](../plugins/filter/network_config.py): validation then checks the named host offers the service, whatever its type, and the relation edges follow. `tests/test_role_coupling.py` checks no type's role names another type's.
 
 ### Clusters
 

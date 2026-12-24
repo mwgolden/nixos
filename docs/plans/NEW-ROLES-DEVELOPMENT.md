@@ -35,6 +35,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] J1.6 live with F6's networks: see [JUPYTER.md](JUPYTER.md#progress). Fixed there: homes' folder mode, restarting a server, Jupyter's own kernel names. F7 is needed: route names don't resolve from another network
   - [x] F7 route names across networks: a router answers for a reached proxy's route names, the external ones across a transit gateway (not NATed; internal routes take only their own network), every one from an upstream (masqueraded into the upstream's subnet). A data change in the inventory; the router's template already writes every name ([tests/test_route_names.py](../../tests/test_route_names.py)). Not tried live: it needs the test networks again, and goes with the next live test across networks (K3.5)
 - [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)
+  - [x] F8 service contracts: `offers.yml` for postgres, nats, garage and ldap, `service_endpoint`, `SERVICE_USES` with validation by service and `service` edges ([tests/test_services.py](../../tests/test_services.py)), and [tests/test_role_coupling.py](../../tests/test_role_coupling.py)
 - [ ] M5 k3s, ingress, registry, images
 - [ ] M6 Spark, standalone, Connect, S3
 - [ ] M7 Jupyter's Spark kernel

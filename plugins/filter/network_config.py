@@ -1991,6 +1991,29 @@ class _Checker:
                 self.warn(where, "it has no proxy: route, and its hub only takes connections from the network's "
                                  "proxy, so nothing can reach it.")
 
+    def check_services(self, net, hosts):
+        """Each service a host uses (SERVICE_USES) names a host that offers
+        it (offers.yml): checked by service, never by the target's type."""
+        for host in hosts:
+            uses = SERVICE_USES.get(host.get("type"))
+            if not uses:
+                continue
+            where = f"host {host.get('name')} (network {net['name']})"
+            for use in uses(host):
+                ref = use["ref"]
+                if not isinstance(ref, str) or not ref:
+                    self.error(where, f"settings.{use['setting']} must name a host, not {ref!r}.")
+                    continue
+                network, _, name = ref.rpartition(".") if "." in ref else (net["name"], "", ref)
+                target = next((h for h in self.hosts_by_network.get(network, []) if h.get("name") == name), None)
+                if target is None:
+                    self.error(where, f"settings.{use['setting']} is '{ref}', which isn't a host"
+                                      f"{' on network ' + network if network else ''}.")
+                elif not offering(target.get("type"), use["service"]):
+                    offered = ", ".join(sorted(type_offers(target.get("type")))) or "nothing"
+                    self.error(where, f"settings.{use['setting']} is '{ref}', which doesn't offer {use['service']} "
+                                      f"(it offers {offered}).")
+
     def check_cluster(self, net, first, nodes):
         """One cluster's rules: zone, release, cluster-wide settings, quorum."""
         rule = CLUSTER_RULES.get(first.get("type"), {})
@@ -2439,6 +2462,7 @@ class _Checker:
         for net, config in parsed:
             self.check_k3s(net, self.hosts_by_network.get(net["name"], []))
             self.check_jupyter(net, self.hosts_by_network.get(net["name"], []))
+            self.check_services(net, self.hosts_by_network.get(net["name"], []))
         for net, where, label, target in self.pending_reach:
             hosts = {h.get("name"): h for h in self.hosts_by_network.get(net["name"], [])}
             other = hosts.get(target)
@@ -3608,7 +3632,7 @@ SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "wo
 # Edges in host_relations whose target must be up before the host that
 # uses it is deployed. The rest (a proxy's backends, monitoring targets)
 # only describe traffic: either side can be deployed first.
-ORDERING_SOURCES = ("uses", "router", "secrets", "pki", "runner", "cluster", "rolling")
+ORDERING_SOURCES = ("uses", "router", "secrets", "pki", "runner", "cluster", "rolling", "service")
 DEFAULT_GITEA_HTTP_PORT = 3000
 
 
@@ -3819,10 +3843,106 @@ def host_cluster(inventory, hid):
             "addresses": [hosts[n]["ip"] for n in nodes]}
 
 
+# ---- Service contracts (docs/plans/NEW-ROLES-DEVELOPMENT.md, F8) ----
+# What a type offers hosts outside its own cluster is in
+# roles/<type>/offers.yml, and other roles learn about a host only through
+# service_endpoint: never from its role's settings names, defaults or
+# secret keys. Each service:
+#   port    the setting holding its port; the default is the schema's
+#   tls     none, or pki: served with the network's certificate when it has
+#           a PKI from OpenBao
+#   login   none; hand (made by hand, never read from the store); or
+#           {secrets: own, user: KEY or {value: text}, password: KEY}, its
+#           own secrets; or {secrets: users, password: "{USER}_PASSWORD"},
+#           a declared user's password at <host>-users
+#   extras  {name: {setting, or}}: values a client needs; or: domain_dn
+#           falls back to the network's domain as dc=... components
+_OFFERS = {}
+
+
+def type_offers(kind):
+    """roles/<kind>/offers.yml's services, or {} when the type offers none."""
+    if kind not in _OFFERS:
+        path = ROLES_DIR / str(kind) / "offers.yml"
+        offers = {}
+        if re.match(r"^[a-z][a-z0-9_]*$", str(kind)) and path.is_file():
+            import yaml
+            offers = (yaml.safe_load(path.read_text()) or {}).get("services") or {}
+        _OFFERS[kind] = offers
+    return _OFFERS[kind]
+
+
+def offering(kind, service):
+    """Whether hosts of a type offer a service."""
+    return service in type_offers(kind)
+
+
+def _setting(host, name):
+    settings = host.get("settings") or {}
+    if name in settings:
+        return settings[name]
+    return ((settings_schema(host.get("type")) or {}).get("properties", {}).get(name) or {}).get("default")
+
+
+def service_endpoint(inventory, target, service, consumer=None, user=None):
+    """How a host reaches another host's service, from the target's
+    offers.yml and the network files only: {host, name, address, port,
+    tls, ca_file, same_network, login, extras}. target is a host ID;
+    consumer, the consuming host's ID (for whether it's on the same
+    network); user, the declared user a consumer asks for, for a login
+    by user. login is {kind: none|hand|secrets, path, user_key, user,
+    password_key}; with kind secrets and another network, the consumer
+    can't read it (docs/plans/HOST-SECRETS-SHARING.md): same_network says
+    which. Raises ValueError when the host doesn't offer the service."""
+    hosts = inventory["hosts"]
+    h = hosts[target]
+    offer = type_offers(h["type"]).get(service)
+    if offer is None:
+        raise ValueError(f"{target}, a {h['type']} host, doesn't offer {service}.")
+    port = _int(_setting(h, offer["port"])) if offer.get("port") else None
+    pki = h["network"]["security"]["pki"]
+    tls = "pki" if offer.get("tls") == "pki" and pki["provider"] == "openbao" else "none"
+    login_spec = offer.get("login") or "none"
+    if login_spec in ("none", "hand"):
+        login = {"kind": login_spec}
+    elif login_spec.get("secrets") == "own":
+        u = login_spec.get("user")
+        login = {"kind": "secrets", "path": h["name"], "user_key": u if isinstance(u, str) else "",
+                 "user": u["value"] if isinstance(u, dict) else "", "password_key": login_spec["password"]}
+    else:
+        if not user:
+            raise ValueError(f"{service} on {target} logs in as a declared user: name one.")
+        login = {"kind": "secrets", "path": f"{h['name']}-users", "user_key": "", "user": user,
+                 "password_key": login_spec["password"].replace("{USER}", str(user).upper())}
+    extras = {}
+    for name, spec in (offer.get("extras") or {}).items():
+        value = _setting(h, spec["setting"])
+        if not value and spec.get("or") == "domain_dn":
+            value = ",".join(f"dc={part}" for part in h["network"]["domain"].split("."))
+        extras[name] = value
+    consumer_net = hosts[consumer]["network"]["name"] if consumer in hosts else None
+    return {"host": target, "name": h.get("dns_name") or (h.get("names") or [h["ip"]])[0], "address": h["ip"],
+            "port": port, "tls": tls, "same_network": consumer_net == h["network"]["name"],
+            "login": login, "extras": extras}
+
+
+# What a host uses of other hosts' services, by type: a function of the
+# host entry returning [{ref, service, setting, why}], ref a host name on
+# its network or <network>.<host>. A consuming type adds itself here with
+# its role; host_relations and validation do the rest.
+SERVICE_USES = {}
+
+
+def _service_target(network, ref, hosts_by_id):
+    """The host ID a service reference names, or None."""
+    hid = ref if "." in str(ref) else host_id(network, ref)
+    return hid if hid in hosts_by_id else None
+
+
 # host_relations sources whose host reads its target's secrets in its
 # deploy (docs/plans/HOST-SECRETS-SHARING.md, story 1): a gitea_runner its
 # gitea's admin login, a cluster's nodes their first node's.
-SECRET_READING_SOURCES = ("runner", "cluster")
+SECRET_READING_SOURCES = ("runner", "cluster", "service")
 
 
 def host_secrets_readers(inventory, hid, relations=None):
@@ -3856,7 +3976,8 @@ def host_relations(inventory):
       source  where the edge comes from: router, secrets, pki, runner,
               cluster (a join: or cluster: to its first node), rolling (a
               cluster's node to the one deployed before it, CLUSTER_RULES'
-              rolling), proxy or monitoring
+              rolling), service (a use of another host's service,
+              SERVICE_USES), proxy or monitoring
       why     a few words for diagrams and messages
       where   the setting it comes from, for messages
       order   whether to has to be up before from is deployed
@@ -3934,6 +4055,12 @@ def host_relations(inventory):
                 before = chain[chain.index(hid) - 1]
                 add(hid, before, "rolling", f"restarts after {hosts[before]['name']}",
                     f"{file}: host {h['name']}, its cluster's nodes go one at a time")
+        for use in (SERVICE_USES.get(h["type"]) or (lambda _h: []))(h):
+            target = _service_target(net["name"], use["ref"], hosts)
+            if target and offering(hosts[target]["type"], use["service"]):
+                endpoint = service_endpoint(inventory, target, use["service"], hid, use.get("user"))
+                add(hid, target, "service", use["why"], f"{file}: host {h['name']}, settings.{use['setting']}",
+                    port=endpoint["port"])
         if h["type"] == "monitoring":
             for job in (h.get("settings") or {}).get("scrape") or []:
                 if not isinstance(job, dict):
@@ -4968,6 +5095,8 @@ class FilterModule:
             "host_cluster": host_cluster,
             "cluster_addresses": cluster_addresses,
             "host_secrets_readers": host_secrets_readers,
+            "service_endpoint": service_endpoint,
+            "type_offers": type_offers,
             "host_relations_suggested": host_relations_suggested,
             "network_secrets_store": network_secrets_store,
             "network_security": network_security,

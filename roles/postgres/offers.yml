@@ -1,0 +1,11 @@
+# What a postgres host offers other hosts (docs/plans/NEW-ROLES-DEVELOPMENT.md,
+# F8). Other roles learn about it only from this file, through the
+# service_endpoint filter. A client logs in as one of the users in the
+# host's settings.users, whose password is at <host>-users.
+services:
+  postgresql:
+    port: port
+    tls: none
+    login: {secrets: users, password: "{USER}_PASSWORD"}
+    extras:
+      database: {setting: users_database}
