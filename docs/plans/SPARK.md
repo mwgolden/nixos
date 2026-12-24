@@ -47,7 +47,7 @@ hosts:
     type: spark_worker
     data_disk: {size_gb: 200, storage: local-lvm}   # shuffle and spill
     settings:
-      master: spark                # → host_relations edge; same network, zone and release
+      cluster: spark               # → host_relations edge; same network, zone and release
       cores: 8
       memory: 28g
 
@@ -70,7 +70,7 @@ hosts:
   - name: spark-w2                 # phase 3: storage
     type: spark_worker
     settings:
-      master: spark
+      cluster: spark
       s3: {host: garage, bucket: spark}   # or {endpoint: https://s3.example, bucket: …}
 ```
 
@@ -116,13 +116,13 @@ Phase 3 puts `s3` on the master, and workers and drivers follow it. The `spark-w
 | driver | `ui_port` + `max_apps` | 4040 | the network |
 | driver | `connect.port` (phase 2) | 15002 | the network, and whatever `expose:`/`reach:` opens |
 
-Spark tries port, port+1, and so on (`spark.port.maxRetries`). The role sets `spark.port.maxRetries` to the range's size (`max_apps` or `max_executors`) and opens exactly that range. The cluster's ports are opened only to the cluster's own addresses, the way postgres limits its port with `allowed_networks`, and not to the whole network. The UI ports go to the network.
+Spark tries port, port+1, and so on (`spark.port.maxRetries`). The role sets `spark.port.maxRetries` to the range's size (`max_apps` or `max_executors`) and opens exactly that range. The cluster's ports are opened only to the cluster's own addresses, by source in the firewall ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md), F2), and not to the whole network. The UI ports go to the network.
 
 ### Validation
 
 `check_spark` refuses:
 
-- a worker or driver whose `master`/`cluster` isn't a `spark_master` on the same network;
+- a worker or driver whose `cluster` isn't a `spark_master` on the same network;
 - a worker, or a classic driver (no `connect`), in another zone than its master. They talk in both directions on many ports, which DMZ rules aren't meant for;
 - cluster hosts on different template releases (decision 4);
 - a cluster's port ranges that overlap on one host (a master's `driver:` block shares the master's ports);
@@ -166,7 +166,7 @@ Left open, because people tune them: `spark.executor.memory`, `spark.executor.co
 
 7. **Notebooks.** Recommended: **not part of this plan**. Notebooks are their own `jupyter` type ([JUPYTER.md](JUPYTER.md)), useful with or without Spark. Its kernels reach Spark as Spark Connect clients of a `spark_driver` with `connect:` on. A notebook is then a thin client: no driver port ranges, and nothing on the cluster connects back to it.
 
-8. **S3 settings on the master, followed by the cluster.** Every JVM reads the same data, so `settings.s3` sits on the master. Workers and drivers get the endpoint and credentials from it. Recommended: **`{host: <garage host or network.host>, bucket}` or `{endpoint, bucket, region, path_style}`**. A `host:` gives a `host_relations` edge. For a garage, it also gives the endpoint and port from that host's settings, and the hint for the `reach:` an isolated network needs. The key is in the master's `secrets.yaml` (`S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`), filled by hand or by the operator for now (decision 9).
+8. **S3 settings on the master, followed by the cluster.** Every JVM reads the same data, so `settings.s3` sits on the master. Workers and drivers get the endpoint and credentials from it. Recommended: **`{host: <a host offering s3, or network.host>, bucket}` or `{endpoint, bucket, region, path_style}`**. A `host:` gives a `host_relations` edge, and its endpoint, port and TLS come from the host's `s3` contract (`service_endpoint`, [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)), never from its settings. It also gives the hint for the `reach:` an isolated network needs. Garage is what offers `s3` today; another S3 server would only need its own `offers.yml`. The key is in the master's `secrets.yaml` (`S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`), filled by hand or by the operator for now (decision 9).
 
 9. **Making the Garage key.** Recommended: **by hand in phase 3**, with `garage key create` and `garage bucket allow` documented in the role's README. Having the deploy make it would mean the spark deploy running commands on another network's garage host, which no role does today. It can come later.
 
@@ -208,7 +208,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 
 ### Phase 2: Spark Connect
 
-- **2.1 Connect server.**
+- **2.1 Connect server.** `spark_driver`'s `offers.yml`: `spark-connect`, with its port, `version` (the cluster's Spark), and its token login if decision 6 adds one ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)).
   - `connect: {port}` on `spark_driver` and on the master's `driver:` block: a systemd unit running `start-connect-server.sh` in the foreground, as the `spark` user, with the cluster's `spark-defaults.conf`.
   - `ports.yml`, firewall, health check `tcp://127.0.0.1:<port>`.
   - `verify.yml` connects with `pyspark.sql.SparkSession.builder.remote(...)` from the host and runs a count.
@@ -226,7 +226,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 
 ### Phase 3: S3 storage
 
-- **3.1 Settings and validation.** `settings.s3` on `spark_master` (decision 8): `host:` naming a garage, or `endpoint:`. Its `host_relations` edge, a `uses:` hint, the `reach:` hint when the garage is on another network, and the keys in the master's `secrets.yaml`, read by workers and drivers. The key is entered by hand (decision 9), so a garage on another network needs no secret to cross networks ([HOST-SECRETS-SHARING.md](HOST-SECRETS-SHARING.md)). Tests.
+- **3.1 Settings and validation.** `settings.s3` on `spark_master` (decision 8): `host:` naming a host that offers `s3`, or `endpoint:`. Its `host_relations` edge, a `uses:` hint, the `reach:` hint when the garage is on another network, and the keys in the master's `secrets.yaml`, read by workers and drivers. The key is entered by hand (decision 9), so a garage on another network needs no secret to cross networks ([HOST-SECRETS-SHARING.md](HOST-SECRETS-SHARING.md)). Tests.
 - **3.2 The S3A connector.**
   - Put `hadoop-aws` and its AWS SDK bundle on Spark's classpath: confirm `HADOOP_OPTIONAL_TOOLS=hadoop-aws` works with the pinned Hadoop, else add the jars' paths to `spark.driver.extraClassPath`/`spark.executor.extraClassPath` in the shared template.
   - Write the endpoint, path-style access (on for Garage) and region, and pass the credentials through `spark.hadoop.fs.s3a.aws.credentials.provider` reading the environment, or a root-only file. Never `spark-defaults.conf` in the store.
@@ -242,7 +242,7 @@ These aren't part of this plan. The settings above leave room for them.
 
 4. **`manager: yarn`.** The ResourceManager on `spark_master` and NodeManagers on `spark_worker`, using the nixpkgs Hadoop modules, with the YARN shuffle service. `spark.yarn.stagingDir` would be on S3 (phase 3) instead of HDFS, if Hadoop 3.4's S3A allows it; otherwise this needs an `hdfs` type. Queues come from a second application-settings file (`capacity-scheduler.xml`).
 5. **`manager: kubernetes`.** Needs the [k3s plan](K3S.md)'s phase 1, and its phase 4 for images; [section 5](K3S.md#5-what-the-spark-plan-gets) there describes the shape:
-   - No master or worker VMs: a `spark_driver` with `manager: kubernetes` and `cluster: <k3s first server>`.
+   - No master or worker VMs: a `spark_driver` with `manager: kubernetes` and `cluster:` naming a host that offers `kubernetes-api` (a k3s first server).
    - The `spark` namespace and RBAC are shipped by the k3s server.
    - Drivers run inside the cluster: `--deploy-mode cluster`, which PySpark supports on Kubernetes, or a Connect server pod. No routing from pods back to a VM is needed.
    - Images are built from the pin's `pkgs.spark` and pushed to gitea.

@@ -1,0 +1,204 @@
+# Development plan: the new host types
+
+The order to build [K3S.md](K3S.md), [JUPYTER.md](JUPYTER.md), [SPARK.md](SPARK.md), [RABBITMQ.md](RABBITMQ.md) and [KAFKA.md](KAFKA.md) in, and the pieces they share. Each shared piece is built once, just before the first story that needs it, so the second type to use it only reuses it.
+
+Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** RabbitMQ, **Q** Kafka, **H** [HOST-SECRETS-SHARING.md](HOST-SECRETS-SHARING.md), **F** the shared foundations below. Each story is committed and pushed when done, and `scripts/run-tests.sh` passes after every one. Never use agent-developer or VMs 301–310.
+
+## Progress
+
+- [ ] M1 k3s, one server and agents (F1, F2, F3, H1)
+- [ ] M2 k3s, high availability (F4, F5)
+- [ ] M3 Jupyter, one hub (F6, F7)
+- [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)
+- [ ] M5 k3s, ingress, registry, images
+- [ ] M6 Spark, standalone, Connect, S3
+- [ ] M7 Jupyter's Spark kernel
+- [ ] M8 RabbitMQ
+- [ ] M9 Kafka
+- [ ] Later: Spark on k3s (Spark phase 5), Spark on YARN (phase 4)
+
+## 1. Where the plans overlap
+
+| Shared piece | Plans using it | Built as | First used by |
+|---|---|---|---|
+| **A cluster in a network file:** a first node, peers that `join:`, members that attach to it, and cluster-wide settings only on the first node | k3s, Spark, RabbitMQ, Kafka | F1 | K1.1 |
+| **The same rules for every cluster:** same network, same zone, same template release; a warning about even quorums (etcd, RabbitMQ, Kafka controllers) | k3s, Spark, RabbitMQ, Kafka; Jupyter's `spark:` (same release as its cluster) | F1 | K1.1 |
+| **Ports open only to the cluster's own addresses** (etcd, flannel, Erlang distribution, Kafka's internal listeners, Spark's port ranges) | k3s, Spark, RabbitMQ, Kafka | F2 | K1.2 |
+| **One Nix template shared by a family of roles** (`k3s-common`, `spark-common`) | k3s, Spark | F3 | K1.2 |
+| **Reading the first node's secrets** on the same network, and knowing who reads them | k3s, Spark, RabbitMQ, Kafka, Jupyter | H1 | K1.3 |
+| **Restarting a cluster one node at a time**, waiting before each until it's safe | k3s (etcd servers), RabbitMQ, Kafka | F4 | K2.1 |
+| **Before a node is destroyed:** drain it, move its data, leave the cluster; refuse the first node while others name it | k3s, RabbitMQ, Kafka | F5 | K2.3 |
+| **Two test networks and a transit gateway** for live checks across networks | Jupyter, Spark (Connect), Kafka (`CLIENT` across transit), k3s (pods reaching out) | F6 | J1.6 |
+| **DNS for proxy route names** from a network that reaches the proxy | Jupyter, k3s (ingress routes), Spark (master UI), any proxied service | F7 | J1.6 |
+| **A schema with arrays of objects**, and the UI's form for one | Jupyter (`kernels`), RabbitMQ (`users`), Kafka (`acls`, `topics`) | in J1.1 | J1.1 |
+| **Secrets per declared entry** at `<host>-users` | Jupyter, RabbitMQ, Kafka | H2 | J3.3 |
+| **`hand:` keys** for credentials from another network | Jupyter, Spark (S3 key) | H3 | J3.1 |
+| **The role owns its users,** and removes those it doesn't list (postgres's pattern) | RabbitMQ, Kafka | in each plan | R3.1 |
+| **A finalisation step after a release move** (RabbitMQ feature flags, Kafka feature level) | RabbitMQ, Kafka | in each plan; Kafka reuses R's shape | R2.2 |
+| **Images built from the pin** with `dockerTools` and pushed to gitea | k3s, Spark on k3s | K4.2 | K4.2 |
+| **PySpark at the cluster's version** | Spark, Jupyter | S2.3 | S2.3 |
+| **Service contracts:** what a type offers to other hosts (port, TLS, login, extras), read by consumers instead of the target role's internals | Jupyter (`connections`, `spark.connect`, `ldap`), Spark (`s3`, Kubernetes), k3s (`registry`), RabbitMQ (`ldap`) | F8 | J2.1 |
+| **Jupyter's client helpers**, one per protocol (`nixlab.postgresql()`, `nixlab.s3()` and so on) | Jupyter | J3.1 for the protocols that exist, then one per new protocol | J3.1 |
+
+The two `<x>-common` templates, F3's pattern, and the cluster helper F1 are the pieces most worth getting right first. Every later type sits on them.
+
+## 2. Shared foundations
+
+Each **F** story is its own commit, made just before the story that first needs it, with tests that don't depend on that type.
+
+- **F1 The cluster model.**
+  - In `network_config.py`: `cluster_of(inventory, host)` returns the first node and the members of a host's cluster. `check_cluster(...)` takes per-type rules, all of them optional:
+    - the attach key and the peer key (decision 1);
+    - same zone;
+    - same template release;
+    - an odd-size warning, and for which members;
+    - which settings are cluster-wide;
+    - which types may attach.
+  - The `host_relations` edges for joining and attaching. The member addresses, for F2.
+  - Tests with a fake type. `check_k3s` is its first user. `check_spark`, `check_rabbitmq` and `check_kafka` then reuse it.
+- **F2 Ports open to the cluster's addresses only.** The VMs use NixOS's default iptables firewall (`modules/common.nix` sets no backend). A shared Nix fragment, `modules/cluster-firewall.nix.j2`, takes a list of `{ports or a range, proto, sources}`, and turns each into rules accepting those sources and dropping the rest. It does this through `networking.firewall.extraCommands`/`extraStopCommands`, or `extraInputRules` if story K1.2 moves k3s's VMs to nftables. `ports.yml` doesn't change, since it lists listening ports, not who may use them. Tests render it; a NixOS evaluation checks it builds. This replaces the plans' comparison with postgres, which limits by `pg_hba`, not the firewall.
+- **F3 One template for a family of roles.** The shared Nix lives in a role of its own with no host type, `roles/k3s_common/` (later `roles/spark_common/`), which every role of the family renders. So neither `k3s_server` nor `k3s_agent` reaches into the other (section 7). Write the pattern down in `roles/README.md` in K1.2, and use it again for Spark. `tests/test_host_types.py` learns that `*_common` roles aren't types.
+- **F4 One node at a time.**
+  - Deploy order: the members of a cluster get a chain of `order` edges (first node, then each joining node in file order). So `deploy-network`'s parallel deploys never restart two at once, without touching `-e deploy_parallel`.
+  - A role hook, `roles/<type>/tasks/safe-to-restart.yml`, which `nixos_base` runs before the switch when it exists. It waits, with a timeout, until the role says the node may go down: etcd healthy without it, `check_if_node_is_quorum_critical` passing, or no under-replicated partitions. On a timeout, it stops unless `-e force=true`.
+  - Tests for the chain. A fake role's hook checks the order and the stop.
+- **F5 Before a node is destroyed.** `destroy-host` runs `roles/<type>/tasks/before-destroy.yml` when it exists, against the VM, before the VM is deleted, and stops if it fails, unless `-e force=true`. This is the same shape as OpenBao's backup step there today. Plus one generic rule from F1: the first node can't be destroyed while others join or attach to it, unless `-e force=true`, as for a transit gateway with attachments. `destroy-network` skips the hooks, since the whole cluster goes.
+- **F6 A test network pair with a transit gateway.**
+  - `networks/examples/test-transit.yaml`: two small isolated test networks attached to a transit gateway, with route tables both ways.
+  - The README's steps to copy it and destroy it.
+  - VM IDs from the test range, never 301–310.
+  - Every live story "across networks" uses it.
+- **F7 Route names across networks.** When a network's host has a `reach:` to another network's `proxy`, that network's router also answers DNS for the proxy's route names (`notebooks.lab.home.arpa`), not only its host names. The same goes for upstream `reach:`. This is a router change with validation and tests, and `network_verify` resolves one route name from the reaching side. Build it only if J1.6 finds the names don't resolve; otherwise it's a check and a note.
+- **F8 Service contracts.** The design is in [section 7](#7-coupling-between-roles). `roles/<type>/offers.yml`, a `service_endpoint` filter, validation by service instead of by type, and contracts for the existing types other hosts use: `postgres`, `nats`, `garage`, `ldap`. New types add their own in their own stories: `gitea` (`oci-registry`) in K4.1, `spark_driver` (`spark-connect`) in S2.1, `rabbitmq` and `kafka` in R3.4 and Q3.4, `k3s_server` (`kubernetes-api`) with Spark phase 5. Built just before J2.1, its first consumer.
+
+## 3. Corrections this pass makes to the plans
+
+- **k3s 2.1:** joining servers restart one at a time (F4), with `safe-to-restart.yml` waiting until etcd stays healthy without the node. The plan only ordered first-before-joiners. *Applied to [K3S.md](K3S.md).*
+- **Spark and k3s, ports:** "the way postgres limits its port with `allowed_networks`" is wrong. Postgres limits in `pg_hba`, not the firewall. They now point at F2. *Applied.*
+- **Jupyter 3.1:** connection kinds come in two steps. J3.1 does `postgres`, `nats` and `garage`, which exist today. `rabbitmq` and `kafka` are added by a story in those plans (R3.4, Q3.4) once their types exist. *Applied to [JUPYTER.md](JUPYTER.md), [RABBITMQ.md](RABBITMQ.md) and [KAFKA.md](KAFKA.md).*
+- **Jupyter 2.2** (the Spark kernel) moves after Spark's phase 2, as M7. The rest of Jupyter's phase 2 and 3 doesn't wait for Spark. Its story 2.3's Spark checks move with it.
+
+## 4. Decisions
+
+1. **One name for joining and one for attaching.** *Decided:* **`join:` for a peer of the same type** (k3s servers, RabbitMQ and Kafka nodes) and **`cluster:` for a member that attaches to one** (k3s agents, Spark workers and drivers). F1 takes exactly those two keys. The k3s and Spark plans use them already. Jupyter's `spark.connect` isn't a cluster member; it names a service (section 7).
+2. **Foundations as their own stories.** Recommended: **yes**, F1–F7 and H1–H3 as separate commits just before their first user. The second type then reuses them without refactoring, and each one has tests of its own.
+3. **k3s phases 3–4 after Jupyter.** They're only needed before Spark's phase 5, and phase 3's proxy routes benefit from F7, which Jupyter builds. Recommended: **k3s 1–2, Jupyter, then k3s 3–4, then Spark**. That keeps "k3s and Jupyter before Spark", with the k3s HA work done while it's fresh.
+4. **RabbitMQ and Kafka after Spark.** Their order doesn't depend on the others once F1, F2, F4 and F5 exist (after M2). Recommended: **RabbitMQ then Kafka**. RabbitMQ is the simpler second user of F4 and F5, and Kafka adds the listener work. Either can move before Spark without changing anything else.
+
+## 5. The sequence
+
+### M1 k3s, one server and agents
+
+F1 → K1.1 → F2 → F3 (inside K1.2) → K1.2 → H1 → K1.3 → K1.4 → K1.5 → K1.6
+
+This builds the cluster model, the source-limited firewall, the family template and same-network secret reads, all tried first on the simplest cluster: one server and two agents.
+
+### M2 k3s, high availability
+
+F4 → K2.1 → K2.2 → F5 → K2.3 → K2.4
+
+K2.4's live test is also F4's and F5's: restarting servers one at a time, and destroying a joining server.
+
+### M3 Jupyter, one hub
+
+J1.1 (the array-of-objects schema and its form) → J1.2 → J1.3 → J1.4 → J1.5 → F6 → J1.6 (with the check across the transit gateway) → F7 if J1.6 needs it
+
+### M4 Jupyter, LDAP, limits, connections
+
+F8 → J2.1 → J3.2 → H2 → J3.3 → H3 → J3.1 (`postgresql`, `nats`, `s3`) → J3.4, plus J2.3's LDAP checks
+
+### M5 k3s, ingress, registry, images
+
+K3.1 → K3.2 (with F7's route names) → K3.3 → K3.4 → K3.5 (across F6's networks) → K4.1 → K4.2 → K4.3 → K4.4
+
+### M6 Spark, standalone, Connect, S3
+
+- S1.1 (F1, with decision 1's names) → S1.2 (F3's pattern, F2's ranges) → S1.3 (H1) → S1.4 → S1.5 → S1.6
+- S2.1 → S2.2 (across F6's networks) → S2.3 → S2.4
+- S3.1 → S3.2 → S3.3
+
+### M7 Jupyter's Spark kernel
+
+J2.2 (S2.3's PySpark, `SPARK_REMOTE`, H1 or H3 for a token), then J2.3's Spark checks
+
+### M8 RabbitMQ
+
+- R1.1–R1.5
+- R2.1 (F1, H1) → R2.2 (F4's chain and hook) → R2.3 (F5's hook) → R2.4
+- R3.1 (H2) → R3.2 → R3.3 → R3.4 (F8 contract `amqp`) → R3.5
+
+### M9 Kafka
+
+- Q1.1–Q1.5
+- Q2.1 → Q2.2 → Q2.3 (F4, and R2.2's finalisation shape) → Q2.4 → Q2.5 (F5) → Q2.6 (across F6's networks for `CLIENT`)
+- Q3.1 (H2) → Q3.2 → Q3.3 → Q3.4 (F8 contract `kafka`) → Q3.5
+
+### Later
+
+- Spark phase 5 (Kubernetes): needs M5's K4.2 images, and the k3s plan's section 5.
+- Spark phase 4 (YARN): needs nothing new from the others.
+
+## 6. Shortcuts that aren't
+
+- **One generic "cluster" role** for k3s, RabbitMQ and Kafka. Their daemons, ports and safety checks differ too much. What they share is the network file's shape (F1), the firewall (F2), deploy order (F4) and destroy hooks (F5), and those are what's shared.
+- **Doing F4 with `-e deploy_parallel=1`.** It would serialise every host on the network, and nothing would wait for the cluster to be safe before a restart.
+- **Building every foundation up front.** Each one is easier to get right with its first real user beside it.
+
+## 7. Coupling between roles
+
+The aim: **a role knows its own type, its own cluster, and the platform (router, proxy, OpenBao, `nixos_base`). Everything else it learns from the network file.** A dependency exists because a host's settings name another host, and it shows as a `host_relations` edge. No role reads another role's code, defaults, settings names or secret key names.
+
+### What the plans had before this pass
+
+| Coupling | Where | Problem |
+|---|---|---|
+| Validation by type name | Jupyter: `spark.connect` must be a `spark_driver`, `ldap.host` of type `ldap`, `connections:` of types the `nixlab` module knows. Spark: `s3.host` a garage. k3s: `registry.host` a gitea. | Another S3 server, registry or LDAP would need every consumer changed. |
+| Reading the target's settings | Spark gets garage's endpoint "from that host's settings". Jupyter gets each connection's port. k3s gets gitea's proxy name. | Renaming a setting in one role breaks another. |
+| Reading the target's secret key names | Jupyter's connections read `KAFKA_USER`/`RABBITMQ_PASSWORD`, and so on. | The same problem, for secrets. It's what `gitea_runner` does today with `GITEA_ADMIN_USER`. |
+| Kind stories in the target plans | R3.4 and Q3.4 changed Jupyter's code for each new type. | Every new service type needed a Jupyter change. |
+| One family role reading another's templates | `k3s_agent` rendering `k3s_server`'s template (the old F3). | Changing the server role could break the agent role. |
+
+### F8: service contracts
+
+- **What a type offers.** `roles/<type>/offers.yml` lists the services a type offers to hosts outside its own cluster. For each one it gives:
+  - the port, as the name of its setting;
+  - whether it uses TLS, and with which CA (the network PKI, k3s's own, none);
+  - the client login: which secret path and keys hold a login a consumer may use, or `none`, or `hand` (it's always made by hand);
+  - extras a client needs, such as `version` for `spark-connect` or `base_dn` for `ldap`.
+
+  For example, `garage` offers `s3`, `postgres` offers `postgresql`, `nats` offers `nats`, and `ldap` offers `ldap`. In the new plans, `gitea` offers `oci-registry`, `spark_driver` with `connect:` offers `spark-connect`, `rabbitmq` offers `amqp` (and `mqtt`, `stomp` with those plugins), `kafka` offers `kafka`, and `k3s_server` offers `kubernetes-api`.
+- **`service_endpoint(inventory, host_id, service)`** in `network_config.py` returns:
+  - the address, full name and port;
+  - the TLS details and the CA file;
+  - the login: same network gives a secret path and keys (H1); another network gives the `hand:` keys to ask for (H3);
+  - the extras.
+
+  It's the only way a role learns about a host that isn't in its own cluster.
+- **Consumers name a host and, if it offers more than one, a service:** `s3: {host: garage}`, `registry: {host: gitea}`, `ldap: {host: ldap}`, `spark: {connect: spark-connect}`, `connections: [postgres, {host: mq-1, service: amqp}]`. Validation checks the host offers that service, not what type it is. The edge comes from the endpoint's port, so `uses:` checks, `reach:` hints and deploy order all follow the file.
+- **Logins come from the contract, not from guessing.** A consumer that wants a specific user names one the target declares: `{host: kafka-1, user: analytics}`, a user in Kafka's `users` (phase 3). The login is then that user's key at `<host>-users` (H2). The target owns its users, and no consumer creates users on another host.
+- **Client helpers are per protocol.** Jupyter's `nixlab` module has `postgresql()`, `s3()`, `nats()`, `amqp()` and `kafka()` helpers, keyed by service, not by type. A new provider of an existing protocol, such as another S3 server, needs no Jupyter change. So R3.4 and Q3.4 become each type's `offers.yml`, plus the protocol's helper only if Jupyter doesn't have it yet.
+- **Enforced by a test.** `tests/test_role_coupling.py` scans `roles/*/tasks` and `templates`:
+  - `host_secrets_name` must be the host's own name, its `-users`, its own cluster's first node (F1), or a login that `service_endpoint` returned;
+  - no role may read another role's `defaults/` or `vars/`.
+
+  `gitea_runner` is the known exception, listed by name until it moves to a contract. That's a small follow-up: gitea offering a `runner-registration` service.
+
+### Running dependencies
+
+- **Within a cluster** the dependency is real: a joining node needs its first node up, and F4 orders it.
+- **Between services, a deploy never needs the other host running.** `configure.yml` only writes configuration from the file and the store. Checks that use another host (a Jupyter kernel running a Spark job, k3s pulling from gitea, a kernel reaching Kafka) run in `verify.yml`, and when the other host doesn't answer they report "`<host>` (`<service>`) isn't answering" as a warning. `verify-network` counts them as failures, since there the whole network is meant to be up. So a host deploys while what it uses is down, and starts working when it comes back.
+- **Changes travel by relation.** When a host's offered port, CA or login changes, its deploy lists the hosts whose edges use it: H1's readers, widened to every F8 consumer. It says to redeploy them, as it does for routers after `expose:` changes. It doesn't redeploy them itself.
+
+### Coupling once the plans are built
+
+| Between | Coupled through | How tight |
+|---|---|---|
+| `k3s_server` and `k3s_agent`; `spark_master`, `spark_worker` and `spark_driver` | their family's `*_common` role, their cluster's secrets, `cluster:`/`join:` | Tight, on purpose: one plan, released together, same template release enforced |
+| Nodes of one RabbitMQ or Kafka cluster | the same role, `join:` | One type |
+| Jupyter and postgres, nats, S3, RabbitMQ, Kafka | `connections:` and each target's `offers.yml` | Loose: the service name and the contract's fields |
+| Jupyter and Spark | `spark: {connect: …}` and `spark-connect`'s contract (port, `version`, token login) | Loose, plus one real constraint: the same template release, because PySpark must match the cluster |
+| Spark and S3; k3s and a registry; Jupyter and RabbitMQ and LDAP; Spark and Kubernetes | `s3:`, `registry:`, `ldap:`, `cluster:` on a `kubernetes-api` host, and the contracts | Loose |
+| Every role and the platform (router, proxy, OpenBao, PKI, `nixos_base`) | as today | Unchanged |
+| Roles and the F1, F2, F4 and F5 foundations | a role opts in: F1's rules in its check, F2's fragment in its Nix, `safe-to-restart.yml`, `before-destroy.yml` | Loose: a foundation never names a type |
+
+What's left is either within one plan's family, or a protocol fact that isn't the project's to remove: PySpark matching its cluster, and Kafka handing out addresses. Everything else is a host named in the network file and a contract the target publishes.

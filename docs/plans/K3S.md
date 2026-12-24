@@ -46,11 +46,11 @@ hosts:
     type: k3s_agent
     data_disk: {size_gb: 200, storage: local-lvm}
     settings:
-      server: k3s-1                   # → host_relations edge; same network, zone and release
+      cluster: k3s-1                  # → host_relations edge; same network, zone and release
       node_ports: [30777]             # phase 3: NodePort services the firewall opens
 ```
 
-A cluster is named by its first server, the one without `join:`. Other servers name it with `join:`, and agents with `server:`. Every other cluster-wide setting (CIDRs, ingress, registry) sits on the first server, and the others follow it, so they can't disagree.
+A cluster is named by its first server, the one without `join:`. Other servers name it with `join:`, and agents with `cluster:`. Every other cluster-wide setting (CIDRs, ingress, registry) sits on the first server, and the others follow it, so they can't disagree.
 
 ## 2. What exists and what has to change
 
@@ -86,13 +86,13 @@ A cluster is named by its first server, the one without `join:`. Other servers n
 | TCP `node_ports` | every node running workloads | the network, `expose:` |
 | Everything else k3s opens, such as kube-proxy's healthz (10256) and the embedded registry (5001, off) | | bound to loopback where k3s allows it, otherwise listed and opened only to the cluster: story 1.2 decides each one |
 
-The cluster's ports are opened only to the cluster's own addresses, the way postgres limits its port with `allowed_networks`. Pod and service traffic arrives on `cni0` and `flannel.1`, which the template trusts, so the NixOS firewall doesn't drop it.
+The cluster's ports are opened only to the cluster's own addresses, by source in the firewall ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md), F2). Pod and service traffic arrives on `cni0` and `flannel.1`, which the template trusts, so the NixOS firewall doesn't drop it.
 
 ### Validation
 
 `check_k3s` refuses:
 
-- an agent or joining server whose `server`/`join` isn't a `k3s_server` without `join:` on the same network;
+- an agent or joining server whose `cluster`/`join` isn't a `k3s_server` without `join:` on the same network;
 - a node in another zone than its first server. Flannel and the kubelet need the nodes to reach each other freely;
 - a cluster's nodes on different template releases (decision 5);
 - a cluster-wide setting (CIDRs, ingress, registry) on anything but the first server;
@@ -175,7 +175,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 
 ### Phase 2: high availability, and removing nodes safely
 
-- **2.1 Joining servers.** `join:` and `cluster_init: true`, etcd ports opened between servers only, the rule refusing two servers, and the warning in decision 2. Deploy order: joining servers after the first, agents after their server. `verify.yml` checks etcd's member list matches the servers in the file.
+- **2.1 Joining servers.** `join:` and `cluster_init: true`, etcd ports opened between servers only, the rule refusing two servers, and the warning in decision 2. Deploy order: joining servers after the first, agents after their server. Servers restart **one at a time** ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md), F4): `tasks/safe-to-restart.yml` waits until etcd stays healthy without the node, so a `deploy-network` never takes two servers down at once. `verify.yml` checks etcd's member list matches the servers in the file.
 - **2.2 Agents' server address.** With several servers, an agent should survive the first one going down. k3s agents keep a client-side load balancer of every server they've seen, so `serverAddr` naming the first server is enough after the first join. Check that it is. If it isn't, give agents every server's address.
 - **2.3 Removing nodes.**
   - `destroy-host` on an agent drains it (`kubectl drain --ignore-daemonsets --delete-emptydir-data`, with a timeout) and deletes the node.
@@ -199,7 +199,8 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 ### Phase 4: registry and storage
 
 - **4.1 The gitea registry.**
-  - `registry: {host: gitea}` on the first server: a `host_relations` edge, and `registries.yaml` naming the gitea's registry by its proxy name or its own HTTPS name, trusting the network's CA.
+  - gitea's `offers.yml` gains `oci-registry` (its HTTPS name and port, the network's CA, `hand` login).
+  - `registry: {host: gitea}` on the first server names any host offering `oci-registry`. It gives a `host_relations` edge, and `registries.yaml` from the host's contract (`service_endpoint`, [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)), never from gitea's settings.
   - Pull credentials for private images (a gitea token, made by hand and kept in the first server's `secrets.yaml`), copied to each node's `registries.yaml`, root-only.
   - `verify.yml` pulls a small image the README says how to push.
 - **4.2 Building images in gitea.** A documented `gitea_runner` workflow that builds an image with `dockerTools` from the same nixpkgs pin and pushes it. The Spark plan's phase 5 relies on this: an image whose Spark and Python versions are the cluster's.
@@ -210,7 +211,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 
 Once phase 1 is done, and phase 4 for images, the [Spark plan](SPARK.md)'s phase 5 becomes:
 
-- **Where the cluster comes from.** `manager: kubernetes` on a `spark_driver` with `cluster: <k3s first server>`, instead of an `api:` URL: a `host_relations` edge, the API's address from the file, and a service account token in the driver's secrets.
+- **Where the cluster comes from.** `manager: kubernetes` on a `spark_driver` whose `cluster:` names a host offering `kubernetes-api`, instead of an `api:` URL. The first k3s server publishes that contract (address, 6443, k3s's CA). It gives a `host_relations` edge, and a service account token in the driver's secrets.
 - **Spark's namespace and permissions.** The `spark` namespace, its service account and RBAC, shipped by the k3s first server's `manifests` when a Spark driver names the cluster (decision 6).
 - **Where drivers run.** Inside the cluster: `spark-submit --deploy-mode cluster` from the `spark_driver` VM (PySpark supports cluster mode on Kubernetes), or a Spark Connect server running as a pod. The routing from pods back to a driver VM is then no longer needed.
 - **Images.** Built by story 4.2's workflow from the pin's `pkgs.spark`.

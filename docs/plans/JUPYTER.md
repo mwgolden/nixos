@@ -36,7 +36,7 @@ hosts:
         - name: data              # phase 3
           display_name: Data
           packages: [pandas, sqlalchemy, psycopg, confluent-kafka, pika, boto3]
-          connections: [postgres, kafka, mq-1, garage]
+          connections: [postgres, garage, {host: kafka-1, user: analytics}]   # any host offering a known service
       limits: {memory: 4G, cpus: 2, idle: 1h}   # phase 3, per user
     proxy:
       - {name: notebooks, port: 8000}           # the only way in: HTTPS from the network's PKI
@@ -77,9 +77,9 @@ hosts:
 `check_jupyter` refuses:
 
 - a kernel name used twice, a name that isn't a valid kernel directory name (letters, digits, `-`, `_`), or a kernel with no `packages` list;
-- `spark.connect` naming anything but a `spark_driver` with `connect:` on, or a cluster on a different template release (Spark plan, decision 10);
-- `auth: ldap` without `ldap.host`, or naming a host that isn't of type `ldap`;
-- a `connections:` entry that isn't a host of a type the `nixlab` module knows (phase 3: `postgres`, `kafka`, `rabbitmq`, `nats`, `garage`);
+- `spark.connect` naming a host that doesn't offer `spark-connect`, or one whose cluster is on a different template release (Spark plan, decision 10). Validation checks the service, never the target's type ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles));
+- `auth: ldap` without `ldap.host`, or naming a host that doesn't offer `ldap`;
+- a `connections:` entry naming a host that offers no service the `nixlab` module has a helper for (phase 3: `postgresql`, `nats`, `s3`; `amqp` and `kafka` come with the RabbitMQ and Kafka plans' contracts, R3.4 and Q3.4), or a host offering several without `service:`;
 - an `expose:` of `port`. It's plain HTTP carrying passwords, so the way in from outside is an external `proxy:` route (decision 6);
 - `admins:` with `auth: local` naming anyone but the local user, until phase 3 adds more local users.
 
@@ -155,7 +155,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 
 ### Phase 2: LDAP login and Spark
 
-- **2.1 LDAP login.** `auth: ldap` and `ldap: {host, group}`: LDAPAuthenticator with `bind_dn_template` and the group check through the search account (decision 4), and an edge to the ldap host with port 3890. `verify.yml` logs in as a test LDAP user the README says to create, starts their server as a dynamic user, and checks the home is on the data disk. Users outside the group are refused, and the local user still works.
+- **2.1 LDAP login.** `auth: ldap` and `ldap: {host, group}`: LDAPAuthenticator with `bind_dn_template` and the group check through the search account (decision 4), and an edge to the host with the port from its `ldap` contract (`base_dn` comes from there too, [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)). `verify.yml` logs in as a test LDAP user the README says to create, starts their server as a dynamic user, and checks the home is on the data disk. Users outside the group are refused, and the local user still works.
 - **2.2 A Spark Connect kernel.**
   - `spark: {connect: <driver>}`: the kernel gets PySpark at the cluster's version (Spark plan, story 2.3) and `SPARK_REMOTE=sc://<driver's name>:<port>` in its environment. So `SparkSession.builder.getOrCreate()` connects without arguments.
   - A Connect token, if the Spark plan's decision 6 adds one, comes through `LoadCredential` (decision 5).
@@ -170,8 +170,8 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 ### Phase 3: connections to other hosts, limits, more local users
 
 - **3.1 Connections.**
-  - `connections: [<host>, …]` on a kernel. For each host, the kernel gets its address and port as environment variables, its credentials through `LoadCredential` (decision 5), and its CA if it uses TLS.
-  - A `nixlab` Python module in the kernel turns them into clients' arguments: `nixlab.postgres()` gives a SQLAlchemy URL, `nixlab.kafka()` a `confluent-kafka` config, `nixlab.amqp()` a `pika` URL, `nixlab.nats()` a URL and login, and `nixlab.s3()` `boto3` arguments for garage.
+  - `connections: [<host> or {host, service, user}, …]` on a kernel. For each one, `service_endpoint` ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)) gives the address, port, TLS and CA, and the login. The kernel gets them as environment variables, with the credentials through `LoadCredential` (decision 5). The role never reads the target's settings or key names.
+  - A `nixlab` Python module in the kernel turns them into clients' arguments: one helper per **service**, not per type. `nixlab.postgresql()` gives a SQLAlchemy URL, `nixlab.nats()` a URL and login, and `nixlab.s3()` `boto3` arguments for any S3 host. `nixlab.amqp()` and `nixlab.kafka()` come with R3.4 and Q3.4.
   - Each needs the target role's application login: read from the target on the hub's network, or a `hand:` key in the hub's secrets for a target on another network, with the stop message naming where the value is ([HOST-SECRETS-SHARING.md](HOST-SECRETS-SHARING.md), stories 1 and 3).
   - The edges and `reach:` hints, and tests for each kind.
 - **3.2 Limits and idle servers.** `limits: {memory, cpus, idle}` become SystemdSpawner's `mem_limit` and `cpu_limit`. Idle servers are stopped after `idle` by `jupyterhub-idle-culler` as a hub service; check the pin has it, else package it. `verify.yml` checks a user's unit has the limits.

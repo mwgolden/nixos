@@ -183,7 +183,8 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
   - The phase 1 app user's allow-everything ACL goes once `acls` is set.
 - **3.2 Declared topics.** `topics: [{name, partitions, replication_factor, config: {retention.ms: …}}]`. The deploy creates what's missing, raises partitions (never lowers), and updates topic configs. It never deletes a topic: a topic in Kafka but not in the file is listed as a warning.
 - **3.3 Metrics.** `prometheus: {enabled, port}` runs the Prometheus JMX exporter as a Java agent (check nixpkgs has it; else package the jar), with Kafka's standard rules. It gets a port in `ports.yml`, and the README shows the monitoring host's scrape job.
-- **3.4 Docs and live.** A second user that can write one topic and can't read another. A declared topic gains partitions on redeploy. A topic made by hand is listed in the deploy's warnings and left alone. The metrics show in Grafana.
+- **3.4 The `kafka` contract.** `offers.yml`: `kafka`, with bootstrap servers on `CLIENT` (or `EXTERNAL` for a consumer outside the network), SCRAM, the network's CA, and the app login and declared users as logins ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)). If [Jupyter's](JUPYTER.md) `nixlab` module has no `kafka()` helper yet, add one, giving a `confluent-kafka` config. The app login comes from the first node on the same network, or a `hand:` key from another ([HOST-SECRETS-SHARING.md](HOST-SECRETS-SHARING.md)). Tests, and a cell that produces and consumes.
+- **3.5 Docs and live.** A second user that can write one topic and can't read another. A declared topic gains partitions on redeploy. A topic made by hand is listed in the deploy's warnings and left alone. The metrics show in Grafana.
 
 ## 5. Out of scope
 
