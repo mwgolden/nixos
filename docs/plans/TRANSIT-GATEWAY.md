@@ -13,7 +13,7 @@ This plan adds a **transit gateway**, modelled on AWS Transit Gateway:
 
 ## Progress
 
-Approved 2026-12-23, taking the recommended option of each decision in [section 3](#3-decisions). A transit network holds only its `transit_gateway`: shared services go on an ordinary isolated network that is attached like any other.
+Done 2026-12-24, taking the recommended option of each decision in [section 3](#3-decisions). A transit network holds only its `transit_gateway`: shared services go on an ordinary isolated network that is attached like any other.
 
 - [x] Phase 1: schema, route model and validation. `plugins/filter/transit.py` (effective routes, lookup, both-way path), `check_transit` and `check_transit_reach` in `network_config.py`, the transit `uses:` path, and the inventory's `transit`, `transit_rules_out`/`_in`, `transit_dns_records`, `attachments`, `route_tables` and the routers' `net3` and gateway's trunk cards. 55 tests in `tests/test_transit.py` on fixtures in `tests/fixtures/transit/` (kept apart so the other fixture tests don't change). Changed from the text below while building it:
   - The gateway's `ip` is its management address on the upstream, and it has no `wan_ip`. A transit network has `upstream` (the home network that card is on) and may have `security` (for administrators' SSH certificates). It still has no `gateway`, `nameserver`, `dhcp`, `dmz` or `reserved`.
@@ -30,7 +30,21 @@ Approved 2026-12-23, taking the recommended option of each decision in [section 
   - The drop dialog lists every host on the other attached networks (not routers, OpenBao or the gateway), and leaves whether the tables carry the connection to the preview's checks, rather than working out routing in the browser.
 - [x] Phase 6b: web UI, editing route tables. On the **Attachments and route tables** tab, operators change an attachment's table, a table's propagations (chips and a select), its static routes (a subnet to an attachment or a blackhole, and removing one) and add or remove tables, as changes to the page's draft, with the draft bar and review drawer there too. The routes shown are the draft preview's. `tests/test_ui_transit.py` runs the tab's change paths through the server's preview (comments kept) and a change the checks refuse. Checked in the harness at full width and at 420px.
 - [x] Phase 7: docs. [networks/README.md](../../networks/README.md#transit-networks) (the `type` and `upstream` rows, a Transit networks section, the dependency table, what is derived, what validation checks), [ARCHITECTURE.md](../ARCHITECTURE.md) (§3.1, a new §4.3 Transit network with §4.4 after it, §8's separation, decision 23, two rows in §12.7's failure table), the root README (a Transit gateway section and the host type), [ui/README.md](../../ui/README.md), [roles/network_verify/README.md](../../roles/network_verify/README.md), the router's and the gateway's READMEs, and the d3-network-diagram and host-types skills.
-- [ ] Phase 8: live, on two test networks
+- [x] Phase 8: live, on two test networks (2026-12-24), deployed from the workstation: `test` (VMs 901–904, with an extra LAN host `test-other`), `test2` (911–912) and `test-transit` (920, vmbr22), all on `nixos-2611`. Checked:
+  - The deploys' own network checks passed: `test-web` reached `test2-web:80` through the gateway; SSH on `test2-web` timed out from every `test` host; port 80 timed out from `test-other` and `test-proxy`, which have no rule.
+  - By hand: `test-web` fetched `http://test2-web.test2.home.arpa/` (200), the name answered by `test`'s router, and `test2-web`'s nginx log showed `10.9.0.11`, `test-web`'s own address: nothing NATed.
+  - A blackhole for `test2-web` added by hand to the gateway's `from-test` table stopped the fetch. `verify-network -e network=test-transit` failed, naming the extra route and the host to redeploy. Redeploying the gateway put the table back, and the fetch worked again.
+  - Packets sent from `test`'s router with a `test2` source address (a temporary `10.9.2.250` on its loopback) were dropped by the gateway: the `transit-antispoof` counter went from 0 to exactly 3.
+  - `transit_routers=true` without `nixlab_lock_also` was refused before changing anything, naming the value to pass. With it, detaching `test2` (its attachment, its table and the `reach:` to it removed) redeployed the gateway and `test`'s router; redeploying `test2`'s router on its own removed its `net3` in Proxmox and every transit rule and route. The gateway's trunk then carried only VLAN 201. `verify-network` passed on all three networks.
+  - `destroy-network` refused `test-transit` while `test` was attached. The three networks were then destroyed, bridges included (the last with `-e force=true`), and their files deleted.
+
+  Fixed while doing it:
+  - The Proxmox API refuses `bridge_vids` when creating a bridge. It isn't needed: a VLAN-aware bridge allows VLANs 2–4094 by default, so `isolated_bridge` only sets `bridge_vlan_aware`.
+  - The VLAN interfaces failed to take their addresses ("Network is down"), because nothing brought the trunk card up: it has no address, and a live switch doesn't start an interface's unit the first time. Each VLAN's address unit now wants and follows `network-addresses-ens19`, and the deploy starts that unit first.
+  - A gateway deploy left tables changed by hand as they were, since a switch restarts `transit-routes` only when its script changes. The deploy now restarts it every time.
+  - One assertion in the gateway's checks was read by YAML as a mapping (it contains `transit: only`). `tests/test_transit_gateway.py` now checks that every role's `assert:` conditions are strings.
+
+  Known limit: `transit_routers=true` redeploys the routers of networks attached now, so a router whose network was just detached needs its own deploy. `verify-network` on that network reports its leftover card and routes until it has one.
 
 ## 1. Target
 

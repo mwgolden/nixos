@@ -96,9 +96,10 @@
             iface_type: bridge
             autostart: true
             # A transit bridge carries one VLAN per attachment; the VMs'
-            # cards choose theirs (tag=, trunks=).
+            # cards choose theirs (tag=, trunks=). A VLAN-aware bridge
+            # allows VLANs 2-4094 by default, and the API refuses
+            # bridge_vids when creating one.
             bridge_vlan_aware: "{{ true if isolated_bridge_vlan_aware | bool else omit }}"
-            bridge_vids: "{{ '2-4094' if isolated_bridge_vlan_aware | bool else omit }}"
             comments: >-
               {{ 'Transit network, routed by its transit gateway VM' if isolated_bridge_vlan_aware | bool
                  else 'Isolated network, routed by its router VM' }}

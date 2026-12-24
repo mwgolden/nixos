@@ -49,8 +49,15 @@
     tasks_from: switch
 
 # As on the router: a live switch doesn't start an interface's address unit
-# the first time, since the interface has been there all along. Then the
-# tables, which need the addresses. Already running, this does nothing.
+# the first time, since the interface has been there all along. The trunk's
+# first, which brings ens19 up (its VLANs can't take addresses while it's
+# down), then the VLANs', then the tables, which need the addresses.
+# Already running, this does nothing.
+- name: Bring the trunk up
+  ansible.builtin.systemd_service:
+    name: network-addresses-{{ transit_gateway_trunk }}.service
+    state: started
+
 - name: Put the addresses on the attachment interfaces
   ansible.builtin.systemd_service:
     name: network-addresses-{{ item.interface }}.service
@@ -59,10 +66,14 @@
   loop_control:
     label: "{{ item.interface }} {{ item.address }}/{{ item.prefix_length }} ({{ item.network }})"
 
+# Restarted on every deploy, not only started: a switch restarts the unit
+# only when its script changed, so tables changed by hand would otherwise
+# stay as they are. Its script clears its own rules and tables and loads
+# them again, so this puts them back to what the files say.
 - name: Load the route tables
   ansible.builtin.systemd_service:
     name: transit-routes.service
-    state: started
+    state: restarted
 
 - name: Check the attachment addresses
   ansible.builtin.command:
@@ -141,7 +152,8 @@
 - name: Check each attachment's anti-spoofing rule is in place
   ansible.builtin.assert:
     that:
-      - ('"transit: only ' ~ item.network ~ "'s addresses from " ~ item.interface ~ '"') in transit_gateway_forward.stdout
+      - >-
+        ('"transit: only ' ~ item.network ~ "'s addresses from " ~ item.interface ~ '"') in transit_gateway_forward.stdout
     fail_msg: "The forward rules don't drop packets from {{ item.interface }} with addresses that aren't {{ item.network }}'s."
     quiet: true
   loop: "{{ transit_gateway_attachments }}"

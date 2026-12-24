@@ -120,3 +120,35 @@ class Cards(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Assertions(unittest.TestCase):
+    """An assert: condition that YAML reads as a mapping (a plain scalar with
+    ": " in it, such as a rule's comment) fails only when the task runs, as
+    the gateway's first live deploy found. Every role's conditions must be
+    strings."""
+
+    def test_conditions_are_strings(self):
+        for path in sorted((ROOT / "roles").glob("*/tasks/*.yml")):
+            for task in _tasks(yaml.load(path.read_text(), Loader=_AnsibleLoader) or []):
+                for key in ("ansible.builtin.assert", "assert"):
+                    for condition in (task.get(key) or {}).get("that", []) or []:
+                        with self.subTest(file=str(path.relative_to(ROOT)), task=task.get("name")):
+                            self.assertIsInstance(condition, str)
+
+
+class _AnsibleLoader(yaml.SafeLoader):
+    """SafeLoader that also reads Ansible's !unsafe tag, as a plain string."""
+
+
+_AnsibleLoader.add_constructor("!unsafe", lambda loader, node: loader.construct_scalar(node))
+
+
+def _tasks(items):
+    """Every task, including those inside block:, rescue: and always:."""
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        yield item
+        for key in ("block", "rescue", "always"):
+            yield from _tasks(item.get(key) or [])

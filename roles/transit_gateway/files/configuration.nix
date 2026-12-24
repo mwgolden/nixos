@@ -51,6 +51,9 @@ let
     ip -4 rule add priority ${toString a.priority} iif ${a.interface} lookup ${toString a.kernelTable}
   '') vars.attachments;
   addressUnits = map (a: "network-addresses-${a.interface}.service") vars.attachments;
+  # The trunk's own unit is what brings ens19 up (it has no address). A
+  # VLAN on a card that's down can't take its address ("Network is down").
+  trunkUnit = "network-addresses-${vars.trunk}.service";
 in
 {
   imports = [
@@ -122,31 +125,37 @@ in
   # interfaces have their addresses. Restarted when they change (a switch
   # restarts a unit whose script changed) and when an interface's
   # addresses are set again (partOf), since its routes go with it.
-  systemd.services.transit-routes = {
-    description = "Transit gateway route tables";
-    wantedBy = [ "multi-user.target" ];
-    after = [ "network-setup.service" ] ++ addressUnits;
-    wants = addressUnits;
-    partOf = addressUnits;
-    path = [ pkgs.iproute2 pkgs.gawk pkgs.coreutils ];
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
+  # Each VLAN's address after the trunk is up.
+  systemd.services = lib.listToAttrs (map (a: lib.nameValuePair "network-addresses-${a.interface}" {
+    wants = [ trunkUnit ];
+    after = [ trunkUnit ];
+  }) vars.attachments) // {
+    transit-routes = {
+      description = "Transit gateway route tables";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network-setup.service" ] ++ addressUnits;
+      wants = addressUnits;
+      partOf = addressUnits;
+      path = [ pkgs.iproute2 pkgs.gawk pkgs.coreutils ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        set -eu
+        for p in $(ip -4 rule show | awk -F: '$1 >= 1000 && $1 < 2000 { print $1 }'); do
+          ip -4 rule del priority "$p"
+        done
+        for t in $(ip -4 route show table all | awk '{ for (i = 1; i < NF; i++) if ($i == "table") print $(i + 1) }' | sort -u); do
+          case "$t" in
+            *[!0-9]*) ;;
+            *) if [ "$t" -ge 100 ] && [ "$t" -lt 1100 ]; then ip -4 route flush table "$t"; fi ;;
+          esac
+        done
+        ${tableLines}
+        ${ruleLines}
+      '';
     };
-    script = ''
-      set -eu
-      for p in $(ip -4 rule show | awk -F: '$1 >= 1000 && $1 < 2000 { print $1 }'); do
-        ip -4 rule del priority "$p"
-      done
-      for t in $(ip -4 route show table all | awk '{ for (i = 1; i < NF; i++) if ($i == "table") print $(i + 1) }' | sort -u); do
-        case "$t" in
-          *[!0-9]*) ;;
-          *) if [ "$t" -ge 100 ] && [ "$t" -lt 1100 ]; then ip -4 route flush table "$t"; fi ;;
-        esac
-      done
-      ${tableLines}
-      ${ruleLines}
-    '';
   };
 
   # ip, for checking the tables and rules.
