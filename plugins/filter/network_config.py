@@ -3537,7 +3537,7 @@ SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "wo
 # Edges in host_relations whose target must be up before the host that
 # uses it is deployed. The rest (a proxy's backends, monitoring targets)
 # only describe traffic: either side can be deployed first.
-ORDERING_SOURCES = ("uses", "router", "secrets", "pki", "runner", "cluster")
+ORDERING_SOURCES = ("uses", "router", "secrets", "pki", "runner", "cluster", "rolling")
 DEFAULT_GITEA_HTTP_PORT = 3000
 
 
@@ -3666,6 +3666,10 @@ def _use_opening(src, dst, use):
 #                 its k3s cluster"
 #   port          (setting, default) on the first node that the edge names,
 #                 or None
+#   rolling       whose deploys go one at a time, each after the one before
+#                 it, so a deploy never restarts two at once: "peers" (the
+#                 first node and those that join it), "all" (members too),
+#                 or None (docs/plans/NEW-ROLES-DEVELOPMENT.md, F4)
 # A type adds itself here with its role; nothing else names cluster types.
 CLUSTER_RULES = {}
 
@@ -3679,6 +3683,8 @@ CLUSTER_RULES["k3s_server"] = {
     "two_voters": "error",
     "why": "its k3s cluster's API",
     "port": ("api_port", K3S_DEFAULTS["api_port"]),
+    # Servers vote in etcd: restarting two at once can lose its quorum.
+    "rolling": "peers",
 }
 
 
@@ -3768,8 +3774,9 @@ def host_relations(inventory):
               or the connection is made by the deploy (OpenBao)
       proto   tcp or udp
       source  where the edge comes from: router, secrets, pki, runner,
-              cluster (a join: or cluster: to its first node), proxy or
-              monitoring
+              cluster (a join: or cluster: to its first node), rolling (a
+              cluster's node to the one deployed before it, CLUSTER_RULES'
+              rolling), proxy or monitoring
       why     a few words for diagrams and messages
       where   the setting it comes from, for messages
       order   whether to has to be up before from is deployed
@@ -3840,6 +3847,13 @@ def host_relations(inventory):
             add(hid, cluster["first"], "cluster", rule.get("why") or ("joins its cluster" if joins else
                                                                        "attaches to its cluster"),
                 f"{file}: host {h['name']}, settings.{'join' if joins else 'cluster'}", port=port)
+            rolling = rule.get("rolling")
+            chain = ([cluster["first"]] + cluster["peers"] + (cluster["members"] if rolling == "all" else [])
+                     if rolling in ("peers", "all") else [])
+            if hid in chain:
+                before = chain[chain.index(hid) - 1]
+                add(hid, before, "rolling", f"restarts after {hosts[before]['name']}",
+                    f"{file}: host {h['name']}, its cluster's nodes go one at a time")
         if h["type"] == "monitoring":
             for job in (h.get("settings") or {}).get("scrape") or []:
                 if not isinstance(job, dict):

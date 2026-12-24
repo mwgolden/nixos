@@ -52,6 +52,7 @@ roles/<type>/
   tasks/configure.yml       required
   tasks/verify.yml          required
   tasks/ports.yml           required
+  tasks/safe-to-restart.yml for a cluster's nodes, if a restart can hurt the cluster (see below)
 ```
 
 ### The four task files
@@ -66,6 +67,10 @@ roles/<type>/
 | `tasks/ports.yml` | localhost, from `network_verify` | Set `verify_expected_ports` to the TCP ports the VM may listen on, other than SSH. Anything else listening is reported as a problem. Ports bound only to loopback don't count. |
 
 Between `prepare` and `configure`, the shared roles create or update the VM and find it, so `configure` always starts on a running VM that's been checked to be the right one.
+
+### Clusters
+
+A type whose hosts form clusters adds its rule to `CLUSTER_RULES` in [network_config.py](../plugins/filter/network_config.py) ([networks/README.md](../networks/README.md#clusters)); its roles find their cluster with the `host_cluster` filter. With `rolling` in the rule, `deploy-network` deploys the cluster's nodes one at a time, each after the one before it. When restarting a node can still hurt the cluster, such as losing etcd's quorum while another node is down, add `tasks/safe-to-restart.yml`: `nixos_base`'s switch runs it, on the VM, before every switch, and it waits until the node may go down, or fails, saying why. It must pass quickly when there's nothing to wait for, such as a node not running yet or a cluster of one. `-e force=true` skips it ([docs/plans/NEW-ROLES-DEVELOPMENT.md](../docs/plans/NEW-ROLES-DEVELOPMENT.md), F4).
 
 ### For template moves
 

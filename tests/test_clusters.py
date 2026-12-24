@@ -23,7 +23,8 @@ def voters(nodes):
 
 
 RULES = {"fake_first": {"members": ("fake_member",), "cluster_wide": ("cidr",), "voters": voters,
-                        "two_voters": "error", "why": "joins its fake cluster", "port": ("port", 7000)}}
+                        "two_voters": "error", "why": "joins its fake cluster", "port": ("port", 7000),
+                        "rolling": "peers"}}
 TYPES = nc.HOST_TYPES + ("fake_first", "fake_member")
 
 
@@ -174,6 +175,65 @@ class Inventory(Base):
         order = nc.network_config_deploy_order(self.inventory(), "home")
         self.assertLess(order.index("home.c1"), order.index("home.c2"))
         self.assertLess(order.index("home.c1"), order.index("home.m1"))
+
+
+class Rolling(Base):
+    """F4: a cluster's nodes deploy one at a time."""
+
+    def rolling(self):
+        return [(e["from"], e["to"], e["why"], e["order"]) for e in nc.host_relations(self.inventory())
+                if e["source"] == "rolling"]
+
+    def test_peers_go_one_after_another(self):
+        self.cluster()
+        self.assertEqual(self.rolling(), [("home.c2", "home.c1", "restarts after c1", True),
+                                          ("home.c3", "home.c2", "restarts after c2", True)])
+
+    def test_all_includes_members(self):
+        rules = {"fake_first": dict(RULES["fake_first"], rolling="all")}
+        with mock.patch.object(nc, "CLUSTER_RULES", rules):
+            self.cluster()
+            self.assertEqual([r[:2] for r in self.rolling()],
+                             [("home.c2", "home.c1"), ("home.c3", "home.c2"), ("home.m1", "home.c3")])
+
+    def test_none_without_rolling(self):
+        rules = {"fake_first": dict(RULES["fake_first"], rolling=None)}
+        with mock.patch.object(nc, "CLUSTER_RULES", rules):
+            self.cluster()
+            self.assertEqual(self.rolling(), [])
+
+    def test_never_two_at_once(self):
+        self.cluster()
+        levels = nc.network_config_deploy_batches(self.inventory(), "home", parallel=3)["levels"]
+        where = {hid: i for i, level in enumerate(levels) for hid in level}
+        self.assertLess(where["home.c1"], where["home.c2"])
+        self.assertLess(where["home.c2"], where["home.c3"])
+        # The member only waits for the first node, so it may go with c2.
+        self.assertEqual(where["home.m1"], where["home.c2"])
+
+    def test_not_secret_readers(self):
+        """A rolling edge isn't a reader: c3 doesn't read c2's secrets."""
+        self.cluster()
+        self.assertEqual(nc.host_secrets_readers(self.inventory(), "home.c2"), [])
+
+
+class RestartHook(unittest.TestCase):
+    """F4: switch.yml waits on a type's safe-to-restart.yml before any switch."""
+
+    def test_before_every_switch(self):
+        import yaml
+        from test_network_config import ROOT
+        tasks = yaml.safe_load((ROOT / "roles" / "nixos_base" / "tasks" / "switch.yml").read_text())
+        names = [t.get("name") for t in tasks]
+        hook = next(i for i, n in enumerate(names) if n and n.startswith("Wait until") and "may restart" in n)
+        for switch in ("Switch to NixOS configuration", "Switch to the system the move built",
+                       "Switch to NixOS configuration and move the VM"):
+            self.assertLess(hook, names.index(switch), switch)
+        self.assertGreater(hook, names.index("Stop after the build"))
+        when = tasks[hook]["when"]
+        self.assertIn("not (force | default(false) | bool)", when)
+        self.assertIn("not ansible_check_mode", when)
+        self.assertEqual(tasks[hook]["ansible.builtin.include_role"]["tasks_from"], "safe-to-restart")
 
 
 if __name__ == "__main__":

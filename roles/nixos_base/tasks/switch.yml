@@ -111,6 +111,22 @@
   ansible.builtin.meta: end_host
   when: nixos_base_build_only | bool
 
+# A cluster's node may only restart when its cluster can do without it,
+# such as etcd keeping its quorum (docs/plans/NEW-ROLES-DEVELOPMENT.md,
+# F4). A type with such a rule has roles/<type>/tasks/safe-to-restart.yml,
+# which waits until it's safe and fails, naming why, when it doesn't get
+# there. Deploys already go one node at a time (the rolling edges in
+# host_relations). -e force=true skips the wait.
+- name: Wait until {{ vm.name | default(inventory_hostname) }} may restart
+  ansible.builtin.include_role:
+    name: "{{ vm.type }}"
+    tasks_from: safe-to-restart
+  when:
+    - not ansible_check_mode
+    - not (force | default(false) | bool)
+    - vm.type is defined
+    - (role_path ~ '/../' ~ vm.type ~ '/tasks/safe-to-restart.yml') is file
+
 # With new application settings and a health check, a service that won't
 # start fails the switch itself (rc 4, a unit that didn't start, for a
 # Type=notify service such as k3s). That is for the health check below to

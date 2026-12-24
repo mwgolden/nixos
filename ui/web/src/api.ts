@@ -287,7 +287,7 @@ export interface Relation {
   to: string;
   port: number | null;
   proto: string;
-  source: "uses" | "router" | "secrets" | "pki" | "runner" | "cluster" | "proxy" | "monitoring";
+  source: "uses" | "router" | "secrets" | "pki" | "runner" | "cluster" | "rolling" | "proxy" | "monitoring";
   why: string;
   where: string;
   order: boolean;
