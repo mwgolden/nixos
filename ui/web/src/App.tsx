@@ -711,7 +711,16 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
 
       {(tab === "routes" || tab === "lookup") && diagram.loading && !d && <p className="muted">Loading…</p>}
       {(tab === "routes" || tab === "lookup") && diagram.error && <Failure error={diagram.error} />}
-      {tab === "routes" && d && <TransitTables model={d.model} />}
+      {tab === "routes" && d && <>
+        <DraftBar draft={draft} onReview={() => setReview({ focus: null })} />
+        {review && (
+          <ReviewDrawer draft={draft} network={name} focus={review.focus} canDeploy={canOperate} releases={releases}
+                        deployBlocked={busy} onSaved={afterSave} onDeploy={deploy}
+                        onClose={() => { setReview(null); release.reload(); }} />
+        )}
+        {draftView.note && <p className="muted small">{draftView.note}</p>}
+        <TransitTables model={(draftView.diagram ?? d).model} draft={draft} canEdit={canOperate} />
+      </>}
       {tab === "lookup" && d && <RouteLookup network={name} attached={attachedNetworks} />}
 
       {tab === "runs" && (

@@ -636,7 +636,7 @@ pre.diff .hunk { color: var(--muted); }
 
 /* A transit network's tabs (Transit.tsx) */
 /* One card per route table, side by side where there's room. */
-.route-tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
+.route-tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(460px, 100%), 1fr)); gap: 14px; }
 .route-table { padding: 14px 16px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); }
 .route-table .section-head { margin-bottom: 6px; }
 .route-table h3 { margin: 0; }
@@ -645,6 +645,11 @@ pre.diff .hunk { color: var(--muted); }
 .lookup-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 14px; }
 .lookup-form label { display: flex; flex-direction: column; gap: 4px; min-width: 260px; }
 .lookup-step dd .badge { margin-left: 4px; }
+/* Editing a table: its propagations as chips (forms.tsx's), and a row to add a static route. */
+.route-table .chips { border: 0; padding: 0; background: transparent; }
+.route-table .chips select { padding: 1px 4px; }
+.add-route { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.add-route input { flex: 1 1 140px; }
 
 /* SSH certificates page */
 .role-list { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0; }

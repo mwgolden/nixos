@@ -83,6 +83,34 @@ class Transit(unittest.TestCase):
         self.assertEqual(self.lookup("lab.web", "not-an-address").status_code, 400)
         self.assertEqual(self.lookup("lab.web", "shared.nats", network="lab").status_code, 404)
 
+    def preview(self, *changes):
+        response = self.client.post("/api/networks/transit/preview", json={"changes": list(changes)},
+                                    headers={"Origin": BASE})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_route_table_edits(self):
+        """The changes the route tables tab makes (ui/web/src/Transit.tsx), on the draft's preview."""
+        tables = ["network", "route_tables"]
+        data = self.preview(
+            {"op": "append", "path": tables + [0, "propagations"], "value": "build"},
+            {"op": "append", "path": tables + [0, "routes"], "value": {"cidr": "10.5.0.0/25", "attachment": "build"}},
+            {"op": "append", "path": tables, "value": {"name": "spare", "propagations": []}},
+            {"op": "set", "path": ["network", "attachments", 1, "route_table"], "value": "spare"},
+        )
+        self.assertTrue(data["valid"], data["errors"])
+        net = data["data"]["network"]
+        self.assertEqual(net["route_tables"][0], {"name": "spokes", "propagations": ["shared", "build"],
+                                                  "routes": [{"cidr": "10.5.0.0/25", "attachment": "build"}]})
+        self.assertEqual(net["attachments"][1]["route_table"], "spare")
+        self.assertIn("# A transit gateway joining lab, build and shared.", data["text"])
+
+    def test_route_table_edit_refused_by_the_checks(self):
+        data = self.preview({"op": "delete", "path": ["network", "route_tables", 1, "propagations", 0]})
+        self.assertFalse(data["valid"])
+        self.assertTrue(any("route table services (used by shared) has no route to 10.1.0.20" in e
+                            for e in data["errors"] + data["other_errors"]), data)
+
     def test_signed_out(self):
         self.client.cookies.clear()
         self.assertEqual(self.lookup("lab.web", "shared.nats").status_code, 401)
