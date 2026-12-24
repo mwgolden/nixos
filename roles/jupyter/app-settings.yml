@@ -50,6 +50,8 @@ reserved:
   - {path: [Spawner, port]}
   - {path: [Spawner, cmd]}
   - {path: [Spawner, environment]}
+  - {path: [Spawner, pre_spawn_hook]}
+  - {path: [Spawner, args]}
   - {path: [ConfigurableHTTPProxy]}
 
 not_secret: []

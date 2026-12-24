@@ -53,6 +53,28 @@ in
         # /var/lib/<user>, on the data disk (/var/lib/private).
         c.SystemdSpawner.dynamic_users = True
 
+        # With a dynamic user, systemd makes the server's runtime folder a
+        # link, /run/<unit> -> private/<unit>, and leaves the link when the
+        # server stops. The spawner writes its environment file there before
+        # each start, and fails on the dangling link, so a server could only
+        # start once. Remove it first.
+        import os
+        def _nixlab_runtime_link(spawner):
+            link = os.path.join("/run", spawner.unit_name)
+            if os.path.islink(link) and not os.path.exists(link):
+                os.unlink(link)
+        c.Spawner.pre_spawn_hook = _nixlab_runtime_link
+
+        # Only the network file's kernels: JupyterLab's own environment would
+        # add its "python3" as the default, with packages nobody chose.
+        c.Spawner.args = [
+            "--KernelSpecManager.ensure_native_kernel=False",
+{% for kernel in jupyter_settings.kernels %}
+            "--KernelSpecManager.allowed_kernelspecs={{ kernel.name }}",
+{% endfor %}
+            "--MappingKernelManager.default_kernel_name={{ jupyter_settings.kernels[0].name }}",
+        ]
+
         c.Authenticator.allowed_users = {{ '{' }}{% for u in [jupyter_user] %}{{ u | to_json }}{% endfor %}{{ '}' }}
         c.Authenticator.admin_users = {{ '{' }}{% for u in jupyter_admins %}{{ u | to_json }}{{ ', ' if not loop.last else '' }}{% endfor %}{{ '}' }}
         c.PAMAuthenticator.open_sessions = False
@@ -80,8 +102,23 @@ in
     };
     services.openssh.settings.DenyUsers = [ {{ jupyter_user | to_json }} ];
 
-    # Users' homes live on the data disk. systemd wants this folder root's only.
-    systemd.tmpfiles.rules = [ "d /var/lib/private 0700 root root -" ];
+    # Users' homes live on the data disk, mounted at /var/lib/private. systemd
+    # starts a dynamic user only when that folder is root's alone (0700),
+    # and a new filesystem's root is 0755: set it after every mount, before
+    # the hub can start a server.
+    systemd.services.jupyter-homes = {
+      description = "Make the users' homes folder root's only";
+      unitConfig.RequiresMountsFor = [ "/var/lib/private" ];
+      before = [ "jupyterhub.service" ];
+      requiredBy = [ "jupyterhub.service" ];
+      # Also on a switch that doesn't restart the hub.
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${pkgs.coreutils}/bin/chmod 0700 /var/lib/private";
+      };
+    };
     systemd.services.jupyterhub.unitConfig.RequiresMountsFor = [ "/var/lib/private" ];
   };
 }

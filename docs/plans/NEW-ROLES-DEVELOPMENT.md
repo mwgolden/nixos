@@ -32,6 +32,8 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] J1.4 application settings: `roles/jupyter/app-settings.yml` (`nixlab.jupyterhub.settings`, depth 2, read from JSON when the hub starts). No catalogue: `jupyterhub --help-all` leaves out SystemdSpawner's and the authenticators' traits, so it would warn about valid keys
   - [x] J1.5 docs: the role's README (kernels, what the deploy does, application settings, homes), the root README, and the rows J1.1 added
   - [x] F6 the test pair: `networks/examples/test-transit/` (test, test2 and the gateway test-tgw), validated together by `tests/test_network_config.py`. It showed validation didn't know a proxy listens on 443 and 80, so a `reach:` to one warned; it does now
+  - [x] J1.6 live with F6's networks: see [JUPYTER.md](JUPYTER.md#progress). Fixed there: homes' folder mode, restarting a server, Jupyter's own kernel names. F7 is needed: route names don't resolve from another network
+  - [ ] F7 route names across networks
 - [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)
 - [ ] M5 k3s, ingress, registry, images
 - [ ] M6 Spark, standalone, Connect, S3

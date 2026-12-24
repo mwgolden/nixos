@@ -56,7 +56,7 @@ class Validation(Base):
         self.assertFalse([w for w in self.warnings() if "jupyter" in w])
 
     def test_kernels(self):
-        self.hub(settings={"kernels": [{"name": "python", "packages": ["pandas"]},
+        self.hub(settings={"kernels": [{"name": "data", "packages": ["pandas"]},
                                        {"name": "data-2", "display_name": "Data", "packages": []}]})
         self.assertEqual(self.errors(), [])
 
@@ -64,16 +64,23 @@ class Validation(Base):
         self.hub(settings={"kernels": [{"name": "Python", "packages": []}]})
         self.assertError("settings.kernels[0].name must be lowercase letters")
 
+    def test_jupyters_own_names(self):
+        for name in ("python", "python3"):
+            with self.subTest(name=name):
+                self.setUp()
+                self.hub(settings={"kernels": [{"name": name, "packages": []}]})
+                self.assertError(f"settings.kernels[0].name {name} is Jupyter's own name")
+
     def test_kernel_names_are_unique(self):
-        self.hub(settings={"kernels": [{"name": "python", "packages": []}, {"name": "python", "packages": []}]})
-        self.assertError("settings.kernels[1].name python is used by another kernel")
+        self.hub(settings={"kernels": [{"name": "data", "packages": []}, {"name": "data", "packages": []}]})
+        self.assertError("settings.kernels[1].name data is used by another kernel")
 
     def test_a_kernel_needs_packages(self):
-        self.hub(settings={"kernels": [{"name": "python"}]})
+        self.hub(settings={"kernels": [{"name": "data"}]})
         self.assertError("settings.kernels[0].packages must be a list")
 
     def test_package_names(self):
-        self.hub(settings={"kernels": [{"name": "python", "packages": ["pandas", "rm -rf /"]}]})
+        self.hub(settings={"kernels": [{"name": "data", "packages": ["pandas", "rm -rf /"]}]})
         self.assertError("'rm -rf /' isn't a python3Packages name")
 
     def test_no_kernels(self):
@@ -89,7 +96,7 @@ class Validation(Base):
         self.assertWarning("it has no proxy: route")
 
     def test_pyspark(self):
-        self.hub(settings={"kernels": [{"name": "python", "packages": ["pyspark"]}]})
+        self.hub(settings={"kernels": [{"name": "data", "packages": ["pyspark"]}]})
         self.assertWarning("packages has pyspark")
 
     def test_registered(self):
@@ -114,9 +121,9 @@ class Template(unittest.TestCase):
     """J1.2: the hub's NixOS configuration."""
 
     def test_kernels(self):
-        text = render({"kernels": [{"name": "python", "display_name": "Python 3", "packages": ["pandas", "scikit-learn"]},
+        text = render({"kernels": [{"name": "data", "display_name": "Python 3", "packages": ["pandas", "scikit-learn"]},
                                    {"name": "bare", "packages": []}]})
-        self.assertIn('"python" = kernelOf "python" "Python 3"\n          [ "pandas" "scikit-learn" ];', text)
+        self.assertIn('"data" = kernelOf "data" "Python 3"\n          [ "pandas" "scikit-learn" ];', text)
         self.assertIn('"bare" = kernelOf "bare" "bare"\n          [ ];', text)
 
     def test_logins(self):
@@ -135,6 +142,10 @@ class Template(unittest.TestCase):
         compile(python, "jupyterhub_config.py", "exec")
         self.assertIn("c.SystemdSpawner.dynamic_users = True", python)
         self.assertIn('c.JupyterHub.hub_ip = "127.0.0.1"', python)
+        self.assertIn("--KernelSpecManager.ensure_native_kernel=False", python)
+        self.assertIn("--MappingKernelManager.default_kernel_name=data", python)
+        self.assertIn('"--KernelSpecManager.allowed_kernelspecs=data",', python)
+        self.assertIn("c.Spawner.pre_spawn_hook = _nixlab_runtime_link", python)
 
     def test_port(self):
         self.assertIn("port = 8123;", render({"port": 8123}))
@@ -160,16 +171,16 @@ class Kernels(unittest.TestCase):
                  "--expr", expr], capture_output=True, text=True, timeout=1200)
 
     def test_two_kernels(self):
-        result = self.evaluate([{"name": "python", "display_name": "Python 3", "packages": ["pandas"]},
+        result = self.evaluate([{"name": "data", "display_name": "Python 3", "packages": ["pandas"]},
                                 {"name": "plots", "packages": ["matplotlib"]}],
                                "builtins.mapAttrs (n: k: { inherit (k) displayName language; py = builtins.elemAt k.argv 0; })"
                                " c.services.jupyterhub.kernels")
         self.assertEqual(result.returncode, 0, result.stderr[-3000:])
         got = json.loads(result.stdout)
         self.assertEqual({n: (k["displayName"], k["language"]) for n, k in got.items()},
-                         {"python": ("Python 3", "python"), "plots": ("plots", "python")})
-        self.assertNotEqual(got["python"]["py"], got["plots"]["py"])
-        self.assertTrue(got["python"]["py"].endswith("/bin/python3.13") or "/bin/python" in got["python"]["py"])
+                         {"data": ("Python 3", "python"), "plots": ("plots", "python")})
+        self.assertNotEqual(got["data"]["py"], got["plots"]["py"])
+        self.assertTrue(got["data"]["py"].endswith("/bin/python3.13") or "/bin/python" in got["data"]["py"])
 
     def test_a_missing_package(self):
         result = self.evaluate([{"name": "data", "packages": ["pandas", "no-such-package"]}],

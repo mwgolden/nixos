@@ -8,7 +8,22 @@ The hub is useful on its own, for Python against the network's postgres, garage,
 
 Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress). Each story is committed and pushed on its own.
 
-Done so far: 1.1. The schema takes only what phase 1 builds (`port`, `admins`, kernels' `name`, `display_name` and `packages`); `auth`, `ldap`, `limits` and kernels' `spark` and `connections` come with their stories. Whether `admins` names users that exist is checked by the deploy, which knows the local user's name.
+Done so far: phase 1 (1.1 to 1.6).
+
+1.6, live on the test networks (2026-12-24): F6's `test`, `test2` and `test-tgw`, with test-jupyter (VM 904) on `test` behind an external route `notebooks`, with two kernels, `data` and `plots`. Checked:
+  - `deploy-network` on `test`, twice: every host `ok`, and the second run changed only what every deploy changes. `verify-network` passed on both networks, the proxy's check of the `notebooks` route included.
+  - From the workstation, through the router's 443 and the proxy, over HTTPS with the proxy's CA: `/hub/health` answered; a wrong password got 403; the local user logged in and spawned a server; JupyterLab loaded; a kernel of each kind started; a terminal opened; the server stopped through the hub's API. Kernels' execution wasn't checked over WebSockets from here; the deploy runs each kernel's Python on the VM.
+  - `seaborn` added to `plots` was importable in that kernel after a redeploy. A package that isn't in python3Packages stopped the deploy with "kernel plots lists no-such-package, which isn't in python3Packages", and the VM's system didn't change.
+  - Application settings (`Spawner.http_timeout`, `JupyterHub.shutdown_on_logout`) applied; `JupyterHub.log_level: NOPE` failed the health check and was rolled back, the hub healthy again.
+  - From test2-web, across the gateway: `test-proxy.test.home.arpa` resolved and the hub answered by the proxy's address, but `notebooks.test.home.arpa` didn't resolve. So F7 is needed ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md)).
+  - The networks were destroyed, bridges included, and their files and secrets deleted.
+
+  Fixed while doing it:
+  - Users' homes: the data disk's root, `/var/lib/private`, was 0755, and systemd starts no dynamic user under a folder that isn't 0700. A `jupyter-homes` unit sets it after every mount, before the hub.
+  - A server could only start once: with a dynamic user, systemd leaves `/run/<unit>` as a dangling link when it stops, and the spawner fails on it. A `pre_spawn_hook` removes it. JupyterHub 5.4 also answers 500 to a slow or failed spawn through the API, so the deploy's check accepts that and waits for the server instead.
+  - Kernels: `python` and `python3` are jupyter_client's names for its own Python, so a kernel called `python` was never used; validation refuses both, and the default kernel is `data`. JupyterLab's own `python3` kernel is hidden (`allowed_kernelspecs`), and the first declared kernel is the default.
+  - The deploy's kernel check reads `JUPYTER_PATH` from the hub's configuration (the spawner passes it in an environment file, not the unit's `Environment`), and a failed server check reports the server's journal.
+  - Not this plan's, seen on test-web's first deploy: the webserver's `logrotate-checkconf` can fail its first switch (`stat of /var/log/nginx/*.log failed: Permission denied`) while nginx is creating its log folder. It passes on the next run. The schema takes only what phase 1 builds (`port`, `admins`, kernels' `name`, `display_name` and `packages`); `auth`, `ldap`, `limits` and kernels' `spark` and `connections` come with their stories. Whether `admins` names users that exist is checked by the deploy, which knows the local user's name.
 
 - [ ] Phase 1: one hub, a local user, declared kernels
 - [ ] Phase 2: LDAP login and Spark

@@ -1965,6 +1965,9 @@ class _Checker:
                 if not isinstance(name, str) or not JUPYTER_KERNEL_RE.match(name):
                     self.error(where, f"{label}.name must be lowercase letters, digits, '-' and '_', starting with "
                                       f"a letter or digit, not {name!r}.")
+                elif name in JUPYTER_RESERVED_KERNELS:
+                    self.error(where, f"{label}.name {name} is Jupyter's own name for the Python it runs on, "
+                                      "which would be used instead; pick another, such as data.")
                 elif name in names:
                     self.error(where, f"{label}.name {name} is used by another kernel.")
                 else:
@@ -3726,8 +3729,10 @@ CLUSTER_RULES = {}
 
 # jupyter (docs/plans/JUPYTER.md).
 JUPYTER_DEFAULT_PORT = 8000
-JUPYTER_DEFAULT_KERNELS = [{"name": "python", "display_name": "Python 3",
+JUPYTER_DEFAULT_KERNELS = [{"name": "data", "display_name": "Python 3",
                             "packages": ["numpy", "pandas", "matplotlib", "requests"]}]
+# Names jupyter_client gives its own Python, whatever a kernel by that name is.
+JUPYTER_RESERVED_KERNELS = ("python", "python3")
 JUPYTER_KERNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 JUPYTER_PACKAGE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
 

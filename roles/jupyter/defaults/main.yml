@@ -8,7 +8,7 @@ jupyter_settings_defaults:
   admins: []
   # The kernels every user gets, built from the pin's python3Packages.
   kernels:
-    - name: python
+    - name: data
       display_name: Python 3
       packages: [numpy, pandas, matplotlib, requests]
 

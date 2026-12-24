@@ -28,7 +28,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "The kernel's name: lowercase letters, digits, '-' and '_'."
+            "description": "The kernel's name: lowercase letters, digits, '-' and '_'. Not python or python3, which are Jupyter's own."
           },
           "display_name": {
             "type": "string",
@@ -42,7 +42,7 @@
         },
         "additionalProperties": false
       },
-      "default": [{"name": "python", "display_name": "Python 3", "packages": ["numpy", "pandas", "matplotlib", "requests"]}]
+      "default": [{"name": "data", "display_name": "Python 3", "packages": ["numpy", "pandas", "matplotlib", "requests"]}]
     }
   },
   "additionalProperties": false

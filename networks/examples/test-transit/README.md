@@ -12,22 +12,22 @@ Add the hosts a test needs to `test.yaml` or `test2.yaml` first, using VM IDs fr
 
 1. Check `wan_ip` and the gateway's `ip` are free on the home LAN: validation only checks them against the other network files.
 2. Copy all three to the network folder: `cp networks/examples/test-transit/*.yaml networks/`.
-3. Deploy the networks, then the gateway, then the routers again so they get their transit cards:
+3. Deploy the gateway first, with both routers (an attached router's deploy stops until the gateway's bridge exists), then the networks:
 
    ```bash
    source proxmox/.env
+   ansible-playbook playbooks/deploy-network.yaml -e network=test-tgw -e transit_routers=true -e nixlab_lock_also=test,test2
    ansible-playbook playbooks/deploy-network.yaml -e network=test
    ansible-playbook playbooks/deploy-network.yaml -e network=test2
-   ansible-playbook playbooks/deploy-network.yaml -e network=test-tgw -e transit_routers=true -e nixlab_lock_also=test,test2
    ```
 
 ## Afterwards
 
-Destroy the gateway first (it refuses while networks are attached, so remove them from `test-tgw.yaml`'s attachments and deploy their routers, or pass `-e force=true`), then the networks, then delete the three files:
+Destroy the networks first, then the gateway: its bridge can't go while the routers still have cards on it, and with networks still attached in its file it needs `-e force=true`. Then delete the three files:
 
 ```bash
-ansible-playbook playbooks/destroy-network.yaml -e network=test-tgw -e remove_bridge=true -e force=true
 ansible-playbook playbooks/destroy-network.yaml -e network=test -e remove_bridge=true
 ansible-playbook playbooks/destroy-network.yaml -e network=test2 -e remove_bridge=true
+ansible-playbook playbooks/destroy-network.yaml -e network=test-tgw -e remove_bridge=true -e force=true
 rm networks/test.yaml networks/test2.yaml networks/test-tgw.yaml
 ```

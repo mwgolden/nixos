@@ -14,13 +14,15 @@
     jupyter_api: "http://127.0.0.1:{{ jupyter_settings.port }}/hub/api"
     jupyter_auth: "token {{ jupyter_token.content | b64decode | trim }}"
   block:
-    # 201 started, 202 starting, 400 already running.
+    # 201 started, 202 starting, 400 already running. JupyterHub 5.4 can
+    # also answer 500 for a spawn slower than its slow_spawn_timeout (10 s),
+    # though the spawn goes on: the wait below says whether it worked.
     - name: Start {{ jupyter_user }}'s server
       ansible.builtin.uri:
         url: "{{ jupyter_api }}/users/{{ jupyter_user }}/server"
         method: POST
         headers: {Authorization: "{{ jupyter_auth }}"}
-        status_code: [201, 202, 400]
+        status_code: [201, 202, 400, 500]
       no_log: true
 
     - name: Wait for the server to be ready
@@ -47,13 +49,16 @@
         DISK: "{{ data_disk_device }}"
       changed_when: false
 
-    # The kernels the server sees: JUPYTER_PATH in its unit.
+    # Each kernel the hub gives every server.
     - name: Run each kernel's Python
       ansible.builtin.shell:
         cmd: |
           set -eu
-          path=$(systemctl show "jupyter-$USER_NAME-singleuser" -p Environment | tr ' ' '\n' \
-                 | sed -n 's/^JUPYTER_PATH=//p')
+          # The kernels the hub gives every server: JUPYTER_PATH in the hub's
+          # own configuration (the spawner passes it in an environment file).
+          config=$(systemctl show jupyterhub -p ExecStart | grep -o '/nix/store/[^ ;]*jupyterhub_config.py' | head -n 1)
+          path=$(sed -n "s/^ *'JUPYTER_PATH': '\(.*\)'.*/\1/p" "$config" | head -n 1)
+          [ -n "$path" ] || { echo "no JUPYTER_PATH in $config" >&2; exit 1; }
           for name in $KERNELS; do
             python=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["argv"][0])' \
                      "$path/kernels/$name/kernel.json")
@@ -66,6 +71,23 @@
         KERNELS: "{{ jupyter_settings.kernels | map(attribute='name') | join(' ') }}"
       register: jupyter_kernels_run
       changed_when: false
+
+  rescue:
+    # The API's answers are hidden (they carry the token); the server's own
+    # journal says why it didn't start.
+    - name: Read why the server didn't start
+      ansible.builtin.command:
+        cmd: journalctl -u jupyter-{{ jupyter_user }}-singleuser --no-pager -n 15 -o cat
+      register: jupyter_server_journal
+      changed_when: false
+      failed_when: false
+
+    - name: Report the server that didn't start
+      ansible.builtin.fail:
+        msg: >-
+          {{ jupyter_user }}'s server didn't start, or a kernel didn't run
+          ({{ ansible_failed_task.name | default('') }}). Its journal:
+          {{ jupyter_server_journal.stdout_lines | join(' / ') }}
 
   always:
     - name: Stop {{ jupyter_user }}'s server

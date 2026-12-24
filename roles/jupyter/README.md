@@ -18,7 +18,7 @@ hosts:
       port: 8000
       admins: []
       kernels:
-        - name: python
+        - name: data
           display_name: Python 3
           packages: [numpy, pandas, matplotlib, requests]
     proxy:
@@ -31,12 +31,14 @@ Validation stops before anything changes if a kernel's name isn't valid or is us
 
 ## Kernels
 
-Each kernel is a Python environment with `ipykernel` and its `packages`, attribute names of the pin's `python3Packages` (search them at [search.nixos.org](https://search.nixos.org/packages?channel=unstable&query=python3Packages), as `python3Packages.<name>`). Every user gets the same kernels:
+Each kernel is a Python environment with `ipykernel` and its `packages`, attribute names of the pin's `python3Packages` (search them at [search.nixos.org](https://search.nixos.org/packages?channel=unstable&query=python3Packages), as `python3Packages.<name>`). Every user gets the same kernels, and only those; the first is the default. `python` and `python3` can't be names: Jupyter keeps them for the Python it runs on itself.
+
+Every user gets the same kernels:
 
 ```yaml
     settings:
       kernels:
-        - {name: python, display_name: Python 3, packages: [numpy, pandas, matplotlib, requests]}
+        - {name: data, display_name: Python 3, packages: [numpy, pandas, matplotlib, requests]}
         - {name: ml, display_name: Machine learning, packages: [scikit-learn, xgboost]}
 ```
 
