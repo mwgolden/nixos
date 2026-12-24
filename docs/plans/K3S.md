@@ -13,7 +13,14 @@ The first user is the [Spark plan](SPARK.md)'s phase 5 (`manager: kubernetes`). 
 
 Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
 
-Done so far: phase 1 (1.1 to 1.6).
+Done so far: phases 1 and 2.
+
+2.4, live on the test network (2026-12-24): test-router (VM 901), the servers test-k3s-1 to test-k3s-3 (904 to 906, the others joining test-k3s-1) and the agent test-k3s-a1 (907). Checked:
+  - `deploy-network` deployed in the batches the rolling edges give: the router, test-k3s-1, then test-k3s-2 with the agent (which waits only for the first server), then test-k3s-3. All Ready, etcd's members the three servers. A second run changed only what every deploy changes, with each server's wait for its etcd peers passing.
+  - Every fresh clone's running host name was its own (F9), and `verify-network` passed without host name warnings.
+  - With test-k3s-1 powered off: the API answered on test-k3s-2, which saw test-k3s-1 NotReady and the rest Ready; the agent stayed Ready, its load balancer moving from 10.9.0.21 to 10.9.0.23 within seconds (2.2). Deploying test-k3s-2 then refused before any switch: "Not restarting test-k3s-2: these etcd members aren't Ready ... test-k3s-1=Unknown." Started again, test-k3s-1 was back Ready.
+  - `destroy-host` refused test-k3s-1 while the others joined or attached to it. For test-k3s-3 it drained the node (its replica moved), deleted it, and etcd logged `removed member` for 10.9.0.23:2380, leaving two members; then the VM went. Deployed again, a fresh test-k3s-3 rejoined as the third member.
+  - The network was destroyed, bridges included, and its file, secrets file and kubeconfig deleted.
 
 1.6, live on the test network (2026-12-24), from the workstation (192.168.1.114): `test` with test-router (VM 901), the server test-k3s-1 (904, with `expose: [{port: 6443, from: [192.168.1.114]}]`) and the agents test-k3s-a1 and test-k3s-a2 (905, 906), each with a 20 GB data disk. Checked:
   - `deploy-network` brought up all three nodes `Ready`, with CoreDNS, local-path and metrics-server running; a second run changed only what every deploy changes (the build link and the switch).

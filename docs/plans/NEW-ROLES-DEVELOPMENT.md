@@ -6,7 +6,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
 
 ## Progress
 
-- [ ] M1 k3s, one server and agents (F1, F2, F3, H1, F9)
+- [x] M1 k3s, one server and agents (F1, F2, F3, H1, F9)
   - [x] F1 the cluster model: `CLUSTER_RULES`, `check_clusters`, `host_cluster`, `cluster_addresses`, `cluster` edges ([tests/test_clusters.py](../../tests/test_clusters.py))
   - [x] K1.1 k3s types, schemas and validation ([tests/test_k3s.py](../../tests/test_k3s.py)); the roles refuse to deploy until K1.2 and K1.3
   - [x] F2 ports open only to some sources: `nixos_base_source_firewall`, `tasks_from: source-firewall`, `source_firewall_lines` ([tests/test_source_firewall.py](../../tests/test_source_firewall.py))
@@ -17,13 +17,14 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] K1.4 API access: `playbooks/k3s-kubeconfig.yaml`, `k3s_api_address`, `k3s_kubeconfig`
   - [x] K1.5 docs: the roles' READMEs, `networks/README.md` (Clusters), `secrets/README.md`, `roles/README.md`, the root README and `docs/ARCHITECTURE.md`
   - [x] K1.6 live on the test network: see [K3S.md](K3S.md#progress). Fixed there: node names from the network file, the readiness check's quoting, and a failed switch with new application settings now rolls back
-  - [x] F9 the running host name: `switch.yml` sets the kernel's name from `/etc/hostname` after every switch (NixOS only reads it at boot: no DHCP or cloud-init is involved), and `network_verify` warns about a wrong one ([tests/test_running_hostname.py](../../tests/test_running_hostname.py)). Its live check is done with K2.4's test network, whose nodes are fresh clones
-- [ ] M2 k3s, high availability (F4, F5)
+  - [x] F9 the running host name: `switch.yml` sets the kernel's name from `/etc/hostname` after every switch (NixOS only reads it at boot: no DHCP or cloud-init is involved), and `network_verify` warns about a wrong one ([tests/test_running_hostname.py](../../tests/test_running_hostname.py)). Checked live with K2.4's test network: every fresh clone ran under its own name
+- [x] M2 k3s, high availability (F4, F5)
   - [x] F4 one node at a time: `rolling` in `CLUSTER_RULES` and `rolling` edges, `safe-to-restart.yml` before every switch ([tests/test_clusters.py](../../tests/test_clusters.py))
   - [x] K2.1 joining servers: etcd with more than one server (or `cluster_init`), the first server's tokens, etcd's ports between servers, `safe-to-restart.yml` waiting for the other etcd members, the members checked against the file
   - [x] K2.2 agents keep every server: nothing to build; checked live in K2.4
   - [x] F5 before a node is destroyed: `before-destroy.yml` and the first-node refusal in `destroy-host` ([tests/test_clusters.py](../../tests/test_clusters.py))
   - [x] K2.3 removing k3s nodes: drained and deleted from Kubernetes on the first server (`roles/k3s_common/tasks/before-destroy.yml`)
+  - [x] K2.4 live: rolling deploys, failover with the first server off, the restart refused without quorum, removal and rejoin ([K3S.md](K3S.md#progress))
 - [ ] M3 Jupyter, one hub (F6, F7)
 - [ ] M4 Jupyter, LDAP, limits, connections (F8, H2, H3)
 - [ ] M5 k3s, ingress, registry, images
