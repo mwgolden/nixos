@@ -115,7 +115,7 @@ export function SecretsPage() {
 
       {loading && !hosts && <p className="muted">Loading…</p>}
       {hosts && hosts.length === 0 && (
-        <p>No host has secrets yet. Hosts of types with secrets (gitea, postgres, garage, ldap, nats, monitoring, k3s_server)
+        <p>No host has secrets yet. Hosts of types with secrets (gitea, postgres, garage, ldap, nats, monitoring, k3s_server, jupyter)
           appear here once they're in a network file.</p>
       )}
       {hosts && hosts.length > 0 && (

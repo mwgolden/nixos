@@ -440,6 +440,7 @@ Each host type is a role in [roles/](roles/), with a README that explains its se
 - [ldap](roles/ldap/README.md): lldap, a small LDAP server for user accounts and groups, with a web interface
 - [nats](roles/nats/README.md): NATS messaging server with JetStream persistence on a separate data disk
 - [k3s_server](roles/k3s_server/README.md) and [k3s_agent](roles/k3s_agent/README.md): a k3s Kubernetes cluster. A server runs the control plane and pods, agents run pods for it; `playbooks/k3s-kubeconfig.yaml` fetches its admin kubeconfig. Joining servers, ingress and the gitea registry come with [docs/plans/K3S.md](docs/plans/K3S.md)
+- [jupyter](roles/jupyter/README.md): JupyterHub with JupyterLab, kernels declared in the network file (being built, [docs/plans/JUPYTER.md](docs/plans/JUPYTER.md))
 - [openbao](roles/openbao/README.md): OpenBao secrets manager (an open-source Vault) on a separate data disk, initialized and unsealed by the deploy. It can also be the SSH certificate authority for administrators and hosts, and the TLS root for every network
 - [monitoring](roles/monitoring/README.md): Prometheus and Grafana, with Prometheus as Grafana's data source, on a separate data disk
 - [workstation](roles/workstation/README.md): a headless machine to SSH into, with a non-root user account

@@ -20,7 +20,7 @@ NETWORK_TYPES = ("home", "isolated", "transit")
 # The one host of a transit network (docs/plans/completed/TRANSIT-GATEWAY.md).
 TRANSIT_GATEWAY = "transit_gateway"
 HOST_TYPES = ("webserver", "postgres", "gitea", "garage", "router", "proxy", "ldap", "nats", "openbao", "monitoring", "workstation", "gitea_runner", "transit_gateway",
-              "k3s_server", "k3s_agent")
+              "k3s_server", "k3s_agent", "jupyter")
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 # Hosts on a home network are named under this, directly: <name>.home.arpa
 # (and <alias>.home.arpa), so the home router's DNS needs only one record
@@ -174,7 +174,8 @@ _SCHEMAS = {}
 
 
 # Host types whose data lives on a second disk, which they must have.
-DATA_DISK_TYPES = ("postgres", "gitea", "garage", "nats", "openbao", "monitoring", "k3s_server", "k3s_agent")
+DATA_DISK_TYPES = ("postgres", "gitea", "garage", "nats", "openbao", "monitoring", "k3s_server", "k3s_agent",
+                   "jupyter")
 
 
 def settings_schema(kind):
@@ -1938,6 +1939,51 @@ class _Checker:
                               f"memory_mb is {memory}; a k3s node needs at least 2048 to run its own pods "
                               "and some of yours.")
 
+    def check_jupyter(self, net, hosts):
+        """jupyter hosts (docs/plans/JUPYTER.md): kernels with unique names
+        and package lists, and the hub reached only through the proxy."""
+        for host in hosts:
+            if host.get("type") != "jupyter":
+                continue
+            where = f"host {host.get('name')} (network {net['name']})"
+            settings = _cluster_settings(host)
+            kernels = settings.get("kernels", JUPYTER_DEFAULT_KERNELS)
+            if not isinstance(kernels, list) or not kernels:
+                self.error(where, "settings.kernels must be a list of kernels, each with a name and packages.")
+                kernels = []
+            names = set()
+            for i, kernel in enumerate(kernels):
+                label = f"settings.kernels[{i}]"
+                if not isinstance(kernel, dict):
+                    self.error(where, f"{label} must be a mapping with name and packages.")
+                    continue
+                name = kernel.get("name")
+                if not isinstance(name, str) or not JUPYTER_KERNEL_RE.match(name):
+                    self.error(where, f"{label}.name must be lowercase letters, digits, '-' and '_', starting with "
+                                      f"a letter or digit, not {name!r}.")
+                elif name in names:
+                    self.error(where, f"{label}.name {name} is used by another kernel.")
+                else:
+                    names.add(name)
+                packages = kernel.get("packages")
+                if not isinstance(packages, list):
+                    self.error(where, f"{label}.packages must be a list of python3Packages names (it may be empty).")
+                    continue
+                for package in packages:
+                    if not isinstance(package, str) or not JUPYTER_PACKAGE_RE.match(package):
+                        self.error(where, f"{label}.packages: {package!r} isn't a python3Packages name.")
+                if "pyspark" in packages:
+                    self.warn(where, f"{label}.packages has pyspark: the pin's is newer than its Spark, so a kernel "
+                                     "gets Spark's own through spark: (docs/plans/JUPYTER.md, phase 2).")
+            port = _int(settings.get("port", JUPYTER_DEFAULT_PORT))
+            for entry in host.get("expose") or []:
+                if isinstance(entry, dict) and _int(entry.get("port")) == port:
+                    self.error(where, f"expose: port {port} is the hub's plain HTTP, which carries passwords. "
+                                      "Reach it from outside with an external proxy: route instead.")
+            if not host.get("proxy"):
+                self.warn(where, "it has no proxy: route, and its hub only takes connections from the network's "
+                                 "proxy, so nothing can reach it.")
+
     def check_cluster(self, net, first, nodes):
         """One cluster's rules: zone, release, cluster-wide settings, quorum."""
         rule = CLUSTER_RULES.get(first.get("type"), {})
@@ -2385,6 +2431,7 @@ class _Checker:
                 self.check_transit(net, config)
         for net, config in parsed:
             self.check_k3s(net, self.hosts_by_network.get(net["name"], []))
+            self.check_jupyter(net, self.hosts_by_network.get(net["name"], []))
         for net, where, label, target in self.pending_reach:
             hosts = {h.get("name"): h for h in self.hosts_by_network.get(net["name"], [])}
             other = hosts.get(target)
@@ -3533,7 +3580,7 @@ def _candidate(inventory, ip, bridge, delay, timeout):
 # Host types whose deploys read secrets (roles/host_secrets, from their
 # prepare.yml), so they use their network's secrets store. openbao makes
 # its own; gitea_runner reads its gitea's, which its runner edge covers.
-SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "workstation", "k3s_server")
+SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "workstation", "k3s_server", "jupyter")
 # Edges in host_relations whose target must be up before the host that
 # uses it is deployed. The rest (a proxy's backends, monitoring targets)
 # only describe traffic: either side can be deployed first.
@@ -3672,6 +3719,13 @@ def _use_opening(src, dst, use):
 #                 or None (docs/plans/NEW-ROLES-DEVELOPMENT.md, F4)
 # A type adds itself here with its role; nothing else names cluster types.
 CLUSTER_RULES = {}
+
+# jupyter (docs/plans/JUPYTER.md).
+JUPYTER_DEFAULT_PORT = 8000
+JUPYTER_DEFAULT_KERNELS = [{"name": "python", "display_name": "Python 3",
+                            "packages": ["numpy", "pandas", "matplotlib", "requests"]}]
+JUPYTER_KERNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+JUPYTER_PACKAGE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
 
 # k3s (docs/plans/K3S.md): agents attach to the first server; more servers
 # join it (phase 2), and every server votes in etcd.

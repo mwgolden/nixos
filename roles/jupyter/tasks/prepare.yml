@@ -1,0 +1,40 @@
+# Checks the jupyter host's secrets and settings before anything changes.
+# Runs on localhost from roles/host_deploy. Facts it sets land on the VM's
+# inventory entry, where configure.yml and verify.yml use them.
+
+# From secrets/<network>/<host>.env, or the network's OpenBao host; see
+# roles/host_secrets. The first deploy makes the login.
+- name: Read the local login
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ vm.name }}"
+    host_secrets_missing_hint: "Copy roles/jupyter/env.example there, or leave it out and the deploy makes the login."
+
+- name: Note the local login
+  ansible.builtin.set_fact:
+    jupyter_user: "{{ dotenv_values.JUPYTER_USER | default('') }}"
+    jupyter_password: "{{ dotenv_values.JUPYTER_PASSWORD | default('') }}"
+  no_log: true
+
+- name: Check the local login
+  ansible.builtin.assert:
+    that:
+      - jupyter_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+      - jupyter_user not in ['root', 'admin-ssh', 'operator']
+      - jupyter_password | length >= 12
+      - jupyter_password != 'change-me-to-a-long-random-value'
+    fail_msg: >-
+      In {{ host_secrets_where }}, JUPYTER_USER must be a user name
+      (lowercase letters, digits, '-' and '_') and JUPYTER_PASSWORD at least
+      12 characters. roles/jupyter/env.example shows how to generate one.
+    quiet: true
+  no_log: true
+
+# The type is being built (docs/plans/NEW-ROLES-DEVELOPMENT.md, M3): its
+# network-file side is done, its VM side isn't yet.
+- name: Refuse to deploy until the role is finished
+  ansible.builtin.fail:
+    msg: >-
+      jupyter hosts can be planned in network files, but the role that
+      deploys them isn't finished yet (docs/plans/JUPYTER.md, story 1.2).

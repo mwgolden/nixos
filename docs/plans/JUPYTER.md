@@ -6,7 +6,9 @@ The hub is useful on its own, for Python against the network's postgres, garage,
 
 ## Progress
 
-Not started. Each story is committed and pushed on its own.
+Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress). Each story is committed and pushed on its own.
+
+Done so far: 1.1. The schema takes only what phase 1 builds (`port`, `admins`, kernels' `name`, `display_name` and `packages`); `auth`, `ldap`, `limits` and kernels' `spark` and `connections` come with their stories. Whether `admins` names users that exist is checked by the deploy, which knows the local user's name.
 
 - [ ] Phase 1: one hub, a local user, declared kernels
 - [ ] Phase 2: LDAP login and Spark

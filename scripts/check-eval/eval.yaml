@@ -114,3 +114,13 @@ hosts:
       storage: local-lvm
     settings:
       cluster: k3s-server
+  - name: jupyter
+    type: jupyter
+    vm_id: 9915
+    ip: 10.99.0.23
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+    proxy:
+      - name: notebooks
+        port: 8000

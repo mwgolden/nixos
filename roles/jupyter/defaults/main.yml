@@ -1,0 +1,17 @@
+# Defaults for jupyter hosts (docs/plans/JUPYTER.md). Set any of
+# jupyter_settings_defaults under the host's settings: in its network file.
+
+jupyter_settings_defaults:
+  # Port the hub listens on, for the network's proxy only.
+  port: 8000
+  # More hub admins, besides the local user.
+  admins: []
+  # The kernels every user gets, built from the pin's python3Packages.
+  kernels:
+    - name: python
+      display_name: Python 3
+      packages: [numpy, pandas, matplotlib, requests]
+
+jupyter_settings: "{{ jupyter_settings_defaults | combine(vm.settings) }}"
+
+data_disk_device: "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_jupyter-data"

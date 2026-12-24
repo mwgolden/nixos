@@ -1,0 +1,6 @@
+# Checks the hub once it's deployed. Runs on localhost from
+# roles/host_deploy. Filled in by docs/plans/JUPYTER.md, story 1.2.
+
+- name: Note what isn't checked yet
+  ansible.builtin.debug:
+    msg: "jupyter's checks come with docs/plans/JUPYTER.md, story 1.2."
