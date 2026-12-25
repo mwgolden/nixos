@@ -62,6 +62,9 @@ def spark_node(inventory, hid):
                     bind_address (Spark's: loopback behind Caddy), health
                     (the switch's check), conf_dir (what the server reads),
                     url (what clients connect to)}
+      s3            {} or the cluster's S3 storage, from the master's s3:
+                    {endpoint (URL), bucket, region, path_style, host (the
+                    host offering s3, or ""), network (its network, or "")}
       driver        {} or the ports of the applications run here: a driver
                     host's, or the master's driver: block's
                     {driver_port, block_manager_port, ui_port, max_apps}
@@ -160,6 +163,26 @@ def spark_node(inventory, hid):
         conf["spark.connect.grpc.binding.address"] = bind
         conf["spark.connect.grpc.binding.port"] = port
 
+    # S3 (phase 3), the master's for the whole cluster: from the host's
+    # contract (s3), or an endpoint as written.
+    s3 = {}
+    wanted = master_settings.get("s3") if isinstance(master_settings.get("s3"), dict) else {}
+    if wanted:
+        region = wanted.get("region") or ""
+        if wanted.get("host"):
+            target = nc.service_target(inventory, master["id"], wanted["host"])
+            e = nc.service_endpoint(inventory, target, "s3", hid)
+            # By name with TLS, which the certificate covers; by address
+            # without, which needs no DNS across networks.
+            url = f"https://{e['name']}:{e['port']}" if e["tls"] == "pki" else f"http://{e['address']}:{e['port']}"
+            region = region or e["extras"].get("region") or ""
+            network = hosts[target]["network"]["name"]
+        else:
+            url, network = str(wanted["endpoint"]).rstrip("/"), ""
+        s3 = {"endpoint": url, "bucket": str(wanted["bucket"]), "region": region or "us-east-1",
+              "path_style": wanted.get("path_style", True) is not False, "host": wanted.get("host") or "",
+              "network": network}
+
     environment = {}
     if kind == "master":
         environment = {"SPARK_MASTER_PORT": str(master_port), "SPARK_MASTER_WEBUI_PORT": str(settings["ui_port"])}
@@ -221,6 +244,7 @@ def spark_node(inventory, hid):
         "reverse_proxy_url": reverse_proxy_url,
         "driver": driver,
         "connect": connect,
+        "s3": s3,
         "settings": conf,
         "environment": environment,
         "open_ports": open_ports,

@@ -606,5 +606,71 @@ class Reaching(Base):
         self.assertTrue({7100, 7103, 15002} <= nc._known_ports(self.host("batch"), hosts))
 
 
+
+class S3(Base):
+    """A master's s3: (docs/plans/SPARK.md, 3.1)."""
+
+    def home_cluster(self, s3, worker_reach=None):
+        self.add("spark", "spark_master", 940, "192.168.1.40", network="home", settings={"s3": s3})
+        self.add("spark-w1", "spark_worker", 941, "192.168.1.41", network="home",
+                 settings={"cluster": "spark"}, **({"reach": worker_reach} if worker_reach else {}))
+
+    def node(self, hid):
+        return spark_filter.spark_node(nc.network_config_inventory(self.configs), hid)
+
+    def test_a_garage_by_name(self):
+        garage = next(h["name"] for h in self.configs["home"]["hosts"] if h["type"] == "garage")
+        self.home_cluster({"host": garage, "bucket": "spark"})
+        self.assertEqual(self.errors(), [])
+        s3 = self.node("home.spark-w1")["s3"]
+        self.assertEqual((s3["endpoint"], s3["bucket"], s3["region"], s3["path_style"], s3["network"]),
+                         ("http://192.168.1.15:3900", "spark", "garage", True, "home"))
+        inv = nc.network_config_inventory(self.configs)
+        self.assertIn(("home.spark", f"home.{garage}", 3900),
+                      {(e["from"], e["to"], e["port"]) for e in nc.host_relations(inv) if e["source"] == "service"})
+
+    def test_an_endpoint(self):
+        self.home_cluster({"endpoint": "https://s3.example.com/", "bucket": "spark", "region": "eu-west-1",
+                           "path_style": False})
+        self.assertEqual(self.errors(), [])
+        s3 = self.node("home.spark")["s3"]
+        self.assertEqual((s3["endpoint"], s3["region"], s3["path_style"], s3["host"]),
+                         ("https://s3.example.com", "eu-west-1", False, ""))
+
+    def test_one_of_host_or_endpoint(self):
+        self.home_cluster({"bucket": "spark"})
+        self.assertError("settings.s3 needs one of host")
+        self.setUp()
+        self.home_cluster({"host": "garage", "endpoint": "https://x", "bucket": "spark"})
+        self.assertError("settings.s3 needs one of host")
+
+    def test_a_bucket_name(self):
+        self.home_cluster({"endpoint": "https://s3.example.com", "bucket": "Spark_Data"})
+        self.assertError("settings.s3.bucket must be a bucket name")
+
+    def test_an_endpoint_url(self):
+        self.home_cluster({"endpoint": "s3.example.com/x", "bucket": "spark"})
+        self.assertError("settings.s3.endpoint must be an http:// or https:// URL with no path")
+
+    def test_a_host_that_offers_s3(self):
+        self.home_cluster({"host": "webserver", "bucket": "spark"})
+        found = self.errors()
+        self.assertTrue(any("settings.s3.host is 'webserver'" in e and "doesn't offer s3" in e for e in found), found)
+
+    def test_only_the_master(self):
+        self.cluster(worker={"s3": {"endpoint": "https://s3.example.com", "bucket": "spark"}})
+        self.assertError("settings.s3 is set for the whole cluster on its first node, spark")
+
+    def test_every_node_reaches_a_garage_elsewhere(self):
+        self.add("spark", "spark_master", 940, "10.1.0.40",
+                 settings={"s3": {"host": "home.garage", "bucket": "spark"}},
+                 reach=[{"host": "home.garage", "port": 3900}])
+        self.add("spark-w1", "spark_worker", 941, "10.1.0.41", settings={"cluster": "spark"})
+        self.assertWarning("its Spark cluster's storage is home.garage (its master spark's settings.s3), and its "
+                           "executors read and write there too. Add {host: home.garage, port: 3900} to its reach:")
+        self.host("spark-w1")["reach"] = [{"host": "home.garage", "port": 3900}]
+        self.assertNoWarning("its Spark cluster's storage is home.garage")
+
+
 if __name__ == "__main__":
     unittest.main()

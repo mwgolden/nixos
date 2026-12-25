@@ -41,6 +41,28 @@ With a `driver:` block, applications run on the master too, as on a [spark_drive
 
 Port 7077 is open only to the cluster's workers and drivers (by source address); the UI is open to the network.
 
+## S3 storage
+
+`s3:` gives the whole cluster S3 storage, for `s3a://<bucket>/` in jobs (being built: the connector comes with docs/plans/SPARK.md story 3.2):
+
+```yaml
+    settings:
+      s3: {host: garage, bucket: spark}                 # a host that offers s3, or <network>.<host>
+      # s3: {endpoint: https://s3.example.com, bucket: spark, region: eu-west-1, path_style: false}
+```
+
+With `host:`, the endpoint, port and TLS come from that host's contract (a garage's `s3`), and its region unless `region` is set; the master uses it (deploys after it, and gets the usual `reach:` hint across networks). Every worker and driver reads and writes there too, so on another network each needs the same `reach:` entry, which validation names. `path_style` is on by default, as Garage needs.
+
+The access key is never made by the deploy (decision 9): make one on the S3 server, allow it on the bucket, and put it in the master's secrets as `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`. On a garage host:
+
+```sh
+sudo garage key create spark
+sudo garage bucket create spark
+sudo garage bucket allow --read --write spark --key spark
+```
+
+The master's deploy stops until both keys are there, and says where to put them; workers and drivers read them from the master.
+
 ## Application settings
 
 Keys of `spark-defaults.conf`, flat, in `app-settings/<network>/<host>.yaml` ([app-settings.yml](app-settings.yml)). On the master, `spark.deploy.defaultCores` shares the cores out between applications; `spark.deploy.*` and the executors' defaults are what people tune here. The keys the role works out are refused: addresses, every `spark.*.port`, `spark.port.maxRetries`, authentication and encryption, the reverse proxy, the REST server, `spark.local.dir`, PySpark's Python, and the shuffle service (`settings.shuffle_service`).

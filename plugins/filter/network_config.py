@@ -2061,6 +2061,9 @@ class _Checker:
                                          "for the system and the worker itself, or the executors are killed.")
             if kind != "spark_master" or settings.get("join") is not None:
                 continue
+            if "s3" in settings:
+                self.check_spark_s3(where, settings["s3"])
+                self.check_spark_s3_reach(net, host, hosts)
             name = host.get("name")
             members = [h for h in hosts if _cluster_settings(h).get("cluster") == name]
             workers = [h for h in members if h.get("type") == "spark_worker"]
@@ -2082,6 +2085,47 @@ class _Checker:
                                  "and never ends), and the first application to "
                                  "start takes every core while the others wait. Set spark.deploy.defaultCores in "
                                  f"{name}'s application settings, or spark.cores.max in each driver's ({names}).")
+
+    def check_spark_s3(self, where, s3):
+        """A master's s3: (docs/plans/SPARK.md, 3.1): a host that offers s3
+        (check_services checks that), or an endpoint; and a bucket."""
+        if not isinstance(s3, dict):
+            self.error(where, "settings.s3 must be a mapping: {host, bucket} or {endpoint, bucket}.")
+            return
+        if ("host" in s3) == ("endpoint" in s3):
+            self.error(where, "settings.s3 needs one of host (a host that offers s3, such as a garage) or endpoint "
+                              "(an S3 URL), not both or neither.")
+        if "endpoint" in s3 and not (isinstance(s3["endpoint"], str) and SPARK_S3_ENDPOINT_RE.match(s3["endpoint"])):
+            self.error(where, f"settings.s3.endpoint must be an http:// or https:// URL with no path, not "
+                              f"{s3['endpoint']!r}.")
+        bucket = s3.get("bucket")
+        if not (isinstance(bucket, str) and SPARK_S3_BUCKET_RE.match(bucket)):
+            self.error(where, f"settings.s3.bucket must be a bucket name (3 to 63 lowercase letters, digits, '.' "
+                              f"and '-'), not {bucket!r}.")
+
+    def check_spark_s3_reach(self, net, master, hosts):
+        """Every host of the cluster reads and writes S3, not only the
+        master: with s3.host on another network, each needs a reach: entry
+        for it (the master's own use is checked like any service's)."""
+        s3 = master["settings"]["s3"]
+        ref = s3.get("host") if isinstance(s3, dict) else None
+        if not isinstance(ref, str) or "." not in ref:
+            return
+        network, _, name = ref.rpartition(".")
+        target = next((h for h in self.hosts_by_network.get(network, []) if h.get("name") == name), None)
+        offer = type_offers((target or {}).get("type")).get("s3")
+        if target is None or offer is None or network == net["name"]:
+            return
+        port = _int(_setting(target, offer["port"])) if offer.get("port") else None
+        for node in hosts:
+            if node is master or _cluster_settings(node).get("cluster") != master.get("name"):
+                continue
+            if not any(isinstance(e, dict) and e.get("host") == ref and _int(e.get("port")) == port
+                       for e in node.get("reach") or []):
+                self.warn(f"host {node.get('name')} (network {net['name']})",
+                          f"its Spark cluster's storage is {ref} (its master {master.get('name')}'s settings.s3), "
+                          f"and its executors read and write there too. Add {{host: {ref}, port: {port}}} to its "
+                          "reach:, as on the master.")
 
     def check_spark_connect(self, net, where, host, master, hosts):
         """A driver host's Spark Connect server (docs/plans/SPARK.md, 2.1):
@@ -4072,6 +4116,9 @@ SPARK_MEMORY_RE = re.compile(r"^[1-9][0-9]*[mMgG]$")
 # Spark Connect (phase 2), on a driver host: one gRPC port for clients the
 # project doesn't manage. Only Spark 4.0's package ships its server.
 SPARK_CONNECT_DEFAULT_PORT = 15002
+# S3 (phase 3): a bucket name as S3 takes it.
+SPARK_S3_BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+SPARK_S3_ENDPOINT_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$")
 SPARK_CONNECT_VERSIONS = ("4.0",)
 
 
@@ -4330,7 +4377,18 @@ def _k3s_uses(host):
     return []
 
 
-SERVICE_USES = {"jupyter": _jupyter_uses, "k3s_server": _k3s_uses}
+# A Spark master's s3: (docs/plans/SPARK.md, decision 8): the cluster
+# reads and writes there, so the master, its workers and drivers use it;
+# the edge is the master's, which the others follow.
+def _spark_master_uses(host):
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    s3 = settings.get("s3") if isinstance(settings.get("s3"), dict) else {}
+    if s3.get("host"):
+        return [{"ref": s3["host"], "service": "s3", "setting": "s3.host", "why": "its Spark cluster's storage"}]
+    return []
+
+
+SERVICE_USES = {"jupyter": _jupyter_uses, "k3s_server": _k3s_uses, "spark_master": _spark_master_uses}
 
 
 def _service_target(network, ref, hosts_by_id):

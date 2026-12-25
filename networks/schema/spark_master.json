@@ -65,6 +65,33 @@
         }
       }
     },
+    "s3": {
+      "type": "object",
+      "description": "S3 storage for the whole cluster, through Hadoop's S3A (s3a://<bucket>/...). host: a host that offers s3, such as a garage (a bare name, or <network>.<host>), or endpoint: any S3 URL. The access key is put in this host's secrets by hand (S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY); workers and drivers read it.",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "A host that offers s3, by its name, or <network>.<host> on another network. Its endpoint, port and TLS come from its contract."
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "Instead of host: an S3 endpoint URL, such as https://s3.example.com."
+        },
+        "bucket": {
+          "type": "string",
+          "description": "The bucket the cluster uses; s3a://<bucket>/ in jobs. Make it, and allow the key on it, by hand."
+        },
+        "region": {
+          "type": "string",
+          "description": "The S3 region. Not set: the host's own (a garage's s3_region), else us-east-1."
+        },
+        "path_style": {
+          "type": "boolean",
+          "description": "Path-style requests (endpoint/bucket/key), as Garage and most self-hosted S3 servers need.",
+          "default": true
+        }
+      }
+    },
     "driver": {
       "type": "object",
       "description": "Run applications on the master itself too, as a driver host does: pyspark and spark-submit, with these ports. Leave it out for a master that only manages.",
