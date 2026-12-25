@@ -2,7 +2,7 @@
 
 A NixOS VM running [RabbitMQ](https://www.rabbitmq.com/) 4: an AMQP message broker, with its metadata, quorum queues and streams on a data disk, the management UI, and Prometheus metrics.
 
-**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). A single node deploys, with application settings; clusters, declared users and plugins come with the plan's later stories.
+**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phase 1 is checked live in story 1.5. A single node deploys, with application settings; clusters, declared users and plugins come with the plan's later stories.
 
 ```yaml
 hosts:
@@ -45,6 +45,35 @@ The deploy waits for the node to be running, checks its listeners and the applic
 
 ```sh
 sudo rabbitmqctl list_queues       # on the VM, as root: the environment names the node
+```
+
+## Connecting
+
+With the application login (`RABBITMQ_USER`, `RABBITMQ_PASSWORD` in the host's secrets), from Python with [pika](https://pika.readthedocs.io/):
+
+```python
+import pika, ssl
+# Plain, on a network without a PKI (or one you trust):
+params = pika.URLParameters("amqp://app:<password>@10.1.0.50:5672/%2F")
+# AMQPS, with the network's root CA:
+context = ssl.create_default_context(cafile="nixlab-root.crt")
+params = pika.ConnectionParameters("mq-1.lab.home.arpa", 5671, "/",
+                                   pika.PlainCredentials("app", "<password>"),
+                                   ssl_options=pika.SSLOptions(context, "mq-1.lab.home.arpa"))
+channel = pika.BlockingConnection(params).channel()
+channel.queue_declare("jobs", durable=True, arguments={"x-queue-type": "quorum"})
+```
+
+The management UI, with the admin login, is best reached through the network's proxy: `proxy: [{name: rabbit, port: 15672}]` gives `https://rabbit.<domain>`. Where the network has a PKI it serves HTTPS itself. Other networks reach AMQPS through `reach:` (or `expose:` from home); plain AMQP leaving the network is warned about.
+
+## Monitoring
+
+Prometheus's plugin is on by default, on `prometheus.port` without a login. A monitoring host scrapes it like any target, and Grafana's RabbitMQ dashboards read its metrics:
+
+```yaml
+    settings:
+      scrape:
+        - {job: rabbitmq, targets: ["mq-1:15692"]}
 ```
 
 ## Application settings
