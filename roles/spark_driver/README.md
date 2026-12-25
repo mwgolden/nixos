@@ -58,6 +58,27 @@ The deploy runs a small job as the `spark` user (`spark.range(1000).count()`, on
 
 The token is the host's own `SPARK_CONNECT_TOKEN` ([env.example](env.example)), made by its first deploy. It reaches the server in `/run/spark-connect/spark-defaults.conf`, the client configuration with the token added, readable by the `spark` user only. The switch's health check is the server's port, so application settings that stop it are rolled back. Other hosts learn how to reach it from [offers.yml](offers.yml) (`spark-connect`: port, TLS, the token, and the cluster's Spark `version`, which a client's PySpark must match).
 
+### Reaching it from elsewhere
+
+The Connect port is open to the network. From further away, the usual ways in work, and validation checks them:
+
+- **A port forward**, `expose: [{port: 15002, from: [<the clients>]}]` on the driver host, then redeploy the router. Validation warns when there's no `from:`, more strongly with `auth: none`. A classic driver (no `connect:`) can't be exposed: executors connect back to it on many ports.
+- **Another network across a transit gateway, or home reaching an isolated network**: the client's host gets a `reach:` entry for the driver host's Connect port, as for any service.
+- **A Connect driver in the DMZ** (allowed only with `connect:`; a classic driver shares its master's zone) still drives the cluster on the LAN, through the router: it needs a `reach:` entry for the master's port and for each of every worker's executor ports. Validation's warning lists the entries to add.
+
+```yaml
+  - name: spark-connect
+    type: spark_driver
+    zone: dmz
+    settings: {cluster: spark, connect: {port: 15002}}
+    expose:
+      - {port: 15002, from: [192.168.1.50]}
+    reach:                                  # what validation's warning lists
+      - {host: spark, port: 7077}
+      - {host: spark-w1, port: 7079}
+      # ... one per executor port of each worker
+```
+
 ## Application settings
 
 Keys of `spark-defaults.conf`, flat, in `app-settings/<network>/<host>.yaml` ([app-settings.yml](app-settings.yml)), for the applications run here and their executors: `spark.cores.max`, `spark.executor.memory`, `spark.executor.cores`, `spark.sql.*`. The same keys as on the master are refused. A bad value only shows when an application runs, which the deploy's job does.

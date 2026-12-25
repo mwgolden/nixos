@@ -512,5 +512,67 @@ class Connect(Base):
         self.assertEqual((e["tls"], e["login"]["kind"]), ("none", "none"))
 
 
+
+class Reaching(Base):
+    """Spark Connect from elsewhere (docs/plans/SPARK.md, 2.2)."""
+
+    def test_a_classic_driver_isnt_exposed(self):
+        self.cluster()
+        self.host("batch")["expose"] = [{"port": 7100, "from": ["192.168.1.50"]}]
+        self.assertError("expose: forwards a port of a classic Spark driver")
+
+    def test_connect_exposed_with_from(self):
+        self.cluster(driver={"connect": {}})
+        self.host("batch")["expose"] = [{"port": 15002, "from": ["192.168.1.50"]}]
+        self.assertEqual(self.errors(), [])
+        self.assertNoWarning("Spark Connect server, is forwarded without from:")
+
+    def test_connect_exposed_without_from(self):
+        self.cluster(driver={"connect": {}})
+        self.host("batch")["expose"] = [{"port": 15002}]
+        self.assertWarning("port 15002, its Spark Connect server, is forwarded without from:, so anything that "
+                           "reaches the router can try it, and with connect.auth none, run jobs on the cluster")
+
+    def dmz(self, reach=None):
+        self.configs["lab"]["network"]["dmz"] = dict(DMZ)
+        self.cluster(worker={"max_executors": 2}, driver={"connect": {}})
+        self.host("batch").update(zone="dmz", ip="10.1.1.42")
+        if reach is not None:
+            self.host("batch")["reach"] = reach
+
+    def test_a_dmz_connect_driver(self):
+        self.dmz()
+        self.assertEqual(self.errors(), [])
+        self.assertWarning("Add to its reach: {host: spark, port: 7077}, {host: spark-w1, port: 7079}, "
+                           "{host: spark-w1, port: 7080}.")
+
+    def test_a_dmz_connect_driver_with_its_reach(self):
+        self.dmz([{"host": "spark", "port": 7077}, {"host": "spark-w1", "port": 7079},
+                  {"host": "spark-w1", "port": 7080}])
+        self.assertEqual(self.errors(), [])
+        found = self.warnings()
+        self.assertFalse([w for w in found if "batch" in w], found)
+
+    def test_reach_to_a_connect_server_on_another_network(self):
+        # From home: a host ID in reach: on an isolated network is its
+        # upstream; here a home host's port forward. A lab host reaching a
+        # home Connect server knows its port.
+        self.add("spark", "spark_master", 940, "192.168.1.40", network="home")
+        self.add("spark-w1", "spark_worker", 941, "192.168.1.41", network="home", settings={"cluster": "spark"})
+        self.add("batch", "spark_driver", 942, "192.168.1.42", network="home",
+                 settings={"cluster": "spark", "connect": {"auth": "none"}})
+        lab_host = next(h for h in self.configs["lab"]["hosts"] if h["type"] != "router")
+        lab_host["reach"] = [{"host": "home.batch", "port": 15002}]
+        self.assertEqual(self.errors(), [])
+        found = self.warnings()
+        self.assertFalse([w for w in found if "home.batch" in w and "isn't one" in w], found)
+
+    def test_known_ports(self):
+        self.cluster(master={"executor_port": 7300}, driver={"connect": {}})
+        hosts = self.configs["lab"]["hosts"]
+        self.assertTrue({7300, 7301, 7302, 7303, 7078, 8081} <= nc._known_ports(self.host("spark-w1"), hosts))
+        self.assertTrue({7100, 7103, 15002} <= nc._known_ports(self.host("batch"), hosts))
+
+
 if __name__ == "__main__":
     unittest.main()

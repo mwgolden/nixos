@@ -691,6 +691,12 @@ def _known_ports(host, hosts):
     # A webserver's nginx is on 80, with no setting for it.
     if host.get("type") == "webserver":
         ports.add(80)
+    # A Spark host's ranges, a worker's from its master's settings.
+    if host.get("type") in SPARK_DEFAULTS:
+        master = next((h for h in hosts if isinstance(h, dict) and h.get("name") == settings.get("cluster")), None)
+        for _, first, last in spark_port_ranges(host, master):
+            if first is not None and last is not None:
+                ports |= set(range(first, last + 1))
     return ports
 
 
@@ -2036,7 +2042,13 @@ class _Checker:
                                           "more executors or applications, so their ranges mustn't meet.")
             settings = _cluster_settings(host)
             if kind == "spark_driver" and isinstance(settings.get("connect"), dict):
-                self.check_spark_connect(net, where, host, by_name.get(settings.get("cluster")))
+                self.check_spark_connect(net, where, host, by_name.get(settings.get("cluster")), hosts)
+            elif kind == "spark_driver" and host.get("expose"):
+                # Executors connect back to a classic driver on many ports:
+                # only a Connect server, on one port, is for outside clients.
+                self.error(where, "expose: forwards a port of a classic Spark driver, but its applications' executors "
+                                  "connect back to it on many ports, which a client outside the network can't take. "
+                                  "Give it settings.connect, a Spark Connect server, and expose that port instead.")
             if kind == "spark_worker" and "memory" in settings:
                 memory = str(settings["memory"])
                 if not SPARK_MEMORY_RE.match(memory):
@@ -2067,7 +2079,7 @@ class _Checker:
                                  "start takes every core while the others wait. Set spark.deploy.defaultCores in "
                                  f"{name}'s application settings, or spark.cores.max in each driver's ({names}).")
 
-    def check_spark_connect(self, net, where, host, master):
+    def check_spark_connect(self, net, where, host, master, hosts):
         """A driver host's Spark Connect server (docs/plans/SPARK.md, 2.1):
         a version that ships it, and TLS for a token."""
         version = str(_cluster_settings(master or {}).get("version", SPARK_DEFAULTS["spark_master"]["version"]))
@@ -2083,6 +2095,34 @@ class _Checker:
             self.error(where, "settings.connect.auth is token, but PySpark only sends a token over TLS, and network "
                               f"{net['name']} has no OpenBao PKI to give this host a certificate. Use auth: none, "
                               "and limit who reaches the port, or give the network a PKI.")
+        port = _int(_cluster_settings(host)["connect"].get("port", SPARK_CONNECT_DEFAULT_PORT))
+        for entry in host.get("expose") or []:
+            if isinstance(entry, dict) and _int(entry.get("port")) == port and not entry.get("from"):
+                self.warn(where, f"port {port}, its Spark Connect server, is forwarded without from:, so anything "
+                                 "that reaches the router can try it" +
+                                 (", and with connect.auth none, run jobs on the cluster" if spark_connect_auth(
+                                     host, pki["provider"]) == "none" else "") +
+                                 ". Limit it to the machines that use it.")
+        # A Connect driver in the DMZ still drives the cluster on the LAN:
+        # it reaches the master and each worker's executors through its
+        # router, which needs a reach: entry for each port.
+        if master is None or host.get("zone", "lan") == master.get("zone", "lan"):
+            return
+        needed = [(master.get("name"), _int(_cluster_settings(master).get("port", SPARK_DEFAULTS["spark_master"]["port"])))]
+        for worker in hosts:
+            if worker.get("type") == "spark_worker" and _cluster_settings(worker).get("cluster") == master.get("name"):
+                for what, first, last in spark_port_ranges(worker, master):
+                    if what == "max_executors":
+                        needed += [(worker.get("name"), p) for p in range(first, last + 1)]
+        have = {(e.get("host"), _int(e.get("port"))) for e in host.get("reach") or []
+                if isinstance(e, dict) and e.get("proto", "tcp") == "tcp"}
+        missing = [(h, p) for h, p in needed if (h, p) not in have]
+        if missing:
+            listed = ", ".join(f"{{host: {h}, port: {p}}}" for h, p in missing)
+            self.warn(where, f"its Spark Connect server is in zone {host.get('zone', 'lan')}, and its cluster's master "
+                             f"{master.get('name')} in {master.get('zone', 'lan')}: it reaches the master and each "
+                             "worker's executors through the router, so its jobs hang without a reach: entry for "
+                             f"each. Add to its reach: {listed}.")
 
     def check_jupyter(self, net, hosts):
         """jupyter hosts (docs/plans/JUPYTER.md): kernels with unique names
@@ -3950,6 +3990,9 @@ def _use_opening(src, dst, use):
 #                 its k3s cluster"
 #   port          (setting, default) on the first node that the edge names,
 #                 or None
+#   member_uses   {member type: (member types, why)}: members that use the
+#                 cluster's other members, such as a Spark driver its
+#                 workers; edges that don't order deploys
 #   rolling       whose deploys go one at a time, each after the one before
 #                 it, so a deploy never restarts two at once: "peers" (the
 #                 first node and those that join it), "all" (members too),
@@ -4040,7 +4083,7 @@ def _spark_same_zone(node):
     # A Connect driver (phase 2) is reached over one port and nothing
     # connects back to it, so it may sit in the DMZ; the rest talk to each
     # other both ways on many ports.
-    return not (node.get("type") == "spark_driver" and _cluster_settings(node).get("connect"))
+    return not (node.get("type") == "spark_driver" and isinstance(_cluster_settings(node).get("connect"), dict))
 
 
 CLUSTER_RULES["spark_master"] = {
@@ -4048,6 +4091,8 @@ CLUSTER_RULES["spark_master"] = {
     "cluster_wide": ("manager", "version", "s3", "executor_port", "shuffle_service"),
     "same_zone": _spark_same_zone,
     "why": "its Spark cluster's master",
+    # A driver's executors run on the workers, and it fetches their blocks.
+    "member_uses": {"spark_driver": (("spark_worker",), "runs its executors there")},
     "port": ("port", SPARK_DEFAULTS["spark_master"]["port"]),
 }
 
@@ -4409,6 +4454,11 @@ def host_relations(inventory):
                 before = chain[chain.index(hid) - 1]
                 add(hid, before, "rolling", f"restarts after {hosts[before]['name']}",
                     f"{file}: host {h['name']}, its cluster's nodes go one at a time")
+            # Members that use other members, without waiting for them.
+            kinds, why = (rule.get("member_uses") or {}).get(h["type"], ((), ""))
+            for other in cluster["members"]:
+                if hosts[other]["type"] in kinds:
+                    add(hid, other, "cluster", why, f"{file}: host {h['name']}, settings.cluster", order=False)
         for use in (SERVICE_USES.get(h["type"]) or (lambda _h: []))(h):
             target = _service_target(net["name"], use["ref"], hosts)
             if target and offering(hosts[target]["type"], use["service"] or _only_service(hosts[target]["type"])):
