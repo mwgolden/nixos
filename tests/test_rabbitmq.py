@@ -308,6 +308,57 @@ class Rolling(Base):
         self.assertEqual(step["block"][0]["ansible.builtin.command"]["cmd"], "rabbitmqctl -q enable_feature_flag all")
 
 
+class Removal(Base):
+    """2.3: destroy-host takes a joining node out of its cluster first."""
+
+    def tasks(self):
+        return Rolling.tasks(self, "before-destroy.yml")
+
+    def steps(self):
+        return next(t for t in self.tasks() if "block" in t)
+
+    def test_the_order(self):
+        names = [t["name"] for t in self.steps()["block"]]
+        order = [next(i for i, n in enumerate(names) if n.startswith(prefix))
+                 for prefix in ("Refuse to leave a cluster of two", "Look for", "Remove {{ vm.name }}'s replicas from the quorum",
+                                "Remove {{ vm.name }}'s replicas from the streams", "Stop RabbitMQ", "Have the first node forget")]
+        self.assertEqual(order, sorted(order))
+
+    def test_where_each_runs(self):
+        cmds = {t["ansible.builtin.command"]["cmd"].split(" {{")[0]: t.get("delegate_to")
+                for t in self.steps()["block"] if "ansible.builtin.command" in t}
+        first = "{{ rabbitmq_destroy_cluster.first }}"
+        self.assertEqual(cmds, {"rabbitmqctl -q cluster_status --formatter json": first,
+                                "rabbitmq-queues -q shrink": first, "rabbitmq-streams -q shrink": first,
+                                "rabbitmqctl -q stop_app": "{{ vm.id }}",
+                                "rabbitmqctl -q forget_cluster_node": first})
+        stop = next(t for t in self.steps()["block"] if t["name"].startswith("Stop RabbitMQ"))
+        # A VM that's off is stopped already.
+        self.assertTrue(stop["ignore_unreachable"])
+        self.assertFalse(stop["failed_when"])
+
+    def test_not_the_first_node(self):
+        self.assertEqual(self.steps()["when"], "rabbitmq_destroy_cluster.first != vm.id")
+        note = self.tasks()[0]["ansible.builtin.set_fact"]["rabbitmq_destroy_cluster"]
+        self.assertIn("or {'first': vm.id, 'nodes': [vm.id]}", note)
+
+    def test_two_nodes_left_only_forced(self):
+        refuse = self.steps()["block"][0]
+        self.assertEqual(refuse["ansible.builtin.assert"]["that"], ["rabbitmq_destroy_cluster.nodes | length != 3"])
+        self.assertEqual(refuse["when"], "not (force | default(false) | bool)")
+        self.assertIn("-e force=true", refuse["ansible.builtin.assert"]["fail_msg"])
+
+    def test_the_cluster(self):
+        Cluster.three(self)
+        inv = nc.network_config_inventory(self.configs)
+        self.assertEqual(nc.host_cluster(inv, "lab.mq-3")["nodes"], ["lab.mq-1", "lab.mq-2", "lab.mq-3"])
+        self.setUp()
+        self.add()
+        # A node alone is its own first node: nothing to take out.
+        alone = nc.host_cluster(nc.network_config_inventory(self.configs), "lab.mq-1")
+        self.assertEqual((alone["first"], alone["nodes"]), ("lab.mq-1", ["lab.mq-1"]))
+
+
 class ProxyRoute(Base):
     """The management UI on HTTPS behind the network's proxy (found live in
     1.5): the route's backend is TLS, checked against the node's name."""

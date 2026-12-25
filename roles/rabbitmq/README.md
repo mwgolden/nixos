@@ -2,7 +2,7 @@
 
 A NixOS VM running [RabbitMQ](https://www.rabbitmq.com/) 4: an AMQP message broker, with its metadata, quorum queues and streams on a data disk, the management UI, and Prometheus metrics.
 
-**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phase 1 was checked live. Single nodes and clusters deploy, one node at a time, with application settings; removing nodes, declared users and plugins come with the plan's later stories.
+**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phase 1 was checked live. Single nodes and clusters deploy, one node at a time, with application settings, and `destroy-host` takes a node out of its cluster; declared users and plugins come with the plan's later stories.
 
 ```yaml
 hosts:
@@ -65,6 +65,16 @@ Quorum queues and streams need a majority, so validation warns about a cluster o
 
 `deploy-network` deploys a cluster's nodes one at a time, the first node first, then the others in file order, so it never restarts two at once. Before each switch (`tasks/safe-to-restart.yml`), a node waits up to 5 minutes until every node that has joined is running, and then until `rabbitmq-queues check_if_node_is_quorum_critical` passes: no quorum queue or stream would lose its majority without it. A node that doesn't get there stops its deploy and says why. `-e force=true` skips the wait. A node alone, or not running yet, doesn't wait.
 
+### Removing a node
+
+`destroy-host` on a joining node takes it out of its cluster before deleting the VM (`tasks/before-destroy.yml`). From the first node, it removes the node's replicas from every quorum queue and stream (`rabbitmq-queues shrink`, `rabbitmq-streams shrink`); it stops RabbitMQ on the node if the VM answers; and then the first node forgets it (`rabbitmqctl forget_cluster_node`). Take its entry out of the network file afterwards. A node that's down is taken out the same way, and a node already forgotten is left alone. If a step fails, nothing is deleted.
+
+It refuses:
+- the first node while others join it, since they name it;
+- a removal that leaves two nodes, which can't lose either.
+
+`-e force=true` does either anyway. Destroying the first node takes nothing out of the cluster, and its file must then name a new first node.
+
 ### Moving to a new release
 
 A cluster's nodes are on one template release, so a move changes every node's `template:` in the file, then moves them one at a time (`move-template.yaml`), each waiting as above. RabbitMQ runs nodes one minor version apart while that goes on, and keeps the new version's features off until every node has them. Once all the file's nodes run, on one version, the deploy turns on the stable feature flags that are off (`rabbitmqctl enable_feature_flag all`) and says which. Feature flags can't be turned off, so a cluster can't go back to the old release after that; a one-node move does the same.
@@ -124,4 +134,4 @@ Made by the first deploy ([env.example](env.example)): `RABBITMQ_ERLANG_COOKIE` 
 | `templates/rabbitmq.nix.j2` | RabbitMQ, from the `rabbitmq_node` filter ([plugins/filter/rabbitmq.py](../../plugins/filter/rabbitmq.py)) |
 | `secrets.yaml`, `env.example` | Its secrets |
 | `app-settings.yml`, `app-settings-keys.<release>.json` | How it takes application settings, and the keys each release knows |
-| `tasks/` | prepare, configure, verify, ports; `safe-to-restart.yml`, the wait before a cluster's node restarts |
+| `tasks/` | prepare, configure, verify, ports; `safe-to-restart.yml`, the wait before a cluster's node restarts; `before-destroy.yml`, taking a node out before `destroy-host` deletes it |
