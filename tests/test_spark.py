@@ -487,7 +487,7 @@ class Connect(Base):
         self.cluster(driver={"connect": {}})
         text = Template.render(self, "lab.batch").replace("{{ nixos_base_tls_dir }}", "")
         for line in ("systemd.services.spark-connect = {", 'ExecStart = "${package}/sbin/start-connect-server.sh";',
-                     'SPARK_CONF_DIR = "/run/spark-connect";', 'virtualHosts."https://:15002" = {',
+                     'SPARK_CONF_DIR = "/run/spark-connect";', "path = with pkgs; [ bash coreutils procps gnused gawk ];", 'virtualHosts."https://:15002" = {',
                      'listenAddresses = [ "10.1.0.42" ];', "reverse_proxy h2c://127.0.0.1:15002",
                      'echo "spark.connect.authenticate.token $SPARK_CONNECT_TOKEN"'):
             self.assertIn(line, text)
@@ -574,11 +574,11 @@ class Reaching(Base):
     def test_a_dmz_connect_driver(self):
         self.dmz()
         self.assertEqual(self.errors(), [])
-        self.assertWarning("Add to its reach: {host: spark, port: 7077}, {host: spark-w1, port: 7079}, "
-                           "{host: spark-w1, port: 7080}.")
+        self.assertWarning("Add to its reach: {host: spark, port: 7077}, {host: spark, port: 8080}, "
+                           "{host: spark-w1, port: 7079}, {host: spark-w1, port: 7080}.")
 
     def test_a_dmz_connect_driver_with_its_reach(self):
-        self.dmz([{"host": "spark", "port": 7077}, {"host": "spark-w1", "port": 7079},
+        self.dmz([{"host": "spark", "port": 7077}, {"host": "spark", "port": 8080}, {"host": "spark-w1", "port": 7079},
                   {"host": "spark-w1", "port": 7080}])
         self.values("batch", {"spark.cores.max": 1})
         self.assertEqual(self.errors(), [])

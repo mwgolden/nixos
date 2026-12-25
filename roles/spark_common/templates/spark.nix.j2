@@ -141,6 +141,9 @@ in
       after = [ "network-online.target" "spark-client-conf.service" ];
       requires = [ "spark-client-conf.service" ];
       restartTriggers = [ confDir ];
+      # spark-daemon.sh runs `nice bash spark-submit`, and uses ps and the
+      # rest, as the module gives its own services.
+      path = with pkgs; [ bash coreutils procps gnused gawk ];
       environment = daemonEnvironment // {
         SPARK_CONF_DIR = "{{ spark.connect.conf_dir }}";
         SPARK_LOG_DIR = "/var/log/spark";

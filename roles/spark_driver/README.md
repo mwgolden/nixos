@@ -66,7 +66,7 @@ The Connect port is open to the network. From further away, the usual ways in wo
 
 - **A port forward**, `expose: [{port: 15002, from: [<the clients>]}]` on the driver host, then redeploy the router. Validation warns when there's no `from:`, more strongly with `auth: none`. A classic driver (no `connect:`) can't be exposed: executors connect back to it on many ports.
 - **Another network across a transit gateway, or home reaching an isolated network**: the client's host gets a `reach:` entry for the driver host's Connect port, as for any service.
-- **A Connect driver in the DMZ** (allowed only with `connect:`; a classic driver shares its master's zone) still drives the cluster on the LAN, through the router: it needs a `reach:` entry for the master's port and for each of every worker's executor ports. Validation's warning lists the entries to add.
+- **A Connect driver in the DMZ** (allowed only with `connect:`; a classic driver shares its master's zone) still drives the cluster on the LAN, through the router: it needs a `reach:` entry for the master's port and UI port (where its deploy asks for workers) and for each of every worker's executor ports. Validation's warning lists the entries to add.
 
 ```yaml
   - name: spark-connect

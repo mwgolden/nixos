@@ -2112,7 +2112,10 @@ class _Checker:
         # router, which needs a reach: entry for each port.
         if master is None or host.get("zone", "lan") == master.get("zone", "lan"):
             return
-        needed = [(master.get("name"), _int(_cluster_settings(master).get("port", SPARK_DEFAULTS["spark_master"]["port"])))]
+        # The master's port, and its UI's, where the deploy's check asks for
+        # alive workers.
+        needed = [(master.get("name"), _int(_cluster_settings(master).get(key, SPARK_DEFAULTS["spark_master"][key])))
+                  for key in ("port", "ui_port")]
         for worker in hosts:
             if worker.get("type") == "spark_worker" and _cluster_settings(worker).get("cluster") == master.get("name"):
                 for what, first, last in spark_port_ranges(worker, master):
@@ -2126,7 +2129,7 @@ class _Checker:
             self.warn(where, f"its Spark Connect server is in zone {host.get('zone', 'lan')}, and its cluster's master "
                              f"{master.get('name')} in {master.get('zone', 'lan')}: it reaches the master and each "
                              "worker's executors through the router, so its jobs hang without a reach: entry for "
-                             f"each. Add to its reach: {listed}.")
+                             f"each, and its deploy asks the master's UI for workers. Add to its reach: {listed}.")
 
     def check_jupyter(self, net, hosts):
         """jupyter hosts (docs/plans/JUPYTER.md): kernels with unique names

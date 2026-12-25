@@ -35,7 +35,17 @@ Settled while building:
   - A master deploys before its workers, so its first deploy can't run a job. Hosts that run applications now run the check only when the master lists an alive worker (a driver host waits up to 3 minutes for one, as it may deploy alongside the workers), and otherwise say so.
 
 - [x] Phase 1: standalone cluster, classic drivers
-- [ ] Phase 2: Spark Connect
+2.4, live on the test network (2026-12-25): test-router, test-vault (an OpenBao with the network's PKI), the master test-spark, the workers test-spark-w1 and test-spark-w2 (`max_executors: 2`), and two Connect driver hosts with `spark.cores.max: 1`: test-connect in the DMZ (`auth: none`, forwarded on 15002 to the workstation only, with the `reach:` entries validation's warning listed) and test-tls on the LAN (the default `auth: token` behind Caddy, forwarded on 15003 to the workstation only). Checked:
+  - Every host deployed. On both driver hosts, the classic job and a count over the host's own Connect server (`modules/pyspark-client.nix`) came back, test-connect's from the DMZ with the executors on the LAN connecting back to it.
+  - From the workstation, `pip install pyspark-client==4.0.1` in a Python 3.13 container: a count over `sc://<router>:15002/` (test-connect, plain) returned Spark 4.0.1 and 1000; over `sc://test-tls.test.home.arpa:15003/;use_ssl=true;token=…` trusting the network's root CA (`GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`) too; with a wrong token it was refused. Caddy served the host's certificate with ALPN h2. Plain gRPC to the TLS port hangs rather than failing.
+  - The router drops new connections to both forwards from anything but the workstation's address (its `expose_from` rules), so another home host can't reach them; there was no second home machine to try from.
+  - `verify-network` passed. The network was destroyed, bridge included, and its file, application settings, secrets and OpenBao files deleted.
+
+  Fixed while doing it:
+  - `spark-connect.service` had no `bash` on its path, which `spark-daemon.sh` runs; it gets what the module gives its own services.
+  - A Connect driver in the DMZ couldn't ask the master's UI for alive workers, so its deploy skipped its checks; validation's `reach:` list now includes the master's UI port.
+
+- [x] Phase 2: Spark Connect
 - [ ] Phase 3: S3 storage
 
 ## 1. Target
