@@ -8,7 +8,15 @@ The hub is useful on its own, for Python against the network's postgres, garage,
 
 Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress). Each story is committed and pushed on its own.
 
-Done so far: phases 1 to 3, and 2.2 (the Spark kernel); 2.3's Spark checks are next.
+Done so far: phases 1 to 3, the Spark kernel (2.2) included.
+
+2.3's Spark checks, live on the test network (2026-12-25): test-router, test-vault (the network's PKI and secrets), test-proxy, the Spark master test-spark, the worker test-spark-w1, the Connect driver test-connect (the default `auth: token`, behind TLS) and test-jupyter with a `spark` kernel (`spark: {connect: test-connect}`). Checked:
+  - Every host deployed; the hub's deploy ran a count in the `spark` kernel (1000, Spark 4.0.1).
+  - Through the hub's API, a `spark` kernel in the local user's server ran a notebook cell, `SparkSession.builder.getOrCreate()` with no arguments and a `groupBy` count: `Row(k=0, count=14286)` from 4.0.1. That went through the kernel's launcher, the token from `LoadCredential` and TLS to Caddy. The master listed the `Spark Connect server` application running, and its own UI showed the jobs, the last `SUCCEEDED`.
+  - With `spark-connect` stopped on test-connect, a cell retried for about 10 minutes, PySpark's own default, then failed with `RETRIES_EXCEEDED`; the hub's API answered throughout. The README says how to fail sooner.
+  - `verify-network` passed once the router was redeployed (it had gone before test-vault had its PKI, as a first deploy of a network with its own OpenBao does). The network was destroyed and its files deleted.
+
+Not checked here: 2.3's LDAP checks were done in 3.4.
 
 3.4 (with 2.3's LDAP checks), live on the test networks (2026-12-24): F6's networks, with test-ldap, test-garage and test-jupyter on `test` (LDAP logins for group `jupyter`, `local_users: [alice]`, limits of 1G, 1 CPU and 10m idle, a `data` kernel connected to test-garage and, at first, to `test2.test2-nats`). Checked:
   - The connection to test2-nats stopped the first deploy before anything changed, naming CONN_TEST2_TEST2_NATS_USER and _PASSWORD and where they are (H3). Copying them is a person's job, so that connection was then dropped.

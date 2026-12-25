@@ -2,7 +2,7 @@
 
 A NixOS VM running [JupyterHub](https://jupyterhub.readthedocs.io/) with JupyterLab: notebooks for several users, each with their own server and home directory, and kernels declared in the network file and built from the pin.
 
-**Being built** ([docs/plans/JUPYTER.md](../../docs/plans/JUPYTER.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). Everything below deploys; the Spark kernel's live check is the plan's story 2.3.
+**Being built** ([docs/plans/JUPYTER.md](../../docs/plans/JUPYTER.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). Everything below deploys and was checked live.
 
 ```yaml
 hosts:
@@ -96,6 +96,13 @@ A kernel with `spark: {connect: <host>}` is a Spark Connect client of a [spark_d
 In a notebook, `SparkSession.builder.getOrCreate()` connects without arguments: the kernel has PySpark's Connect client at the cluster's Spark version ([modules/pyspark-client.nix](../../modules/pyspark-client.nix)) and `SPARK_REMOTE` in its environment, from the driver's contract. With the driver's `connect.auth: token`, the token is the driver's `SPARK_CONNECT_TOKEN`: read from its secrets on this network, or a `hand:` key in the hub's own for one on another (`CONN_<NETWORK>_<HOST>_PASSWORD`, the deploy says where to copy it from). It reaches each user's server through `LoadCredential`, and the kernel's launcher (`nixlab_kernel`) hands it to PySpark; it's never in the Nix store or the kernel's environment file. The connection is over TLS to the driver's name, trusting the system's roots, which hold the network's.
 
 The hub must be on its cluster's template release, since PySpark and its Python must match the cluster's; validation refuses another, refuses a host that doesn't offer `spark-connect` (a driver without `connect:` doesn't), and warns about `pyspark` in `packages`. Another network needs a `reach:` to the driver's Connect port, as validation's hint says. The deploy runs `spark.range(1000).count()` in each Spark kernel as a notebook would; when the cluster doesn't answer it says so, and the hub's deploy goes on.
+
+When the Connect server is down, a cell keeps retrying for about 10 minutes, PySpark's own default (so a redeploy that restarts the server doesn't break open notebooks), then fails with `RETRIES_EXCEEDED`; the hub isn't affected. To fail sooner in a notebook:
+
+```python
+from pyspark.sql.connect.client.retries import DefaultPolicy
+spark.client.set_retry_policies([DefaultPolicy(max_retries=5)])   # about 5 seconds
+```
 
 ## Limits
 
