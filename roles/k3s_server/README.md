@@ -141,6 +141,10 @@ Every node gets `/etc/rancher/k3s/registries.yaml` (root-only) pointing the regi
 
 Images then go by the registry's name, such as `git.lab.home.arpa/<owner>/<image>:<tag>`. [docs/examples/k3s-image](../../docs/examples/k3s-image/) builds one with Nix from the nodes' own nixpkgs and pushes it from a `gitea_runner`.
 
+## Volumes
+
+k3s's local-path provisioner is the default StorageClass: a `PersistentVolumeClaim` gets a folder in `/var/lib/rancher/k3s/storage` on the data disk of the node its pod first runs on, and the deploy checks it's the default. Such a volume lives on that one node: its pod stays there, and the volume goes when the node is destroyed. Size the nodes' data disks for it. Volumes that follow pods between nodes (Longhorn, NFS) aren't set up here.
+
 ## Using the cluster
 
 [playbooks/k3s-kubeconfig.yaml](../../playbooks/k3s-kubeconfig.yaml) fetches the admin kubeconfig to this machine, to `~/.kube/<network>-<first server>.yaml`, readable only by you:

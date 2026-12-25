@@ -147,6 +147,19 @@
   changed_when: false
   when: k3s.first
 
+# Volumes: k3s's local-path provisioner, the default StorageClass, keeps
+# them in /var/lib/rancher/k3s/storage on each node's data disk
+# (docs/plans/K3S.md, story 4.3).
+- name: Check local-path is the default StorageClass
+  ansible.builtin.command:
+    cmd: >-
+      k3s kubectl get storageclass local-path
+      -o jsonpath='{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}'
+  register: k3s_server_storage
+  changed_when: false
+  failed_when: k3s_server_storage.stdout != 'true'
+  when: k3s.first
+
 # The ingress: Traefik's service on the cluster's fixed NodePorts
 # (docs/plans/K3S.md, story 3.1). k3s deploys it from its chart, which
 # takes a while on a first start.
