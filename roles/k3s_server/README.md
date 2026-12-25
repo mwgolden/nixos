@@ -87,6 +87,28 @@ Traefik, k3s's own ingress controller, runs when the first server says so, on fi
 
 The deploy waits until Traefik's service is on those ports. Klipper's service load balancer stays off: it would take ports on every node that nothing here could list.
 
+Each app gets its own `proxy:` route: the proxy has no wildcard routes. Caddy passes the browser's `Host` on, so the app's `Ingress` matches the route's full name:
+
+```yaml
+    proxy:
+      - {name: grafana, port: 30080}
+      - {name: wiki, port: 30080}
+```
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: wiki}
+spec:
+  rules:
+    - host: wiki.lab.home.arpa          # <route>.<the network's domain>
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: wiki, port: {number: 80}}}}
+```
+
+The proxy terminates HTTPS with the network's certificate and talks HTTP to Traefik. A route goes to one node, whichever host it's on; any node that runs pods takes the NodePort, but if that node is down, so is the route. `external: true` publishes it through the router, as for any route.
+
 ## Using the cluster
 
 [playbooks/k3s-kubeconfig.yaml](../../playbooks/k3s-kubeconfig.yaml) fetches the admin kubeconfig to this machine, to `~/.kube/<network>-<first server>.yaml`, readable only by you:
