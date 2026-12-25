@@ -36,6 +36,7 @@ Everything here except this README is gitignored. Each file holds `KEY=value` li
 | nats | `<host>.env`: the client login | [roles/nats/env.example](../roles/nats/env.example) |
 | jupyter | `<host>.env`: the hub's local login; `<host>-users.env`: `local_users`' passwords. Both made by the deploy | [roles/jupyter/env.example](../roles/jupyter/env.example) |
 | k3s_server | `<host>.env`: the cluster's join tokens, on its first server; made by the first deploy | [roles/k3s_server/env.example](../roles/k3s_server/env.example) |
+| spark_master | `<host>.env`: the cluster's shared authentication secret; made by the first deploy | [roles/spark_master/env.example](../roles/spark_master/env.example) |
 | monitoring | `<host>.env`: Grafana's admin password and secret key | [roles/monitoring/env.example](../roles/monitoring/env.example) |
 | workstation | `<host>.env`, optional: the user's password hash, and secret environment variables (`WORKSTATION_ENV_<NAME>`) | [roles/workstation/env.example](../roles/workstation/env.example) |
 
@@ -100,6 +101,7 @@ Some hosts' deploys read another host's secrets, on the same network, because th
 |---|---|---|
 | gitea_runner | its gitea's `GITEA_ADMIN_USER` and `GITEA_ADMIN_PASSWORD` | to get a registration token |
 | k3s_agent | its cluster's first server's `K3S_AGENT_TOKEN` | to join the cluster |
+| spark_worker, spark_driver | its master's `SPARK_AUTH_SECRET` | every JVM of a cluster shares it (being built) |
 
 Nothing is made for the reader, so the host it reads must be deployed first; deploys put it first anyway. A secret changed on the host that's read only reaches the readers on their next deploy, and the host's deploy names them when it sees the change.
 

@@ -1,0 +1,10 @@
+# Defaults for spark_master hosts (docs/plans/SPARK.md). The schema,
+# networks/schema/spark_master.json, describes each setting.
+
+spark_master_settings_defaults:
+  manager: standalone
+  version: "4.0"
+  port: 7077
+  ui_port: 8080
+
+spark_master_settings: "{{ spark_master_settings_defaults | combine(vm.settings, recursive=true) }}"

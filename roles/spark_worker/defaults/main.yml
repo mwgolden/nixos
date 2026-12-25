@@ -1,0 +1,16 @@
+# Defaults for spark_worker hosts (docs/plans/SPARK.md). The schema,
+# networks/schema/spark_worker.json, describes each setting.
+
+spark_worker_settings_defaults:
+  cluster: ""
+  port: 7078
+  ui_port: 8081
+  block_manager_port: 7079
+  max_executors: 4
+  shuffle_service:
+    enabled: false
+    port: 7337
+
+spark_worker_settings: "{{ spark_worker_settings_defaults | combine(vm.settings, recursive=true) }}"
+
+data_disk_device: "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_spark_worker-data"

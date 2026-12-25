@@ -1,0 +1,11 @@
+# Defaults for spark_driver hosts (docs/plans/SPARK.md). The schema,
+# networks/schema/spark_driver.json, describes each setting.
+
+spark_driver_settings_defaults:
+  cluster: ""
+  driver_port: 7100
+  block_manager_port: 7200
+  ui_port: 4040
+  max_apps: 4
+
+spark_driver_settings: "{{ spark_driver_settings_defaults | combine(vm.settings, recursive=true) }}"

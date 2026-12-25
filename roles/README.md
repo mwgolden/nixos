@@ -2,7 +2,7 @@
 
 Two kinds of role live here:
 
-- **Host type roles**, one per value of `type:` in a network file: `webserver`, `postgres`, `gitea`, `garage`, `router`, `proxy`, `ldap`, `nats`, `openbao`, `monitoring`, `workstation`, `gitea_runner`, `transit_gateway`, `k3s_server`, `k3s_agent` and `jupyter`. Each holds the NixOS configuration for that kind of VM and the steps that set up its service. Each has its own README describing its settings.
+- **Host type roles**, one per value of `type:` in a network file: `webserver`, `postgres`, `gitea`, `garage`, `router`, `proxy`, `ldap`, `nats`, `openbao`, `monitoring`, `workstation`, `gitea_runner`, `transit_gateway`, `k3s_server`, `k3s_agent`, `jupyter`, `spark_master`, `spark_worker` and `spark_driver`. Each holds the NixOS configuration for that kind of VM and the steps that set up its service. Each has its own README describing its settings.
 - **Family roles**, `<family>_common` (such as `k3s_common`), with Nix that the host types of one family share. A family's types are named `<family>_<kind>`. Each renders the shared templates itself, and `scripts/check-eval.sh` renders them with the type's own. They have no type; the types' own task files may include their tasks.
 - **Shared roles**, used by every deploy:
 

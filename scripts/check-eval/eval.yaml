@@ -128,6 +128,28 @@ hosts:
       ldap: {host: ldap, group: jupyter}
       limits: {memory: 2G, cpus: 1, idle: 1h}
       local_users: [alice]
+  - name: spark
+    type: spark_master
+    vm_id: 9916
+    ip: 10.99.0.24
+    settings:
+      driver: {max_apps: 2}
+  - name: spark-worker
+    type: spark_worker
+    vm_id: 9917
+    ip: 10.99.0.25
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+    settings:
+      cluster: spark
+      shuffle_service: {enabled: true}
+  - name: spark-driver
+    type: spark_driver
+    vm_id: 9918
+    ip: 10.99.0.26
+    settings:
+      cluster: spark
       kernels:
         - name: data
           packages: [pandas]

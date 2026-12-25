@@ -1,0 +1,6 @@
+# Checks the spark worker after a deploy. Runs on localhost from
+# roles/host_deploy. Filled in by docs/plans/SPARK.md, story 1.3.
+
+- name: Say the spark worker isn't finished
+  ansible.builtin.debug:
+    msg: "spark_worker hosts are being built (docs/plans/SPARK.md, story 1.3): nothing to check yet."

@@ -12,7 +12,7 @@ YARN and Kubernetes come later ([section 5](#5-later-phases)). The settings that
 
 ## Progress
 
-Not started. Each story is committed and pushed on its own.
+Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
 
 - [ ] Phase 1: standalone cluster, classic drivers
 - [ ] Phase 2: Spark Connect

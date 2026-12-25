@@ -1,0 +1,11 @@
+# Checks the spark worker's settings before anything changes. Runs on
+# localhost from roles/host_deploy. Facts it sets land on the VM's
+# inventory entry, where configure.yml and verify.yml use them.
+
+# The type is being built (docs/plans/NEW-ROLES-DEVELOPMENT.md, M6): its
+# network-file side is done, its VM side isn't yet.
+- name: Refuse to deploy until the role is finished
+  ansible.builtin.fail:
+    msg: >-
+      spark_worker hosts can be planned in network files, but the role that
+      deploys them isn't finished yet (docs/plans/SPARK.md, story 1.3).

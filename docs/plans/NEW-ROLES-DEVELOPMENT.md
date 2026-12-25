@@ -54,6 +54,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] K4.3 storage: local-path on the data disk is k3s's own default; the first server's deploy checks it's the default StorageClass, and the README says what a node-local volume means. Checked live in K4.4
   - [x] K4.4 live: the example's workflow built and pushed the image, the cluster pulled it from gitea through the proxy's route, and a volume survived its pod being replaced ([K3S.md](K3S.md#progress)). Fixed there: the proxy ordered before a service reached under its CA, and the example's workflow
 - [ ] M6 Spark, standalone, Connect, S3
+  - [x] S1.1 types, schemas, validation: `spark_master`, `spark_worker` (with a data disk) and `spark_driver`; the master's cluster rule (workers and drivers attach with `cluster:`; `manager`, `version` and `s3` cluster-wide; a Connect driver may leave the master's zone, as `same_zone` can now be a function); `check_spark` (port ranges that meet on a host, a worker's `memory`, no worker, several drivers without a share of the cores, read from application settings); `spark_port_ranges`. Only the master is in `SECRET_TYPES`: workers and drivers read its secret, as k3s agents do. Skeleton roles refuse to deploy
 - [ ] M7 Jupyter's Spark kernel
 - [ ] M8 RabbitMQ
 - [ ] M9 Kafka

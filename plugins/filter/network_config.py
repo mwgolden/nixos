@@ -20,7 +20,7 @@ NETWORK_TYPES = ("home", "isolated", "transit")
 # The one host of a transit network (docs/plans/completed/TRANSIT-GATEWAY.md).
 TRANSIT_GATEWAY = "transit_gateway"
 HOST_TYPES = ("webserver", "postgres", "gitea", "garage", "router", "proxy", "ldap", "nats", "openbao", "monitoring", "workstation", "gitea_runner", "transit_gateway",
-              "k3s_server", "k3s_agent", "jupyter")
+              "k3s_server", "k3s_agent", "jupyter", "spark_master", "spark_worker", "spark_driver")
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 # Hosts on a home network are named under this, directly: <name>.home.arpa
 # (and <alias>.home.arpa), so the home router's DNS needs only one record
@@ -175,7 +175,7 @@ _SCHEMAS = {}
 
 # Host types whose data lives on a second disk, which they must have.
 DATA_DISK_TYPES = ("postgres", "gitea", "garage", "nats", "openbao", "monitoring", "k3s_server", "k3s_agent",
-                   "jupyter")
+                   "jupyter", "spark_worker")
 
 
 def settings_schema(kind):
@@ -1984,6 +1984,60 @@ class _Checker:
                               f"memory_mb is {memory}; a k3s node needs at least 2048 to run its own pods "
                               "and some of yours.")
 
+    def check_spark(self, net, hosts):
+        """Spark clusters (docs/plans/SPARK.md): ports that don't overlap
+        on a host, a worker's memory, a worker for each cluster, and a
+        share of the cores for each driver when there are several. The
+        cluster model (check_clusters) has checked cluster:, zones and
+        releases."""
+        values = self.app_settings_files.get(net["name"]) or {}
+        for host in hosts:
+            kind = host.get("type")
+            if kind not in SPARK_DEFAULTS:
+                continue
+            where = f"host {host.get('name')} (network {net['name']})"
+            ranges = spark_port_ranges(host)
+            for i, (what, first, last) in enumerate(ranges):
+                if first is None or last > 65535:
+                    self.error(where, f"settings.{what}: its ports run past 65535.")
+                    continue
+                for other, o_first, o_last in ranges[:i]:
+                    if o_first is not None and first <= o_last and o_first <= last:
+                        span = lambda a, b: str(a) if a == b else f"{a}-{b}"
+                        self.error(where, f"settings.{what} ({span(first, last)}) overlaps settings.{other} "
+                                          f"({span(o_first, o_last)}). Spark tries the ports after each one for "
+                                          "more executors or applications, so their ranges mustn't meet.")
+            settings = _cluster_settings(host)
+            if kind == "spark_worker" and "memory" in settings:
+                memory = str(settings["memory"])
+                if not SPARK_MEMORY_RE.match(memory):
+                    self.error(where, f"settings.memory must be a size like 28g or 512m, not '{memory}'.")
+                else:
+                    mb = int(memory[:-1]) * (1024 if memory[-1] in "gG" else 1)
+                    vm_mb = _int(host.get("memory_mb"))
+                    if vm_mb and mb >= vm_mb:
+                        self.warn(where, f"settings.memory is {memory}, but the VM has {vm_mb} MB. Leave some "
+                                         "for the system and the worker itself, or the executors are killed.")
+            if kind != "spark_master" or settings.get("join") is not None:
+                continue
+            name = host.get("name")
+            members = [h for h in hosts if _cluster_settings(h).get("cluster") == name]
+            workers = [h for h in members if h.get("type") == "spark_worker"]
+            drivers = [h for h in members if h.get("type") == "spark_driver"]
+            if not workers:
+                self.warn(where, "its Spark cluster has no worker, so its applications get no executors. Add a "
+                                 f"spark_worker with cluster: {name}.")
+            # Under standalone the first application takes every core and the
+            # others wait, unless the cores are shared out.
+            own = values.get(name) or {}
+            driving = drivers + ([host] if isinstance(settings.get("driver"), dict) else [])
+            capped = [h for h in driving if "spark.cores.max" in (values.get(h.get("name")) or {})]
+            if len(driving) > 1 and "spark.deploy.defaultCores" not in own and len(capped) < len(driving):
+                names = ", ".join(sorted(h.get("name") for h in driving if h not in capped))
+                self.warn(where, f"its Spark cluster has {len(driving)} drivers, and the first application to "
+                                 "start takes every core while the others wait. Set spark.deploy.defaultCores in "
+                                 f"{name}'s application settings, or spark.cores.max in each driver's ({names}).")
+
     def check_jupyter(self, net, hosts):
         """jupyter hosts (docs/plans/JUPYTER.md): kernels with unique names
         and package lists, and the hub reached only through the proxy."""
@@ -2104,7 +2158,8 @@ class _Checker:
         first_release = self.host_release(net["name"], first)
         for node in nodes:
             where = f"host {node.get('name')} (network {net['name']})"
-            if rule.get("same_zone", True) and node.get("zone", "lan") != first_zone:
+            same_zone = rule.get("same_zone", True)
+            if (same_zone(node) if callable(same_zone) else same_zone) and node.get("zone", "lan") != first_zone:
                 self.error(where, f"it is in zone {node.get('zone', 'lan')}, but its cluster's first node, "
                                   f"{first.get('name')}, is in {first_zone}. A cluster's nodes reach each other "
                                   "on many ports, so they share a zone.")
@@ -2479,6 +2534,9 @@ class _Checker:
                                f"{APP_SETTINGS_DIR}/{network}/{name}.yaml instead, and remove it here.")
 
     def run(self, network_files, app_settings=None):
+        # Each host's application settings, {network: {host: values}}, for
+        # checks that look at them (check_spark).
+        self.app_settings_files = (app_settings or {}).get("files") or {}
         self.pending_wan = []
         self.pending_vpn_ports = []
         self.pending_reach = []
@@ -2544,6 +2602,7 @@ class _Checker:
         for net, config in parsed:
             self.check_k3s(net, self.hosts_by_network.get(net["name"], []))
             self.check_jupyter(net, self.hosts_by_network.get(net["name"], []))
+            self.check_spark(net, self.hosts_by_network.get(net["name"], []))
             self.check_services(net, self.hosts_by_network.get(net["name"], []))
         for net, where, label, target in self.pending_reach:
             hosts = {h.get("name"): h for h in self.hosts_by_network.get(net["name"], [])}
@@ -3710,7 +3769,8 @@ def _candidate(inventory, ip, bridge, delay, timeout):
 # Host types whose deploys read secrets (roles/host_secrets, from their
 # prepare.yml), so they use their network's secrets store. openbao makes
 # its own; gitea_runner reads its gitea's, which its runner edge covers.
-SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "workstation", "k3s_server", "jupyter")
+SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "workstation", "k3s_server", "jupyter",
+                "spark_master")
 # Edges in host_relations whose target must be up before the host that
 # uses it is deployed. The rest (a proxy's backends, monitoring targets)
 # only describe traffic: either side can be deployed first.
@@ -3833,7 +3893,8 @@ def _use_opening(src, dst, use):
 #   peers         types that join with join: (default: the first node's own)
 #   members       types that attach with cluster:
 #   cluster_wide  settings only the first node may set; the rest follow it
-#   same_zone     every node in the first node's zone (default True)
+#   same_zone     every node in the first node's zone (default True), or a
+#                 function(node) saying whether that node must be
 #   same_release  every node on the first node's template release (default True)
 #   voters        a function(nodes as host dicts, first first) returning the
 #                 nodes that vote in the cluster's quorum, or None for none
@@ -3894,6 +3955,69 @@ CLUSTER_RULES["k3s_server"] = {
     # Servers vote in etcd: restarting two at once can lose its quorum.
     "rolling": "peers",
 }
+
+# Spark (docs/plans/SPARK.md): workers and drivers attach to a master,
+# which sets what the whole cluster runs. Every port is fixed: Spark tries
+# port, port+1 and so on, so a range is opened for each port several
+# executors or applications share.
+SPARK_VERSIONS = ("4.0", "3.5")
+SPARK_DRIVER_DEFAULTS = {"driver_port": 7100, "block_manager_port": 7200, "ui_port": 4040, "max_apps": 4}
+SPARK_DEFAULTS = {
+    "spark_master": {"manager": "standalone", "version": "4.0", "port": 7077, "ui_port": 8080},
+    "spark_worker": {"port": 7078, "ui_port": 8081, "block_manager_port": 7079, "max_executors": 4,
+                     "shuffle_service": {"enabled": False, "port": 7337}},
+    "spark_driver": dict(SPARK_DRIVER_DEFAULTS),
+}
+SPARK_MEMORY_RE = re.compile(r"^[1-9][0-9]*[mMgG]$")
+
+
+def _spark_same_zone(node):
+    # A Connect driver (phase 2) is reached over one port and nothing
+    # connects back to it, so it may sit in the DMZ; the rest talk to each
+    # other both ways on many ports.
+    return not (node.get("type") == "spark_driver" and _cluster_settings(node).get("connect"))
+
+
+CLUSTER_RULES["spark_master"] = {
+    "members": ("spark_worker", "spark_driver"),
+    "cluster_wide": ("manager", "version", "s3"),
+    "same_zone": _spark_same_zone,
+    "why": "its Spark cluster's master",
+    "port": ("port", SPARK_DEFAULTS["spark_master"]["port"]),
+}
+
+
+def spark_port_ranges(host):
+    """The ports a Spark host listens on, as [(what, first, last)]: one
+    port each, or a range for the ports executors or applications share
+    (max_executors, max_apps). A master's driver: block adds a driver's."""
+    kind = host.get("type")
+    settings = _cluster_settings(host)
+    defaults = SPARK_DEFAULTS.get(kind, {})
+
+    def get(values, key, fallback):
+        value = _int(values.get(key, fallback.get(key)))
+        return value if value is not None else fallback.get(key)
+
+    def driver_ranges(values, prefix):
+        size = get(values, "max_apps", SPARK_DRIVER_DEFAULTS) or 1
+        return [(f"{prefix}{key}", get(values, key, SPARK_DRIVER_DEFAULTS),
+                 get(values, key, SPARK_DRIVER_DEFAULTS) + size - 1)
+                for key in ("driver_port", "block_manager_port", "ui_port")]
+
+    if kind == "spark_driver":
+        return driver_ranges(settings, "")
+    ranges = [(key, get(settings, key, defaults), get(settings, key, defaults)) for key in ("port", "ui_port")]
+    if kind == "spark_master" and isinstance(settings.get("driver"), dict):
+        ranges += driver_ranges(settings["driver"], "driver.")
+    if kind == "spark_worker":
+        first = get(settings, "block_manager_port", defaults)
+        ranges.append(("block_manager_port", first, first + (get(settings, "max_executors", defaults) or 1) - 1))
+        shuffle = settings.get("shuffle_service") if isinstance(settings.get("shuffle_service"), dict) else {}
+        if shuffle.get("enabled"):
+            port = _int(shuffle.get("port", defaults["shuffle_service"]["port"]))
+            ranges.append(("shuffle_service.port", port, port))
+    return ranges
 
 
 def _cluster_settings(host):

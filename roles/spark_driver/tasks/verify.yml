@@ -1,0 +1,6 @@
+# Checks the spark driver after a deploy. Runs on localhost from
+# roles/host_deploy. Filled in by docs/plans/SPARK.md, story 1.4.
+
+- name: Say the spark driver isn't finished
+  ansible.builtin.debug:
+    msg: "spark_driver hosts are being built (docs/plans/SPARK.md, story 1.4): nothing to check yet."
