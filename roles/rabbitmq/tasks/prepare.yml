@@ -1,0 +1,48 @@
+# Checks the RabbitMQ host's secrets before anything changes. Runs on
+# localhost from roles/host_deploy. Facts it sets land on the VM's
+# inventory entry, where configure.yml and verify.yml use them.
+
+# From secrets/<network>/<host>.env, or the network's OpenBao host; see
+# roles/host_secrets. The first deploy makes them.
+- name: Read RabbitMQ's secrets
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ vm.name }}"
+    host_secrets_missing_hint: "Copy roles/rabbitmq/env.example there, or leave it out and the deploy makes them."
+
+- name: Note RabbitMQ's secrets
+  ansible.builtin.set_fact:
+    rabbitmq_cookie: "{{ dotenv_values.RABBITMQ_ERLANG_COOKIE | default('') }}"
+    rabbitmq_admin_user: "{{ dotenv_values.RABBITMQ_ADMIN_USER | default('') }}"
+    rabbitmq_admin_password: "{{ dotenv_values.RABBITMQ_ADMIN_PASSWORD | default('') }}"
+    rabbitmq_user: "{{ dotenv_values.RABBITMQ_USER | default('') }}"
+    rabbitmq_password: "{{ dotenv_values.RABBITMQ_PASSWORD | default('') }}"
+  no_log: true
+
+# The cookie goes in a file whole; user names into definitions and URLs.
+- name: Check RabbitMQ's secrets
+  ansible.builtin.assert:
+    that:
+      - rabbitmq_cookie is match('^[A-Za-z0-9]{32,255}$')
+      - rabbitmq_admin_user is match('^[A-Za-z0-9_-]+$')
+      - rabbitmq_user is match('^[A-Za-z0-9_-]+$')
+      - rabbitmq_admin_user != rabbitmq_user
+      - rabbitmq_admin_user != 'guest' and rabbitmq_user != 'guest'
+      - rabbitmq_admin_password | length >= 12
+      - rabbitmq_password | length >= 12
+    fail_msg: >-
+      In {{ host_secrets_where }}: RABBITMQ_ERLANG_COOKIE must be 32 to 255
+      letters and digits; RABBITMQ_ADMIN_USER and RABBITMQ_USER letters,
+      digits, '_' and '-', different, and not guest; the passwords at least
+      12 characters. roles/rabbitmq/env.example shows them.
+    quiet: true
+  no_log: true
+
+# The type is being built (docs/plans/NEW-ROLES-DEVELOPMENT.md, M8): its
+# network-file side is done, its VM side isn't yet.
+- name: Refuse to deploy until the role is finished
+  ansible.builtin.fail:
+    msg: >-
+      rabbitmq hosts can be planned in network files, but the role that
+      deploys them isn't finished yet (docs/plans/RABBITMQ.md, story 1.2).

@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/rabbitmq",
+  "title": "settings: of a rabbitmq host",
+  "description": "A RabbitMQ message broker, with its metadata, quorum queues and streams on a data disk. Defaults are in roles/rabbitmq/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "port": {
+      "type": "integer",
+      "description": "Plain AMQP. 0 turns it off, leaving only tls_port.",
+      "minimum": 0,
+      "maximum": 65535,
+      "default": 5672
+    },
+    "tls_port": {
+      "type": "integer",
+      "description": "AMQPS, with the host's certificate from the network's OpenBao PKI; only where the network has one. 0 turns it off.",
+      "minimum": 0,
+      "maximum": 65535,
+      "default": 5671,
+      "x-advanced": true
+    },
+    "management": {
+      "type": "object",
+      "description": "The management UI and HTTP API, for a proxy: route or the network.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Run the management plugin.",
+          "default": true
+        },
+        "port": {
+          "type": "integer",
+          "description": "The management UI's port.",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 15672
+        }
+      }
+    },
+    "prometheus": {
+      "type": "object",
+      "description": "Metrics for a monitoring host's scrape job.",
+      "x-advanced": true,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Run the Prometheus plugin.",
+          "default": true
+        },
+        "port": {
+          "type": "integer",
+          "description": "Where Prometheus scrapes it.",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 15692
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

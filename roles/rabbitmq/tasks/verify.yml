@@ -1,0 +1,6 @@
+# Checks the RabbitMQ host after a deploy. Runs on localhost from
+# roles/host_deploy. Filled in by docs/plans/RABBITMQ.md, story 1.2.
+
+- name: Say the RabbitMQ role isn't finished
+  ansible.builtin.debug:
+    msg: "rabbitmq hosts are being built (docs/plans/RABBITMQ.md, story 1.2): nothing to check yet."

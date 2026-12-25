@@ -158,6 +158,13 @@ hosts:
       storage: local-lvm
     settings:
       cluster: spark
+  - name: rabbitmq
+    type: rabbitmq
+    vm_id: 9919
+    ip: 10.99.0.27
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
   - name: spark-driver
     type: spark_driver
     vm_id: 9918

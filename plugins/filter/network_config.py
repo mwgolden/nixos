@@ -20,7 +20,7 @@ NETWORK_TYPES = ("home", "isolated", "transit")
 # The one host of a transit network (docs/plans/completed/TRANSIT-GATEWAY.md).
 TRANSIT_GATEWAY = "transit_gateway"
 HOST_TYPES = ("webserver", "postgres", "gitea", "garage", "router", "proxy", "ldap", "nats", "openbao", "monitoring", "workstation", "gitea_runner", "transit_gateway",
-              "k3s_server", "k3s_agent", "jupyter", "spark_master", "spark_worker", "spark_driver")
+              "k3s_server", "k3s_agent", "jupyter", "spark_master", "spark_worker", "spark_driver", "rabbitmq")
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 # Hosts on a home network are named under this, directly: <name>.home.arpa
 # (and <alias>.home.arpa), so the home router's DNS needs only one record
@@ -175,7 +175,7 @@ _SCHEMAS = {}
 
 # Host types whose data lives on a second disk, which they must have.
 DATA_DISK_TYPES = ("postgres", "gitea", "garage", "nats", "openbao", "monitoring", "k3s_server", "k3s_agent",
-                   "jupyter", "spark_worker")
+                   "jupyter", "spark_worker", "rabbitmq")
 
 
 def settings_schema(kind):
@@ -2086,6 +2086,57 @@ class _Checker:
                                  "start takes every core while the others wait. Set spark.deploy.defaultCores in "
                                  f"{name}'s application settings, or spark.cores.max in each driver's ({names}).")
 
+    def check_rabbitmq(self, net, hosts):
+        """rabbitmq hosts (docs/plans/RABBITMQ.md, 1.1): an AMQP listener,
+        ports that differ, and warnings for plain AMQP or the management UI
+        reachable from outside the network."""
+        own = self.hosts_by_network.get(net["name"], [])
+        pki = _resolve_security(net["name"], net["security"],
+                                next((h.get("name") for h in own if h.get("type") == "openbao"), None))["pki"]["provider"]
+        for host in hosts:
+            if host.get("type") != "rabbitmq":
+                continue
+            where = f"host {host.get('name')} (network {net['name']})"
+            ports = rabbitmq_ports(host, pki)
+            listeners = [p for what, p in ports if what in ("port", "tls_port")]
+            if not listeners:
+                self.error(where, "settings.port is 0 and there's no TLS listener (tls_port needs the network's "
+                                  "OpenBao PKI, and isn't 0), so the node would take no AMQP clients.")
+            seen = {}
+            for what, port in ports:
+                if port is None or not 1 <= port <= 65535:
+                    self.error(where, f"settings.{what} must be a port from 1 to 65535.")
+                    continue
+                if port in seen:
+                    fixed = ("epmd", "distribution")
+                    first, second = (seen[port], what) if what in fixed else (what, seen[port])
+                    label = lambda w: f"Erlang's {w} port, which the role keeps" if w in fixed else f"settings.{w}"
+                    self.error(where, f"{label(first)} is {port}, the same as {label(second)}.")
+                seen.setdefault(port, what)
+            plain = dict(ports).get("port")
+            management = dict(ports).get("management.port")
+            for entry in host.get("expose") or []:
+                if not isinstance(entry, dict):
+                    continue
+                port = _int(entry.get("port"))
+                if plain and port == plain:
+                    self.warn(where, f"port {plain}, plain AMQP, is forwarded out of the network: passwords cross "
+                                     "the wire in clear. Forward tls_port instead" +
+                                     ("." if pki == "openbao" else ", which needs the network's OpenBao PKI."))
+                if management and port == management and not entry.get("from"):
+                    self.warn(where, f"port {management}, the management UI, is forwarded without from:, so "
+                                     "anything that reaches the router can try its logins. Limit it, or use a "
+                                     "proxy: route.")
+            # From another network, through a transit gateway or upstream.
+            hid = host_id(net["name"], host.get("name"))
+            for other_net, others in self.hosts_by_network.items():
+                for other in others:
+                    for entry in other.get("reach") or []:
+                        if isinstance(entry, dict) and entry.get("host") == hid and plain \
+                                and _int(entry.get("port")) == plain:
+                            self.warn(where, f"{other_net}.{other.get('name')} reaches port {plain}, plain AMQP, from "
+                                             "another network: its passwords cross in clear. Have it use tls_port.")
+
     def check_spark_s3(self, where, s3):
         """A master's s3: (docs/plans/SPARK.md, 3.1): a host that offers s3
         (check_services checks that), or an endpoint; and a bucket."""
@@ -2766,6 +2817,7 @@ class _Checker:
             self.check_k3s(net, self.hosts_by_network.get(net["name"], []))
             self.check_jupyter(net, self.hosts_by_network.get(net["name"], []))
             self.check_spark(net, self.hosts_by_network.get(net["name"], []))
+            self.check_rabbitmq(net, self.hosts_by_network.get(net["name"], []))
             self.check_services(net, self.hosts_by_network.get(net["name"], []))
         for net, where, label, target in self.pending_reach:
             hosts = {h.get("name"): h for h in self.hosts_by_network.get(net["name"], [])}
@@ -3933,7 +3985,7 @@ def _candidate(inventory, ip, bridge, delay, timeout):
 # prepare.yml), so they use their network's secrets store. openbao makes
 # its own; gitea_runner reads its gitea's, which its runner edge covers.
 SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "workstation", "k3s_server", "jupyter",
-                "spark_master", "spark_driver")
+                "spark_master", "spark_driver", "rabbitmq")
 # Edges in host_relations whose target must be up before the host that
 # uses it is deployed. The rest (a proxy's backends, monitoring targets)
 # only describe traffic: either side can be deployed first.
@@ -4125,6 +4177,31 @@ CLUSTER_RULES["k3s_server"] = {
     # Servers vote in etcd: restarting two at once can lose its quorum.
     "rolling": "peers",
 }
+
+# RabbitMQ (docs/plans/RABBITMQ.md). Plain AMQP on port, AMQPS on tls_port
+# where the network has an OpenBao PKI; 0 turns either off. Erlang's port
+# mapper and distribution are fixed, and only for a cluster's own nodes.
+RABBITMQ_DEFAULTS = {"port": 5672, "tls_port": 5671, "management": {"enabled": True, "port": 15672},
+                     "prometheus": {"enabled": True, "port": 15692}}
+RABBITMQ_EPMD_PORT = 4369
+RABBITMQ_DIST_PORT = 25672
+
+
+def rabbitmq_ports(host, pki_provider):
+    """A RabbitMQ node's listening ports, as [(what, port)]: the ones that
+    are on (TLS only with an OpenBao PKI), then epmd's and distribution's."""
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    ports = []
+    for key in ("port", "tls_port"):
+        value = _int(settings.get(key, RABBITMQ_DEFAULTS[key]))
+        if value and (key == "port" or pki_provider == "openbao"):
+            ports.append((key, value))
+    for key in ("management", "prometheus"):
+        block = dict(RABBITMQ_DEFAULTS[key], **(settings.get(key) if isinstance(settings.get(key), dict) else {}))
+        if block.get("enabled") is not False:
+            ports.append((f"{key}.port", _int(block.get("port"))))
+    return ports + [("epmd", RABBITMQ_EPMD_PORT), ("distribution", RABBITMQ_DIST_PORT)]
+
 
 # Spark (docs/plans/SPARK.md): workers and drivers attach to a master,
 # which sets what the whole cluster runs. Every port is fixed: Spark tries

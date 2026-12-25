@@ -6,7 +6,7 @@ It sits beside `nats`. Use nats for lightweight subjects and JetStream. Use Rabb
 
 ## Progress
 
-Not started. Each story is committed and pushed on its own.
+Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
 
 - [ ] Phase 1: one node
 - [ ] Phase 2: clusters

@@ -1,0 +1,20 @@
+# Defaults for rabbitmq hosts (docs/plans/RABBITMQ.md). The schema,
+# networks/schema/rabbitmq.json, describes each setting.
+
+rabbitmq_settings_defaults:
+  port: 5672
+  tls_port: 5671
+  management:
+    enabled: true
+    port: 15672
+  prometheus:
+    enabled: true
+    port: 15692
+
+rabbitmq_settings: "{{ rabbitmq_settings_defaults | combine(vm.settings, recursive=true) }}"
+
+data_disk_device: "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_rabbitmq-data"
+
+# Services stopped while a template move takes its snapshot
+# (playbooks/tasks/move-snapshot.yml). Read from this file by the move.
+rabbitmq_move_quiesce: [rabbitmq]
