@@ -200,6 +200,66 @@ class Template(Base):
 
 
 
+class Cluster(Base):
+    """2.1: nodes that join a first node."""
+
+    def three(self):
+        self.add()
+        self.add(name="mq-2", vm_id=952, ip="10.1.0.52", settings={"join": "mq-1"})
+        self.add(name="mq-3", vm_id=953, ip="10.1.0.53", settings={"join": "mq-1"})
+
+    def node(self, hid):
+        return rabbitmq_filter.rabbitmq_node(nc.network_config_inventory(self.configs), hid)
+
+    def test_three_nodes(self):
+        self.three()
+        self.assertEqual(self.errors(), [])
+        self.assertNoWarning("two voting nodes")
+        node = self.node("lab.mq-2")
+        self.assertEqual((node["first"], node["first_name"]), (False, "mq-1"))
+        self.assertEqual(node["cluster_nodes"], ["rabbit@10.1.0.50", "rabbit@10.1.0.52", "rabbit@10.1.0.53"])
+        self.assertEqual(node["firewall"], [
+            {"name": "rabbitmq-epmd", "port": 4369, "sources": ["10.1.0.50", "10.1.0.53"]},
+            {"name": "rabbitmq-dist", "port": 25672, "sources": ["10.1.0.50", "10.1.0.53"]}])
+        self.assertTrue(self.node("lab.mq-1")["first"])
+
+    def test_a_single_node_opens_nothing(self):
+        self.add()
+        node = self.node("lab.mq-1")
+        self.assertEqual((node["firewall"], node["cluster_nodes"], node["first"]), ([], ["rabbit@10.1.0.50"], True))
+
+    def test_two_nodes_warn(self):
+        self.add()
+        self.add(name="mq-2", vm_id=952, ip="10.1.0.52", settings={"join": "mq-1"})
+        self.assertEqual(self.errors(), [])
+        self.assertWarning("its cluster has two voting nodes (mq-1, mq-2)")
+
+    def test_join_names_a_first_node(self):
+        self.three()
+        self.configs["lab"]["hosts"][-1]["settings"]["join"] = "mq-2"
+        self.assertError("settings.join is 'mq-2', which itself joins mq-1")
+
+    def test_join_names_a_rabbitmq_host(self):
+        self.add(settings={"join": "postgres"})
+        self.assertError("settings.join is 'postgres', a postgres host; it must name a host of type rabbitmq")
+
+    def test_edges_to_the_first_node(self):
+        self.three()
+        inv = nc.network_config_inventory(self.configs)
+        edges = {(e["from"], e["to"]) for e in nc.host_relations(inv) if e["source"] == "cluster"}
+        self.assertEqual(edges, {("lab.mq-2", "lab.mq-1"), ("lab.mq-3", "lab.mq-1")})
+        self.assertEqual(nc.host_secrets_readers(inv, "lab.mq-1"), ["lab.mq-2", "lab.mq-3"])
+
+    def test_peer_discovery(self):
+        self.three()
+        text = Template.render(self, "lab.mq-3")
+        self.assertIn('"cluster_formation.peer_discovery_backend" = "classic_config";', text)
+        self.assertIn('"cluster_formation.classic_config.nodes.2" = "rabbit@10.1.0.52";', text)
+        self.setUp()
+        self.add()
+        self.assertNotIn("cluster_formation", Template.render(self))
+
+
 class ProxyRoute(Base):
     """The management UI on HTTPS behind the network's proxy (found live in
     1.5): the route's backend is TLS, checked against the node's name."""

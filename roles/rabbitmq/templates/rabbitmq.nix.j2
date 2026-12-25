@@ -50,6 +50,14 @@ in
       # Users, vhosts and permissions from the definitions file the role
       # writes (decision 4); no default guest.
       "load_definitions" = "${credentials}/definitions.json";
+{% if rabbitmq.cluster_nodes | length > 1 %}
+      # Its cluster: every node by name. A blank node joins the others as it
+      # first starts; one with data keeps it (decision 2).
+      "cluster_formation.peer_discovery_backend" = "classic_config";
+{% for node in rabbitmq.cluster_nodes %}
+      "cluster_formation.classic_config.nodes.{{ loop.index }}" = "{{ node }}";
+{% endfor %}
+{% endif %}
 {% if rabbitmq.prometheus.enabled %}
       "prometheus.tcp.ip" = "{{ rabbitmq.address }}";
       "prometheus.tcp.port" = "{{ rabbitmq.prometheus.port }}";

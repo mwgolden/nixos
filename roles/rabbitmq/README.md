@@ -2,7 +2,7 @@
 
 A NixOS VM running [RabbitMQ](https://www.rabbitmq.com/) 4: an AMQP message broker, with its metadata, quorum queues and streams on a data disk, the management UI, and Prometheus metrics.
 
-**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phase 1 was checked live. A single node deploys, with application settings; clusters, declared users and plugins come with the plan's later stories.
+**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phase 1 was checked live. Single nodes and clusters deploy, with application settings; rolling deploys, removing nodes, declared users and plugins come with the plan's later stories.
 
 ```yaml
 hosts:
@@ -46,6 +46,20 @@ The deploy waits for the node to be running, checks its listeners and the applic
 ```sh
 sudo rabbitmqctl list_queues       # on the VM, as root: the environment names the node
 ```
+
+## Clusters
+
+More nodes join a first node with `join:`, on the same network, zone and template release:
+
+```yaml
+  - {name: mq-1, type: rabbitmq, vm_id: 150, ip: 10.1.0.50, data_disk: {size_gb: 20, storage: local-lvm}}
+  - {name: mq-2, type: rabbitmq, vm_id: 151, ip: 10.1.0.51, data_disk: {size_gb: 20, storage: local-lvm}, settings: {join: mq-1}}
+  - {name: mq-3, type: rabbitmq, vm_id: 152, ip: 10.1.0.52, data_disk: {size_gb: 20, storage: local-lvm}, settings: {join: mq-1}}
+```
+
+Every node lists the cluster's nodes for peer discovery (`classic_config`, by their `rabbit@<address>` names), so a blank node joins the others as it first starts. The joining nodes use the first node's cookie and users, read from its secrets; nothing is made for them, and the first node deploys first. epmd and distribution are open to the cluster's nodes alone, by source address. Each deploy checks the running nodes are the file's, this one and the first node among them.
+
+Quorum queues and streams need a majority, so validation warns about a cluster of two: one node, or three or more. A node that already has data (it ran alone, or in another cluster) keeps it and doesn't join; the deploy stops, says so, and never resets it.
 
 ## Connecting
 

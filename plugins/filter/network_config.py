@@ -4213,6 +4213,18 @@ RABBITMQ_EPMD_PORT = 4369
 RABBITMQ_DIST_PORT = 25672
 
 
+# A cluster's nodes join its first node with join: (phase 2). They vote in
+# quorum queues and streams, so two nodes are warned about; every node
+# reaches every other on epmd and distribution, so they share a zone.
+CLUSTER_RULES["rabbitmq"] = {
+    "cluster_wide": ("plugins", "users", "vhosts"),
+    "voters": lambda nodes: list(nodes),
+    "two_voters": "warn",
+    "why": "joins its RabbitMQ cluster",
+    "port": None,
+}
+
+
 def rabbitmq_ports(host, pki_provider):
     """A RabbitMQ node's listening ports, as [(what, port)]: the ones that
     are on (TLS only with an OpenBao PKI), then epmd's and distribution's."""

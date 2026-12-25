@@ -1,8 +1,9 @@
 # roles/rabbitmq/files/configuration.nix
 #
 # Installed to /etc/nixos on a RabbitMQ host by roles/rabbitmq, next to
-# common.nix, network.nix (hostname and static IP) and rabbitmq.nix
-# (RabbitMQ itself), which are generated from the network files.
+# common.nix, network.nix (hostname and static IP), rabbitmq.nix (RabbitMQ
+# itself) and source-firewall.nix (epmd and distribution, for the cluster's
+# nodes only), which are generated from the network files.
 
 { config, pkgs, ... }:
 
@@ -12,6 +13,7 @@
     ./common.nix
     ./network.nix
     ./rabbitmq.nix
+    ./source-firewall.nix
   ];
 
   # Metadata, quorum queues and streams live on the separate data disk

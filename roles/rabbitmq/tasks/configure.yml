@@ -68,6 +68,13 @@
     dest: /etc/nixos/rabbitmq.nix
     mode: "0644"
 
+- name: Install the ports only the cluster's nodes may use
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: source-firewall
+  vars:
+    nixos_base_source_firewall: "{{ rabbitmq.firewall }}"
+
 - name: Install the RabbitMQ host's NixOS configuration
   ansible.builtin.copy:
     src: configuration.nix
@@ -118,6 +125,41 @@
 # Users, vhosts and permissions as the definitions say: importing adds and
 # updates, then the role removes the users it doesn't list, which it owns
 # (decision 4). guest goes this way.
+# The cluster's nodes, as the file gives them: the ones running must all be
+# the file's, and include this node and its first node. Nodes deployed later
+# join as they start. A node with another cluster's data doesn't join, and
+# the deploy never resets it.
+- name: Read the cluster's status
+  ansible.builtin.command:
+    cmd: rabbitmqctl -q cluster_status --formatter json
+  environment: "{{ rabbitmq_cli_env }}"
+  register: rabbitmq_cluster
+  changed_when: false
+  retries: 12
+  delay: 5
+  until: >-
+    rabbitmq_cluster.rc == 0 and (rabbitmq.first
+    or rabbitmq.cluster_nodes[0] in (rabbitmq_cluster.stdout | from_json).running_nodes)
+  failed_when: false
+
+- name: Require this node in the file's cluster
+  vars:
+    rabbitmq_running_nodes: "{{ (rabbitmq_cluster.stdout | default('{}') | from_json).running_nodes | default([]) }}"
+  ansible.builtin.assert:
+    that:
+      - rabbitmq.node_name in rabbitmq_running_nodes
+      - rabbitmq_running_nodes | difference(rabbitmq.cluster_nodes) | length == 0
+      - rabbitmq.first or rabbitmq.cluster_nodes[0] in rabbitmq_running_nodes
+    fail_msg: >-
+      {{ vm.name }}'s cluster runs {{ rabbitmq_running_nodes | join(', ') or 'nothing it could read' }};
+      the network file's is {{ rabbitmq.cluster_nodes | join(', ') }}.
+      {% if not rabbitmq.first %}A node with data from before it joined (another cluster, or alone)
+      keeps it, and the deploy never resets it: if that data can go, run
+      sudo rabbitmqctl stop_app; sudo rabbitmqctl reset; sudo rabbitmqctl join_cluster {{ rabbitmq.cluster_nodes[0] }};
+      sudo rabbitmqctl start_app on {{ vm.name }}, then deploy again.{% else %}A node the file
+      doesn't list is one removed without destroy-host, or another cluster's.{% endif %}
+    quiet: true
+
 - name: Import the definitions
   ansible.builtin.command:
     cmd: rabbitmqctl -q import_definitions {{ rabbitmq_definitions_file }}

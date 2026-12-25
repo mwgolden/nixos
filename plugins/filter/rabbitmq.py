@@ -70,6 +70,13 @@ def rabbitmq_node(inventory, hid):
                     network_verify
       epmd_port, dist_port   Erlang's, open to nobody on a single node
       health        the switch's health check
+      first         whether it is its cluster's first node (or alone)
+      first_name    the first node's host name, whose secrets the cluster's
+                    nodes share (its cookie, its users)
+      cluster_nodes every node's name, first node first: peer discovery's
+                    list, and what cluster_status must show
+      firewall      nixos_base_source_firewall rules: epmd and
+                    distribution, open to the cluster's other nodes only
     It raises ValueError for a host that isn't a rabbitmq host."""
     nc = _nc()
     vm = inventory["hosts"].get(hid)
@@ -86,6 +93,15 @@ def rabbitmq_node(inventory, hid):
     open_ports = [ports[k] for k in ("port", "tls_port", "management.port", "prometheus.port") if k in ports]
     health = (f"http://{vm['ip']}:{prometheus['port']}/metrics" if prometheus.get("enabled") is not False
               else f"tcp://{vm['ip']}:{ports.get('port') or ports.get('tls_port')}")
+    # Its cluster (phase 2): the first node and those that join it. A node
+    # alone is a cluster of one.
+    hosts = inventory["hosts"]
+    cluster = nc.host_cluster(inventory, hid)
+    nodes = cluster["nodes"] if cluster else [hid]
+    first = hosts[cluster["first"]] if cluster else vm
+    others = sorted({hosts[n]["ip"] for n in nodes if n != hid})
+    firewall = [{"name": "rabbitmq-epmd", "port": nc.RABBITMQ_EPMD_PORT, "sources": others},
+                {"name": "rabbitmq-dist", "port": nc.RABBITMQ_DIST_PORT, "sources": others}] if others else []
     return {
         "node_name": f"rabbit@{vm['ip']}",
         "address": vm["ip"],
@@ -99,6 +115,10 @@ def rabbitmq_node(inventory, hid):
         "epmd_port": nc.RABBITMQ_EPMD_PORT,
         "dist_port": nc.RABBITMQ_DIST_PORT,
         "health": health,
+        "first": hid == first["id"],
+        "first_name": first["name"],
+        "cluster_nodes": [f"rabbit@{hosts[n]['ip']}" for n in nodes],
+        "firewall": firewall,
     }
 
 

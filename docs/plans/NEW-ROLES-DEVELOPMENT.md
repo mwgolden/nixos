@@ -76,6 +76,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] R1.3 application settings: `nixlab.rabbitmq.settings` into `configItems` as text (that option takes only strings), the reserved keys as patterns, a catalogue per release from the package's cuttlefish schemas (`scripts/app-settings-keys rabbitmq`: 886 keys in 4.2.9, 1087 in 4.3.1), whose `$name` segments the flat check now takes as any one segment
   - [x] R1.4 docs: the role's README (what runs, settings, secrets and logins, TLS, connecting with `pika` and the management UI, the scrape job, application settings, Files), the root README, and the lists of types
   - [x] R1.5 live: one node with its own OpenBao's PKI; `pika` over AMQPS from the workstation, checked against the network's CA; the management UI through the proxy; an application setting and a rolled-back bad one ([RABBITMQ.md](RABBITMQ.md#progress)). Fixed there: the proxy reaches a backend that serves its port over TLS (`backend_tls`)
+  - [x] R2.1 joining: `join:` through the cluster model (F1: same network, zone and release, the edge to the first node, the two-node warning), the first node's cookie and users read by the others (H1), peer discovery (`classic_config`) listing every node's `rabbit@<address>`, epmd and distribution open to the cluster's nodes only (F2); each deploy checks the running nodes are the file's, and stops without resetting a node that has other data. Checked live in R2.4
 - [ ] M9 Kafka
 - [ ] Later: Spark on k3s (Spark phase 5), Spark on YARN (phase 4)
 

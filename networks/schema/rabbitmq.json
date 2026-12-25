@@ -5,6 +5,11 @@
   "description": "A RabbitMQ message broker, with its metadata, quorum queues and streams on a data disk. Defaults are in roles/rabbitmq/defaults/main.yml.",
   "type": "object",
   "properties": {
+    "join": {
+      "type": "string",
+      "description": "The cluster's first node, a rabbitmq host on this network, for a node that joins its cluster. Empty for the first node, or a single one.",
+      "x-host-ref": "rabbitmq"
+    },
     "port": {
       "type": "integer",
       "description": "Plain AMQP. 0 turns it off, leaving only tls_port.",
