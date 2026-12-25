@@ -2184,6 +2184,12 @@ class _Checker:
             where = f"host {host.get('name')} (network {net['name']})"
             settings = _cluster_settings(host)
             kernels = settings.get("kernels", JUPYTER_DEFAULT_KERNELS)
+            for kernel in kernels if isinstance(kernels, list) else []:
+                if isinstance(kernel, dict) and isinstance(kernel.get("spark"), dict) \
+                        and "pyspark" in (kernel.get("packages") or []):
+                    self.warn(where, f"kernel {kernel.get('name')} lists pyspark, but its spark: gives it PySpark's "
+                                     "Connect client at its cluster's version; the pin's pyspark is another version. "
+                                     "Remove it from packages.")
             if not isinstance(kernels, list) or not kernels:
                 self.error(where, "settings.kernels must be a list of kernels, each with a name and packages.")
                 kernels = []
@@ -2276,16 +2282,36 @@ class _Checker:
                     offered = ", ".join(sorted(type_offers(target.get("type")))) or "nothing"
                     self.error(where, f"settings.{use['setting']} is '{ref}', which doesn't offer {use['service']} "
                                       f"(it offers {offered}).")
+                elif use["service"] is not None and not host_offers(target, use["service"]):
+                    needed = type_offers(target.get("type"))[use["service"]]["when_set"]
+                    self.error(where, f"settings.{use['setting']} is '{ref}', which doesn't offer {use['service']} "
+                                      f"without settings.{needed}. Give it one, or name a host that has it.")
                 else:
                     service = use["service"] or _only_service(target.get("type"))
                     login = (type_offers(target.get("type")).get(service) or {}).get("login")
+                    if use["service"] == "spark-connect":
+                        self.check_spark_client(net, where, host, use, target, network)
                     if isinstance(login, dict) and login.get("secrets") == "users" and not use.get("user"):
                         self.error(where, f"settings.{use['setting']}: {service} on '{ref}' logs in as one of its "
                                           "declared users: name it with user.")
-                    if host.get("type") == "jupyter" and use["setting"].startswith("kernels") \
+                    if host.get("type") == "jupyter" and ".connections[" in use["setting"] \
                             and service not in JUPYTER_CONNECTION_SERVICES:
                         self.error(where, f"settings.{use['setting']}: kernels have no helper for {service} yet; they "
                                           f"connect to {', '.join(JUPYTER_CONNECTION_SERVICES)}.")
+
+    def check_spark_client(self, net, where, host, use, driver, network):
+        """A Spark Connect client the project builds (a Jupyter kernel's
+        spark:): PySpark must match its cluster, and the template's release
+        decides both its Python and the cluster's (docs/plans/SPARK.md,
+        decision 10)."""
+        release = self.host_release(net["name"], host)
+        master = next((h for h in self.hosts_by_network.get(network, [])
+                       if h.get("name") == _cluster_settings(driver).get("cluster")), None)
+        theirs = self.host_release(network, master or driver)
+        if release and theirs and release != theirs:
+            self.error(where, f"settings.{use['setting']} is a Spark cluster on release {theirs}, but this host's "
+                              f"template is release {release}. Its PySpark and Python must be the cluster's: "
+                              "move them to one release.")
 
     def check_cluster(self, net, first, nodes):
         """One cluster's rules: zone, release, cluster-wide settings, quorum."""
@@ -4061,6 +4087,10 @@ def _jupyter_uses(host):
         uses.append({"ref": ldap["host"], "service": "ldap", "setting": "ldap.host", "why": "logs its users in"})
     kernels = settings.get("kernels") if isinstance(settings.get("kernels"), list) else []
     for i, kernel in enumerate(kernels):
+        spark = kernel.get("spark") if isinstance(kernel, dict) and isinstance(kernel.get("spark"), dict) else {}
+        if spark.get("connect"):
+            uses.append({"ref": spark["connect"], "service": "spark-connect", "setting": f"kernels[{i}].spark.connect",
+                         "why": f"kernel {kernel.get('name')} runs Spark on it"})
         for j, conn in enumerate((kernel.get("connections") or []) if isinstance(kernel, dict) else []):
             if isinstance(conn, dict) and conn.get("host"):
                 uses.append({"ref": conn["host"], "service": conn.get("service") or None, "user": conn.get("user"),
@@ -4260,6 +4290,8 @@ def host_cluster(inventory, hid):
 #           domain_dn falls back to the network's domain as dc=...
 #           components; from: cluster reads the setting from the host's
 #           cluster's first node (a Spark driver's version is its master's)
+#   when_set  a setting the host must have for the service to be on (a
+#           Spark driver offers spark-connect only with connect:)
 #   plain_when  {setting, is}: when the host's setting has that value, the
 #           service is plain (tls none, login none) whatever tls and login
 #           say (a Spark Connect server with auth: none). unset: pki: the
@@ -4283,6 +4315,16 @@ def type_offers(kind):
 def offering(kind, service):
     """Whether hosts of a type offer a service."""
     return service in type_offers(kind)
+
+
+def host_offers(host, service):
+    """Whether one host offers a service: its type does, and the setting
+    the offer's when_set names is set (a Spark driver's connect)."""
+    offer = type_offers(host.get("type")).get(service)
+    if offer is None:
+        return False
+    needed = offer.get("when_set")
+    return not needed or (host.get("settings") or {}).get(needed) is not None
 
 
 def _only_service(kind):

@@ -12,17 +12,43 @@ let
   pick = kernel: ps: name:
     if builtins.hasAttr name ps then builtins.getAttr name ps
     else throw "jupyter: kernel ${kernel} lists ${name}, which isn't in python3Packages. Fix settings.kernels in the network file.";
-  kernelOf = name: displayName: packages: kernelEnv:
-    let env = pkgs.python3.withPackages (ps: [ ps.ipykernel ] ++ map (pick name ps) packages);
+  # sparkVersion: "" or the cluster's Spark for a kernel with spark: (its
+  # Connect client at that version, modules/pyspark-client.nix), started
+  # through nixlab_kernel, which adds the Connect token from its login file.
+  kernelOf = name: displayName: packages: kernelEnv: sparkVersion:
+    let
+      spark = sparkVersion != "";
+      env = pkgs.python3.withPackages (ps: [ ps.ipykernel ] ++ map (pick name ps) packages
+        ++ lib.optional spark ((pkgs.callPackage ./pyspark-client.nix { version = sparkVersion; }) ps));
     in {
       inherit displayName;
       # The nixlab module, and the kernel's connections (its NIXLAB_*).
-      env = { PYTHONPATH = "${nixlabModule}"; } // kernelEnv;
-      argv = [ "${env.interpreter}" "-m" "ipykernel_launcher" "-f" "{connection_file}" ];
+      env = { PYTHONPATH = "${nixlabModule}:${nixlabLauncher}"; } // kernelEnv;
+      argv = [ "${env.interpreter}" "-m" (if spark then "nixlab_kernel" else "ipykernel_launcher") "-f" "{connection_file}" ];
       language = "python";
       logo32 = "${env}/${env.sitePackages}/ipykernel/resources/logo-32x32.png";
       logo64 = "${env}/${env.sitePackages}/ipykernel/resources/logo-64x64.png";
     };
+
+  # A Spark kernel's launcher: SPARK_REMOTE is in its environment, and the
+  # token, which mustn't be in the Nix store, is in its login file, read
+  # here for PySpark (SPARK_CONNECT_AUTHENTICATE_TOKEN) before ipykernel.
+  nixlabLauncher = pkgs.writeTextDir "nixlab_kernel.py" ''
+    import json
+    import os
+    import runpy
+    import sys
+
+    name = os.environ.get("NIXLAB_SPARK", "")
+    folder = os.environ.get("CREDENTIALS_DIRECTORY", "")
+    if name and folder and "SPARK_CONNECT_AUTHENTICATE_TOKEN" not in os.environ:
+        path = os.path.join(folder, "nixlab_" + name.lower() + ".json")
+        if os.path.exists(path):
+            with open(path) as f:
+                os.environ["SPARK_CONNECT_AUTHENTICATE_TOKEN"] = json.load(f).get("password", "")
+    sys.argv[0] = "ipykernel_launcher"
+    runpy.run_module("ipykernel_launcher", run_name="__main__", alter_sys=True)
+  '';
 
   # import nixlab in a notebook: its kernel's connections to other hosts'
   # services, as clients' arguments (docs/plans/JUPYTER.md, story 3.1). The
@@ -109,7 +135,8 @@ in
 {% for kernel in jupyter_settings.kernels %}
         {{ kernel.name | to_json }} = kernelOf {{ kernel.name | to_json }} {{ (kernel.display_name | default(kernel.name)) | to_json }}
           [ {% for package in kernel.packages %}{{ package | to_json }} {% endfor %}]
-          { {% for var, value in (jupyter_net_connections.kernel_env[kernel.name] | default({})).items() %}{{ var | to_json }} = {{ value | to_json }}; {% endfor %}};
+          { {% for var, value in (jupyter_net_connections.kernel_env[kernel.name] | default({})).items() %}{{ var | to_json }} = {{ value | to_json }}; {% endfor %}}
+          {{ ((jupyter_net_connections.kernel_spark | default({}))[kernel.name] | default({})).version | default('') | to_json }};
 {% endfor %}
       };
       extraConfig = ''

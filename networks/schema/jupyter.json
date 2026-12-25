@@ -98,6 +98,17 @@
               },
               "additionalProperties": false
             }
+          },
+          "spark": {
+            "type": "object",
+            "description": "Spark through a Spark Connect server: SparkSession.builder.getOrCreate() in a notebook connects to it. The kernel gets PySpark's Connect client at the cluster's version.",
+            "properties": {
+              "connect": {
+                "type": "string",
+                "description": "A host that offers spark-connect (a spark_driver with connect:): its name, or <network>.<host>."
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false

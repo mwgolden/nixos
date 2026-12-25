@@ -221,7 +221,7 @@ class Connections(Base):
         self.assertIn('"NIXLAB_CONNECTIONS" = "NATS";', text)
         self.assertIn('"NIXLAB_NATS_PORT" = "4222";', text)
         self.assertIn('c.SystemdSpawner.unit_extra_properties = {"LoadCredential": "nixlab:/etc/nixlab/jupyter/connections"}', text)
-        self.assertIn('"bare" = kernelOf "bare" "bare"\n          [ ]\n          { };', text)
+        self.assertIn('"bare" = kernelOf "bare" "bare"\n          [ ]\n          { }\n          "";', text)
 
 
 class NixlabModule(unittest.TestCase):
@@ -278,8 +278,8 @@ class Template(unittest.TestCase):
     def test_kernels(self):
         text = render({"kernels": [{"name": "data", "display_name": "Python 3", "packages": ["pandas", "scikit-learn"]},
                                    {"name": "bare", "packages": []}]})
-        self.assertIn('"data" = kernelOf "data" "Python 3"\n          [ "pandas" "scikit-learn" ]\n          { };', text)
-        self.assertIn('"bare" = kernelOf "bare" "bare"\n          [ ]\n          { };', text)
+        self.assertIn('"data" = kernelOf "data" "Python 3"\n          [ "pandas" "scikit-learn" ]\n          { }\n          "";', text)
+        self.assertIn('"bare" = kernelOf "bare" "bare"\n          [ ]\n          { }\n          "";', text)
 
     def test_logins(self):
         text = render({"admins": ["alice"]})
@@ -389,6 +389,90 @@ class Kernels(unittest.TestCase):
                                "builtins.mapAttrs (n: k: builtins.elemAt k.argv 0) c.services.jupyterhub.kernels")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("kernel data lists no-such-package, which isn't in python3Packages", result.stderr)
+
+
+class SparkKernel(Base):
+    """J2.2: a kernel's spark: is a Spark Connect client of a spark_driver."""
+
+    def cluster(self, network="lab", connect=None, pki=False):
+        prefix = {"lab": "10.1.0.", "home": "192.168.1."}[network]
+        hosts = self.configs[network]["hosts"]
+        hosts.append({"name": "spark", "type": "spark_master", "vm_id": 970, "ip": prefix + "70"})
+        hosts.append({"name": "spark-w1", "type": "spark_worker", "vm_id": 971, "ip": prefix + "71",
+                      "data_disk": dict(DISK), "settings": {"cluster": "spark"}})
+        hosts.append({"name": "batch", "type": "spark_driver", "vm_id": 972, "ip": prefix + "72",
+                      "settings": {"cluster": "spark", "connect": connect if connect is not None else {}}})
+        if pki:
+            self.configs["home"]["hosts"].append({"name": "openbao", "type": "openbao", "vm_id": 120,
+                                                  "ip": "192.168.1.20", "data_disk": dict(DISK),
+                                                  "settings": {"tls": "pki", "pki": True}})
+            for net in ("home", "lab"):
+                self.configs[net]["network"]["security"] = {"pki": {"provider": "openbao", "instance": "home.openbao"}}
+
+    def kernels(self, connect="batch", **kernel):
+        return [{"name": "spark", "packages": ["pandas"], "spark": {"connect": connect}, **kernel}]
+
+    def got(self, network="lab"):
+        return jupyter_filter.jupyter_connections(nc.network_config_inventory(self.configs), f"{network}.jupyter")
+
+    def test_without_a_token(self):
+        self.cluster()
+        self.hub(network="lab", settings={"kernels": self.kernels()})
+        self.assertEqual(self.errors(), [])
+        got = self.got()
+        self.assertEqual(got["kernel_spark"]["spark"], {"connection": "BATCH", "remote": "sc://10.1.0.72:15002/",
+                                                        "tls": False, "version": "4.0", "token": False})
+        env = got["kernel_env"]["spark"]
+        self.assertEqual((env["SPARK_REMOTE"], env["NIXLAB_SPARK"]), ("sc://10.1.0.72:15002/", ""))
+        self.assertNotIn("GRPC_DEFAULT_SSL_ROOTS_FILE_PATH", env)
+        # Not one of nixlab's connections.
+        self.assertEqual(env.get("NIXLAB_CONNECTIONS", ""), "")
+
+    def test_with_a_token(self):
+        self.cluster(pki=True)
+        self.hub(network="lab", settings={"kernels": self.kernels()})
+        self.assertEqual(self.errors(), [])
+        got = self.got()
+        spark = got["kernel_spark"]["spark"]
+        self.assertTrue(spark["tls"] and spark["token"])
+        self.assertRegex(spark["remote"], r"^sc://[a-z0-9.-]+:15002/;use_ssl=true$")
+        conn = next(c for c in got["connections"] if c["name"] == "BATCH")
+        # Read from the driver on the hub's own network.
+        self.assertEqual((conn["login"]["kind"], conn["login"]["path"], conn["login"]["password_key"], conn["hand"]),
+                         ("secrets", "batch", "SPARK_CONNECT_TOKEN", ""))
+        env = got["kernel_env"]["spark"]
+        self.assertEqual((env["NIXLAB_SPARK"], env["GRPC_DEFAULT_SSL_ROOTS_FILE_PATH"]),
+                         ("BATCH", "/etc/ssl/certs/ca-certificates.crt"))
+
+    def test_a_token_from_another_network_is_put_in_by_hand(self):
+        self.cluster(network="home", pki=True)
+        self.hub(network="lab", settings={"kernels": self.kernels("home.batch")})
+        got = self.got()
+        conn = next(c for c in got["connections"] if c["service"] == "spark-connect")
+        self.assertTrue(conn["hand"]["password"].startswith("CONN_HOME_BATCH"))
+        self.assertIn(conn["hand"]["password"], got["hand_spec"])
+
+    def test_names_a_connect_server(self):
+        self.cluster(connect=None)
+        self.configs["lab"]["hosts"][-1]["settings"].pop("connect")
+        self.hub(network="lab", settings={"kernels": self.kernels()})
+        self.assertError("settings.kernels[0].spark.connect is 'batch', which doesn't offer spark-connect")
+
+    def test_pyspark_in_packages(self):
+        self.cluster()
+        self.hub(network="lab", settings={"kernels": self.kernels(packages=["pyspark"])})
+        self.assertWarning("kernel spark lists pyspark, but its spark: gives it PySpark's Connect client")
+
+    def test_the_kernel(self):
+        self.cluster()
+        self.hub(network="lab", settings={"kernels": self.kernels()})
+        got = self.got()
+        text = render(settings={"kernels": self.kernels()}, connections=got)
+        self.assertIn('"SPARK_REMOTE" = "sc://10.1.0.72:15002/";', text)
+        self.assertIn('(if spark then "nixlab_kernel" else "ipykernel_launcher")', text)
+        self.assertIn('pkgs.callPackage ./pyspark-client.nix { version = sparkVersion; }', text)
+        self.assertRegex(text, r'"NIXLAB_SPARK" = "";\s*}\s*"4\.0";')
+        self.assertIn('runpy.run_module("ipykernel_launcher"', text)
 
 
 if __name__ == "__main__":

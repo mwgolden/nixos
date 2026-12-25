@@ -41,15 +41,25 @@ def jupyter_connections(inventory, hid):
                    secrets, "" when not needed), hint}
       kernel_env   {kernel name: {variable: value}}: NIXLAB_CONNECTIONS and
                    each connection's address, port, name and extras
-      hand_spec    the hand: keys for host_secrets"""
+      hand_spec    the hand: keys for host_secrets
+      kernel_spark {kernel name: {connection, remote (SPARK_REMOTE), tls,
+                   version (the cluster's Spark, for its Connect client),
+                   token (whether the login file has one)}}: kernels with
+                   spark:, whose driver is a connection like the others"""
     nc = _nc()
     hosts = inventory["hosts"]
     vm = hosts[hid]
     settings = vm.get("settings") or {}
-    connections, by_key, kernel_env, hand_spec = [], {}, {}, {}
+    connections, by_key, kernel_env, hand_spec, kernel_spark = [], {}, {}, {}, {}
     for kernel in settings.get("kernels") or []:
         names = []
-        for conn in kernel.get("connections") or []:
+        spark = kernel.get("spark") if isinstance(kernel.get("spark"), dict) else {}
+        # spark: is a connection to a spark-connect server, whose token (with
+        # auth: token) is a login like any other's.
+        wanted = list(kernel.get("connections") or [])
+        if spark.get("connect"):
+            wanted.append({"host": spark["connect"], "service": "spark-connect", "_spark": True})
+        for conn in wanted:
             target = nc.service_target(inventory, hid, conn["host"])
             endpoint = nc.service_endpoint(inventory, target, conn.get("service") or None, hid, conn.get("user"))
             key = (target, endpoint["service"], conn.get("user") or "")
@@ -89,6 +99,15 @@ def jupyter_connections(inventory, hid):
                                "hand": hand, "hint": hint}
                 connections.append(by_key[key])
             c = by_key[key]
+            if conn.get("_spark"):
+                tls = c["login"]["kind"] != "none" or nc.service_endpoint(
+                    inventory, c["host"], "spark-connect", hid)["tls"] == "pki"
+                remote = (f"sc://{c['fqdn']}:{c['port']}/;use_ssl=true" if tls
+                          else f"sc://{c['address']}:{c['port']}/")
+                kernel_spark[kernel["name"]] = {"connection": c["name"], "remote": remote, "tls": tls,
+                                                "version": str(c["extras"].get("version") or ""),
+                                                "token": c["login"]["kind"] != "none"}
+                continue
             if c["name"] not in names:
                 names.append(c["name"])
         env = {"NIXLAB_CONNECTIONS": ",".join(names)}
@@ -99,7 +118,16 @@ def jupyter_connections(inventory, hid):
             for extra, value in c["extras"].items():
                 env[f"NIXLAB_{name}_{_slug(extra)}"] = str(value or "")
         kernel_env[kernel["name"]] = env if names else {}
-    return {"connections": connections, "kernel_env": kernel_env, "hand_spec": hand_spec}
+        if kernel["name"] in kernel_spark:
+            ks = kernel_spark[kernel["name"]]
+            # SparkSession.builder.getOrCreate() connects without arguments;
+            # the kernel's launcher adds the token from its login file.
+            kernel_env[kernel["name"]] = dict(kernel_env[kernel["name"]], SPARK_REMOTE=ks["remote"],
+                                              NIXLAB_SPARK=ks["connection"] if ks["token"] else "")
+            if ks["tls"]:
+                kernel_env[kernel["name"]]["GRPC_DEFAULT_SSL_ROOTS_FILE_PATH"] = "/etc/ssl/certs/ca-certificates.crt"
+    return {"connections": connections, "kernel_env": kernel_env, "hand_spec": hand_spec,
+            "kernel_spark": kernel_spark}
 
 
 class FilterModule:

@@ -136,6 +136,10 @@ hosts:
       ldap: {host: ldap, group: jupyter}
       limits: {memory: 2G, cpus: 1, idle: 1h}
       local_users: [alice]
+      # A Spark kernel too, so its Connect client and launcher are evaluated.
+      kernels:
+        - {name: data, packages: [pandas]}
+        - {name: spark, packages: [], spark: {connect: spark-driver}}
   - name: spark
     type: spark_master
     vm_id: 9916

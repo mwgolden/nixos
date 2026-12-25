@@ -10,6 +10,7 @@
 services:
   spark-connect:
     port: connect.port
+    when_set: connect
     tls: pki
     login: {secrets: own, password: SPARK_CONNECT_TOKEN}
     plain_when: {setting: connect.auth, is: none, unset: pki}

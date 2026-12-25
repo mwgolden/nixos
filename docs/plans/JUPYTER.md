@@ -8,7 +8,7 @@ The hub is useful on its own, for Python against the network's postgres, garage,
 
 Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress). Each story is committed and pushed on its own.
 
-Done so far: phases 1 to 3, except 2.2 (the Spark kernel), which waits for the Spark plan's phase 2.
+Done so far: phases 1 to 3, and 2.2 (the Spark kernel); 2.3's Spark checks are next.
 
 3.4 (with 2.3's LDAP checks), live on the test networks (2026-12-24): F6's networks, with test-ldap, test-garage and test-jupyter on `test` (LDAP logins for group `jupyter`, `local_users: [alice]`, limits of 1G, 1 CPU and 10m idle, a `data` kernel connected to test-garage and, at first, to `test2.test2-nats`). Checked:
   - The connection to test2-nats stopped the first deploy before anything changed, naming CONN_TEST2_TEST2_NATS_USER and _PASSWORD and where they are (H3). Copying them is a person's job, so that connection was then dropped.

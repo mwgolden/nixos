@@ -90,6 +90,55 @@
       register: jupyter_kernels_run
       changed_when: false
 
+    # A Spark kernel's count on its cluster, as a notebook runs it: the
+    # kernel's Python and environment (no value has a space), with the
+    # token from its login file.
+    # The cluster is another host, so a failure is reported, not fatal.
+    - name: Run a count in each Spark kernel
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          config=$(systemctl show jupyterhub -p ExecStart | grep -o '/nix/store/[^ ;]*jupyterhub_config.py' | head -n 1)
+          path=$(sed -n "s/^ *'JUPYTER_PATH': '\(.*\)'.*/\1/p" "$config" | head -n 1)
+          spec="$path/kernels/$KERNEL/kernel.json"
+          python=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["argv"][0])' "$spec")
+          token=""
+          if [ -n "$LOGIN" ] && [ -f "$LOGIN" ]; then
+            token=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("password", ""))' "$LOGIN")
+          fi
+          env $(python3 -c 'import json,sys; print(" ".join(k + "=" + v for k, v in json.load(open(sys.argv[1]))["env"].items()))' "$spec") \
+            ${token:+SPARK_CONNECT_AUTHENTICATE_TOKEN="$token"} \
+            timeout 180 "$python" -c 'from pyspark.sql import SparkSession; s = SparkSession.builder.getOrCreate(); print("nixlab-count", s.range(1000).count(), s.version)'
+      environment:
+        KERNEL: "{{ item.key }}"
+        LOGIN: "{{ (jupyter_connections_dir ~ '/' ~ (item.value.connection | lower) ~ '.json') if item.value.token else '' }}"
+      loop: "{{ (jupyter_net_connections.kernel_spark | default({})) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      register: jupyter_spark_counts
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Report Spark kernels whose cluster didn't answer
+      ansible.builtin.debug:
+        msg: >-
+          Kernel {{ item.item.key }}'s Spark ({{ item.item.value.remote }}) didn't answer
+          (rc {{ item.rc }}): {{ (item.stderr | default('')).splitlines()[-3:] | join(' / ') }}.
+          Check its Connect server is up, and that this host reaches it.
+      loop: "{{ jupyter_spark_counts.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+      when: "'nixlab-count 1000' not in item.stdout | default('')"
+
+    - name: Show the Spark kernels' counts
+      ansible.builtin.debug:
+        msg: "Kernel {{ item.item.key }}: {{ item.stdout_lines | select('match', '^nixlab-count') | join('') }}"
+      loop: "{{ jupyter_spark_counts.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+      when: "'nixlab-count 1000' in item.stdout | default('')"
+
   rescue:
     # The API's answers are hidden (they carry the token); the server's own
     # journal says why it didn't start.
