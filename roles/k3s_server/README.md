@@ -126,6 +126,21 @@ Validation refuses a port outside the NodePort range, one listed twice, or one t
 
 A pod's connection out of the cluster leaves as the node it runs on: flannel masquerades it to the node's address. So a router sees a pod reaching `shared.postgres` as coming from whichever node it's on, and any node can run any pod. Give every node of the cluster, servers and agents, the same `reach:` entries; validation warns when they differ. A postgres a pod uses lets in those nodes' addresses.
 
+## A registry
+
+The cluster can pull images from a host that offers `oci-registry`, such as a [gitea](../gitea/README.md) (Gitea's container registry), set on the first server:
+
+```yaml
+    settings:
+      registry:
+        host: gitea          # on this network, or <network>.<host>
+        private: false       # true: pulls need a login
+```
+
+Every node gets `/etc/rancher/k3s/registries.yaml` (root-only) pointing the registry's name at it: its proxy route's HTTPS name when it has one, Gitea's own HTTPS name on a home network with an OpenBao PKI, otherwise plain HTTP on its port. A route on a network whose proxy has its own CA gets that CA trusted for the registry. With `private: true` the first server's deploy stops until `K3S_REGISTRY_USER` and `K3S_REGISTRY_PASSWORD` (a Gitea user, and a token of theirs with `read:package`) are in its secrets; every node uses them. Changing the registry restarts k3s on each node as it's deployed.
+
+Images then go by the registry's name, such as `git.lab.home.arpa/<owner>/<image>:<tag>`.
+
 ## Using the cluster
 
 [playbooks/k3s-kubeconfig.yaml](../../playbooks/k3s-kubeconfig.yaml) fetches the admin kubeconfig to this machine, to `~/.kube/<network>-<first server>.yaml`, readable only by you:

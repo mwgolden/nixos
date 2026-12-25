@@ -2,6 +2,18 @@
 # changes. Runs on localhost from roles/host_deploy. Facts it sets land on
 # the VM's inventory entry, where configure.yml and verify.yml use them.
 
+# A private registry's login is put in the first server's secrets by hand
+# (docs/plans/K3S.md, story 4.1). Worked out here: include_role's vars are
+# evaluated in host_secrets' own role.
+- name: Note the secrets the first server needs
+  ansible.builtin.set_fact:
+    k3s_server_secrets_spec: >-
+      {{ (lookup('ansible.builtin.file', role_path ~ '/secrets.yaml') | from_yaml)
+         | combine({'K3S_REGISTRY_USER': {'hand': 'a user of ' ~ k3s.registry.url ~ ' that may read its packages'},
+                    'K3S_REGISTRY_PASSWORD': {'hand': 'a token of that user with read:package, made in its settings'}}
+                   if k3s.registry.private | default(false) else {}) }}
+  when: k3s.first
+
 # The first server's deploy makes both tokens, in
 # secrets/<network>/<host>.env or the network's OpenBao host; see
 # roles/host_secrets.
@@ -11,6 +23,7 @@
   vars:
     host_secrets_name: "{{ vm.name }}"
     host_secrets_missing_hint: "Copy roles/k3s_server/env.example there, or leave it out and the deploy makes the tokens."
+    host_secrets_spec: "{{ k3s_server_secrets_spec }}"
   when: k3s.first
 
 # A joining server uses its first server's, so the cluster has one pair
@@ -29,6 +42,8 @@
   ansible.builtin.set_fact:
     k3s_token: "{{ dotenv_values.K3S_TOKEN | default('') }}"
     k3s_agent_token: "{{ dotenv_values.K3S_AGENT_TOKEN | default('') }}"
+    k3s_registry_user: "{{ dotenv_values.K3S_REGISTRY_USER | default('') }}"
+    k3s_registry_password: "{{ dotenv_values.K3S_REGISTRY_PASSWORD | default('') }}"
   no_log: true
 
 # k3s reads the tokens from files, whole; letters and digits keep them

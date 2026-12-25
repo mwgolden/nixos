@@ -374,6 +374,50 @@ class Ingress(Base):
         self.assertFalse([w for w in self.warnings() if "30080" in w])
 
 
+class Registry(Base):
+    """K4.1: the registry a cluster pulls from, by its oci-registry contract."""
+
+    def node(self, hid):
+        return k3s_filter.k3s_node(nc.network_config_inventory(self.configs), hid)
+
+    def gitea(self, proxy=False):
+        entry = {"name": "forge", "type": "gitea", "vm_id": 938, "ip": "10.1.0.38", "data_disk": dict(DISK)}
+        if proxy:
+            entry["proxy"] = [{"name": "git", "port": 3000}]
+            self.configs["lab"]["hosts"].append({"name": "proxy", "type": "proxy", "vm_id": 939, "ip": "10.1.0.39"})
+        self.configs["lab"]["hosts"].append(entry)
+
+    def test_through_its_proxy_route(self):
+        self.gitea(proxy=True)
+        self.cluster(server_settings={"registry": {"host": "forge"}})
+        self.assertEqual(self.errors(), [])
+        r = self.node("lab.k3s-a1")["registry"]
+        self.assertEqual((r["url"], r["host"], r["private"], r["proxy_ca"]),
+                         ("https://git.lab.home.arpa", "git.lab.home.arpa", False, True))
+        inv = nc.network_config_inventory(self.configs)
+        self.assertIn(("lab.k3s-1", "lab.forge"), [(e["from"], e["to"]) for e in nc.host_relations(inv) if e["source"] == "service"])
+
+    def test_plain_without_a_route(self):
+        self.gitea()
+        self.cluster(server_settings={"registry": {"host": "forge", "private": True}})
+        r = self.node("lab.k3s-1")["registry"]
+        self.assertEqual((r["url"], r["private"], r["proxy_ca"]), ("http://10.1.0.38:3000", True, False))
+
+    def test_by_service(self):
+        self.cluster(server_settings={"registry": {"host": "postgres"}})
+        self.assertError("'postgres', which doesn't offer oci-registry")
+
+    def test_cluster_wide(self):
+        self.gitea()
+        self.cluster()
+        next(h for h in self.configs["lab"]["hosts"] if h["name"] == "k3s-a1")["settings"]["registry"] = {"host": "forge"}
+        self.assertTrue(any("registry" in e for e in self.errors() + self.warnings()))
+
+    def test_none(self):
+        self.cluster()
+        self.assertEqual(self.node("lab.k3s-1")["registry"], {})
+
+
 class Removing(unittest.TestCase):
     """K2.3: both roles take a node out of its cluster before destroy-host deletes it."""
 

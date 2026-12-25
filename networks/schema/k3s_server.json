@@ -78,6 +78,23 @@
       },
       "default": [],
       "x-advanced": true
+    },
+    "registry": {
+      "type": "object",
+      "description": "A container registry the whole cluster pulls from: a host that offers oci-registry (a gitea, by its name or <network>.<host>). private: images need a login, put in by hand.",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "A host that offers oci-registry: its name on this network, or <network>.<host>.",
+          "x-host-ref": "gitea"
+        },
+        "private": {
+          "type": "boolean",
+          "description": "Pulls need a login: a token you make in the registry and put in the first server's secrets.",
+          "default": false
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

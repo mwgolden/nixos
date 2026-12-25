@@ -17,6 +17,8 @@
 - name: Note the agent token
   ansible.builtin.set_fact:
     k3s_agent_token: "{{ dotenv_values.K3S_AGENT_TOKEN | default('') }}"
+    k3s_registry_user: "{{ dotenv_values.K3S_REGISTRY_USER | default('') }}"
+    k3s_registry_password: "{{ dotenv_values.K3S_REGISTRY_PASSWORD | default('') }}"
     k3s_agent_token_where: "{{ host_secrets_where }}"
   no_log: true
 

@@ -1,0 +1,46 @@
+# Writes /etc/rancher/k3s/registries.yaml, where k3s looks for registries:
+# the cluster's registry (docs/plans/K3S.md, story 4.1), with its login when
+# it's private, root-only and outside the Nix store. Runs on the VM before
+# the switch, from both k3s roles' configure.yml, and restarts k3s after it
+# when the file changed on a node that already runs it. Needs k3s (the
+# k3s_node filter) and, for a private registry, k3s_registry_user and
+# k3s_registry_password.
+
+- name: Note whether k3s runs already
+  ansible.builtin.command:
+    cmd: systemctl is-active k3s
+  register: k3s_registry_running
+  changed_when: false
+  failed_when: false
+
+- name: Create k3s's configuration folder
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# A route on a network whose proxy has its own CA: trust that CA for it.
+- name: Install the proxy's CA for the registry
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../secrets/{{ k3s.registry.network }}/{{ k3s.registry.proxy }}-ca.crt"
+    dest: /etc/rancher/k3s/registry-ca.crt
+    mode: "0644"
+  when: k3s.registry and k3s.registry.proxy_ca
+
+- name: Install the registries k3s pulls from
+  ansible.builtin.copy:
+    dest: /etc/rancher/k3s/registries.yaml
+    owner: root
+    group: root
+    mode: "0600"
+    content: >-
+      {{ ({} if not k3s.registry else {
+           'mirrors': {k3s.registry.host: {'endpoint': [k3s.registry.url]}},
+           'configs': {k3s.registry.host: (
+             ({'auth': {'username': k3s_registry_user, 'password': k3s_registry_password}} if k3s.registry.private else {})
+             | combine({'tls': {'ca_file': '/etc/rancher/k3s/registry-ca.crt'}} if k3s.registry.proxy_ca else {}))}
+         }) | to_nice_yaml }}
+  register: k3s_registry_file
+  no_log: "{{ k3s.registry.private | default(false) }}"

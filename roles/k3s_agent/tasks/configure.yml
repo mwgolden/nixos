@@ -33,6 +33,11 @@
     dest: /etc/nixos/k3s.nix
     mode: "0644"
 
+- name: Install the registries k3s pulls from
+  ansible.builtin.include_role:
+    name: k3s_common
+    tasks_from: registry
+
 - name: Install the ports only the cluster's nodes may use
   ansible.builtin.include_role:
     name: nixos_base
@@ -53,6 +58,11 @@
   vars:
     # Rolls back a deploy whose application settings stop the kubelet answering.
     nixos_base_app_settings_health: "tcp://127.0.0.1:10250"
+
+- name: Restart k3s for a change of registries
+  ansible.builtin.include_role:
+    name: k3s_common
+    tasks_from: registry-restart
 
 - name: Check the data disk is mounted
   ansible.builtin.command:

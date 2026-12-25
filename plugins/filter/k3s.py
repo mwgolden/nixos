@@ -50,6 +50,12 @@ def k3s_node(inventory, hid):
                     fixed NodePorts, the first server's setting
       node_ports    the NodePorts this node takes connections on, on a node
                     that runs pods: the ingress's and the cluster's node_ports
+      registry      {} or the registry the cluster pulls from, from the
+                    first server's registry: and the host's contract
+                    (oci-registry): {url, host (the name images use),
+                    private, proxy_ca (the network's proxy CA must be
+                    trusted: a route on a network without an OpenBao PKI),
+                    network}
       node_name     its node's name: its host name in the network file
       node_ip       its own address
       tls_san       the names and addresses its API certificate covers
@@ -105,7 +111,22 @@ def k3s_node(inventory, hid):
     workloads = role == "agent" or settings.get("workloads", True) is not False
     node_ports = (([int(ingress["http_node_port"]), int(ingress["https_node_port"])] if ingress["enabled"] else [])
                   + [int(p) for p in first_settings.get("node_ports") or []]) if workloads else []
+    registry = {}
+    wanted = first_settings.get("registry") or {}
+    if wanted.get("host"):
+        target = nc.service_target(inventory, first["id"], wanted["host"])
+        e = nc.service_endpoint(inventory, target, "oci-registry", first["id"])
+        if e["routes"]:
+            url, via_route = f"https://{e['routes'][0]['fqdn']}", True
+        elif e["tls"] == "pki":
+            url, via_route = f"https://{e['name']}", False
+        else:
+            url, via_route = f"http://{e['address']}:{e['port']}", False
+        registry = {"url": url, "host": url.split("://", 1)[1], "private": wanted.get("private") is True,
+                    "proxy_ca": via_route and e["pki"] != "openbao", "network": hosts[target]["network"]["name"],
+                    "proxy": hosts[target]["network"].get("proxy") or ""}
     return {
+        "registry": registry,
         "ingress": ingress,
         "node_ports": node_ports,
         "etcd": etcd,

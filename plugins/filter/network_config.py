@@ -3886,7 +3886,7 @@ JUPYTER_PACKAGE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
 K3S_DEFAULTS = {"cluster_cidr": "10.42.0.0/16", "service_cidr": "10.43.0.0/16", "api_port": 6443}
 CLUSTER_RULES["k3s_server"] = {
     "members": ("k3s_agent",),
-    "cluster_wide": ("cluster_cidr", "service_cidr", "cluster_init", "ingress", "node_ports"),
+    "cluster_wide": ("cluster_cidr", "service_cidr", "cluster_init", "ingress", "node_ports", "registry"),
     "voters": lambda nodes: [n for n in nodes if n.get("type") == "k3s_server"],
     "two_voters": "error",
     "why": "its k3s cluster's API",
@@ -3953,8 +3953,9 @@ def host_cluster(inventory, hid):
 # service_endpoint: never from its role's settings names, defaults or
 # secret keys. Each service:
 #   port    the setting holding its port; the default is the schema's
-#   tls     none, or pki: served with the network's certificate when it has
-#           a PKI from OpenBao
+#   tls     none; pki: served with the network's certificate when it has
+#           a PKI from OpenBao; pki_on_home: the same, on a home network only
+#           (an isolated network's proxy serves it instead)
 #   login   none; hand (made by hand, never read from the store); or
 #           {secrets: own, user: KEY or {value: text}, password: KEY}, its
 #           own secrets; or {secrets: users, password: "{USER}_PASSWORD"},
@@ -4012,7 +4013,12 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
         raise ValueError(f"{target}, a {h['type']} host, doesn't offer {service}.")
     port = _int(_setting(h, offer["port"])) if offer.get("port") else None
     pki = h["network"]["security"]["pki"]
-    tls = "pki" if offer.get("tls") == "pki" and pki["provider"] == "openbao" else "none"
+    serves_https = pki["provider"] == "openbao" and (
+        offer.get("tls") == "pki" or (offer.get("tls") == "pki_on_home" and h["network"]["type"] == "home"))
+    tls = "pki" if serves_https else "none"
+    # The proxy routes to the service, for a consumer that wants its HTTPS name.
+    routes = [{"fqdn": r["fqdn"], "external": r["external"]} for r in h["network"].get("proxy_routes") or []
+              if r["host"] == h["name"] and r["port"] == port]
     login_spec = offer.get("login") or "none"
     if login_spec in ("none", "hand"):
         login = {"kind": login_spec}
@@ -4034,7 +4040,8 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
     consumer_net = hosts[consumer]["network"]["name"] if consumer in hosts else None
     return {"host": target, "service": service,
             "name": h.get("dns_name") or (h.get("names") or [h["ip"]])[0], "address": h["ip"],
-            "port": port, "tls": tls, "same_network": consumer_net == h["network"]["name"],
+            "port": port, "tls": tls, "routes": routes, "pki": pki["provider"],
+            "same_network": consumer_net == h["network"]["name"],
             "login": login, "extras": extras}
 
 
@@ -4042,7 +4049,16 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
 # host entry returning [{ref, service, setting, why}], ref a host name on
 # its network or <network>.<host>. A consuming type adds itself here with
 # its role; host_relations and validation do the rest.
-SERVICE_USES = {"jupyter": _jupyter_uses}
+def _k3s_uses(host):
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    registry = settings.get("registry") if isinstance(settings.get("registry"), dict) else {}
+    if registry.get("host") and not settings.get("join"):
+        return [{"ref": registry["host"], "service": "oci-registry", "setting": "registry.host",
+                 "why": "its cluster pulls images from it"}]
+    return []
+
+
+SERVICE_USES = {"jupyter": _jupyter_uses, "k3s_server": _k3s_uses}
 
 
 def _service_target(network, ref, hosts_by_id):

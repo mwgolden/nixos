@@ -1,0 +1,7 @@
+# After the switch: k3s reads registries.yaml only when it starts, so a node
+# that already ran k3s restarts it when the file changed (registry.yml).
+- name: Restart k3s for its registries
+  ansible.builtin.systemd_service:
+    name: k3s
+    state: restarted
+  when: k3s_registry_file.changed and k3s_registry_running.stdout == 'active'

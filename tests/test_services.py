@@ -95,7 +95,7 @@ class Consumers(unittest.TestCase):
 
     def test_by_service_not_type(self):
         self.client("gitea")
-        self.assertTrue(any("'gitea', which doesn't offer s3 (it offers nothing)" in e for e in self.errors()))
+        self.assertTrue(any("'gitea', which doesn't offer s3 (it offers oci-registry)" in e for e in self.errors()))
 
     def test_unknown_host(self):
         self.client("nowhere")
