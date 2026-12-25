@@ -1,0 +1,77 @@
+# Waits until this node may restart: every node that has joined the cluster
+# is running, and no quorum queue or stream would lose its quorum without
+# this one (docs/plans/RABBITMQ.md, decision 5; NEW-ROLES-DEVELOPMENT.md,
+# F4). Runs on the VM, from nixos_base's switch.yml, before every switch;
+# -e force=true skips it. Nothing to wait for on a node of its own, or when
+# RabbitMQ isn't running yet.
+
+- name: Note whether RabbitMQ runs here
+  ansible.builtin.command:
+    cmd: systemctl is-active rabbitmq
+  register: rabbitmq_restart_active
+  changed_when: false
+  failed_when: false
+
+- name: Wait for the cluster to do without {{ vm.name }}
+  when:
+    - rabbitmq.cluster_nodes | length > 1
+    - rabbitmq_restart_active.stdout == 'active'
+  block:
+    # The nodes that have joined are disk_nodes; the file's nodes not
+    # deployed yet aren't in it, and aren't waited for.
+    - name: Wait for the cluster's other nodes to be running
+      ansible.builtin.command:
+        cmd: rabbitmqctl -q cluster_status --formatter json
+      environment: "{{ rabbitmq_cli_env }}"
+      register: rabbitmq_restart_cluster
+      changed_when: false
+      failed_when: false
+      retries: 60
+      delay: 5
+      until: >-
+        rabbitmq_restart_cluster.rc == 0 and
+        ((rabbitmq_restart_cluster.stdout | from_json).disk_nodes | default([])
+         | difference((rabbitmq_restart_cluster.stdout | from_json).running_nodes | default([])) | length == 0)
+
+    - name: Require the cluster's other nodes to be running
+      vars:
+        rabbitmq_restart_status: "{{ rabbitmq_restart_cluster.stdout | default('{}') | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - rabbitmq_restart_cluster.rc == 0
+          - >-
+            rabbitmq_restart_status.disk_nodes | default([])
+            | difference(rabbitmq_restart_status.running_nodes | default([])) | length == 0
+        fail_msg: >-
+          Not restarting {{ vm.name }}: these nodes of its cluster aren't running,
+          and its quorum queues could stop without {{ vm.name }}:
+          {{ (rabbitmq_restart_status.disk_nodes | default([])
+              | difference(rabbitmq_restart_status.running_nodes | default([]))) | join(', ')
+             or rabbitmq_restart_cluster.stderr | default('') | trim }}.
+          Bring them back first, or run again with -e force=true.
+        quiet: true
+
+    # Passes when every quorum queue and stream with a member here keeps a
+    # majority without it. Replicas catch up after a restart, so this can
+    # take a while after the node before it came back.
+    - name: Wait until no queue needs {{ vm.name }} for its quorum
+      ansible.builtin.command:
+        cmd: rabbitmq-queues -q check_if_node_is_quorum_critical
+      environment: "{{ rabbitmq_cli_env }}"
+      register: rabbitmq_restart_critical
+      changed_when: false
+      failed_when: false
+      retries: 60
+      delay: 5
+      until: rabbitmq_restart_critical.rc == 0
+
+    - name: Require no queue to need {{ vm.name }} for its quorum
+      ansible.builtin.assert:
+        that:
+          - rabbitmq_restart_critical.rc == 0
+        fail_msg: >-
+          Not restarting {{ vm.name }}: without it, some quorum queues or streams would lose
+          their majority ({{ (rabbitmq_restart_critical.stdout ~ ' ' ~ rabbitmq_restart_critical.stderr) | trim }}).
+          See rabbitmq-queues check_if_node_is_quorum_critical on {{ vm.name }}; bring the
+          cluster's other nodes back, or run again with -e force=true.
+        quiet: true

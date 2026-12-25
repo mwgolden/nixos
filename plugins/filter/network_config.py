@@ -4222,6 +4222,9 @@ CLUSTER_RULES["rabbitmq"] = {
     "two_voters": "warn",
     "why": "joins its RabbitMQ cluster",
     "port": None,
+    # Quorum queues need most of their members: restarting two nodes of
+    # three at once stops them (decision 5).
+    "rolling": "peers",
 }
 
 

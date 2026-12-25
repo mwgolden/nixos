@@ -260,6 +260,54 @@ class Cluster(Base):
         self.assertNotIn("cluster_formation", Template.render(self))
 
 
+class Rolling(Base):
+    """2.2: a cluster's nodes deploy one at a time, each waiting until the
+    cluster can do without it, and feature flags go on after a move."""
+
+    def tasks(self, name):
+        import yaml
+        return yaml.safe_load((pathlib.Path(ROOT) / "roles" / "rabbitmq" / "tasks" / name).read_text())
+
+    def test_one_after_another(self):
+        Cluster.three(self)
+        inv = nc.network_config_inventory(self.configs)
+        relations = nc.host_relations(inv)
+        rolling = [(e["from"], e["to"], e["order"]) for e in relations if e["source"] == "rolling"]
+        self.assertEqual(rolling, [("lab.mq-2", "lab.mq-1", True), ("lab.mq-3", "lab.mq-2", True)])
+        order = nc.network_config_deploy_order(inv, "lab", relations)
+        self.assertLess(order.index("lab.mq-1"), order.index("lab.mq-2"))
+        self.assertLess(order.index("lab.mq-2"), order.index("lab.mq-3"))
+
+    def test_the_wait(self):
+        tasks = self.tasks("safe-to-restart.yml")
+        wait = next(t for t in tasks if "block" in t)
+        # Nothing to wait for alone, or before RabbitMQ runs.
+        self.assertEqual(wait["when"], ["rabbitmq.cluster_nodes | length > 1",
+                                        "rabbitmq_restart_active.stdout == 'active'"])
+        steps = wait["block"]
+        self.assertIn("cluster_status", steps[0]["ansible.builtin.command"]["cmd"])
+        self.assertIn("disk_nodes", steps[0]["until"])
+        self.assertEqual(steps[2]["ansible.builtin.command"]["cmd"],
+                         "rabbitmq-queues -q check_if_node_is_quorum_critical")
+        for step in steps:
+            if "until" in step:
+                self.assertEqual((step["retries"], step["delay"], step["failed_when"]), (60, 5, False))
+        for check in (steps[1], steps[3]):
+            self.assertIn("-e force=true", check["ansible.builtin.assert"]["fail_msg"])
+
+    def test_feature_flags_after_the_cluster_check(self):
+        names = [t.get("name") for t in self.tasks("configure.yml")]
+        check = names.index("Require this node in the file's cluster")
+        note = names.index("Note whether the cluster's nodes all run one version")
+        enable = names.index("Enable the stable feature flags that are off")
+        self.assertLess(check, note)
+        self.assertLess(note, enable)
+        self.assertLess(enable, names.index("Import the definitions"))
+        step = self.tasks("configure.yml")[enable]
+        self.assertIn("rabbitmq_one_version | bool", step["when"])
+        self.assertEqual(step["block"][0]["ansible.builtin.command"]["cmd"], "rabbitmqctl -q enable_feature_flag all")
+
+
 class ProxyRoute(Base):
     """The management UI on HTTPS behind the network's proxy (found live in
     1.5): the route's backend is TLS, checked against the node's name."""

@@ -122,9 +122,6 @@
       ({{ rabbitmq_running.stderr | default('') | trim }}). See journalctl -u rabbitmq on the VM.
     quiet: true
 
-# Users, vhosts and permissions as the definitions say: importing adds and
-# updates, then the role removes the users it doesn't list, which it owns
-# (decision 4). guest goes this way.
 # The cluster's nodes, as the file gives them: the ones running must all be
 # the file's, and include this node and its first node. Nodes deployed later
 # join as they start. A node with another cluster's data doesn't join, and
@@ -160,6 +157,55 @@
       doesn't list is one removed without destroy-host, or another cluster's.{% endif %}
     quiet: true
 
+# After a release move, a node runs the new version, but the features it
+# brings stay off until every node has them (decision 6): RabbitMQ never
+# turns them on itself. Once all the file's nodes run, on one version, the
+# deploy enables the stable ones that are off, and says which. Moves go one
+# node at a time, so it's the last node's deploy that does it.
+- name: Note whether the cluster's nodes all run one version
+  vars:
+    rabbitmq_status: "{{ rabbitmq_cluster.stdout | default('{}') | from_json }}"
+    rabbitmq_versions: >-
+      {{ rabbitmq_status.versions | default({}) | dict2items
+         | map(attribute='value') | map(attribute='rabbitmq_version', default='') | unique | list }}
+  ansible.builtin.set_fact:
+    rabbitmq_one_version: >-
+      {{ (rabbitmq_status.running_nodes | default([]) | sort) == (rabbitmq.cluster_nodes | sort)
+         and rabbitmq_versions | length == 1 and rabbitmq_versions[0] | length > 0 }}
+
+- name: List the feature flags
+  ansible.builtin.command:
+    cmd: rabbitmqctl -q list_feature_flags name state stability --formatter json
+  environment: "{{ rabbitmq_cli_env }}"
+  register: rabbitmq_flags
+  changed_when: false
+  when: rabbitmq_one_version | bool
+
+- name: Enable the stable feature flags that are off
+  vars:
+    rabbitmq_flags_off: >-
+      {{ rabbitmq_flags.stdout | from_json | selectattr('stability', 'equalto', 'stable')
+         | selectattr('state', 'equalto', 'disabled') | map(attribute='name') | list }}
+  when:
+    - rabbitmq_one_version | bool
+    - rabbitmq_flags_off | length > 0
+  block:
+    - name: Enable them
+      ansible.builtin.command:
+        cmd: rabbitmqctl -q enable_feature_flag all
+      environment: "{{ rabbitmq_cli_env }}"
+      changed_when: true
+
+    - name: Say which feature flags were enabled
+      ansible.builtin.debug:
+        msg: >-
+          {{ vm.name }}'s cluster runs one RabbitMQ version on every node, so these feature
+          flags are on now: {{ rabbitmq_flags_off | join(', ') }}. A feature flag can't be
+          turned off again.
+
+# Users, vhosts and permissions as the definitions say: importing adds and
+# updates, then the role removes the users it doesn't list, which it owns
+# (decision 4). guest goes this way.
 - name: Import the definitions
   ansible.builtin.command:
     cmd: rabbitmqctl -q import_definitions {{ rabbitmq_definitions_file }}
