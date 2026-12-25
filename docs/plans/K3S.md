@@ -13,7 +13,17 @@ The first user is the [Spark plan](SPARK.md)'s phase 5 (`manager: kubernetes`). 
 
 Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
 
-Done so far: phases 1 and 2.
+Done so far: phases 1 to 3.
+
+3.5, live on the test networks (2026-12-24): F6's networks, with test-k3s-1 (ingress on, `node_ports: [30777]`, a route `apps` to 30080, the API and 30777 forwarded to the workstation) and test-k3s-a1 on `test`, both with a `reach:` to `test2.test2-web` on 80. Checked:
+  - Traefik's service on NodePorts 30080 and 30443, after the fix below.
+  - An nginx deployment behind an `Ingress` for `apps.test.home.arpa`: from the workstation, through the router's 443 and the proxy, by name, it answered (200). A NodePort service on 30777, through the router's forward limited to the workstation, answered too.
+  - A pod pinned to each node reached `test2-web.test2.home.arpa` across the transit gateway.
+  - `verify-network` passed on both networks. The networks were destroyed after.
+
+  Fixed while doing it:
+  - The module puts manifests (and charts, images) in place with tmpfiles, which ran before the data disk was mounted over `/var/lib/rancher` and left the HelmChartConfig underneath it, so Traefik came up on random NodePorts. k3s now runs `systemd-tmpfiles --create --prefix=/var/lib/rancher/k3s` before it starts.
+  - Validation didn't know a webserver listens on 80 (no setting says so), so a `reach:` to one warned; it does now.
 
 2.4, live on the test network (2026-12-24): test-router (VM 901), the servers test-k3s-1 to test-k3s-3 (904 to 906, the others joining test-k3s-1) and the agent test-k3s-a1 (907). Checked:
   - `deploy-network` deployed in the batches the rolling edges give: the router, test-k3s-1, then test-k3s-2 with the agent (which waits only for the first server), then test-k3s-3. All Ready, etcd's members the three servers. A second run changed only what every deploy changes, with each server's wait for its etcd peers passing.

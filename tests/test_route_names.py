@@ -65,5 +65,11 @@ class Upstream(unittest.TestCase):
                          [{"names": ["proxy.home.arpa", "git.home.home.arpa"], "ip": "192.168.1.50"}])
 
 
+class KnownPorts(unittest.TestCase):
+    def test_a_webserver_and_a_proxy(self):
+        self.assertIn(80, nc._known_ports({"type": "webserver", "settings": {}}, []))
+        self.assertTrue({443, 80} <= nc._known_ports({"type": "proxy", "settings": {}}, []))
+
+
 if __name__ == "__main__":
     unittest.main()

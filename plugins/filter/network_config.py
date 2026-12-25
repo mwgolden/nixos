@@ -641,7 +641,7 @@ def _known_ports(host, hosts):
     its type's *_port settings (or their defaults; public_* ports are what
     links show, not what it listens on), its proxy: and expose: entries,
     443 and 80 for a gitea on a home network that serves HTTPS itself, and
-    443 and 80 for a proxy.
+    443 and 80 for a proxy, and 80 for a webserver.
     Only for warnings: a role may listen where nothing records it."""
     ports = {22}
     settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
@@ -671,6 +671,9 @@ def _known_ports(host, hosts):
     # A proxy serves its routes on 443, and redirects 80 to it.
     if host.get("type") == "proxy":
         ports |= {443, 80}
+    # A webserver's nginx is on 80, with no setting for it.
+    if host.get("type") == "webserver":
+        ports.add(80)
     return ports
 
 

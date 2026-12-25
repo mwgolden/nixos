@@ -79,6 +79,12 @@ in
 {% endif %}
     # containerd's images, the datastore and local volumes are on the data disk.
     systemd.services.k3s.unitConfig.RequiresMountsFor = [ "/var/lib/rancher" ];
+    # The module puts manifests, charts and images in place with tmpfiles,
+    # which can run before the data disk is mounted over /var/lib/rancher and
+    # leave them underneath it. Put them in place again once it's mounted.
+    systemd.services.k3s.serviceConfig.ExecStartPre = [
+      "${pkgs.systemd}/bin/systemd-tmpfiles --create --prefix=/var/lib/rancher/k3s"
+    ];
 
     # What Kubernetes needs from the kernel.
     boot.kernelModules = [ "br_netfilter" "overlay" ];

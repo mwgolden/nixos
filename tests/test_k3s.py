@@ -225,6 +225,7 @@ class Template(Base):
             self.assertIn(line, text)
         self.assertNotIn("serverAddr", text)
         self.assertNotIn("nodeTaint", text)
+        self.assertIn("systemd-tmpfiles --create --prefix=/var/lib/rancher/k3s", text)
 
     def test_server_without_workloads(self):
         self.cluster(server_settings={"workloads": False})

@@ -48,6 +48,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] K3.2 proxy routes to the ingress: docs (one route per app, as the proxy has no wildcards; the `Ingress` matches `<route>.<domain>`, which Caddy passes on as the `Host`). The validation came with K3.1. Checked live in K3.5
   - [x] K3.3 `node_ports` on the first server (cluster-wide): opened on nodes that run pods, validated (range, repeats, the ingress's), and known ports for `expose:`. Checked live in K3.5
   - [x] K3.4 pods reaching out: validation warns when a cluster's nodes have different `reach:` entries; docs on how pod traffic looks to routers. Checked live in K3.5
+  - [x] K3.5 live: Traefik on its NodePorts, an app through the proxy by name, a NodePort through the router, pods on both nodes reaching another network ([K3S.md](K3S.md#progress)). Fixed there: manifests under the data disk's mount, and a webserver's port 80 for validation
 - [ ] M6 Spark, standalone, Connect, S3
 - [ ] M7 Jupyter's Spark kernel
 - [ ] M8 RabbitMQ
