@@ -1953,6 +1953,20 @@ class _Checker:
                 elif port in seen:
                     self.error(where, f"settings.node_ports: {port} is listed twice, or is the ingress's.")
                 seen.add(port)
+            # Pods reach out as the node they run on, which can be any node
+            # (docs/plans/K3S.md, decision 8): a reach: on one node only
+            # works for the pods that happen to be there.
+            def reaches(h):
+                return {(str(e.get("host")), _int(e.get("port")), e.get("proto", "tcp"))
+                        for e in h.get("reach") or [] if isinstance(e, dict)}
+            nodes = [first] + members + agents
+            wanted = set().union(*(reaches(h) for h in nodes))
+            short = [h.get("name") for h in nodes if reaches(h) != wanted]
+            if wanted and short:
+                lacking = sorted(f"{host}:{port}" for host, port, _ in wanted)
+                self.warn(where, f"its cluster's nodes have different reach: entries ({', '.join(short)} lack some of "
+                                 f"{', '.join(lacking)}). Pods reach out as whichever node they run on, so give every "
+                                 "node the same reach: entries.")
             api_port = _int(settings.get("api_port", K3S_DEFAULTS["api_port"]))
             for entry in first.get("expose") or []:
                 if isinstance(entry, dict) and _int(entry.get("port")) == api_port and not entry.get("from"):

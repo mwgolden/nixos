@@ -124,6 +124,17 @@ class Validation(Base):
         self.cluster(expose=[{"port": 6443, "from": ["192.168.1.50"]}])
         self.assertFalse([w for w in self.warnings() if "Kubernetes API" in w])
 
+    def test_every_node_reaches_the_same(self):
+        self.cluster(network="lab")
+        self.configs["lab"]["hosts"].append({"name": "k3s-a2", "type": "k3s_agent", "vm_id": 932, "ip": "10.1.0.32",
+                                             "data_disk": dict(DISK), "settings": {"cluster": "k3s-1"}})
+        for name in ("k3s-1", "k3s-a1"):
+            next(h for h in self.configs["lab"]["hosts"] if h["name"] == name)["reach"] = [{"host": "home.gitea", "port": 443}]
+        self.assertEqual(self.errors(), [])
+        self.assertWarning("its cluster's nodes have different reach: entries (k3s-a2 lack some of home.gitea:443)")
+        next(h for h in self.configs["lab"]["hosts"] if h["name"] == "k3s-a2")["reach"] = [{"host": "home.gitea", "port": 443}]
+        self.assertFalse([w for w in self.warnings() if "different reach" in w])
+
     def test_too_little_memory(self):
         self.cluster(memory_mb=1024)
         self.assertWarning("memory_mb is 1024; a k3s node needs at least 2048")

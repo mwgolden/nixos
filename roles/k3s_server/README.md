@@ -122,6 +122,10 @@ A service reached without the ingress, such as a database's TCP port, is a NodeP
 
 Validation refuses a port outside the NodePort range, one listed twice, or one the ingress uses.
 
+## Pods reaching other hosts
+
+A pod's connection out of the cluster leaves as the node it runs on: flannel masquerades it to the node's address. So a router sees a pod reaching `shared.postgres` as coming from whichever node it's on, and any node can run any pod. Give every node of the cluster, servers and agents, the same `reach:` entries; validation warns when they differ. A postgres a pod uses lets in those nodes' addresses.
+
 ## Using the cluster
 
 [playbooks/k3s-kubeconfig.yaml](../../playbooks/k3s-kubeconfig.yaml) fetches the admin kubeconfig to this machine, to `~/.kube/<network>-<first server>.yaml`, readable only by you:
