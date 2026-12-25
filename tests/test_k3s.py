@@ -395,7 +395,10 @@ class Registry(Base):
         self.assertEqual((r["url"], r["host"], r["private"], r["proxy_ca"]),
                          ("https://git.lab.home.arpa", "git.lab.home.arpa", False, True))
         inv = nc.network_config_inventory(self.configs)
-        self.assertIn(("lab.k3s-1", "lab.forge"), [(e["from"], e["to"]) for e in nc.host_relations(inv) if e["source"] == "service"])
+        edges = [(e["from"], e["to"], e["order"]) for e in nc.host_relations(inv) if e["source"] == "service"]
+        self.assertIn(("lab.k3s-1", "lab.forge", True), edges)
+        # The proxy's CA is copied by the deploy: the proxy goes first.
+        self.assertIn(("lab.k3s-1", "lab.proxy", True), edges)
 
     def test_plain_without_a_route(self):
         self.gitea()

@@ -1,6 +1,11 @@
 # Builds the flake's image and pushes it to this Gitea's container registry
-# (docs/plans/K3S.md, story 4.2). Runs on a gitea_runner with a native:host
-# label: the runner VM has Nix.
+# (docs/plans/K3S.md, story 4.2). Runs in a Nix container: give the
+# gitea_runner a label for it, such as
+#   nix:docker://nixpkgs/nix-flakes:latest
+# (its settings.labels, with docker: true). The runner starts job containers
+# with /bin/sleep, which nixos/nix doesn't have; nixpkgs/nix-flakes does,
+# with git. It has no Node, so the steps use git and Nix directly instead of
+# JavaScript actions.
 #
 # Needs, in the repository's Actions secrets:
 #   REGISTRY       the registry's name, as the cluster uses it, such as
@@ -14,19 +19,27 @@ on:
   workflow_dispatch: {}
 jobs:
   image:
-    runs-on: native
+    runs-on: nix
+    env:
+      NIX_CONFIG: "experimental-features = nix-command flakes"
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out
+        run: |
+          # The server's own URL, http or https, with the job's token in it.
+          scheme=${GITHUB_SERVER_URL%%://*}
+          git clone --depth 1 \
+            "$scheme://oauth2:${{ github.token }}@${GITHUB_SERVER_URL#*://}/${GITHUB_REPOSITORY}.git" src
       - name: Build the image
-        run: nix --extra-experimental-features "nix-command flakes" build .#image
+        run: cd src && nix build .#image
       - name: Push it
         env:
           REGISTRY: ${{ secrets.REGISTRY }}
           REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
         run: |
-          image="$REGISTRY/${GITHUB_REPOSITORY_OWNER,,}/hello:${GITHUB_SHA::12}"
-          nix --extra-experimental-features "nix-command flakes" run nixpkgs#skopeo -- copy \
-            --dest-creds "$REGISTRY_USER:$REGISTRY_TOKEN" \
-            docker-archive:result "docker://$image"
+          owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          image="$REGISTRY/$owner/hello:$(echo "$GITHUB_SHA" | cut -c1-12)"
+          mkdir -p /var/tmp
+          nix run nixpkgs#skopeo -- --insecure-policy copy --dest-creds "$REGISTRY_USER:$REGISTRY_TOKEN" \
+            docker-archive:src/result "docker://$image"
           echo "Pushed $image"

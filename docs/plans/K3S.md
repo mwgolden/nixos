@@ -13,7 +13,20 @@ The first user is the [Spark plan](SPARK.md)'s phase 5 (`manager: kubernetes`). 
 
 Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
 
-Done so far: phases 1 to 3.
+Done so far: phases 1 to 4.
+
+4.4, live on the test network (2026-12-24): test-router, test-proxy, test-gitea (a route `git`, external), test-runner (a `gitea_runner` with `docker: true` and a `nix` label), test-k3s-1 (`registry: {host: test-gitea}`) and test-k3s-a1. Checked:
+  - `registries.yaml` on both nodes named `https://git.test.home.arpa`, with the proxy's current CA.
+  - [docs/examples/k3s-image](../examples/k3s-image/), pushed to a repository on test-gitea, ran its workflow on test-runner: it built the image from the pin and pushed it to the gitea registry, after the fixes below.
+  - A deployment of that image pulled it through the route and ran on test-k3s-a1, and answered with the page built into it.
+  - A file written to a `PersistentVolumeClaim` (local-path, on the agent's data disk under `/var/lib/rancher`) was still there after the pod using it was replaced.
+  - `verify-network` passed. The network was destroyed after.
+
+  Not checked live: a private registry's login (`private: true`, unit-tested in K4.1); the package here was public.
+
+  Fixed while doing it:
+  - The first server's deploy copies the proxy's CA for the registry, but nothing ordered the proxy before it. A service reached through a route under the proxy's own CA now gives an ordering edge to the proxy as well.
+  - The example's workflow: it now runs in a `nixpkgs/nix-flakes` job container (`nixos/nix` has no `/bin/sleep`, which the runner starts jobs with, and neither has Node for JavaScript actions), clones with git using the server's own scheme, and runs skopeo with `--insecure-policy` and a `/var/tmp`, which that image lacks.
 
 3.5, live on the test networks (2026-12-24): F6's networks, with test-k3s-1 (ingress on, `node_ports: [30777]`, a route `apps` to 30080, the API and 30777 forwarded to the workstation) and test-k3s-a1 on `test`, both with a `reach:` to `test2.test2-web` on 80. Checked:
   - Traefik's service on NodePorts 30080 and 30443, after the fix below.

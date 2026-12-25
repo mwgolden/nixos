@@ -4195,6 +4195,12 @@ def host_relations(inventory):
                 endpoint = service_endpoint(inventory, target, use["service"], hid, use.get("user"))
                 add(hid, target, "service", use["why"], f"{file}: host {h['name']}, settings.{use['setting']}",
                     port=endpoint["port"])
+                # Reached through a route under the proxy's own CA: the
+                # consumer's deploy copies that CA, so the proxy goes first.
+                proxy_id = hosts[target]["network"].get("proxy_id")
+                if endpoint["routes"] and endpoint["pki"] != "openbao" and proxy_id:
+                    add(hid, proxy_id, "service", f"trusts its CA for {hosts[target]['name']}",
+                        f"{file}: host {h['name']}, settings.{use['setting']}", port=443)
         if h["type"] == "monitoring":
             for job in (h.get("settings") or {}).get("scrape") or []:
                 if not isinstance(job, dict):

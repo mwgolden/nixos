@@ -43,15 +43,16 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] H3 `hand:` keys: never made, and `host_secrets` stops before anything changes, naming each missing one and where its value is (`host_secrets_hand_missing`)
   - [x] J3.1 connections: kernels' `connections: [{host, service, user}]` to hosts offering postgresql, nats or s3, by contract (`plugins/filter/jupyter.py`); logins read from the target on the hub's network or `hand:` keys from another, loaded into users' servers with `LoadCredential`; the `nixlab` module gives `postgresql()`, `s3()` and `nats()`. Checked live in J3.4
   - [x] J3.4 live, with J2.3's LDAP checks and F7's: see [JUPYTER.md](JUPYTER.md#progress). Fixed there: the ldap role's lldap reset (`always`), the hub's secrets spec evaluated in its own role, a boolean `when:`, hand-key hints without OpenBao
-- [ ] M5 k3s, ingress, registry, images
+- [x] M5 k3s, ingress, registry, images
   - [x] K3.1 Traefik on fixed NodePorts: `ingress: {enabled, http_node_port, https_node_port}` on the first server (off by default, cluster-wide), a `HelmChartConfig` in `services.k3s.manifests`, the ports in the firewall of nodes that run pods. Validation now knows a setting's nested `*_port`s, so a proxy route to the ingress port doesn't warn. Checked live in K3.5
   - [x] K3.2 proxy routes to the ingress: docs (one route per app, as the proxy has no wildcards; the `Ingress` matches `<route>.<domain>`, which Caddy passes on as the `Host`). The validation came with K3.1. Checked live in K3.5
   - [x] K3.3 `node_ports` on the first server (cluster-wide): opened on nodes that run pods, validated (range, repeats, the ingress's), and known ports for `expose:`. Checked live in K3.5
   - [x] K3.4 pods reaching out: validation warns when a cluster's nodes have different `reach:` entries; docs on how pod traffic looks to routers. Checked live in K3.5
   - [x] K3.5 live: Traefik on its NodePorts, an app through the proxy by name, a NodePort through the router, pods on both nodes reaching another network ([K3S.md](K3S.md#progress)). Fixed there: manifests under the data disk's mount, and a webserver's port 80 for validation
   - [x] K4.1 the gitea registry: gitea's `oci-registry` contract (`service_endpoint` now also gives a host's proxy routes, and `tls: pki_on_home`), `registry: {host, private}` on the first server, `registries.yaml` on every node (the route's HTTPS name, gitea's own, or plain HTTP; the proxy's CA where needed), a private registry's login as `hand:` keys. Checked live in K4.4
-  - [x] K4.2 images built in gitea: [docs/examples/k3s-image](../examples/k3s-image/) (a flake with `dockerTools` on the project's nixpkgs pin, which a test keeps equal to `flake.lock`, and a workflow for a `native:host` runner pushing with `skopeo`). The image builds; the workflow runs live in K4.4
+  - [x] K4.2 images built in gitea: [docs/examples/k3s-image](../examples/k3s-image/) (a flake with `dockerTools` on the project's nixpkgs pin, which a test keeps equal to `flake.lock`, and a workflow for a runner's Nix container pushing with `skopeo`). Checked live in K4.4
   - [x] K4.3 storage: local-path on the data disk is k3s's own default; the first server's deploy checks it's the default StorageClass, and the README says what a node-local volume means. Checked live in K4.4
+  - [x] K4.4 live: the example's workflow built and pushed the image, the cluster pulled it from gitea through the proxy's route, and a volume survived its pod being replaced ([K3S.md](K3S.md#progress)). Fixed there: the proxy ordered before a service reached under its CA, and the example's workflow
 - [ ] M6 Spark, standalone, Connect, S3
 - [ ] M7 Jupyter's Spark kernel
 - [ ] M8 RabbitMQ
