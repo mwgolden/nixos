@@ -218,8 +218,14 @@ class Warnings(Base):
 
     def test_several_drivers_share_the_cores(self):
         self.cluster(master={"driver": {}})
-        self.assertWarning("its Spark cluster has 2 drivers, and the first application to start takes every core")
+        self.assertWarning("its Spark cluster has 2 drivers (a Spark Connect server counts as one, and never ends), and the first application to start takes every core")
         self.assertWarning("spark.cores.max in each driver's (batch, spark)")
+
+    def test_a_connect_server_counts(self):
+        self.cluster(driver={"connect": {}})
+        self.assertWarning("its Spark cluster has 2 drivers (a Spark Connect server counts as one")
+        self.values("batch", {"spark.cores.max": 1})
+        self.assertNoWarning("drivers (a Spark Connect server")
 
     def test_default_cores_on_the_master(self):
         self.cluster(master={"driver": {}})
@@ -513,6 +519,31 @@ class Connect(Base):
 
 
 
+class PysparkClient(unittest.TestCase):
+    """modules/pyspark-client.nix: the Connect client at each Connect
+    version's own release (docs/plans/SPARK.md, 2.3)."""
+
+    def releases(self):
+        import re
+        text = (pathlib.Path(ROOT) / "modules" / "pyspark-client.nix").read_text()
+        return dict(re.findall(r'"([0-9.]+)" = \{ version = "([0-9.]+)";', text))
+
+    def test_every_connect_version_has_a_release(self):
+        releases = self.releases()
+        for version in nc.SPARK_CONNECT_VERSIONS:
+            self.assertIn(version, releases)
+            self.assertTrue(releases[version].startswith(version + "."), releases[version])
+
+    @unittest.skipUnless(__import__("os").environ.get("NIXLAB_TEST_NIX"), "set NIXLAB_TEST_NIX=1 to compare with the pin")
+    def test_the_same_as_the_pins_spark(self):
+        import subprocess
+        for version, release in self.releases().items():
+            attr = "spark_" + version.replace(".", "_")
+            out = subprocess.run(["nix", "eval", "--raw", "--inputs-from", str(ROOT), f"nixpkgs#{attr}.version"],
+                                 capture_output=True, text=True, check=True).stdout
+            self.assertEqual(out, release, attr)
+
+
 class Reaching(Base):
     """Spark Connect from elsewhere (docs/plans/SPARK.md, 2.2)."""
 
@@ -549,6 +580,7 @@ class Reaching(Base):
     def test_a_dmz_connect_driver_with_its_reach(self):
         self.dmz([{"host": "spark", "port": 7077}, {"host": "spark-w1", "port": 7079},
                   {"host": "spark-w1", "port": 7080}])
+        self.values("batch", {"spark.cores.max": 1})
         self.assertEqual(self.errors(), [])
         found = self.warnings()
         self.assertFalse([w for w in found if "batch" in w], found)

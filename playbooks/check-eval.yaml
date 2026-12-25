@@ -137,6 +137,7 @@
       loop:
         - {src: modules/common.nix, dest: common.nix}
         - {src: modules/network.nix.j2, dest: network.nix}
+        - {src: modules/pyspark-client.nix, dest: pyspark-client.nix}
         - {src: roles/nixos_base/templates/app-settings.nix.j2, dest: app-settings.nix}
         - {src: roles/nixos_base/templates/pki-trust.nix.j2, dest: pki-trust.nix}
         - {src: roles/nixos_base/templates/ssh-trust.nix.j2, dest: ssh-trust.nix}

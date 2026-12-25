@@ -62,7 +62,9 @@
       A small job from {{ vm.name }} on {{ spark.first_name }}'s cluster didn't come back
       with its count (rc {{ spark_client_job.rc }}):
       {{ (spark_client_job.stderr | default('')).splitlines()[-15:] | join(' / ') }}.
-      Check the cluster's workers are up, and that they reach this host's driver ports.
+      Check the cluster's workers are up, and that they reach this host's driver ports. With a
+      Spark Connect server here, set spark.cores.max in the host's application settings: the
+      server is an application too, and without a cap it holds every core.
     quiet: true
   when: spark_client_can_run | bool
 
@@ -91,3 +93,36 @@
       {{ spark.first_name }} lists no alive worker{{ ' yet (workers deploy after their master)' if spark.kind == 'master' else '' }},
       so no job was run from {{ vm.name }}. Once one is up, deploy {{ vm.name }} again to check it.
   when: not spark_client_can_run | bool
+
+# A Connect server: a count from its own Connect client, at the cluster's
+# version, as an outside client would run it. With a token, to Spark on
+# loopback (PySpark sends a token there without TLS); Caddy's TLS in front
+# is tried from outside by verify.yml.
+- name: Run a count over Spark Connect
+  ansible.builtin.command:
+    argv:
+      - timeout
+      - "300"
+      - /etc/spark/nixlab-connect-python
+      - /etc/spark/nixlab-connect-check.py
+      - "sc://{{ 'localhost' if spark.connect.tls else spark.connect.bind_address }}:{{ spark.connect.port }}/"
+  # Only with a token: PySpark takes any token, even an empty one, as
+  # meaning TLS.
+  environment: "{{ {'SPARK_CONNECT_AUTHENTICATE_TOKEN': spark_connect_token} if spark.connect.tls else {} }}"
+  register: spark_client_connect
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when: spark.connect | default({}) | length > 0 and spark_client_can_run | bool
+
+- name: Require the count to come back over Spark Connect
+  ansible.builtin.assert:
+    that:
+      - "'nixlab-count 1000' in spark_client_connect.stdout"
+      - "('nixlab-version ' ~ spark.version) in spark_client_connect.stdout"
+    fail_msg: >-
+      A count over {{ vm.name }}'s Spark Connect server didn't come back (rc {{ spark_client_connect.rc }}):
+      {{ (spark_client_connect.stderr | default('')).splitlines()[-10:] | join(' / ') }}.
+      See journalctl -u spark-connect on the VM.
+    quiet: true
+  when: spark.connect | default({}) | length > 0 and spark_client_can_run | bool

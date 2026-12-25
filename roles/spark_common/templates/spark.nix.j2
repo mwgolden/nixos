@@ -25,6 +25,9 @@ let
   # The address the daemons give for themselves: the host's own, not the
   # 127.0.0.2 its name resolves to on the host.
   daemonEnvironment = { SPARK_LOCAL_HOSTNAME = "{{ spark.node_ip }}"; };
+{% if spark.connect %}
+  pysparkClient = pkgs.callPackage ./pyspark-client.nix { version = "{{ spark.version }}"; };
+{% endif %}
 {% if spark.driver %}
   # Applications run here (a driver host, or a master's driver: block). A
   # driver insists on spark.authenticate.secret in its own configuration,
@@ -115,6 +118,18 @@ in
     };
 {% endif %}
 {% if spark.connect %}
+    # The deploy's Connect check: PySpark's Connect client at the cluster's
+    # version (modules/pyspark-client.nix), and a count over it.
+    environment.etc."spark/nixlab-connect-check.py".source = pkgs.writeText "nixlab-connect-check.py" ''
+      import sys
+      from pyspark.sql import SparkSession
+      spark = SparkSession.builder.remote(sys.argv[1]).create()
+      print("nixlab-version", spark.version)
+      print("nixlab-count", spark.range(1000).count())
+    '';
+    environment.etc."spark/nixlab-connect-python".source =
+      "${pkgs.python3.withPackages (ps: [ (pysparkClient ps) ])}/bin/python3";
+
     # Spark Connect (docs/plans/SPARK.md, phase 2): a long-running
     # application on the cluster that clients reach over gRPC, at
     # {{ spark.connect.url }}.

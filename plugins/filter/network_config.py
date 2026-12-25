@@ -2073,9 +2073,13 @@ class _Checker:
             own = values.get(name) or {}
             driving = drivers + ([host] if isinstance(settings.get("driver"), dict) else [])
             capped = [h for h in driving if "spark.cores.max" in (values.get(h.get("name")) or {})]
-            if len(driving) > 1 and "spark.deploy.defaultCores" not in own and len(capped) < len(driving):
+            # A Spark Connect server is an application that never ends, beside
+            # the host's own: two drivers on one host.
+            count = len(driving) + sum(1 for h in drivers if isinstance(_cluster_settings(h).get("connect"), dict))
+            if count > 1 and "spark.deploy.defaultCores" not in own and len(capped) < len(driving):
                 names = ", ".join(sorted(h.get("name") for h in driving if h not in capped))
-                self.warn(where, f"its Spark cluster has {len(driving)} drivers, and the first application to "
+                self.warn(where, f"its Spark cluster has {count} drivers (a Spark Connect server counts as one, "
+                                 "and never ends), and the first application to "
                                  "start takes every core while the others wait. Set spark.deploy.defaultCores in "
                                  f"{name}'s application settings, or spark.cores.max in each driver's ({names}).")
 
