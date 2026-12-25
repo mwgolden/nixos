@@ -8,6 +8,20 @@
   vars:
     nixos_base_hostname: "{{ vm.name }}"
 
+# Caddy serves the host's certificate in front of a Connect server with a
+# token: without one (its network's OpenBao didn't sign one), it can't.
+- name: Require a certificate for Spark Connect's TLS
+  ansible.builtin.assert:
+    that:
+      - nixos_base_tls_cert | default(false) | bool
+    fail_msg: >-
+      settings.connect.auth is token, which serves Spark Connect over TLS with
+      {{ vm.name }}'s certificate from its network's PKI, but the host has none
+      (see the certificate steps above). Deploy again once the network's
+      OpenBao answers, or use connect.auth none.
+    quiet: true
+  when: spark.connect.tls | default(false)
+
 # Before the switch, so the client configuration is made with it.
 - name: Install the cluster's secret
   ansible.builtin.include_role:
@@ -38,10 +52,22 @@
     name: nixos_base
     tasks_from: switch
   vars:
-    # Rolls back a deploy whose application settings stop the client
-    # configuration being made. A job's own settings are only tried by the
-    # check after it.
-    nixos_base_app_settings_health: "tcp://127.0.0.1:22"
+    # Rolls back a deploy whose application settings stop the Connect
+    # server. Without one, nothing runs here between applications: a bad
+    # setting only shows in the check job after this.
+    nixos_base_app_settings_health: >-
+      tcp://{{ (spark.connect.bind_address ~ ':' ~ spark.connect.port) if spark.connect else '127.0.0.1:22' }}
+
+# A new secret or token reaches the Connect server through the client
+# configuration, which client.yml makes again; the server restarts after.
+- name: Restart the Connect server for a new secret or certificate
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: restarted
+  loop: "{{ ['spark-client-conf', 'spark-connect'] + (['caddy'] if spark.connect.tls | default(false) else []) }}"
+  when: >-
+    spark.connect and ((spark_auth_installed.changed and spark_auth_existed)
+    or (spark.connect.tls | default(false) and nixos_base_tls_changed | default(false) | bool))
 
 - name: Check the cluster runs a job from here
   ansible.builtin.include_role:

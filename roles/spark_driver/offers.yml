@@ -1,0 +1,17 @@
+# What a spark_driver host offers other hosts (docs/plans/NEW-ROLES-DEVELOPMENT.md,
+# F8), with settings.connect: a Spark Connect server. Other roles learn
+# about it only from this file, through the service_endpoint filter.
+#
+# With connect.auth token (the default where the network has an OpenBao
+# PKI), clients connect over TLS with the host's certificate and send the
+# host's SPARK_CONNECT_TOKEN; with none (the default elsewhere), plain gRPC
+# and no login. A client's PySpark must be the cluster's version, the
+# master's settings.version.
+services:
+  spark-connect:
+    port: connect.port
+    tls: pki
+    login: {secrets: own, password: SPARK_CONNECT_TOKEN}
+    plain_when: {setting: connect.auth, is: none, unset: pki}
+    extras:
+      version: {setting: version, from: cluster}

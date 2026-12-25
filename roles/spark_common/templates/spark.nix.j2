@@ -102,8 +102,71 @@ in
           > ${clientConfDir}/spark-defaults.conf.new
         chgrp spark ${clientConfDir}/spark-defaults.conf.new
         mv ${clientConfDir}/spark-defaults.conf.new ${clientConfDir}/spark-defaults.conf
+{% if spark.connect.tls | default(false) %}
+        # The Connect server's copy, with its token: the spark user's only.
+        install -d -m 0700 -o spark -g spark {{ spark.connect.conf_dir }}
+        { cat ${clientConfDir}/spark-defaults.conf; echo "spark.connect.authenticate.token $SPARK_CONNECT_TOKEN"; } \
+          > {{ spark.connect.conf_dir }}/spark-defaults.conf.new
+        chown spark:spark {{ spark.connect.conf_dir }}/spark-defaults.conf.new
+        chmod 0600 {{ spark.connect.conf_dir }}/spark-defaults.conf.new
+        mv {{ spark.connect.conf_dir }}/spark-defaults.conf.new {{ spark.connect.conf_dir }}/spark-defaults.conf
+{% endif %}
       '';
     };
+{% endif %}
+{% if spark.connect %}
+    # Spark Connect (docs/plans/SPARK.md, phase 2): a long-running
+    # application on the cluster that clients reach over gRPC, at
+    # {{ spark.connect.url }}.
+    systemd.tmpfiles.rules = [ "d /var/log/spark 0755 spark spark - -" ];
+    systemd.services.spark-connect = {
+      description = "Spark Connect server";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" "spark-client-conf.service" ];
+      requires = [ "spark-client-conf.service" ];
+      restartTriggers = [ confDir ];
+      environment = daemonEnvironment // {
+        SPARK_CONF_DIR = "{{ spark.connect.conf_dir }}";
+        SPARK_LOG_DIR = "/var/log/spark";
+        SPARK_PID_DIR = "/run/spark-connect-server";
+        # In the foreground, for systemd.
+        SPARK_NO_DAEMONIZE = "1";
+      };
+      serviceConfig = {
+        User = "spark";
+        Group = "spark";
+        RuntimeDirectory = "spark-connect-server";
+        ExecStart = "${package}/sbin/start-connect-server.sh";
+        Restart = "always";
+        RestartSec = 10;
+      };
+    };
+{% if spark.connect.tls %}
+
+    # TLS in front of the server, with the host's certificate: PySpark
+    # only sends a token over TLS. gRPC goes on to Spark on loopback.
+    services.caddy = {
+      enable = true;
+      globalConfig = ''
+        skip_install_trust
+        auto_https disable_redirects
+      '';
+      virtualHosts."https://:{{ spark.connect.port }}" = {
+        listenAddresses = [ "{{ spark.node_ip }}" ];
+        extraConfig = ''
+          tls /run/credentials/caddy.service/fullchain.pem /run/credentials/caddy.service/key.pem
+          reverse_proxy h2c://127.0.0.1:{{ spark.connect.port }}
+        '';
+      };
+    };
+    # Copied in by systemd from {{ nixos_base_tls_dir }}, which only root
+    # can read. A new certificate needs a restart.
+    systemd.services.caddy.serviceConfig.LoadCredential = [
+      "fullchain.pem:{{ nixos_base_tls_dir }}/fullchain.pem"
+      "key.pem:{{ nixos_base_tls_dir }}/key.pem"
+    ];
+{% endif %}
 {% endif %}
 {% if spark.kind == 'driver' %}
     # The services module makes the spark user only for a master or worker.

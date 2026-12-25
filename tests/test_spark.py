@@ -71,8 +71,9 @@ class Registration(unittest.TestCase):
         for kind in ("spark_master", "spark_worker", "spark_driver"):
             self.assertIn(kind, nc.HOST_TYPES)
         self.assertEqual([k for k in nc.DATA_DISK_TYPES if k.startswith("spark")], ["spark_worker"])
-        # The master owns the cluster's secret; the others only read it.
-        self.assertEqual([k for k in nc.SECRET_TYPES if k.startswith("spark")], ["spark_master"])
+        # The master owns the cluster's secret; the others only read it,
+        # and a driver host its Connect token.
+        self.assertEqual([k for k in nc.SECRET_TYPES if k.startswith("spark")], ["spark_master", "spark_driver"])
 
     def test_schema_defaults_match_the_validator(self):
         for kind, defaults in nc.SPARK_DEFAULTS.items():
@@ -328,7 +329,7 @@ class Template(Base):
         env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(pathlib.Path(ROOT) / "roles" / "spark_common" / "templates")),
                                  trim_blocks=True, keep_trailing_newline=True)
         env.filters["to_json"] = __import__("json").dumps
-        return env.get_template("spark.nix.j2").render(spark=node)
+        return env.get_template("spark.nix.j2").render(spark=node, nixos_base_tls_dir="/etc/nixlab/tls")
 
     def test_master(self):
         self.cluster(master={"driver": {}})
@@ -414,6 +415,101 @@ class AppSettings(unittest.TestCase):
         first = next(iter(lists.values()))
         for kind, reserved in lists.items():
             self.assertEqual(reserved, first, kind)
+
+
+
+class Connect(Base):
+    """Spark Connect on a driver host (docs/plans/SPARK.md, 2.1)."""
+
+    def pki(self):
+        # lab's certificates from home's OpenBao.
+        self.configs["home"]["hosts"].append({"name": "openbao", "type": "openbao", "vm_id": 120, "ip": "192.168.1.20",
+                                              "data_disk": dict(DISK), "settings": {"tls": "pki", "pki": True}})
+        for network in ("home", "lab"):
+            self.configs[network]["network"]["security"] = {"pki": {"provider": "openbao", "instance": "home.openbao"}}
+
+    def inventory(self):
+        return nc.network_config_inventory(self.configs)
+
+    def test_valid(self):
+        self.cluster(driver={"connect": {}})
+        self.assertEqual(self.errors(), [])
+
+    def test_only_spark_4(self):
+        self.cluster(master={"version": "3.5"}, driver={"connect": {}})
+        self.assertError("settings.connect needs Spark 4.0, but its cluster runs 3.5")
+
+    def test_a_token_needs_tls(self):
+        self.cluster(driver={"connect": {"auth": "token"}})
+        self.assertError("settings.connect.auth is token, but PySpark only sends a token over TLS")
+        self.setUp()
+        self.pki()
+        self.cluster(driver={"connect": {"auth": "token"}})
+        self.assertEqual(self.errors(), [])
+
+    def test_its_port_is_one_of_the_hosts(self):
+        self.cluster(driver={"connect": {"port": 4041}})
+        self.assertError("settings.connect.port (4041) overlaps settings.ui_port (4040-4043)")
+
+    def test_auth_follows_the_pki(self):
+        self.assertEqual(nc.spark_connect_auth({"settings": {"connect": {}}}, "openbao"), "token")
+        self.assertEqual(nc.spark_connect_auth({"settings": {"connect": {}}}, "self-signed"), "none")
+        self.assertEqual(nc.spark_connect_auth({"settings": {"connect": {"auth": "none"}}}, "openbao"), "none")
+        self.assertEqual(nc.spark_connect_auth({"settings": {}}, "openbao"), "")
+
+    def test_node_with_a_token(self):
+        self.pki()
+        self.cluster(driver={"connect": {}})
+        node = spark_filter.spark_node(self.inventory(), "lab.batch")
+        self.assertEqual({k: node["connect"][k] for k in ("port", "auth", "tls", "bind_address", "health", "conf_dir")},
+                         {"port": 15002, "auth": "token", "tls": True, "bind_address": "127.0.0.1",
+                          "health": "tcp://127.0.0.1:15002", "conf_dir": "/run/spark-connect"})
+        self.assertTrue(node["connect"]["url"].endswith(":15002/;use_ssl=true"))
+        self.assertEqual(node["settings"]["spark.connect.grpc.binding.address"], "127.0.0.1")
+        self.assertIn(15002, node["open_ports"])
+        self.assertIn(15002, node["listen_ports"])
+
+    def test_node_without(self):
+        self.cluster(driver={"connect": {"port": 15003}})
+        connect = spark_filter.spark_node(self.inventory(), "lab.batch")["connect"]
+        self.assertEqual((connect["auth"], connect["tls"], connect["bind_address"], connect["conf_dir"]),
+                         ("none", False, "10.1.0.42", "/run/spark-client"))
+        self.assertRegex(connect["url"], r"^sc://[^:/]+:15003/$")
+
+    def test_template_with_a_token(self):
+        self.pki()
+        self.cluster(driver={"connect": {}})
+        text = Template.render(self, "lab.batch").replace("{{ nixos_base_tls_dir }}", "")
+        for line in ("systemd.services.spark-connect = {", 'ExecStart = "${package}/sbin/start-connect-server.sh";',
+                     'SPARK_CONF_DIR = "/run/spark-connect";', 'virtualHosts."https://:15002" = {',
+                     'listenAddresses = [ "10.1.0.42" ];', "reverse_proxy h2c://127.0.0.1:15002",
+                     'echo "spark.connect.authenticate.token $SPARK_CONNECT_TOKEN"'):
+            self.assertIn(line, text)
+
+    def test_template_without(self):
+        self.cluster(driver={"connect": {}})
+        text = Template.render(self, "lab.batch")
+        self.assertIn("systemd.services.spark-connect = {", text)
+        self.assertIn('SPARK_CONF_DIR = "/run/spark-client";', text)
+        self.assertNotIn("services.caddy", text)
+        self.assertNotIn("spark.connect.authenticate.token", text)
+
+    def test_the_contract(self):
+        self.pki()
+        self.cluster(master={"version": "4.0"}, driver={"connect": {}})
+        e = nc.service_endpoint(self.inventory(), "lab.batch", "spark-connect")
+        self.assertEqual((e["port"], e["tls"], e["login"]["kind"], e["login"]["password_key"], e["extras"]),
+                         (15002, "pki", "secrets", "SPARK_CONNECT_TOKEN", {"version": "4.0"}))
+
+    def test_the_contract_without_a_token(self):
+        self.pki()
+        self.cluster(driver={"connect": {"auth": "none", "port": 15009}})
+        e = nc.service_endpoint(self.inventory(), "lab.batch", "spark-connect")
+        self.assertEqual((e["port"], e["tls"], e["login"]["kind"]), (15009, "none", "none"))
+        self.setUp()
+        self.cluster(driver={"connect": {}})
+        e = nc.service_endpoint(self.inventory(), "lab.batch", "spark-connect")
+        self.assertEqual((e["tls"], e["login"]["kind"]), ("none", "none"))
 
 
 if __name__ == "__main__":

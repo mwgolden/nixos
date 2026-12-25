@@ -19,6 +19,10 @@ network:
     bridge: vmbr19
     cidr: 10.99.1.0/24
     gateway: 10.99.1.1
+  # Certificates from its own OpenBao, so what a host does with one (a
+  # Spark Connect server's TLS) is evaluated too.
+  security:
+    pki: {provider: openbao, instance: eval.openbao}
 hosts:
   - name: router
     type: router
@@ -91,6 +95,10 @@ hosts:
     data_disk:
       size_gb: 10
       storage: local-lvm
+    # The network's TLS root (security.pki above).
+    settings:
+      pki: true
+      tls: pki
   - name: workstation
     type: workstation
     vm_id: 9912
@@ -150,6 +158,8 @@ hosts:
     ip: 10.99.0.26
     settings:
       cluster: spark
+      # Spark Connect with a token, so the server and Caddy are evaluated too.
+      connect: {auth: token}
       kernels:
         - name: data
           packages: [pandas]

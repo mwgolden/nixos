@@ -37,6 +37,7 @@ Everything here except this README is gitignored. Each file holds `KEY=value` li
 | jupyter | `<host>.env`: the hub's local login; `<host>-users.env`: `local_users`' passwords. Both made by the deploy | [roles/jupyter/env.example](../roles/jupyter/env.example) |
 | k3s_server | `<host>.env`: the cluster's join tokens, on its first server; made by the first deploy | [roles/k3s_server/env.example](../roles/k3s_server/env.example) |
 | spark_master | `<host>.env`: the cluster's shared authentication secret; made by the first deploy | [roles/spark_master/env.example](../roles/spark_master/env.example) |
+| spark_driver | `<host>.env`: its Spark Connect token; made by the first deploy | [roles/spark_driver/env.example](../roles/spark_driver/env.example) |
 | monitoring | `<host>.env`: Grafana's admin password and secret key | [roles/monitoring/env.example](../roles/monitoring/env.example) |
 | workstation | `<host>.env`, optional: the user's password hash, and secret environment variables (`WORKSTATION_ENV_<NAME>`) | [roles/workstation/env.example](../roles/workstation/env.example) |
 

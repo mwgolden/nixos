@@ -35,6 +35,9 @@ SPARK_AUTH_ENV_FILE = "/etc/nixlab/spark/auth.env"
 # driver needs spark.authenticate.secret in its own configuration. Made at
 # boot, readable by the spark group only.
 SPARK_CLIENT_CONF_DIR = "/run/spark-client"
+# A Connect server with a token reads that copy with the token added too,
+# readable by the spark user only.
+SPARK_CONNECT_CONF_DIR = "/run/spark-connect"
 
 
 def _range(first, last):
@@ -54,6 +57,11 @@ def spark_node(inventory, hid):
       reverse_proxy_url   https://<route> when the master's UI has a proxy
                     route, else "": every host of the cluster sets
                     spark.ui.reverseProxy then, as Spark requires
+      connect       {} or a driver host's Spark Connect server: {port, auth
+                    (token or none), tls (Caddy in front, for a token),
+                    bind_address (Spark's: loopback behind Caddy), health
+                    (the switch's check), conf_dir (what the server reads),
+                    url (what clients connect to)}
       driver        {} or the ports of the applications run here: a driver
                     host's, or the master's driver: block's
                     {driver_port, block_manager_port, ui_port, max_apps}
@@ -136,6 +144,22 @@ def spark_node(inventory, hid):
         conf["spark.shuffle.service.enabled"] = True
         conf["spark.shuffle.service.port"] = int(shuffle["port"])
 
+    # A Spark Connect server (phase 2): with a token, Spark listens on
+    # loopback and Caddy takes the port with TLS in front of it.
+    connect = {}
+    if kind == "driver" and isinstance(settings.get("connect"), dict):
+        auth = nc.spark_connect_auth(vm, vm["network"]["security"]["pki"]["provider"])
+        port = int(settings["connect"].get("port", nc.SPARK_CONNECT_DEFAULT_PORT))
+        tls = auth == "token"
+        bind = "127.0.0.1" if tls else vm["ip"]
+        name = vm.get("dns_name") or (vm.get("names") or [vm["ip"]])[0]
+        connect = {"port": port, "auth": auth, "tls": tls, "bind_address": bind,
+                   "health": f"tcp://{bind}:{port}",
+                   "conf_dir": SPARK_CONNECT_CONF_DIR if tls else SPARK_CLIENT_CONF_DIR,
+                   "url": f"sc://{name}:{port}/" + (";use_ssl=true" if tls else "")}
+        conf["spark.connect.grpc.binding.address"] = bind
+        conf["spark.connect.grpc.binding.port"] = port
+
     environment = {}
     if kind == "master":
         environment = {"SPARK_MASTER_PORT": str(master_port), "SPARK_MASTER_WEBUI_PORT": str(settings["ui_port"])}
@@ -176,6 +200,8 @@ def spark_node(inventory, hid):
         firewall.append({"name": "spark-driver", "ports": ports, "sources": workers})
 
     open_ports = [int(settings["ui_port"])] if kind != "driver" else []
+    if connect:
+        open_ports.append(connect["port"])
     open_port_ranges = []
     if driver:
         first, last = ranges[("driver." if kind == "master" else "") + "ui_port"]
@@ -194,6 +220,7 @@ def spark_node(inventory, hid):
         "ui_port": driver["ui_port"] if kind == "driver" else int(settings["ui_port"]),
         "reverse_proxy_url": reverse_proxy_url,
         "driver": driver,
+        "connect": connect,
         "settings": conf,
         "environment": environment,
         "open_ports": open_ports,

@@ -2035,6 +2035,8 @@ class _Checker:
                                           f"({span(o_first, o_last)}). Spark tries the ports after each one for "
                                           "more executors or applications, so their ranges mustn't meet.")
             settings = _cluster_settings(host)
+            if kind == "spark_driver" and isinstance(settings.get("connect"), dict):
+                self.check_spark_connect(net, where, host, by_name.get(settings.get("cluster")))
             if kind == "spark_worker" and "memory" in settings:
                 memory = str(settings["memory"])
                 if not SPARK_MEMORY_RE.match(memory):
@@ -2064,6 +2066,23 @@ class _Checker:
                 self.warn(where, f"its Spark cluster has {len(driving)} drivers, and the first application to "
                                  "start takes every core while the others wait. Set spark.deploy.defaultCores in "
                                  f"{name}'s application settings, or spark.cores.max in each driver's ({names}).")
+
+    def check_spark_connect(self, net, where, host, master):
+        """A driver host's Spark Connect server (docs/plans/SPARK.md, 2.1):
+        a version that ships it, and TLS for a token."""
+        version = str(_cluster_settings(master or {}).get("version", SPARK_DEFAULTS["spark_master"]["version"]))
+        if master is not None and version not in SPARK_CONNECT_VERSIONS:
+            self.error(where, f"settings.connect needs Spark {' or '.join(SPARK_CONNECT_VERSIONS)}, but its cluster "
+                              f"runs {version} (its master {master.get('name')}'s settings.version): Spark {version}'s "
+                              "package has no Connect server.")
+        auth = _cluster_settings(host)["connect"].get("auth")
+        own = self.hosts_by_network.get(net["name"], [])
+        pki = _resolve_security(net["name"], net["security"],
+                                next((h.get("name") for h in own if h.get("type") == "openbao"), None))["pki"]
+        if auth == "token" and pki["provider"] != "openbao":
+            self.error(where, "settings.connect.auth is token, but PySpark only sends a token over TLS, and network "
+                              f"{net['name']} has no OpenBao PKI to give this host a certificate. Use auth: none, "
+                              "and limit who reaches the port, or give the network a PKI.")
 
     def check_jupyter(self, net, hosts):
         """jupyter hosts (docs/plans/JUPYTER.md): kernels with unique names
@@ -3797,7 +3816,7 @@ def _candidate(inventory, ip, bridge, delay, timeout):
 # prepare.yml), so they use their network's secrets store. openbao makes
 # its own; gitea_runner reads its gitea's, which its runner edge covers.
 SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "workstation", "k3s_server", "jupyter",
-                "spark_master")
+                "spark_master", "spark_driver")
 # Edges in host_relations whose target must be up before the host that
 # uses it is deployed. The rest (a proxy's backends, monitoring targets)
 # only describe traffic: either side can be deployed first.
@@ -4000,6 +4019,21 @@ SPARK_DEFAULTS = {
     "spark_driver": dict(SPARK_DRIVER_DEFAULTS),
 }
 SPARK_MEMORY_RE = re.compile(r"^[1-9][0-9]*[mMgG]$")
+# Spark Connect (phase 2), on a driver host: one gRPC port for clients the
+# project doesn't manage. Only Spark 4.0's package ships its server.
+SPARK_CONNECT_DEFAULT_PORT = 15002
+SPARK_CONNECT_VERSIONS = ("4.0",)
+
+
+def spark_connect_auth(host, pki_provider):
+    """A driver host's Connect authentication: its connect.auth, or by
+    default token (with TLS in front of the server) where the network has
+    an OpenBao PKI to give it a certificate, and none elsewhere. "" when it
+    has no connect:."""
+    connect = _cluster_settings(host).get("connect")
+    if not isinstance(connect, dict):
+        return ""
+    return connect.get("auth") or ("token" if pki_provider == "openbao" else "none")
 
 
 def _spark_same_zone(node):
@@ -4039,7 +4073,11 @@ def spark_port_ranges(host, master=None):
                 for key in ("driver_port", "block_manager_port", "ui_port")]
 
     if kind == "spark_driver":
-        return driver_ranges(settings, "")
+        ranges = driver_ranges(settings, "")
+        if isinstance(settings.get("connect"), dict):
+            port = get(settings["connect"], "port", {"port": SPARK_CONNECT_DEFAULT_PORT})
+            ranges.append(("connect.port", port, port))
+        return ranges
     ranges = [(key, get(settings, key, defaults), get(settings, key, defaults)) for key in ("port", "ui_port")]
     if kind == "spark_master" and isinstance(settings.get("driver"), dict):
         ranges += driver_ranges(settings["driver"], "driver.")
@@ -4119,8 +4157,15 @@ def host_cluster(inventory, hid):
 #           {secrets: own, user: KEY or {value: text}, password: KEY}, its
 #           own secrets; or {secrets: users, password: "{USER}_PASSWORD"},
 #           a declared user's password at <host>-users
-#   extras  {name: {setting, or}}: values a client needs; or: domain_dn
-#           falls back to the network's domain as dc=... components
+#   extras  {name: {setting, or, from}}: values a client needs; or:
+#           domain_dn falls back to the network's domain as dc=...
+#           components; from: cluster reads the setting from the host's
+#           cluster's first node (a Spark driver's version is its master's)
+#   plain_when  {setting, is}: when the host's setting has that value, the
+#           service is plain (tls none, login none) whatever tls and login
+#           say (a Spark Connect server with auth: none). unset: pki: the
+#           setting unset is plain unless the network has an OpenBao PKI
+#   Settings may be dotted (connect.port).
 _OFFERS = {}
 
 
@@ -4148,10 +4193,16 @@ def _only_service(kind):
 
 
 def _setting(host, name):
-    settings = host.get("settings") or {}
-    if name in settings:
-        return settings[name]
-    return ((settings_schema(host.get("type")) or {}).get("properties", {}).get(name) or {}).get("default")
+    """A host's setting, or its schema's default. name may be dotted
+    (connect.port) for a setting inside another."""
+    value = host.get("settings") or {}
+    props = (settings_schema(host.get("type")) or {}).get("properties", {})
+    default = None
+    for part in str(name).split("."):
+        prop = props.get(part) or {}
+        props, default = prop.get("properties") or {}, prop.get("default")
+        value = value.get(part) if isinstance(value, dict) else None
+    return default if value is None else value
 
 
 def service_endpoint(inventory, target, service, consumer=None, user=None):
@@ -4172,13 +4223,19 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
         raise ValueError(f"{target}, a {h['type']} host, doesn't offer {service}.")
     port = _int(_setting(h, offer["port"])) if offer.get("port") else None
     pki = h["network"]["security"]["pki"]
-    serves_https = pki["provider"] == "openbao" and (
+    plain = offer.get("plain_when")
+    if plain:
+        value = _setting(h, plain["setting"])
+        if value is None and plain.get("unset") == "pki":
+            value = None if pki["provider"] == "openbao" else plain["is"]
+        plain = value == plain["is"]
+    serves_https = not plain and pki["provider"] == "openbao" and (
         offer.get("tls") == "pki" or (offer.get("tls") == "pki_on_home" and h["network"]["type"] == "home"))
     tls = "pki" if serves_https else "none"
     # The proxy routes to the service, for a consumer that wants its HTTPS name.
     routes = [{"fqdn": r["fqdn"], "external": r["external"]} for r in h["network"].get("proxy_routes") or []
               if r["host"] == h["name"] and r["port"] == port]
-    login_spec = offer.get("login") or "none"
+    login_spec = "none" if plain else (offer.get("login") or "none")
     if login_spec in ("none", "hand"):
         login = {"kind": login_spec}
     elif login_spec.get("secrets") == "own":
@@ -4192,7 +4249,11 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
                  "password_key": login_spec["password"].replace("{USER}", str(user).upper())}
     extras = {}
     for name, spec in (offer.get("extras") or {}).items():
-        value = _setting(h, spec["setting"])
+        source = h
+        if spec.get("from") == "cluster":
+            cluster = host_cluster(inventory, target)
+            source = hosts[cluster["first"]] if cluster else h
+        value = _setting(source, spec["setting"])
         if not value and spec.get("or") == "domain_dn":
             value = ",".join(f"dc={part}" for part in h["network"]["domain"].split("."))
         extras[name] = value

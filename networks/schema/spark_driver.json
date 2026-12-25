@@ -40,6 +40,27 @@
       "minimum": 1,
       "maximum": 64,
       "default": 4
+    },
+    "connect": {
+      "type": "object",
+      "description": "A Spark Connect server, for clients the project doesn't manage (laptops, Jupyter kernels): one gRPC port, and nothing connects back to them. Spark 4.0 only. Off unless set.",
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "The port clients connect to (sc://<host>:<port>).",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 15002
+        },
+        "auth": {
+          "type": "string",
+          "enum": [
+            "token",
+            "none"
+          ],
+          "description": "token: clients need the host's SPARK_CONNECT_TOKEN, over TLS with the host's certificate (needs the network's OpenBao PKI). none: anyone who reaches the port can run jobs, so limit who does. Not set: token where the network has an OpenBao PKI, none elsewhere."
+        }
+      }
     }
   },
   "additionalProperties": false
