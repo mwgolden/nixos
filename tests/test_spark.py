@@ -657,6 +657,42 @@ class S3(Base):
         found = self.errors()
         self.assertTrue(any("settings.s3.host is 'webserver'" in e and "doesn't offer s3" in e for e in found), found)
 
+    def test_the_connector(self):
+        self.home_cluster({"host": "garage", "bucket": "spark"})
+        self.add("batch", "spark_driver", 942, "192.168.1.42", network="home", settings={"cluster": "spark"})
+        settings = self.node("home.batch")["settings"]
+        self.assertEqual((settings["spark.hadoop.fs.s3a.endpoint"], settings["spark.hadoop.fs.s3a.path.style.access"],
+                          settings["spark.hadoop.fs.s3a.connection.ssl.enabled"],
+                          settings["spark.hadoop.fs.s3a.endpoint.region"]),
+                         ("http://192.168.1.15:3900", True, False, "garage"))
+        # The key isn't among the role's keys: the client configuration adds it at boot.
+        self.assertFalse([k for k in settings if "access.key" in k or "secret.key" in k])
+        text = Template.render(self, "home.batch")
+        for line in ('"spark.executor.extraClassPath" = "${s3aJars}/*";', "ln -s ${awsSdkBundle} $out/aws-sdk-bundle.jar",
+                     'echo "spark.hadoop.fs.s3a.access.key $S3_ACCESS_KEY_ID"',
+                     'url = "https://repo1.maven.org/maven2/software/amazon/awssdk/bundle/2.29.52/bundle-2.29.52.jar";'):
+            self.assertIn(line, text)
+        # A worker has the jars too, at the same store path, for its executors.
+        self.assertIn("s3aJars", Template.render(self, "home.spark-w1"))
+
+    def test_no_connector_without_s3(self):
+        self.cluster()
+        text = Template.render(self, "lab.batch")
+        self.assertNotIn("s3aJars", text)
+        self.assertNotIn("fs.s3a", text)
+
+    def test_its_keys_are_reserved(self):
+        for kind in ("spark_master", "spark_driver"):
+            spec = nc.app_settings_spec(kind)
+            for key in ("spark.hadoop.fs.s3a.endpoint", "spark.hadoop.fs.s3a.path.style.access",
+                        "spark.executor.extraClassPath"):
+                errors, _ = nc.app_settings_problems(spec, {key: "x"}, "w", kind)
+                self.assertTrue(errors, (kind, key))
+        # Tuning S3A is left open.
+        ok, _ = nc.app_settings_problems(nc.app_settings_spec("spark_driver"),
+                                         {"spark.hadoop.fs.s3a.connection.maximum": 64}, "w", "spark_driver")
+        self.assertEqual(ok, [])
+
     def test_only_the_master(self):
         self.cluster(worker={"s3": {"endpoint": "https://s3.example.com", "bucket": "spark"}})
         self.assertError("settings.s3 is set for the whole cluster on its first node, spark")

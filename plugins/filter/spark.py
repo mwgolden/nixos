@@ -182,6 +182,16 @@ def spark_node(inventory, hid):
         s3 = {"endpoint": url, "bucket": str(wanted["bucket"]), "region": region or "us-east-1",
               "path_style": wanted.get("path_style", True) is not False, "host": wanted.get("host") or "",
               "network": network}
+        # Hadoop's S3A connector, for s3a:// paths. The access key isn't
+        # here: it's added to the client configuration at boot, outside the
+        # store, as the cluster's secret is.
+        conf.update({
+            "spark.hadoop.fs.s3a.endpoint": url,
+            "spark.hadoop.fs.s3a.endpoint.region": s3["region"],
+            "spark.hadoop.fs.s3a.path.style.access": s3["path_style"],
+            "spark.hadoop.fs.s3a.connection.ssl.enabled": url.startswith("https://"),
+            "spark.hadoop.fs.s3a.aws.credentials.provider": "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
+        })
 
     environment = {}
     if kind == "master":

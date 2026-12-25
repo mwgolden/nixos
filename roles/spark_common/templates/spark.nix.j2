@@ -14,7 +14,34 @@ let
   # refused before they get here. The cluster's secret isn't among them:
   # it reaches the JVMs from a root-only file (below).
   roleSettings = builtins.fromJSON ''{{ spark.settings | to_json | replace("''", "'''") | replace("${", "''${") }}'';
+{% if spark.s3 %}
+  # Hadoop's S3A connector (docs/plans/SPARK.md, 3.2): hadoop-aws and its
+  # analytics accelerator from the package's own Hadoop, and the AWS SDK
+  # bundle it was built against, which the pin's lean Hadoop leaves out.
+  # On every host of the cluster: drivers put it on their executors'
+  # classpath, at the same store path.
+  awsSdkBundle = pkgs.fetchurl {
+    url = "https://repo1.maven.org/maven2/software/amazon/awssdk/bundle/2.29.52/bundle-2.29.52.jar";
+    hash = "sha256-YmOPMwRWkMa8XklrVLCy6Jqa04y+2s324Bf+pryF9Vw=";
+  };
+  # The bundle is the one hadoop-aws 3.4.2 was built against
+  # (hadoop-project's aws-java-sdk-v2.version); another Hadoop needs its own.
+  s3aJars = assert lib.assertMsg (package.hadoop.version == "3.4.2")
+    "spark.nix: the AWS SDK bundle here is for Hadoop 3.4.2, but the cluster's Spark has Hadoop ${package.hadoop.version}";
+    pkgs.runCommand "spark-s3a-jars" { } ''
+    mkdir $out
+    ln -s ${package.hadoop}/share/hadoop/tools/lib/hadoop-aws-*.jar $out/
+    ln -s ${package.hadoop}/share/hadoop/tools/lib/analyticsaccelerator-s3-*.jar $out/
+    ln -s ${awsSdkBundle} $out/aws-sdk-bundle.jar
+  '';
+  s3aSettings = {
+    "spark.driver.extraClassPath" = "${s3aJars}/*";
+    "spark.executor.extraClassPath" = "${s3aJars}/*";
+  };
+  settings = roleSettings // s3aSettings // config.nixlab.spark.settings;
+{% else %}
   settings = roleSettings // config.nixlab.spark.settings;
+{% endif %}
   value = v: if builtins.isBool v then lib.boolToString v else if builtins.isString v then v else builtins.toJSON v;
   confDir = pkgs.writeTextDir "spark-defaults.conf"
     (lib.concatStrings (lib.mapAttrsToList (k: v: "${k} ${value v}\n") settings));
@@ -44,6 +71,10 @@ let
     from pyspark.sql import SparkSession
     spark = SparkSession.builder.appName(sys.argv[1]).getOrCreate()
     print("nixlab-count", spark.range(1000).count())
+    # With the cluster's S3 storage: a small Parquet file there and back.
+    if len(sys.argv) > 2:
+        spark.range(100).write.mode("overwrite").parquet(sys.argv[2])
+        print("nixlab-s3", spark.read.parquet(sys.argv[2]).count())
     spark.stop()
   '';
 {% endif %}
@@ -101,8 +132,15 @@ in
       script = ''
         install -d -m 0750 -o root -g spark ${clientConfDir}
         umask 0027
-        { cat ${confDir}/spark-defaults.conf; echo "spark.authenticate.secret $_SPARK_AUTH_SECRET"; } \
-          > ${clientConfDir}/spark-defaults.conf.new
+        {
+          cat ${confDir}/spark-defaults.conf
+          echo "spark.authenticate.secret $_SPARK_AUTH_SECRET"
+{% if spark.s3 %}
+          # The cluster's S3 key: executors take it from their driver.
+          echo "spark.hadoop.fs.s3a.access.key $S3_ACCESS_KEY_ID"
+          echo "spark.hadoop.fs.s3a.secret.key $S3_SECRET_ACCESS_KEY"
+{% endif %}
+        } > ${clientConfDir}/spark-defaults.conf.new
         chgrp spark ${clientConfDir}/spark-defaults.conf.new
         mv ${clientConfDir}/spark-defaults.conf.new ${clientConfDir}/spark-defaults.conf
 {% if spark.connect.tls | default(false) %}

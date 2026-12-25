@@ -33,22 +33,13 @@
 
 - name: Run a small job on the cluster
   ansible.builtin.command:
-    argv:
-      - runuser
-      - -u
-      - spark
-      - --
-      - timeout
-      - "300"
-      - /run/current-system/sw/bin/spark-submit
-      - --conf
-      - spark.cores.max=1
-      - --conf
-      - spark.executor.cores=1
-      - --conf
-      - spark.executor.memory=512m
-      - /etc/spark/nixlab-check.py
-      - "nixlab-check-{{ vm.name }}"
+    # With s3:, it also writes a small Parquet file there and reads it back.
+    argv: >-
+      {{ ['runuser', '-u', 'spark', '--', 'timeout', '300', '/run/current-system/sw/bin/spark-submit',
+          '--conf', 'spark.cores.max=1', '--conf', 'spark.executor.cores=1',
+          '--conf', 'spark.executor.memory=512m',
+          '/etc/spark/nixlab-check.py', 'nixlab-check-' ~ vm.name]
+         + (['s3a://' ~ spark.s3.bucket ~ '/nixlab-verify/' ~ vm.name] if spark.s3 else []) }}
   register: spark_client_job
   changed_when: false
   failed_when: false
@@ -58,11 +49,14 @@
   ansible.builtin.assert:
     that:
       - "'nixlab-count 1000' in spark_client_job.stdout"
+      - "not spark.s3 or 'nixlab-s3 100' in spark_client_job.stdout"
     fail_msg: >-
       A small job from {{ vm.name }} on {{ spark.first_name }}'s cluster didn't come back
       with its count (rc {{ spark_client_job.rc }}):
       {{ (spark_client_job.stderr | default('')).splitlines()[-15:] | join(' / ') }}.
-      Check the cluster's workers are up, and that they reach this host's driver ports. With a
+      Check the cluster's workers are up, and that they reach this host's driver ports{{
+      (', and that s3a://' ~ spark.s3.bucket ~ ' at ' ~ spark.s3.endpoint ~ ' takes the S3 key in '
+       ~ spark.first_name ~ '\'s secrets') if spark.s3 else '' }}. With a
       Spark Connect server here, set spark.cores.max in the host's application settings: the
       server is an application too, and without a cap it holds every core.
     quiet: true

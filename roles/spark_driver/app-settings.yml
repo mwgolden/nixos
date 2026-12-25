@@ -40,5 +40,9 @@ reserved:
   # The master's settings.shuffle_service, for the whole cluster.
   - {path: ["spark.shuffle.service.*"], match: '^spark\.shuffle\.service\.'}
   - {path: ["spark.connect.grpc.*"], match: '^spark\.connect\.grpc\.'}
+  # The S3A connector, from the master's settings.s3, and its jars.
+  - {path: [spark.driver.extraClassPath]}
+  - {path: [spark.executor.extraClassPath]}
+  - {path: ["spark.hadoop.fs.s3a.endpoint*"], match: '^spark\.hadoop\.fs\.s3a\.(endpoint|endpoint\.region|path\.style\.access|connection\.ssl\.enabled|aws\.credentials\.provider)$'}
 
 not_secret: []

@@ -143,6 +143,8 @@ hosts:
     settings:
       driver: {max_apps: 2}
       shuffle_service: {enabled: true}
+      # S3, so the S3A connector's jars are evaluated too.
+      s3: {endpoint: "https://s3.example.com", bucket: eval}
   - name: spark-worker
     type: spark_worker
     vm_id: 9917

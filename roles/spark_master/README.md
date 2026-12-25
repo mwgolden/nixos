@@ -43,7 +43,7 @@ Port 7077 is open only to the cluster's workers and drivers (by source address);
 
 ## S3 storage
 
-`s3:` gives the whole cluster S3 storage, for `s3a://<bucket>/` in jobs (being built: the connector comes with docs/plans/SPARK.md story 3.2):
+`s3:` gives the whole cluster S3 storage, for `s3a://<bucket>/` in jobs, through Hadoop's S3A connector:
 
 ```yaml
     settings:
@@ -62,6 +62,8 @@ sudo garage bucket allow --read --write spark --key spark
 ```
 
 The master's deploy stops until both keys are there, and says where to put them; workers and drivers read them from the master.
+
+The connector is `hadoop-aws` and its analytics accelerator from the Spark package's own Hadoop, with the AWS SDK bundle it was built against (2.29.52, 641 MB, from Maven Central by hash), which the pin's lean Hadoop leaves out. It's on every host of the cluster, and on drivers' and executors' classpaths. The endpoint, region and path style are `spark-defaults.conf` keys the role sets; the key isn't, and reaches applications in the client configuration (`/run/spark-client`, made at boot, readable by the `spark` group), from which executors take it as they take the cluster's secret. A driver's deploy writes a small Parquet file to `s3a://<bucket>/nixlab-verify/<host>` and reads it back. An `https://` endpoint must have a certificate the JVM trusts.
 
 ## Application settings
 
