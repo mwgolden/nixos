@@ -559,7 +559,7 @@ class Endpoints(UiTestCase if UiTestCase else unittest.TestCase):
 
     def test_schema_describes_gitea(self):
         spec = self.client.get("/api/schema").json()["app_settings"]
-        self.assertEqual(sorted(spec), ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres", "spark_master"])
+        self.assertEqual(sorted(spec), ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres", "spark_master", "spark_worker"])
         self.assertEqual(spec["gitea"]["option"], "services.gitea.settings")
         self.assertIn("migrations", spec["gitea"]["catalogue"]["keys"])
 
@@ -679,7 +679,7 @@ class MoreTypes(unittest.TestCase):
 
     def test_every_type_with_a_spec(self):
         kinds = sorted(k for k in nc.HOST_TYPES if nc.app_settings_spec(k))
-        self.assertEqual(kinds, ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres", "spark_master"])
+        self.assertEqual(kinds, ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres", "spark_master", "spark_worker"])
         for k in ("router", "openbao"):
             self.assertIsNone(nc.app_settings_spec(k))
 

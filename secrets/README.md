@@ -101,7 +101,7 @@ Some hosts' deploys read another host's secrets, on the same network, because th
 |---|---|---|
 | gitea_runner | its gitea's `GITEA_ADMIN_USER` and `GITEA_ADMIN_PASSWORD` | to get a registration token |
 | k3s_agent | its cluster's first server's `K3S_AGENT_TOKEN` | to join the cluster |
-| spark_worker, spark_driver | its master's `SPARK_AUTH_SECRET` | every JVM of a cluster shares it (being built) |
+| spark_worker, spark_driver | its master's `SPARK_AUTH_SECRET` | every JVM of a cluster authenticates with it |
 
 Nothing is made for the reader, so the host it reads must be deployed first; deploys put it first anyway. A secret changed on the host that's read only reaches the readers on their next deploy, and the host's deploy names them when it sees the change.
 

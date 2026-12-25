@@ -309,6 +309,11 @@ class Node(Base):
         self.assertEqual(node["firewall"], [{"name": "spark-driver", "ports": ["7100-7107", "7200-7207"],
                                              "sources": ["10.1.0.41"]}])
 
+    def test_listen_ports(self):
+        self.cluster(master={"shuffle_service": {"enabled": True}}, worker={"max_executors": 2})
+        self.assertEqual(self.node("lab.spark-w1")["listen_ports"], [7078, 7079, 7080, 7337, 8081])
+        self.assertEqual(self.node("lab.spark")["listen_ports"], [7077, 8080])
+
     def test_not_in_a_cluster(self):
         self.add("spark-w1", "spark_worker", 941, "10.1.0.41", settings={"cluster": "nope"})
         with self.assertRaises(ValueError):
@@ -344,7 +349,8 @@ class Template(Base):
         text = self.render("lab.spark-w1")
         for line in ('master = "10.1.0.40:7077";', 'workDir = "/var/lib/spark";',
                      'systemd.services.spark-worker.serviceConfig.EnvironmentFile = authEnvironment;',
-                     'systemd.services.spark-worker.unitConfig.RequiresMountsFor = [ "/var/lib/spark" ];'):
+                     'systemd.services.spark-worker.unitConfig.RequiresMountsFor = [ "/var/lib/spark" ];',
+                     '"+${pkgs.systemd}/bin/systemd-tmpfiles --create --prefix=/var/lib/spark"'):
             self.assertIn(line, text)
         self.assertNotIn("master = {", text)
 

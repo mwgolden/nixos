@@ -1,6 +1,10 @@
-# Checks the spark worker after a deploy. Runs on localhost from
-# roles/host_deploy. Filled in by docs/plans/SPARK.md, story 1.3.
+# Says where the worker's cluster is. Runs on localhost from
+# roles/host_deploy. configure.yml already saw its master list it as alive.
 
-- name: Say the spark worker isn't finished
+- name: Show where the worker's cluster is
   ansible.builtin.debug:
-    msg: "spark_worker hosts are being built (docs/plans/SPARK.md, story 1.3): nothing to check yet."
+    msg: >-
+      {{ vm.name }} runs executors for {{ spark.first_name }}'s Spark cluster
+      ({{ spark.master_url }}), with its work folder on the data disk at
+      {{ spark.work_dir }}. Its UI is http://{{ final.ip }}:{{ spark.ui_port }}{{
+      ', reached through the master: ' ~ spark.reverse_proxy_url if spark.reverse_proxy_url else '' }}.

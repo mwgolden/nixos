@@ -42,7 +42,7 @@ def spark_node(inventory, hid):
       kind          master, worker or driver
       first_name    the master's host name, whose secrets hold the cluster's
       master_url    spark://<master address>:<port>
-      master_address, master_port
+      master_address, master_port, master_ui_port
       version       the cluster's Spark version ("4.0"), from the master
       package       its nixpkgs attribute (spark_4_0)
       node_ip       the host's own address
@@ -57,6 +57,7 @@ def spark_node(inventory, hid):
       environment   the daemon's environment (ports, address, cores, memory)
       open_ports    ports open to the whole network (the web UIs)
       open_port_ranges  [{from, to}]: ranges open to it (applications' UIs)
+      listen_ports  every port it may listen on, for network_verify
       firewall      nixos_base_source_firewall rules: the ports only the
                     cluster's hosts may use (F2)
     It raises ValueError for a host that isn't in a Spark cluster."""
@@ -179,6 +180,7 @@ def spark_node(inventory, hid):
         "master_url": conf["spark.master"],
         "master_address": master["ip"],
         "master_port": master_port,
+        "master_ui_port": int(master_settings["ui_port"]),
         "version": version,
         "package": "spark_" + version.replace(".", "_"),
         "node_ip": vm["ip"],
@@ -189,6 +191,7 @@ def spark_node(inventory, hid):
         "environment": environment,
         "open_ports": open_ports,
         "open_port_ranges": open_port_ranges,
+        "listen_ports": sorted({port for first, last in ranges.values() for port in range(first, last + 1)}),
         "firewall": firewall,
         "auth_env_file": SPARK_AUTH_ENV_FILE,
         "work_dir": SPARK_WORK_DIR,

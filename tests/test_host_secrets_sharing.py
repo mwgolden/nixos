@@ -30,6 +30,7 @@ ALLOWED_NAMES = {
     "{{ vm.name }}-users": "its own second set (postgres)",
     "{{ gitea_runner_gitea.name }}": "the gitea its settings.gitea names",
     "{{ k3s.first_name }}": "its cluster's first server (settings.cluster)",
+    "{{ spark.first_name }}": "its Spark cluster's master (settings.cluster)",
     "{{ conn.login.path }}": "a login service_endpoint returned, for a connection on its network (jupyter)",
 }
 

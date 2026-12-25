@@ -2,7 +2,7 @@
 
 A NixOS VM running a [Spark](https://spark.apache.org/) worker: executors for the applications of the cluster its master ([spark_master](../spark_master/README.md)) runs, with their work folder, shuffle and spill on a data disk.
 
-**Being built** ([docs/plans/SPARK.md](../../docs/plans/SPARK.md)). Network files can plan workers, and validation checks them, but the deploy refuses until story 1.3 is done.
+**Being built** ([docs/plans/SPARK.md](../../docs/plans/SPARK.md)). Workers deploy; driver hosts come with story 1.4.
 
 ```yaml
 hosts:
@@ -31,9 +31,19 @@ hosts:
 
 Executors take their ports from their application's driver, not from the worker, so the executors' first port and the shuffle service are the master's settings, for the whole cluster.
 
+## What runs
+
+`services.spark.worker`, pointed at its master, with the cluster's Spark package and a `spark-defaults.conf` from [roles/spark_common](../spark_common/README.md). Its work folder, `/var/lib/spark` (executors' files, `spark.local.dir`'s shuffle and spill), is on the data disk; the worker won't start without it. With the master's `shuffle_service` enabled, the worker runs Spark's shuffle service too. Executors find PySpark's Python, the template's `python3`, on the worker's path.
+
+The deploy waits for the master to list the worker as `ALIVE` (from the master's UI, open to the network), and rolls back application settings that stop the worker's UI answering. Its port, executors' ports and shuffle port are open only to the cluster's hosts (by source address); its UI is open to the network.
+
+## Application settings
+
+Keys of `spark-defaults.conf`, flat, in `app-settings/<network>/<host>.yaml` ([app-settings.yml](app-settings.yml)). The worker daemon reads `spark.worker.*`, such as `spark.worker.cleanup.enabled`; executors take their settings from their application's driver instead. The same keys as on the master are refused.
+
 ## Secrets
 
-None of its own: it reads its master's `SPARK_AUTH_SECRET`.
+None of its own: its deploy reads its master's `SPARK_AUTH_SECRET` and writes it root-only for the worker, which hands it on to its executors. Deploy the master first.
 
 ## Files
 
@@ -41,4 +51,5 @@ None of its own: it reads its master's `SPARK_AUTH_SECRET`.
 |---|---|
 | `defaults/main.yml` | The settings' defaults |
 | `files/configuration.nix` | The VM's NixOS configuration, with the data disk |
+| `app-settings.yml` | How it takes application settings |
 | `tasks/` | prepare, configure, verify, ports |

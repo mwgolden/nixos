@@ -68,6 +68,12 @@ in
 {% if spark.kind == 'worker' %}
     # Executors' files, shuffle and spill are on the data disk.
     systemd.services.spark-worker.unitConfig.RequiresMountsFor = [ "{{ spark.work_dir }}" ];
+    # The module makes the work folder with tmpfiles, which can run before
+    # the data disk is mounted over it, leaving the disk's root to root.
+    # Make it again, as root ("+"), once it's mounted.
+    systemd.services.spark-worker.serviceConfig.ExecStartPre = [
+      "+${pkgs.systemd}/bin/systemd-tmpfiles --create --prefix={{ spark.work_dir }}"
+    ];
 {% endif %}
 
     # The web UIs, for the network (and its proxy). The cluster's own ports

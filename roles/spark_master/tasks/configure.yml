@@ -8,30 +8,11 @@
   vars:
     nixos_base_hostname: "{{ vm.name }}"
 
-- name: Create the folder for the cluster's secret
-  ansible.builtin.file:
-    path: "{{ spark.auth_env_file | dirname }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0700"
-
-- name: Look for the cluster's secret from an earlier deploy
-  ansible.builtin.stat:
-    path: "{{ spark.auth_env_file }}"
-  register: spark_master_auth_before
-
-# Before the switch, so the master finds it on its first start. systemd
-# reads it for the service (roles/spark_common's README).
+# Before the switch, so the master finds it on its first start.
 - name: Install the cluster's secret
-  ansible.builtin.copy:
-    dest: "{{ spark.auth_env_file }}"
-    content: "_SPARK_AUTH_SECRET={{ spark_auth_secret }}\n"
-    owner: root
-    group: root
-    mode: "0600"
-  register: spark_master_auth
-  no_log: true
+  ansible.builtin.include_role:
+    name: spark_common
+    tasks_from: install-secret
 
 # Workers and drivers read the secret in their own deploys.
 - name: Say which hosts to redeploy for a new secret
@@ -39,7 +20,7 @@
     name: host_secrets
     tasks_from: readers
   vars:
-    host_secrets_readers_changed: "{{ spark_master_auth.changed and spark_master_auth_before.stat.exists }}"
+    host_secrets_readers_changed: "{{ spark_auth_installed.changed and spark_auth_existed }}"
 
 - name: Install the Spark configuration
   ansible.builtin.template:
@@ -74,7 +55,7 @@
   ansible.builtin.systemd:
     name: spark-master
     state: restarted
-  when: spark_master_auth.changed and spark_master_auth_before.stat.exists
+  when: spark_auth_installed.changed and spark_auth_existed
 
 - name: Wait for the master to be alive
   ansible.builtin.uri:
