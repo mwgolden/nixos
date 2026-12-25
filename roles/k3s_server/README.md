@@ -109,6 +109,19 @@ spec:
 
 The proxy terminates HTTPS with the network's certificate and talks HTTP to Traefik. A route goes to one node, whichever host it's on; any node that runs pods takes the NodePort, but if that node is down, so is the route. `external: true` publishes it through the router, as for any route.
 
+## NodePort services
+
+A service reached without the ingress, such as a database's TCP port, is a NodePort service. List its port on the first server, and every node that runs pods opens it:
+
+```yaml
+    settings:
+      node_ports: [30777]         # from 30000 to 32767
+    expose:
+      - {port: 30777, from: [home.ws]}   # and from home, through the router
+```
+
+Validation refuses a port outside the NodePort range, one listed twice, or one the ingress uses.
+
 ## Using the cluster
 
 [playbooks/k3s-kubeconfig.yaml](../../playbooks/k3s-kubeconfig.yaml) fetches the admin kubeconfig to this machine, to `~/.kube/<network>-<first server>.yaml`, readable only by you:

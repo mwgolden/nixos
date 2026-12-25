@@ -67,6 +67,17 @@
         }
       },
       "additionalProperties": false
+    },
+    "node_ports": {
+      "type": "array",
+      "description": "NodePort services' ports, for the whole cluster, opened on every node that runs pods: from 30000 to 32767. For a service reached without the ingress.",
+      "items": {
+        "type": "integer",
+        "minimum": 30000,
+        "maximum": 32767
+      },
+      "default": [],
+      "x-advanced": true
     }
   },
   "additionalProperties": false

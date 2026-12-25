@@ -48,8 +48,8 @@ def k3s_node(inventory, hid):
       servers       the names of the cluster's servers, first server first
       ingress       {enabled, http_node_port, https_node_port}: Traefik on
                     fixed NodePorts, the first server's setting
-      node_ports    the NodePorts this node takes connections on: the
-                    ingress's, on a node that runs pods
+      node_ports    the NodePorts this node takes connections on, on a node
+                    that runs pods: the ingress's and the cluster's node_ports
       node_name     its node's name: its host name in the network file
       node_ip       its own address
       tls_san       the names and addresses its API certificate covers
@@ -103,8 +103,8 @@ def k3s_node(inventory, hid):
     ingress = dict({"enabled": False, "http_node_port": 30080, "https_node_port": 30443},
                    **(first_settings.get("ingress") or {}))
     workloads = role == "agent" or settings.get("workloads", True) is not False
-    node_ports = ([int(ingress["http_node_port"]), int(ingress["https_node_port"])]
-                  if ingress["enabled"] and workloads else [])
+    node_ports = (([int(ingress["http_node_port"]), int(ingress["https_node_port"])] if ingress["enabled"] else [])
+                  + [int(p) for p in first_settings.get("node_ports") or []]) if workloads else []
     return {
         "ingress": ingress,
         "node_ports": node_ports,

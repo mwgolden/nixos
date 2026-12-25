@@ -335,6 +335,25 @@ class Ingress(Base):
         self.cluster(server_settings={"ingress": {"enabled": True, "http_node_port": 30443}})
         self.assertError("settings.ingress.http_node_port and https_node_port must differ")
 
+    def test_node_ports(self):
+        self.cluster(server_settings={"ingress": {"enabled": True}, "node_ports": [30777, 30778]},
+                     expose=[{"port": 30777, "from": ["192.168.1.50"]}])
+        self.assertEqual(self.errors(), [])
+        self.assertFalse([w for w in self.warnings() if "30777" in w])
+        self.assertEqual(self.node("lab.k3s-a1")["node_ports"], [30080, 30443, 30777, 30778])
+        self.assertIn("networking.firewall.allowedTCPPorts = [ 30080 30443 30777 30778 ];", self.render("lab.k3s-a1"))
+
+    def test_node_ports_validated(self):
+        self.cluster(server_settings={"ingress": {"enabled": True}, "node_ports": [30080, 40000, 30777, 30777]})
+        self.assertError("settings.node_ports: 30080 is listed twice, or is the ingress's")
+        self.assertError("settings.node_ports: 40000 isn't a NodePort")
+        self.assertError("settings.node_ports: 30777 is listed twice")
+
+    def test_node_ports_stay_on_the_first_server(self):
+        self.cluster()
+        next(h for h in self.configs["lab"]["hosts"] if h["name"] == "k3s-a1")["settings"]["node_ports"] = [30777]
+        self.assertTrue(any("node_ports" in e for e in self.errors() + self.warnings()))
+
     def test_a_proxy_route_to_it_is_known(self):
         """A proxy: entry to the ingress's port is to a port the host listens on."""
         self.cluster(server_settings={"ingress": {"enabled": True}}, proxy=[{"name": "apps", "port": 30080}])

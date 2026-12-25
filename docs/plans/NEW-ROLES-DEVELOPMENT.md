@@ -46,6 +46,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
 - [ ] M5 k3s, ingress, registry, images
   - [x] K3.1 Traefik on fixed NodePorts: `ingress: {enabled, http_node_port, https_node_port}` on the first server (off by default, cluster-wide), a `HelmChartConfig` in `services.k3s.manifests`, the ports in the firewall of nodes that run pods. Validation now knows a setting's nested `*_port`s, so a proxy route to the ingress port doesn't warn. Checked live in K3.5
   - [x] K3.2 proxy routes to the ingress: docs (one route per app, as the proxy has no wildcards; the `Ingress` matches `<route>.<domain>`, which Caddy passes on as the `Host`). The validation came with K3.1. Checked live in K3.5
+  - [x] K3.3 `node_ports` on the first server (cluster-wide): opened on nodes that run pods, validated (range, repeats, the ingress's), and known ports for `expose:`. Checked live in K3.5
 - [ ] M6 Spark, standalone, Connect, S3
 - [ ] M7 Jupyter's Spark kernel
 - [ ] M8 RabbitMQ
