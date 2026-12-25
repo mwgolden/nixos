@@ -89,7 +89,7 @@ in
     # Members of the spark group can run applications; the deploy runs its
     # check as the spark user.
     environment.systemPackages = map client [ "pyspark" "spark-submit" "spark-shell" "spark-sql" ];
-    environment.etc."nixlab/spark/check.py".source = checkJob;
+    environment.etc."spark/nixlab-check.py".source = checkJob;
     systemd.services.spark-client-conf = {
       description = "Spark's client configuration, with the cluster's secret";
       wantedBy = [ "multi-user.target" ];

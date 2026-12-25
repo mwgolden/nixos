@@ -39,7 +39,7 @@ sudo -u spark spark-submit job.py
 
 A driver needs the cluster's secret in its own configuration, so the applications read `/run/spark-client/spark-defaults.conf`: the host's `spark-defaults.conf` with `spark.authenticate.secret` added, made at boot by `spark-client-conf.service`, readable by the `spark` group only.
 
-The deploy runs a small job as the `spark` user (`spark.range(1000).count()`, one core, 512 MB) and checks it comes back and that the master lists it as completed. Without a worker in the cluster it says so and skips the job.
+The deploy runs a small job as the `spark` user (`spark.range(1000).count()`, one core, 512 MB) and checks it comes back and that the master lists it as completed. It waits up to 3 minutes for the master to list an alive worker (workers may be deploying alongside), and otherwise says so and skips the job. A master's `driver:` block doesn't wait: on its first deploy, before its workers, the job is skipped.
 
 ## Application settings
 

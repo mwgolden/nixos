@@ -20,7 +20,19 @@ Settled while building:
   - **Ports** (1.1, 1.2): executors take their port settings (`spark.blockManager.port`, `spark.shuffle.service.port`, `spark.port.maxRetries`) from their application's driver, not from their worker's configuration. So the executors' first port (`executor_port`) and the shuffle service are the master's settings, for the whole cluster, and a worker's `max_executors` says how many of those ports it opens. Drivers set `spark.port.maxRetries` to the larger of their `max_apps` and the cluster's largest `max_executors`.
   - **Reserved keys** (1.2): application settings' reserved entries can be patterns (`match:`), for flat keys such as `spark.*.port`.
 
-- [ ] Phase 1: standalone cluster, classic drivers
+1.6, live on the test network (2026-12-24): test-router, test-proxy, the master test-spark (a `driver:` block with `max_apps: 2`, its UI as an external proxy route `spark`), the workers test-spark-w1 and test-spark-w2 (2 cores, 4096 MB, 10 GB data disks) and the driver host test-batch, with `spark.cores.max: 1` on test-spark and test-batch. Checked:
+  - `deploy-network` deployed every host. test-batch's job came back and the master listed it; the master's own job was skipped, as no worker was up yet. A second run changed only what every deploy changes, and both the master's and test-batch's jobs came back.
+  - `verify-network` passed: no unexpected listeners.
+  - A job from test-batch and one from the master's `driver:` block ran at once, one core each, on different workers, and both finished.
+  - `spark.deploy.defaultCores: 1` reached the master's `spark-defaults.conf`. `spark.deploy.defaultCores: lots` stopped the master; the deploy rolled it back and named the key, and both workers registered with the restarted master again by themselves.
+  - The master's UI through the router's 443 and the proxy, by name, with its worker links going through the master (`/proxy/worker-…`) to each worker's UI.
+  - The network was destroyed, bridge included, and its file, application settings and secrets file deleted.
+
+  Fixed while doing it:
+  - The check job sat in `/etc/nixlab/spark`, the secret's root-only folder, where the `spark` user couldn't read it; it's `/etc/spark/nixlab-check.py` now.
+  - A master deploys before its workers, so its first deploy can't run a job. Hosts that run applications now run the check only when the master lists an alive worker (a driver host waits up to 3 minutes for one, as it may deploy alongside the workers), and otherwise say so.
+
+- [x] Phase 1: standalone cluster, classic drivers
 - [ ] Phase 2: Spark Connect
 - [ ] Phase 3: S3 storage
 

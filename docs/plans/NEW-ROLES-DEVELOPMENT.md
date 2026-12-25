@@ -59,6 +59,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] S1.3 `spark_worker`: pointed at its master, its work folder and `spark.local.dir` on the data disk (`RequiresMountsFor`, and tmpfiles again once mounted), `cores` and `memory`, the master's secret read on the same network (H1, through `spark_common`'s shared tasks), the cluster's executor ports and shuffle service, a wait for the master to list it `ALIVE`, a health check on its UI, application settings
   - [x] S1.4 `spark_driver`, classic, and the master's `driver:` block: `pyspark`, `spark-submit`, `spark-shell` and `spark-sql` reading a client `spark-defaults.conf` with the secret (a driver insists on `spark.authenticate.secret` in its own configuration; made at boot, outside the store, for the `spark` group), the driver port ranges open to the workers, a small job run as `spark` that must come back and show up on the master, application settings
   - [x] S1.5 docs: the three roles' and `spark_common`'s READMEs, the root README's host types, a Spark example under networks/README.md's Clusters, secrets/README.md, roles/README.md, docs/ARCHITECTURE.md
+  - [x] S1.6 live: a master with a `driver:` block, two workers and a driver host; two applications at once with a core each, an application setting and a rolled-back bad one, the master's UI through the proxy with its worker links ([SPARK.md](SPARK.md#progress)). Fixed there: the check job's path, and the check waiting for an alive worker
 - [ ] M7 Jupyter's Spark kernel
 - [ ] M8 RabbitMQ
 - [ ] M9 Kafka
