@@ -80,7 +80,7 @@
     tasks_from: switch
   vars:
     # Rolls back a deploy whose application settings stop the node.
-    nixos_base_app_settings_health: "{{ rabbitmq.health }}"
+    nixos_base_app_settings_health: "{{ rabbitmq.health.split('://')[0] }}://{{ rabbitmq.health.split('://')[1] }}"
 
 # A new cookie doesn't change the unit, so the switch leaves the node on the
 # old one; RabbitMQ reads it as it starts.

@@ -519,9 +519,17 @@ def _app_flat_catalogue_warnings(catalogue, leaves, where, kind):
     import difflib
     keys = catalogue.get("keys", {})
     app = catalogue.get("application", kind)
+    # Keys with a $name segment (RabbitMQ's listeners.tcp.$name) stand for
+    # any one segment there.
+    patterns = [(re.compile("^" + r"\.".join("[^.]+" if part.startswith("$") else re.escape(part)
+                                             for part in k.split(".")) + "$"), k) for k in keys if "$" in k]
     out = []
     for path, value in leaves:
         key = path[0]
+        if key not in keys:
+            pattern = next((k for r, k in patterns if r.match(key)), None)
+            if pattern is not None:
+                key = pattern
         if key not in keys:
             near = difflib.get_close_matches(key, list(keys), n=1, cutoff=0.7)
             out.append(f"{where}: {key} isn't a setting {app} {catalogue.get('version', '')} knows, so it may "

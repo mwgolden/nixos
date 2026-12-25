@@ -16,9 +16,19 @@ let
     RABBITMQ_USE_LONGNAME = "true";
     RABBITMQ_DIST_PORT = "{{ rabbitmq.dist_port }}";
   };
+  # rabbitmq.conf's values are text; application settings may be numbers
+  # or true/false.
+  text = v: if builtins.isBool v then lib.boolToString v else toString v;
 in
 {
-  services.rabbitmq = {
+  # Set by app-settings.nix (roles/nixos_base) from the host's application settings.
+  options.nixlab.rabbitmq.settings = lib.mkOption {
+    type = (pkgs.formats.json { }).type;
+    default = { };
+    description = "rabbitmq.conf keys, from app-settings/<network>/<host>.yaml.";
+  };
+
+  config.services.rabbitmq = {
     enable = true;
     inherit dataDir;
     listenAddress = "{{ rabbitmq.address }}";
@@ -30,7 +40,9 @@ in
       port = {{ rabbitmq.management.port }};
     };
     plugins = [ {% if rabbitmq.prometheus.enabled %}"rabbitmq_prometheus" {% endif %}{% if rabbitmq.management.enabled and rabbitmq.tls %}"rabbitmq_management" {% endif %}];
-    configItems = {
+    # The host's application settings, then the keys the role sets, which
+    # validation keeps them from naming.
+    configItems = lib.mapAttrs (_: text) config.nixlab.rabbitmq.settings // {
 {% if not rabbitmq.port %}
       # port: 0, AMQPS only.
       "listeners.tcp" = "none";
@@ -60,7 +72,7 @@ in
 {% endif %}
     };
   };
-  systemd.services.rabbitmq = {
+  config.systemd.services.rabbitmq = {
     environment = erlangEnvironment;
     # Its metadata and queues are on the data disk.
     unitConfig.RequiresMountsFor = [ dataDir ];
@@ -86,10 +98,10 @@ in
 
   # rabbitmqctl and rabbitmq-diagnostics as root name the same node; root's
   # own cookie is written by the role.
-  environment.variables = erlangEnvironment;
+  config.environment.variables = erlangEnvironment;
 
   # AMQP, AMQPS, the management UI and Prometheus, for the network. epmd
   # ({{ rabbitmq.epmd_port }}) and distribution ({{ rabbitmq.dist_port }}) are for a cluster's own
   # nodes, and a single node has none.
-  networking.firewall.allowedTCPPorts = [ {% for port in rabbitmq.open_ports %}{{ port }} {% endfor %}];
+  config.networking.firewall.allowedTCPPorts = [ {% for port in rabbitmq.open_ports %}{{ port }} {% endfor %}];
 }

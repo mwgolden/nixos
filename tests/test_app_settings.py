@@ -559,7 +559,7 @@ class Endpoints(UiTestCase if UiTestCase else unittest.TestCase):
 
     def test_schema_describes_gitea(self):
         spec = self.client.get("/api/schema").json()["app_settings"]
-        self.assertEqual(sorted(spec), ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres", "spark_driver", "spark_master", "spark_worker"])
+        self.assertEqual(sorted(spec), ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres", "rabbitmq", "spark_driver", "spark_master", "spark_worker"])
         self.assertEqual(spec["gitea"]["option"], "services.gitea.settings")
         self.assertIn("migrations", spec["gitea"]["catalogue"]["keys"])
 
@@ -677,9 +677,21 @@ class MoreTypes(unittest.TestCase):
         _, warnings = self.problems(kind, values)
         self.assertTrue(any(fragment in w for w in warnings), f"no warning containing {fragment!r} in {warnings}")
 
+    def test_rabbitmq(self):
+        self.assertOk("rabbitmq", {"vm_memory_high_watermark.relative": 0.6, "disk_free_limit.absolute": "2GB",
+                                   "default_queue_type": "quorum", "log.console.level": "info"})
+        self.assertError("rabbitmq", {"listeners.tcp.default": 5673}, "use settings.port")
+        self.assertError("rabbitmq", {"management.tcp.port": 15673}, "use settings.management")
+        self.assertError("rabbitmq", {"default_user": "x"}, "can't be changed here")
+        self.assertError("rabbitmq", {"ssl_options.verify": "verify_peer"}, "can't be changed here")
+        self.assertError("rabbitmq", {"cluster_formation.peer_discovery_backend": "classic_config"}, "can't be changed")
+        self.assertWarning("rabbitmq", {"vm_memory_high_watermark.relativ": 0.6}, "Did you mean vm_memory_high_watermark.relative?")
+        # A $name segment in the catalogue stands for any one segment.
+        self.assertOk("rabbitmq", {"deprecated_features.permit.transient_nonexcl_queues": True})
+
     def test_every_type_with_a_spec(self):
         kinds = sorted(k for k in nc.HOST_TYPES if nc.app_settings_spec(k))
-        self.assertEqual(kinds, ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres", "spark_driver", "spark_master", "spark_worker"])
+        self.assertEqual(kinds, ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres", "rabbitmq", "spark_driver", "spark_master", "spark_worker"])
         for k in ("router", "openbao"):
             self.assertIsNone(nc.app_settings_spec(k))
 

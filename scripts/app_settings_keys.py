@@ -15,6 +15,9 @@ Formats:
                out and "#" comments, reads the same way.
   pg-describe  postgres --describe-config: one parameter a line, tab
                separated, its type fourth. A flat catalogue (depth 1).
+  cuttlefish   RabbitMQ's priv/schema/*.schema files, one after another:
+               each {mapping, "key", ...} is a rabbitmq.conf key, with
+               $name for a segment of the user's choosing. Flat (depth 1).
 """
 
 import json
@@ -70,8 +73,30 @@ def parse_pg_describe(text):
     return keys
 
 
-FORMATS = {"ini-example": parse_ini_example, "pg-describe": parse_pg_describe}
-DEPTH = {"pg-describe": 1}
+def parse_cuttlefish(text):
+    """{key: type} from cuttlefish schemas: each mapping's key, "bool" for
+    {enum, [true, false]}, "num" for integers and bytes, else "string"."""
+    keys = {}
+    blocks = re.split(r"\{mapping,\s*", text)[1:]
+    for block in blocks:
+        match = re.match(r'"([^"]+)"', block)
+        if not match:
+            continue
+        key = match.group(1)
+        datatype = re.search(r"\{datatype,\s*(.+?)\}\s*[,\]]", block, re.S)
+        kind = "string"
+        if datatype:
+            dt = datatype.group(1)
+            if re.search(r"enum,\s*\[\s*true,\s*false\s*\]", dt) or re.search(r"enum,\s*\[\s*false,\s*true\s*\]", dt):
+                kind = "bool"
+            elif re.match(r"^(integer|bytesize|\[integer)", dt.strip()):
+                kind = "num"
+        keys[key] = kind if keys.get(key) in (None, kind) else "string"
+    return keys
+
+
+FORMATS = {"ini-example": parse_ini_example, "pg-describe": parse_pg_describe, "cuttlefish": parse_cuttlefish}
+DEPTH = {"pg-describe": 1, "cuttlefish": 1}
 
 
 def main(argv):

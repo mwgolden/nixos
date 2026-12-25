@@ -2,7 +2,7 @@
 
 A NixOS VM running [RabbitMQ](https://www.rabbitmq.com/) 4: an AMQP message broker, with its metadata, quorum queues and streams on a data disk, the management UI, and Prometheus metrics.
 
-**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). A single node deploys; application settings, clusters, declared users and plugins come with the plan's later stories.
+**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). A single node deploys, with application settings; clusters, declared users and plugins come with the plan's later stories.
 
 ```yaml
 hosts:
@@ -47,6 +47,19 @@ The deploy waits for the node to be running, checks its listeners and the applic
 sudo rabbitmqctl list_queues       # on the VM, as root: the environment names the node
 ```
 
+## Application settings
+
+Keys of `rabbitmq.conf`, flat, in `app-settings/<network>/<host>.yaml` ([app-settings.yml](app-settings.yml)), checked against the package's own cuttlefish schemas (a catalogue per release: `scripts/app-settings-keys rabbitmq`), so a misspelt key is named with the closest one:
+
+```yaml
+# app-settings/lab/mq-1.yaml
+vm_memory_high_watermark.relative: 0.6
+disk_free_limit.absolute: 2GB
+default_queue_type: quorum
+```
+
+The keys the role sets are refused: every listener (`listeners.*`, the management's and Prometheus's: use the settings), `ssl_options.*`, `cluster_formation.*`, `cluster_name`, the default user's, `loopback_users`, the definitions, `auth_backends.*` and `auth_ldap.*`, and the log file. A key RabbitMQ won't start with is rolled back.
+
 ## Secrets
 
 Made by the first deploy ([env.example](env.example)): `RABBITMQ_ERLANG_COOKIE` (Erlang distribution's), the management login `RABBITMQ_ADMIN_USER` and `RABBITMQ_ADMIN_PASSWORD`, and an application user `RABBITMQ_USER` and `RABBITMQ_PASSWORD`.
@@ -59,4 +72,5 @@ Made by the first deploy ([env.example](env.example)): `RABBITMQ_ERLANG_COOKIE` 
 | `files/configuration.nix` | The VM's NixOS configuration, with the data disk |
 | `templates/rabbitmq.nix.j2` | RabbitMQ, from the `rabbitmq_node` filter ([plugins/filter/rabbitmq.py](../../plugins/filter/rabbitmq.py)) |
 | `secrets.yaml`, `env.example` | Its secrets |
+| `app-settings.yml`, `app-settings-keys.<release>.json` | How it takes application settings, and the keys each release knows |
 | `tasks/` | prepare, configure, verify, ports |
