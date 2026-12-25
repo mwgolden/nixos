@@ -46,6 +46,10 @@ def k3s_node(inventory, hid):
                     moves a first server from SQLite to etcd when it's
                     turned on (docs/plans/K3S.md, decision 2)
       servers       the names of the cluster's servers, first server first
+      ingress       {enabled, http_node_port, https_node_port}: Traefik on
+                    fixed NodePorts, the first server's setting
+      node_ports    the NodePorts this node takes connections on: the
+                    ingress's, on a node that runs pods
       node_name     its node's name: its host name in the network file
       node_ip       its own address
       tls_san       the names and addresses its API certificate covers
@@ -96,7 +100,14 @@ def k3s_node(inventory, hid):
         tls_san = list(dict.fromkeys(tls_san))
 
     etcd = len(servers) > 1 or first_settings.get("cluster_init") is True
+    ingress = dict({"enabled": False, "http_node_port": 30080, "https_node_port": 30443},
+                   **(first_settings.get("ingress") or {}))
+    workloads = role == "agent" or settings.get("workloads", True) is not False
+    node_ports = ([int(ingress["http_node_port"]), int(ingress["https_node_port"])]
+                  if ingress["enabled"] and workloads else [])
     return {
+        "ingress": ingress,
+        "node_ports": node_ports,
         "etcd": etcd,
         "servers": [hosts[n]["name"] for n in servers],
         "role": role,
@@ -106,7 +117,7 @@ def k3s_node(inventory, hid):
         "api_port": api_port,
         "cluster_cidr": str(first_settings["cluster_cidr"]),
         "service_cidr": str(first_settings["service_cidr"]),
-        "workloads": role == "agent" or settings.get("workloads", True) is not False,
+        "workloads": workloads,
         # The network file's name, not the kernel's: a switch sets the
         # static host name, but the running one stays the template's until
         # a reboot, and k3s would register the node under that.

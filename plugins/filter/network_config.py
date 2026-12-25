@@ -651,6 +651,14 @@ def _known_ports(host, hosts):
             value = _int(settings.get(key, spec.get("default")))
             if value is not None:
                 ports.add(value)
+        # One level down, as k3s's ingress.http_node_port.
+        if isinstance(spec.get("properties"), dict):
+            given = settings.get(key) if isinstance(settings.get(key), dict) else {}
+            for sub, sub_spec in spec["properties"].items():
+                if sub == "port" or sub.endswith("_port"):
+                    value = _int(given.get(sub, sub_spec.get("default")))
+                    if value is not None:
+                        ports.add(value)
     for key in ("proxy", "expose"):
         for entry in host.get(key) or []:
             if isinstance(entry, dict) and _int(entry.get("port")) is not None:
@@ -1929,6 +1937,10 @@ class _Checker:
             if not agents and all(_cluster_settings(s).get("workloads", True) is False for s in [first] + members):
                 self.error(where, "every server has workloads: false and the cluster has no agents, so nothing "
                                   "can run its pods. Add a k3s_agent, or let a server run them.")
+            ingress = settings.get("ingress") if isinstance(settings.get("ingress"), dict) else {}
+            node_ports = [_int(ingress.get(k, d)) for k, d in (("http_node_port", 30080), ("https_node_port", 30443))]
+            if ingress.get("enabled") and node_ports[0] == node_ports[1]:
+                self.error(where, "settings.ingress.http_node_port and https_node_port must differ.")
             api_port = _int(settings.get("api_port", K3S_DEFAULTS["api_port"]))
             for entry in first.get("expose") or []:
                 if isinstance(entry, dict) and _int(entry.get("port")) == api_port and not entry.get("from"):
@@ -3845,7 +3857,7 @@ JUPYTER_PACKAGE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
 K3S_DEFAULTS = {"cluster_cidr": "10.42.0.0/16", "service_cidr": "10.43.0.0/16", "api_port": 6443}
 CLUSTER_RULES["k3s_server"] = {
     "members": ("k3s_agent",),
-    "cluster_wide": ("cluster_cidr", "service_cidr", "cluster_init"),
+    "cluster_wide": ("cluster_cidr", "service_cidr", "cluster_init", "ingress"),
     "voters": lambda nodes: [n for n in nodes if n.get("type") == "k3s_server"],
     "two_voters": "error",
     "why": "its k3s cluster's API",

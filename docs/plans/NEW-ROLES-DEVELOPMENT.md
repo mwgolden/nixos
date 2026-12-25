@@ -44,6 +44,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] J3.1 connections: kernels' `connections: [{host, service, user}]` to hosts offering postgresql, nats or s3, by contract (`plugins/filter/jupyter.py`); logins read from the target on the hub's network or `hand:` keys from another, loaded into users' servers with `LoadCredential`; the `nixlab` module gives `postgresql()`, `s3()` and `nats()`. Checked live in J3.4
   - [x] J3.4 live, with J2.3's LDAP checks and F7's: see [JUPYTER.md](JUPYTER.md#progress). Fixed there: the ldap role's lldap reset (`always`), the hub's secrets spec evaluated in its own role, a boolean `when:`, hand-key hints without OpenBao
 - [ ] M5 k3s, ingress, registry, images
+  - [x] K3.1 Traefik on fixed NodePorts: `ingress: {enabled, http_node_port, https_node_port}` on the first server (off by default, cluster-wide), a `HelmChartConfig` in `services.k3s.manifests`, the ports in the firewall of nodes that run pods. Validation now knows a setting's nested `*_port`s, so a proxy route to the ingress port doesn't warn. Checked live in K3.5
 - [ ] M6 Spark, standalone, Connect, S3
 - [ ] M7 Jupyter's Spark kernel
 - [ ] M8 RabbitMQ

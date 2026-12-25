@@ -105,6 +105,7 @@ hosts:
     # etcd, as with more than one server: clusterInit is evaluated too.
     settings:
       cluster_init: true
+      ingress: {enabled: true}
   - name: k3s-agent
     type: k3s_agent
     vm_id: 9914

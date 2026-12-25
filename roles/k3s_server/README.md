@@ -69,6 +69,24 @@ Besides the steps every host goes through, it:
 
 On the VM, `sudo k3s kubectl get nodes`. The admin kubeconfig, `/etc/rancher/k3s/k3s.yaml`, is root's only.
 
+## Ingress
+
+Traefik, k3s's own ingress controller, runs when the first server says so, on fixed NodePorts on every node that runs pods:
+
+```yaml
+  - name: k3s-1
+    type: k3s_server
+    settings:
+      ingress:
+        enabled: true
+        http_node_port: 30080    # the defaults
+        https_node_port: 30443
+    proxy:
+      - {name: apps, port: 30080}   # through the network's proxy, as apps.<domain>
+```
+
+The deploy waits until Traefik's service is on those ports. Klipper's service load balancer stays off: it would take ports on every node that nothing here could list.
+
 ## Using the cluster
 
 [playbooks/k3s-kubeconfig.yaml](../../playbooks/k3s-kubeconfig.yaml) fetches the admin kubeconfig to this machine, to `~/.kube/<network>-<first server>.yaml`, readable only by you:

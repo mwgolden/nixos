@@ -49,10 +49,10 @@ in
 {% if k3s.role == 'server' %}
       tokenFile = "{{ k3s_token_file }}";
       agentTokenFile = "{{ k3s_agent_token_file }}";
-      # Traefik comes with docs/plans/K3S.md phase 3, on fixed NodePorts.
       # Klipper's service load balancer binds ports on every node that
-      # nothing here can predict, so it stays off.
-      disable = [ "traefik" "servicelb" ];
+      # nothing here can predict, so it stays off. Traefik runs when the
+      # cluster's ingress is enabled, on fixed NodePorts (below).
+      disable = [ {% if not k3s.ingress.enabled %}"traefik" {% endif %}"servicelb" ];
 {% if not k3s.workloads %}
       # workloads: false: the control plane only.
       nodeTaint = [ "node-role.kubernetes.io/control-plane=true:NoSchedule" ];
@@ -62,6 +62,21 @@ in
 {% endif %}
     };
 
+{% if k3s.role == 'server' and k3s.first and k3s.ingress.enabled %}
+    # Traefik's service on the cluster's fixed NodePorts, for the network's
+    # proxy to route to (docs/plans/K3S.md, story 3.1).
+    services.k3s.manifests.nixlab-traefik.content = {
+      apiVersion = "helm.cattle.io/v1";
+      kind = "HelmChartConfig";
+      metadata = { name = "traefik"; namespace = "kube-system"; };
+      spec.valuesContent = builtins.toJSON {
+        service.type = "NodePort";
+        ports.web.nodePort = {{ k3s.ingress.http_node_port }};
+        ports.websecure.nodePort = {{ k3s.ingress.https_node_port }};
+      };
+    };
+
+{% endif %}
     # containerd's images, the datastore and local volumes are on the data disk.
     systemd.services.k3s.unitConfig.RequiresMountsFor = [ "/var/lib/rancher" ];
 
@@ -74,9 +89,8 @@ in
 
     # Pod and service traffic arrives on the cluster's own interfaces.
     networking.firewall.trustedInterfaces = [ "cni0" "flannel.1" ];
-{% if k3s.role == 'server' %}
-    # The API: kubectl, the cluster's agents, and pods.
-    networking.firewall.allowedTCPPorts = [ {{ k3s.api_port }} ];
-{% endif %}
+    # The API (servers: kubectl, the cluster's agents, and pods) and the
+    # ingress's NodePorts (nodes that run pods).
+    networking.firewall.allowedTCPPorts = [ {% if k3s.role == 'server' %}{{ k3s.api_port }} {% endif %}{% for port in k3s.node_ports %}{{ port }} {% endfor %}];
   };
 }

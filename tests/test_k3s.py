@@ -226,8 +226,9 @@ class Template(Base):
         self.assertIn('role = "agent";', text)
         self.assertIn('serverAddr = "https://10.1.0.30:6443";', text)
         self.assertIn('tokenFile = "/etc/nixlab/k3s/agent-token";', text)
-        for absent in ("agentTokenFile", "allowedTCPPorts", "cluster-cidr", "disable ="):
+        for absent in ("agentTokenFile", "cluster-cidr", "disable ="):
             self.assertNotIn(absent, text)
+        self.assertIn("networking.firewall.allowedTCPPorts = [ ];", text)
 
 
 class Servers(Base):
@@ -296,6 +297,50 @@ class Servers(Base):
         self.three()
         inv = nc.network_config_inventory(self.configs)
         self.assertEqual(nc.host_secrets_readers(inv, "lab.k3s-1"), ["lab.k3s-2", "lab.k3s-3", "lab.k3s-a1"])
+
+
+class Ingress(Base):
+    """K3.1: Traefik on fixed NodePorts, for the network's proxy."""
+
+    def render(self, hid):
+        return Template.render(self, hid)
+
+    def node(self, hid):
+        return k3s_filter.k3s_node(nc.network_config_inventory(self.configs), hid)
+
+    def test_off_by_default(self):
+        self.cluster()
+        self.assertEqual(self.node("lab.k3s-1")["node_ports"], [])
+        self.assertIn('disable = [ "traefik" "servicelb" ];', self.render("lab.k3s-1"))
+        self.assertNotIn("HelmChartConfig", self.render("lab.k3s-1"))
+
+    def test_enabled(self):
+        self.cluster(server_settings={"ingress": {"enabled": True, "http_node_port": 31080}})
+        self.assertEqual(self.errors(), [])
+        server, agent = self.render("lab.k3s-1"), self.render("lab.k3s-a1")
+        self.assertIn('disable = [ "servicelb" ];', server)
+        self.assertIn('kind = "HelmChartConfig";', server)
+        self.assertIn("ports.web.nodePort = 31080;", server)
+        self.assertIn("ports.websecure.nodePort = 30443;", server)
+        self.assertIn("networking.firewall.allowedTCPPorts = [ 6443 31080 30443 ];", server)
+        self.assertIn("networking.firewall.allowedTCPPorts = [ 31080 30443 ];", agent)
+        self.assertNotIn("HelmChartConfig", agent)
+
+    def test_not_on_a_server_without_pods(self):
+        self.cluster(server_settings={"ingress": {"enabled": True}, "workloads": False})
+        self.assertEqual(self.node("lab.k3s-1")["node_ports"], [])
+        self.assertEqual(self.node("lab.k3s-a1")["node_ports"], [30080, 30443])
+
+    def test_ports_differ_and_stay_on_the_first_server(self):
+        self.cluster(server_settings={"ingress": {"enabled": True, "http_node_port": 30443}})
+        self.assertError("settings.ingress.http_node_port and https_node_port must differ")
+
+    def test_a_proxy_route_to_it_is_known(self):
+        """A proxy: entry to the ingress's port is to a port the host listens on."""
+        self.cluster(server_settings={"ingress": {"enabled": True}}, proxy=[{"name": "apps", "port": 30080}])
+        self.configs["lab"]["hosts"].append({"name": "proxy", "type": "proxy", "vm_id": 939, "ip": "10.1.0.39"})
+        self.assertEqual(self.errors(), [])
+        self.assertFalse([w for w in self.warnings() if "30080" in w])
 
 
 class Removing(unittest.TestCase):

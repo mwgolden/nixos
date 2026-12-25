@@ -136,3 +136,31 @@
   loop: [coredns, local-path-provisioner, metrics-server]
   changed_when: false
   when: k3s.first
+
+# The ingress: Traefik's service on the cluster's fixed NodePorts
+# (docs/plans/K3S.md, story 3.1). k3s deploys it from its chart, which
+# takes a while on a first start.
+- name: Wait for Traefik on its NodePorts
+  ansible.builtin.command:
+    cmd: k3s kubectl -n kube-system get service traefik -o jsonpath='{.spec.ports[*].nodePort}'
+  register: k3s_server_traefik
+  changed_when: false
+  failed_when: false
+  retries: 60
+  delay: 5
+  until: >-
+    (k3s.ingress.http_node_port | string) in k3s_server_traefik.stdout.split()
+    and (k3s.ingress.https_node_port | string) in k3s_server_traefik.stdout.split()
+  when: k3s.first and k3s.ingress.enabled
+
+- name: Require Traefik on its NodePorts
+  ansible.builtin.assert:
+    that:
+      - (k3s.ingress.http_node_port | string) in k3s_server_traefik.stdout.split()
+      - (k3s.ingress.https_node_port | string) in k3s_server_traefik.stdout.split()
+    fail_msg: >-
+      Traefik's service isn't on NodePorts {{ k3s.ingress.http_node_port }} and
+      {{ k3s.ingress.https_node_port }} after 5 minutes ({{ k3s_server_traefik.stdout or k3s_server_traefik.stderr }}).
+      See kubectl -n kube-system get helmchart,helmchartconfig,pods on {{ vm.name }}.
+    quiet: true
+  when: k3s.first and k3s.ingress.enabled

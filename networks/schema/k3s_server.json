@@ -41,6 +41,32 @@
       "description": "Use etcd for the cluster's datastore even with one server. It's turned on anyway once a second server joins, migrating from SQLite; set it on the first server only.",
       "default": false,
       "x-advanced": true
+    },
+    "ingress": {
+      "type": "object",
+      "description": "Traefik, k3s's ingress, on fixed NodePorts, for the whole cluster: route it through the network's proxy with a proxy: entry to http_node_port. Off unless enabled.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Run Traefik.",
+          "default": false
+        },
+        "http_node_port": {
+          "type": "integer",
+          "description": "The NodePort Traefik takes HTTP on, on every node that runs pods.",
+          "minimum": 30000,
+          "maximum": 32767,
+          "default": 30080
+        },
+        "https_node_port": {
+          "type": "integer",
+          "description": "The NodePort Traefik takes HTTPS on.",
+          "minimum": 30000,
+          "maximum": 32767,
+          "default": 30443
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false
