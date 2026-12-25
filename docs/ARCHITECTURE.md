@@ -395,6 +395,7 @@ The target layout, reached in stages (see [PLAN.md](plans/completed/PLAN.md)):
 │   ├── k3s_common/              # the Nix both k3s types render (a family role, no type)
 │   ├── jupyter/                 # JupyterHub and JupyterLab (type: jupyter)
 │   ├── spark_master/, spark_worker/, spark_driver/  # a Spark cluster for PySpark (being built)
+│   ├── spark_common/            # the Nix the Spark types render (a family role, no type)
 │   └── transit_gateway/         # routes between attached isolated networks (type: transit_gateway)
 ├── modules/                     # NixOS modules shared by every VM
 └── proxmox/                     # template bootstrap

@@ -134,6 +134,7 @@ hosts:
     ip: 10.99.0.24
     settings:
       driver: {max_apps: 2}
+      shuffle_service: {enabled: true}
   - name: spark-worker
     type: spark_worker
     vm_id: 9917
@@ -143,7 +144,6 @@ hosts:
       storage: local-lvm
     settings:
       cluster: spark
-      shuffle_service: {enabled: true}
   - name: spark-driver
     type: spark_driver
     vm_id: 9918

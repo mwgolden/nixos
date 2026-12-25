@@ -1,6 +1,18 @@
-# Checks the spark master after a deploy. Runs on localhost from
-# roles/host_deploy. Filled in by docs/plans/SPARK.md, story 1.2.
+# Checks the master's web UI answers from outside the VM and says where the
+# cluster is. Runs on localhost from roles/host_deploy. On an isolated
+# network only the router can reach the VM, so the check runs there.
+# configure.yml already saw the master ALIVE.
 
-- name: Say the spark master isn't finished
+- name: Check the web UI answers
+  ansible.builtin.wait_for:
+    host: "{{ final.ip }}"
+    port: "{{ spark.ui_port }}"
+    timeout: 60
+  delegate_to: "{{ final.via_router or 'localhost' }}"
+
+- name: Show where the cluster is
   ansible.builtin.debug:
-    msg: "spark_master hosts are being built (docs/plans/SPARK.md, story 1.2): nothing to check yet."
+    msg: >-
+      The Spark {{ spark.version }} master is up on {{ vm.name }}: {{ spark.master_url }},
+      its UI at {{ spark.reverse_proxy_url or ('http://' ~ final.ip ~ ':' ~ spark.ui_port) }}.
+      Workers and drivers attach with settings.cluster: {{ vm.name }}.

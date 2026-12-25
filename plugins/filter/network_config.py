@@ -447,6 +447,16 @@ def _app_type_of(value):
     return "string"
 
 
+def _app_reserved_matches(reserved, path):
+    """Whether a reserved entry covers a setting's path: the same keys at
+    the start, or, with match:, a regular expression the dotted path
+    matches (for flat keys such as Spark's spark.*.port; path is then only
+    the label the web UI shows)."""
+    if reserved.get("match"):
+        return re.search(reserved["match"], ".".join(str(p) for p in path)) is not None
+    return list(path[:len(reserved["path"])]) == reserved["path"]
+
+
 def app_settings_problems(spec, values, where, kind, catalogue=None):
     """(errors, warnings) in one host's application settings, against its
     type's spec, and catalogue (default: the spec's, the newest)."""
@@ -460,7 +470,14 @@ def app_settings_problems(spec, values, where, kind, catalogue=None):
     reported = set()
     for path, value in leaves:
         shown = _app_path(path, depth)
-        reserved = next((r for r in spec["reserved"] if list(path[:len(r["path"])]) == r["path"]), None)
+        reserved = next((r for r in spec["reserved"] if _app_reserved_matches(r, path)), None)
+        if reserved is not None and reserved.get("match"):
+            # A pattern (spark.*.port): each key it matches is its own.
+            use = reserved.get("use")
+            errors.append(f"{where}: {shown} is set by the {kind} role" +
+                          (f"; use {use} in the host's entry in its network file instead." if use
+                           else ", and can't be changed here."))
+            continue
         if reserved is not None:
             key = tuple(reserved["path"])
             if key in reported and len(reserved["path"]) < len(path):
@@ -1991,20 +2008,30 @@ class _Checker:
         cluster model (check_clusters) has checked cluster:, zones and
         releases."""
         values = self.app_settings_files.get(net["name"]) or {}
+        by_name = {h.get("name"): h for h in hosts}
         for host in hosts:
             kind = host.get("type")
             if kind not in SPARK_DEFAULTS:
                 continue
             where = f"host {host.get('name')} (network {net['name']})"
-            ranges = spark_port_ranges(host)
+            master = by_name.get(_cluster_settings(host).get("cluster")) if kind == "spark_worker" else None
+            ranges = spark_port_ranges(host, master)
+
+            def label(what):
+                # A worker's executors use its master's ports.
+                if what == "max_executors":
+                    return f"its executors' ports (the master's executor_port, max_executors here)"
+                if what == "shuffle_service.port":
+                    return "the shuffle service's port (its master's shuffle_service.port)"
+                return f"settings.{what}"
             for i, (what, first, last) in enumerate(ranges):
                 if first is None or last > 65535:
-                    self.error(where, f"settings.{what}: its ports run past 65535.")
+                    self.error(where, f"{label(what)}: its ports run past 65535.")
                     continue
                 for other, o_first, o_last in ranges[:i]:
                     if o_first is not None and first <= o_last and o_first <= last:
                         span = lambda a, b: str(a) if a == b else f"{a}-{b}"
-                        self.error(where, f"settings.{what} ({span(first, last)}) overlaps settings.{other} "
+                        self.error(where, f"{label(what)} ({span(first, last)}) overlaps {label(other)} "
                                           f"({span(o_first, o_last)}). Spark tries the ports after each one for "
                                           "more executors or applications, so their ranges mustn't meet.")
             settings = _cluster_settings(host)
@@ -3962,10 +3989,14 @@ CLUSTER_RULES["k3s_server"] = {
 # executors or applications share.
 SPARK_VERSIONS = ("4.0", "3.5")
 SPARK_DRIVER_DEFAULTS = {"driver_port": 7100, "block_manager_port": 7200, "ui_port": 4040, "max_apps": 4}
+# Executors take their ports from their driver's configuration, not their
+# worker's, so the executors' ports and the shuffle service are the whole
+# cluster's, on the master; each worker says how many executors it runs at
+# once, and so how many of those ports it opens.
 SPARK_DEFAULTS = {
-    "spark_master": {"manager": "standalone", "version": "4.0", "port": 7077, "ui_port": 8080},
-    "spark_worker": {"port": 7078, "ui_port": 8081, "block_manager_port": 7079, "max_executors": 4,
-                     "shuffle_service": {"enabled": False, "port": 7337}},
+    "spark_master": {"manager": "standalone", "version": "4.0", "port": 7077, "ui_port": 8080,
+                     "executor_port": 7079, "shuffle_service": {"enabled": False, "port": 7337}},
+    "spark_worker": {"port": 7078, "ui_port": 8081, "max_executors": 4},
     "spark_driver": dict(SPARK_DRIVER_DEFAULTS),
 }
 SPARK_MEMORY_RE = re.compile(r"^[1-9][0-9]*[mMgG]$")
@@ -3980,17 +4011,19 @@ def _spark_same_zone(node):
 
 CLUSTER_RULES["spark_master"] = {
     "members": ("spark_worker", "spark_driver"),
-    "cluster_wide": ("manager", "version", "s3"),
+    "cluster_wide": ("manager", "version", "s3", "executor_port", "shuffle_service"),
     "same_zone": _spark_same_zone,
     "why": "its Spark cluster's master",
     "port": ("port", SPARK_DEFAULTS["spark_master"]["port"]),
 }
 
 
-def spark_port_ranges(host):
+def spark_port_ranges(host, master=None):
     """The ports a Spark host listens on, as [(what, first, last)]: one
     port each, or a range for the ports executors or applications share
-    (max_executors, max_apps). A master's driver: block adds a driver's."""
+    (max_executors, max_apps). A master's driver: block adds a driver's.
+    A worker's executors' ports are its master's settings: master is the
+    master's host entry (no master, the defaults)."""
     kind = host.get("type")
     settings = _cluster_settings(host)
     defaults = SPARK_DEFAULTS.get(kind, {})
@@ -4011,11 +4044,13 @@ def spark_port_ranges(host):
     if kind == "spark_master" and isinstance(settings.get("driver"), dict):
         ranges += driver_ranges(settings["driver"], "driver.")
     if kind == "spark_worker":
-        first = get(settings, "block_manager_port", defaults)
-        ranges.append(("block_manager_port", first, first + (get(settings, "max_executors", defaults) or 1) - 1))
-        shuffle = settings.get("shuffle_service") if isinstance(settings.get("shuffle_service"), dict) else {}
+        cluster = _cluster_settings(master or {})
+        master_defaults = SPARK_DEFAULTS["spark_master"]
+        first = get(cluster, "executor_port", master_defaults)
+        ranges.append(("max_executors", first, first + (get(settings, "max_executors", defaults) or 1) - 1))
+        shuffle = cluster.get("shuffle_service") if isinstance(cluster.get("shuffle_service"), dict) else {}
         if shuffle.get("enabled"):
-            port = _int(shuffle.get("port", defaults["shuffle_service"]["port"]))
+            port = _int(shuffle.get("port", master_defaults["shuffle_service"]["port"]))
             ranges.append(("shuffle_service.port", port, port))
     return ranges
 

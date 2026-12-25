@@ -6,10 +6,19 @@ test_clusters.py.
     .venv/bin/python -m unittest discover -s tests
 """
 
+import pathlib
+import sys
 import unittest
 
+import jinja2
+import yaml
+
 from test_dmz import DMZ
-from test_network_config import TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+from test_network_config import ROOT, TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+
+sys.path.insert(0, str(pathlib.Path(ROOT) / "plugins" / "filter"))
+import source_firewall  # noqa: E402
+import spark as spark_filter  # noqa: E402
 
 DISK = {"size_gb": 40, "storage": "local-lvm"}
 
@@ -97,9 +106,8 @@ class Validation(Base):
         self.assertError("a cluster is on one network")
 
     def test_cluster_wide_settings_are_the_masters(self):
-        self.cluster(worker={"version": "3.5"})
-        found = self.errors() + self.warnings()
-        self.assertTrue(any("version" in m for m in found), found)
+        self.cluster(worker={"executor_port": 7300})
+        self.assertError("settings.executor_port is set for the whole cluster on its first node, spark")
 
     def test_only_standalone(self):
         self.cluster(master={"manager": "yarn"})
@@ -150,9 +158,13 @@ class Ports(Base):
     def test_ranges(self):
         self.assertEqual(nc.spark_port_ranges({"type": "spark_driver", "settings": {"max_apps": 8}}),
                          [("driver_port", 7100, 7107), ("block_manager_port", 7200, 7207), ("ui_port", 4040, 4047)])
-        self.assertEqual(nc.spark_port_ranges({"type": "spark_worker", "settings": {"shuffle_service": {"enabled": True}}}),
-                         [("port", 7078, 7078), ("ui_port", 8081, 8081), ("block_manager_port", 7079, 7082),
+        # A worker's executors use its master's ports.
+        self.assertEqual(nc.spark_port_ranges({"type": "spark_worker", "settings": {}},
+                                              {"settings": {"shuffle_service": {"enabled": True}}}),
+                         [("port", 7078, 7078), ("ui_port", 8081, 8081), ("max_executors", 7079, 7082),
                           ("shuffle_service.port", 7337, 7337)])
+        self.assertEqual(nc.spark_port_ranges({"type": "spark_worker", "settings": {"max_executors": 2}},
+                                              {"settings": {"executor_port": 7300}})[2], ("max_executors", 7300, 7301))
         self.assertEqual(nc.spark_port_ranges({"type": "spark_master", "settings": {"driver": {"max_apps": 2}}}),
                          [("port", 7077, 7077), ("ui_port", 8080, 8080), ("driver.driver_port", 7100, 7101),
                           ("driver.block_manager_port", 7200, 7201), ("driver.ui_port", 4040, 4041)])
@@ -160,7 +172,13 @@ class Ports(Base):
     def test_a_workers_ranges_dont_meet(self):
         # 7079 to 7082 for executors runs into the worker's own port.
         self.cluster(worker={"port": 7080})
-        self.assertError("settings.block_manager_port (7079-7082) overlaps settings.port (7080)")
+        self.assertError("its executors' ports (the master's executor_port, max_executors here) (7079-7082) "
+                         "overlaps settings.port (7080)")
+
+    def test_the_masters_shuffle_port_on_a_worker(self):
+        self.cluster(master={"shuffle_service": {"enabled": True, "port": 8081}})
+        self.assertError("the shuffle service's port (its master's shuffle_service.port) (8081) overlaps "
+                         "settings.ui_port (8081)")
 
     def test_a_drivers_ranges_dont_meet(self):
         self.cluster(driver={"block_manager_port": 7150, "max_apps": 64})
@@ -213,6 +231,158 @@ class Warnings(Base):
         self.assertWarning("each driver's (batch)")
         self.values("batch", {"spark.cores.max": 4})
         self.assertNoWarning("drivers, and the first application")
+
+
+
+class Node(Base):
+    """spark_node (plugins/filter/spark.py), from the network files alone."""
+
+    def node(self, hid):
+        return spark_filter.spark_node(nc.network_config_inventory(self.configs), hid)
+
+    def test_master(self):
+        self.cluster()
+        node = self.node("lab.spark")
+        self.assertEqual((node["kind"], node["master_url"], node["version"], node["package"], node["ui_port"]),
+                         ("master", "spark://10.1.0.40:7077", "4.0", "spark_4_0", 8080))
+        self.assertEqual(node["environment"], {"SPARK_MASTER_PORT": "7077", "SPARK_MASTER_WEBUI_PORT": "8080"})
+        self.assertEqual(node["settings"]["spark.authenticate"], True)
+        self.assertEqual(node["settings"]["spark.network.crypto.enabled"], True)
+        self.assertEqual(node["settings"]["spark.master.rest.enabled"], False)
+        self.assertNotIn("spark.ui.reverseProxy", node["settings"])
+        self.assertEqual(node["open_ports"], [8080])
+        # 7077 from the cluster's workers and drivers, and nothing else.
+        self.assertEqual(node["firewall"], [{"name": "spark-master", "port": 7077, "sources": ["10.1.0.41", "10.1.0.42"]}])
+        source_firewall.source_firewall_lines(node["firewall"])
+
+    def test_the_cluster_follows_the_masters_version(self):
+        self.cluster(master={"version": "3.5", "port": 7177})
+        for hid in ("lab.spark", "lab.spark-w1", "lab.batch"):
+            node = self.node(hid)
+            self.assertEqual((node["package"], node["master_url"]), ("spark_3_5", "spark://10.1.0.40:7177"))
+
+    def test_reverse_proxy_with_a_route(self):
+        self.cluster()
+        self.host("spark")["proxy"] = [{"name": "spark", "port": 8080}]
+        self.configs["lab"]["hosts"].append({"name": "proxy", "type": "proxy", "vm_id": 949, "ip": "10.1.0.49"})
+        for hid in ("lab.spark", "lab.spark-w1", "lab.batch"):
+            settings = self.node(hid)["settings"]
+            self.assertEqual(settings["spark.ui.reverseProxy"], True)
+            self.assertEqual(settings["spark.ui.reverseProxyUrl"], "https://spark.lab.home.arpa")
+
+    def test_a_masters_driver_block(self):
+        self.cluster(master={"driver": {"max_apps": 2}})
+        node = self.node("lab.spark")
+        self.assertEqual(node["driver"], {"driver_port": 7100, "block_manager_port": 7200, "ui_port": 4040, "max_apps": 2})
+        self.assertEqual(node["settings"]["spark.driver.host"], "10.1.0.40")
+        self.assertEqual(node["settings"]["spark.driver.port"], 7100)
+        # Executors' ports come from the driver: the cluster's, retried up to
+        # the most executors a worker runs.
+        self.assertEqual(node["settings"]["spark.blockManager.port"], 7079)
+        self.assertEqual(node["settings"]["spark.port.maxRetries"], 4)
+        self.assertEqual(node["open_port_ranges"], [{"from": 4040, "to": 4041}])
+        self.assertIn({"name": "spark-driver", "ports": ["7100-7101", "7200-7201"], "sources": ["10.1.0.41"]},
+                      node["firewall"])
+
+    def test_worker(self):
+        self.cluster(master={"executor_port": 7300, "shuffle_service": {"enabled": True}},
+                     worker={"cores": 4, "memory": "6g", "max_executors": 2})
+        node = self.node("lab.spark-w1")
+        self.assertEqual(node["environment"], {"SPARK_WORKER_PORT": "7078", "SPARK_WORKER_WEBUI_PORT": "8081",
+                                               "SPARK_WORKER_CORES": "4", "SPARK_WORKER_MEMORY": "6g"})
+        self.assertEqual(node["settings"]["spark.local.dir"], "/var/lib/spark")
+        self.assertEqual(node["settings"]["spark.shuffle.service.enabled"], True)
+        self.assertEqual(node["firewall"], [
+            {"name": "spark-worker", "port": 7078, "sources": ["10.1.0.40", "10.1.0.42"]},
+            {"name": "spark-executors", "ports": ["7300-7301"], "sources": ["10.1.0.40", "10.1.0.42"]},
+            {"name": "spark-shuffle", "port": 7337, "sources": ["10.1.0.40", "10.1.0.42"]},
+        ])
+        source_firewall.source_firewall_lines(node["firewall"])
+
+    def test_driver(self):
+        self.cluster(driver={"max_apps": 8})
+        node = self.node("lab.batch")
+        self.assertEqual(node["kind"], "driver")
+        self.assertEqual(node["settings"]["spark.port.maxRetries"], 8)
+        self.assertEqual(node["open_ports"], [])
+        self.assertEqual(node["open_port_ranges"], [{"from": 4040, "to": 4047}])
+        self.assertEqual(node["firewall"], [{"name": "spark-driver", "ports": ["7100-7107", "7200-7207"],
+                                             "sources": ["10.1.0.41"]}])
+
+    def test_not_in_a_cluster(self):
+        self.add("spark-w1", "spark_worker", 941, "10.1.0.41", settings={"cluster": "nope"})
+        with self.assertRaises(ValueError):
+            self.node("lab.spark-w1")
+
+
+class Template(Base):
+    """roles/spark_common/templates/spark.nix.j2, as each Spark role renders it."""
+
+    def render(self, hid):
+        node = spark_filter.spark_node(nc.network_config_inventory(self.configs), hid)
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(pathlib.Path(ROOT) / "roles" / "spark_common" / "templates")),
+                                 trim_blocks=True, keep_trailing_newline=True)
+        env.filters["to_json"] = __import__("json").dumps
+        return env.get_template("spark.nix.j2").render(spark=node)
+
+    def test_master(self):
+        self.cluster(master={"driver": {}})
+        text = self.render("lab.spark")
+        for line in ("package = pkgs.spark_4_0;", 'bind = "10.1.0.40";', 'SPARK_MASTER_PORT = "7077";',
+                     'SPARK_MASTER_WEBUI_PORT = "8080";',
+                     'systemd.services.spark-master.serviceConfig.EnvironmentFile = authEnvironment;',
+                     'authEnvironment = "/etc/nixlab/spark/auth.env";',
+                     "networking.firewall.allowedTCPPorts = [ 8080 ];",
+                     "networking.firewall.allowedTCPPortRanges = [ { from = 4040; to = 4043; } ];"):
+            self.assertIn(line, text)
+        self.assertNotIn("worker = {", text)
+        # The secret is never in the configuration.
+        self.assertNotIn("spark.authenticate.secret", text)
+
+    def test_worker(self):
+        self.cluster()
+        text = self.render("lab.spark-w1")
+        for line in ('master = "10.1.0.40:7077";', 'workDir = "/var/lib/spark";',
+                     'systemd.services.spark-worker.serviceConfig.EnvironmentFile = authEnvironment;',
+                     'systemd.services.spark-worker.unitConfig.RequiresMountsFor = [ "/var/lib/spark" ];'):
+            self.assertIn(line, text)
+        self.assertNotIn("master = {", text)
+
+    def test_settings_are_json_in_a_nix_string(self):
+        # A value with Nix's string syntax in it can't escape the string.
+        self.cluster()
+        self.host("spark")["proxy"] = [{"name": "spark", "port": 8080}]
+        text = self.render("lab.spark")
+        start = text.index("builtins.fromJSON ''") + len("builtins.fromJSON ''")
+        body = text[start:text.index("'';", start)]
+        self.assertEqual(__import__("json").loads(body)["spark.master"], "spark://10.1.0.40:7077")
+
+
+class AppSettings(unittest.TestCase):
+    def test_reserved(self):
+        spec = nc.app_settings_spec("spark_master")
+        self.assertEqual(spec["option"], "nixlab.spark.settings")
+        ok, _ = nc.app_settings_problems(spec, {"spark.deploy.defaultCores": 2, "spark.executor.memory": "2g",
+                                                "spark.sql.shuffle.partitions": 64}, "w", "spark_master")
+        self.assertEqual(ok, [])
+        for key in ("spark.master", "spark.ui.port", "spark.blockManager.port", "spark.driver.port",
+                    "spark.ui.reverseProxyUrl", "spark.master.rest.enabled", "spark.authenticate",
+                    "spark.network.crypto.enabled", "spark.local.dir", "spark.port.maxRetries"):
+            errors, _ = nc.app_settings_problems(spec, {key: "x"}, "w", "spark_master")
+            self.assertTrue(any("is set by the spark_master role" in e for e in errors), (key, errors))
+        errors, _ = nc.app_settings_problems(spec, {"spark.shuffle.service.enabled": True}, "w", "spark_master")
+        self.assertIn("use settings.shuffle_service", errors[0])
+
+    def test_the_spark_roles_reserve_the_same_keys(self):
+        lists = {}
+        for kind in ("spark_master", "spark_worker", "spark_driver"):
+            path = pathlib.Path(ROOT) / "roles" / kind / "app-settings.yml"
+            if path.is_file():
+                lists[kind] = [(r["path"], r.get("match")) for r in yaml.safe_load(path.read_text())["reserved"]]
+        self.assertTrue(lists)
+        first = next(iter(lists.values()))
+        for kind, reserved in lists.items():
+            self.assertEqual(reserved, first, kind)
 
 
 if __name__ == "__main__":

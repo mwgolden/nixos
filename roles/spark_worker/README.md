@@ -27,8 +27,9 @@ hosts:
 | `cores`, `memory` | all, all less 1 GB | What the worker offers its executors. |
 | `port` | 7078 | The master's instructions come here. Opened to the cluster's own hosts only. |
 | `ui_port` | 8081 | The worker's web UI. |
-| `block_manager_port`, `max_executors` | 7079, 4 | Each executor at once takes one port from 7079 on. Opened to the cluster's own hosts only. |
-| `shuffle_service` | off, 7337 | Spark's external shuffle service, `{enabled, port}`. |
+| `max_executors` | 4 | How many executors at once. Each takes one of the cluster's executor ports, from its master's `executor_port` (7079) on, so this many are opened, to the cluster's own hosts only. |
+
+Executors take their ports from their application's driver, not from the worker, so the executors' first port and the shuffle service are the master's settings, for the whole cluster.
 
 ## Secrets
 

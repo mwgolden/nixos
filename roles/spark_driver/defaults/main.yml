@@ -9,3 +9,10 @@ spark_driver_settings_defaults:
   max_apps: 4
 
 spark_driver_settings: "{{ spark_driver_settings_defaults | combine(vm.settings, recursive=true) }}"
+
+# What this host is in its cluster, worked out from the network files
+# (plugins/filter/spark.py). roles/spark_common's template is rendered from it.
+spark: "{{ nixlab | spark_node(vm.id) }}"
+
+# The Nix shared by the Spark roles (docs/plans/NEW-ROLES-DEVELOPMENT.md, F3).
+spark_common_template: "{{ role_path }}/../spark_common/templates/spark.nix.j2"

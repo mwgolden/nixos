@@ -38,6 +38,33 @@
       "maximum": 65535,
       "default": 8080
     },
+    "executor_port": {
+      "type": "integer",
+      "description": "The first port executors listen on for blocks, for the whole cluster: each executor at once on a worker takes the next one, up to the worker's max_executors. Opened to the cluster's hosts only.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 7079,
+      "x-advanced": true
+    },
+    "shuffle_service": {
+      "type": "object",
+      "description": "Spark's external shuffle service on every worker, which keeps shuffle files served after an executor ends (for dynamic allocation), for the whole cluster. Off unless enabled.",
+      "x-advanced": true,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Run the shuffle service on the workers, and have applications use it.",
+          "default": false
+        },
+        "port": {
+          "type": "integer",
+          "description": "Port the shuffle service listens on. Opened to the cluster's hosts only.",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 7337
+        }
+      }
+    },
     "driver": {
       "type": "object",
       "description": "Run applications on the master itself too, as a driver host does: pyspark and spark-submit, with these ports. Leave it out for a master that only manages.",

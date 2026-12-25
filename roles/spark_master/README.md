@@ -2,7 +2,7 @@
 
 A NixOS VM running a [Spark](https://spark.apache.org/) standalone master: it hands out its workers' executors to the applications its drivers run. A cluster is named by its master. Workers ([spark_worker](../spark_worker/README.md)) and driver hosts ([spark_driver](../spark_driver/README.md)) attach to it with `settings.cluster`, and the master sets what the whole cluster runs.
 
-**Being built** ([docs/plans/SPARK.md](../../docs/plans/SPARK.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). Network files can plan Spark hosts, and validation checks them, but the deploy refuses until story 1.2 is done.
+**Being built** ([docs/plans/SPARK.md](../../docs/plans/SPARK.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). The master deploys; workers and drivers come with stories 1.3 and 1.4, and the `driver:` block with 1.4.
 
 ```yaml
 hosts:
@@ -27,9 +27,27 @@ hosts:
 | `version` | `"4.0"` | The Spark version, from the template's nixpkgs, for the whole cluster. |
 | `port` | 7077 | Workers and applications connect here. Opened to the cluster's own hosts only. |
 | `ui_port` | 8080 | The master's web UI. |
+| `executor_port` | 7079 | Executors' first port, for the whole cluster: each executor at once on a worker takes the next, up to the worker's `max_executors`. |
+| `shuffle_service` | off, 7337 | Spark's external shuffle service on every worker, `{enabled, port}`, for the whole cluster. |
 | `driver` | none | Applications run on the master as on a [spark_driver](../spark_driver/README.md): `driver_port`, `block_manager_port`, `ui_port`, `max_apps`. |
 
 Validation refuses a worker or driver that isn't on the master's network, zone or template release, and port ranges that overlap on one host. It warns about a cluster with no worker, and about several drivers when nothing shares out the cores (`spark.deploy.defaultCores` on the master, or `spark.cores.max` on each driver, as application settings).
+
+## What runs
+
+`services.spark.master` with the cluster's Spark package, bound to the host's address, its ports from the settings, and a `spark-defaults.conf` from [roles/spark_common](../spark_common/README.md): authentication and RPC encryption on, the REST submission server off. With a `proxy:` route to `ui_port`, every host of the cluster sets `spark.ui.reverseProxy` and the route's URL, so the UI's links to workers and applications go through the master. The deploy waits for the master's `/json/` to say `ALIVE`, and rolls back application settings that stop it.
+
+Port 7077 is open only to the cluster's workers and drivers (by source address); the UI is open to the network.
+
+## Application settings
+
+Keys of `spark-defaults.conf`, flat, in `app-settings/<network>/<host>.yaml` ([app-settings.yml](app-settings.yml)). On the master, `spark.deploy.defaultCores` shares the cores out between applications; `spark.deploy.*` and the executors' defaults are what people tune here. The keys the role works out are refused: addresses, every `spark.*.port`, `spark.port.maxRetries`, authentication and encryption, the reverse proxy, the REST server, `spark.local.dir`, PySpark's Python, and the shuffle service (`settings.shuffle_service`).
+
+```yaml
+# app-settings/lab/spark.yaml
+spark.deploy.defaultCores: 2
+spark.executor.memory: 2g
+```
 
 ## Secrets
 
@@ -42,4 +60,5 @@ Validation refuses a worker or driver that isn't on the master's network, zone o
 | `defaults/main.yml` | The settings' defaults |
 | `files/configuration.nix` | The VM's NixOS configuration |
 | `secrets.yaml`, `env.example` | The cluster's shared secret |
+| `app-settings.yml` | How it takes application settings |
 | `tasks/` | prepare, configure, verify, ports |

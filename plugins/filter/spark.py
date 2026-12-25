@@ -1,0 +1,200 @@
+"""What a Spark host needs, from the network files (docs/plans/SPARK.md).
+
+Used by roles/spark_master, roles/spark_worker and roles/spark_driver,
+which render the same roles/spark_common/templates/spark.nix.j2 from it,
+and by their tests. Everything comes from the inventory and the cluster
+model (host_cluster in network_config.py, docs/plans/NEW-ROLES-DEVELOPMENT.md
+F1): a host never reads another role's files.
+"""
+
+import importlib.util
+import pathlib
+
+_NC = []
+
+
+def _nc():
+    """network_config.py, loaded once. Filter plugins aren't importable by
+    name, so it is loaded from its path, as k3s.py does."""
+    if not _NC:
+        path = pathlib.Path(__file__).resolve().parent / "network_config.py"
+        spec = importlib.util.spec_from_file_location("nixlab_network_config_for_spark", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _NC.append(module)
+    return _NC[0]
+
+
+# Where a worker keeps executors' files, shuffle and spill: the data disk.
+SPARK_WORK_DIR = "/var/lib/spark"
+# The cluster's secret on each host, root-only, outside the Nix store. The
+# services read it with systemd's EnvironmentFile; Spark takes it from
+# _SPARK_AUTH_SECRET (a secret file is only honoured on Kubernetes).
+SPARK_AUTH_ENV_FILE = "/etc/nixlab/spark/auth.env"
+
+
+def _range(first, last):
+    return str(first) if first == last else f"{first}-{last}"
+
+
+def spark_node(inventory, hid):
+    """A Spark host's configuration: a dict with
+      kind          master, worker or driver
+      first_name    the master's host name, whose secrets hold the cluster's
+      master_url    spark://<master address>:<port>
+      master_address, master_port
+      version       the cluster's Spark version ("4.0"), from the master
+      package       its nixpkgs attribute (spark_4_0)
+      node_ip       the host's own address
+      ui_port       its own web UI's port (a driver's first application's)
+      reverse_proxy_url   https://<route> when the master's UI has a proxy
+                    route, else "": every host of the cluster sets
+                    spark.ui.reverseProxy then, as Spark requires
+      driver        {} or the ports of the applications run here: a driver
+                    host's, or the master's driver: block's
+                    {driver_port, block_manager_port, ui_port, max_apps}
+      settings      spark-defaults.conf's keys the role sets, a dict
+      environment   the daemon's environment (ports, address, cores, memory)
+      open_ports    ports open to the whole network (the web UIs)
+      open_port_ranges  [{from, to}]: ranges open to it (applications' UIs)
+      firewall      nixos_base_source_firewall rules: the ports only the
+                    cluster's hosts may use (F2)
+    It raises ValueError for a host that isn't in a Spark cluster."""
+    nc = _nc()
+    hosts = inventory["hosts"]
+    vm = hosts.get(hid)
+    if vm is None or vm["type"] not in nc.SPARK_DEFAULTS:
+        raise ValueError(f"{hid} isn't a spark_master, spark_worker or spark_driver host.")
+    cluster = nc.host_cluster(inventory, hid)
+    if cluster is None:
+        raise ValueError(f"{hid} isn't in a Spark cluster: its settings.cluster names no spark_master.")
+    master = hosts[cluster["first"]]
+    master_settings = dict(nc.SPARK_DEFAULTS["spark_master"], **(master.get("settings") or {}))
+    kind = vm["type"].split("_", 1)[1]
+    defaults = nc.SPARK_DEFAULTS[vm["type"]]
+    settings = dict(defaults, **(vm.get("settings") or {}))
+    version = str(master_settings["version"])
+    master_port = int(master_settings["port"])
+    ranges = {what: (first, last) for what, first, last in nc.spark_port_ranges(vm, master)}
+    shuffle = dict(nc.SPARK_DEFAULTS["spark_master"]["shuffle_service"], **(master_settings.get("shuffle_service") or {}))
+    # Executors take their ports from their driver's configuration: the
+    # cluster's executor_port, retried up to the most executors any worker
+    # runs at once.
+    max_executors = max([int((hosts[n].get("settings") or {}).get("max_executors",
+                                                                   nc.SPARK_DEFAULTS["spark_worker"]["max_executors"]))
+                         for n in cluster["members"] if hosts[n]["type"] == "spark_worker"] or [1])
+
+    # A driver host's applications, or the master's driver: block's.
+    driver = {}
+    if kind == "driver":
+        driver = {k: int(settings[k]) for k in nc.SPARK_DRIVER_DEFAULTS}
+    elif kind == "master" and isinstance(settings.get("driver"), dict):
+        driver = {k: int(settings["driver"].get(k, d)) for k, d in nc.SPARK_DRIVER_DEFAULTS.items()}
+
+    # The master's UI through the network's proxy, by its route's name.
+    reverse_proxy_url = ""
+    for route in master["network"].get("proxy_routes") or []:
+        if route["host"] == master["name"] and int(route["port"]) == int(master_settings["ui_port"]):
+            reverse_proxy_url = f"https://{route['fqdn']}"
+            break
+
+    conf = {
+        "spark.master": f"spark://{master['ip']}:{master_port}",
+        # Every JVM of the cluster proves it has the cluster's secret, and
+        # their RPC is encrypted (docs/plans/SPARK.md, decision 3).
+        "spark.authenticate": True,
+        "spark.network.crypto.enabled": True,
+        "spark.master.rest.enabled": False,
+    }
+    if reverse_proxy_url:
+        conf["spark.ui.reverseProxy"] = True
+        conf["spark.ui.reverseProxyUrl"] = reverse_proxy_url
+    if driver:
+        # Spark tries the next port when one is taken: one per application
+        # here, and one per executor at once on a worker.
+        conf.update({
+            "spark.driver.host": vm["ip"],
+            "spark.driver.bindAddress": vm["ip"],
+            "spark.driver.port": driver["driver_port"],
+            "spark.driver.blockManager.port": driver["block_manager_port"],
+            "spark.ui.port": driver["ui_port"],
+            "spark.blockManager.port": int(master_settings["executor_port"]),
+            "spark.port.maxRetries": max(driver["max_apps"], max_executors),
+        })
+    if kind == "worker":
+        conf["spark.local.dir"] = SPARK_WORK_DIR
+    if shuffle["enabled"] and (driver or kind == "worker"):
+        # A worker runs it; applications use it.
+        conf["spark.shuffle.service.enabled"] = True
+        conf["spark.shuffle.service.port"] = int(shuffle["port"])
+
+    environment = {}
+    if kind == "master":
+        environment = {"SPARK_MASTER_PORT": str(master_port), "SPARK_MASTER_WEBUI_PORT": str(settings["ui_port"])}
+    elif kind == "worker":
+        # Not SPARK_LOCAL_IP, which would keep the web UI off 127.0.0.1 for
+        # the health check: the template's SPARK_LOCAL_HOSTNAME gives the
+        # worker its address.
+        environment = {"SPARK_WORKER_PORT": str(settings["port"]), "SPARK_WORKER_WEBUI_PORT": str(settings["ui_port"])}
+        if settings.get("cores") is not None:
+            environment["SPARK_WORKER_CORES"] = str(settings["cores"])
+        if settings.get("memory") is not None:
+            environment["SPARK_WORKER_MEMORY"] = str(settings["memory"])
+
+    def others(kinds=None):
+        return sorted({hosts[n]["ip"] for n in cluster["nodes"]
+                       if n != hid and (kinds is None or hosts[n]["type"] in kinds)})
+
+    workers = others(("spark_worker",))
+    firewall = []
+    if kind == "master":
+        firewall.append({"name": "spark-master", "port": master_port, "sources": others()})
+    if kind == "worker":
+        # The master starts executors here, and drivers and other workers
+        # fetch the blocks they keep.
+        firewall.append({"name": "spark-worker", "port": int(settings["port"]), "sources": others()})
+        first, last = ranges["max_executors"]
+        firewall.append({"name": "spark-executors", "ports": [_range(first, last)] if first != last else [first],
+                         "sources": others()})
+        if "shuffle_service.port" in ranges:
+            firewall.append({"name": "spark-shuffle", "port": ranges["shuffle_service.port"][0], "sources": others()})
+    if driver:
+        # Executors connect back to their driver.
+        prefix = "driver." if kind == "master" else ""
+        ports = []
+        for key in ("driver_port", "block_manager_port"):
+            first, last = ranges[prefix + key]
+            ports.append(_range(first, last) if first != last else first)
+        firewall.append({"name": "spark-driver", "ports": ports, "sources": workers})
+
+    open_ports = [int(settings["ui_port"])] if kind != "driver" else []
+    open_port_ranges = []
+    if driver:
+        first, last = ranges[("driver." if kind == "master" else "") + "ui_port"]
+        open_port_ranges.append({"from": first, "to": last})
+
+    return {
+        "kind": kind,
+        "first_name": master["name"],
+        "master_url": conf["spark.master"],
+        "master_address": master["ip"],
+        "master_port": master_port,
+        "version": version,
+        "package": "spark_" + version.replace(".", "_"),
+        "node_ip": vm["ip"],
+        "ui_port": driver["ui_port"] if kind == "driver" else int(settings["ui_port"]),
+        "reverse_proxy_url": reverse_proxy_url,
+        "driver": driver,
+        "settings": conf,
+        "environment": environment,
+        "open_ports": open_ports,
+        "open_port_ranges": open_port_ranges,
+        "firewall": firewall,
+        "auth_env_file": SPARK_AUTH_ENV_FILE,
+        "work_dir": SPARK_WORK_DIR,
+    }
+
+
+class FilterModule:
+    def filters(self):
+        return {"spark_node": spark_node}

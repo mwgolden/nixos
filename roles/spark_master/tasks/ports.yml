@@ -1,7 +1,11 @@
-# Ports a spark master may listen on, besides SSH (22). Used by
-# roles/network_verify to find unexpected services. Filled in by
-# docs/plans/SPARK.md, story 1.2.
+# Ports a Spark master may listen on, besides SSH (22). Used by
+# roles/network_verify to find unexpected services. Its REST submission
+# server (6066) is off.
 
-- name: Note the ports a spark master listens on
+- name: Note the ports a Spark master listens on
   ansible.builtin.set_fact:
-    verify_expected_ports: []
+    verify_expected_ports:
+      # Workers and applications.
+      - "{{ spark.master_port }}"
+      # The web UI.
+      - "{{ spark.ui_port }}"

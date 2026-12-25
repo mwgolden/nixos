@@ -36,40 +36,13 @@
       "default": 8081,
       "x-advanced": true
     },
-    "block_manager_port": {
-      "type": "integer",
-      "description": "The first port executors' block managers listen on, one per executor at once. Opened to the cluster's workers and drivers only.",
-      "minimum": 1,
-      "maximum": 65535,
-      "default": 7079,
-      "x-advanced": true
-    },
     "max_executors": {
       "type": "integer",
-      "description": "How many executors may run here at once, so how many block manager ports are opened.",
+      "description": "How many executors may run here at once: each takes one of the cluster's executor ports (its master's executor_port on), so this many are opened.",
       "minimum": 1,
       "maximum": 64,
       "default": 4,
       "x-advanced": true
-    },
-    "shuffle_service": {
-      "type": "object",
-      "description": "Spark's external shuffle service, which keeps shuffle files served after an executor ends (for dynamic allocation). Off unless enabled.",
-      "x-advanced": true,
-      "properties": {
-        "enabled": {
-          "type": "boolean",
-          "description": "Run the shuffle service.",
-          "default": false
-        },
-        "port": {
-          "type": "integer",
-          "description": "Port the shuffle service listens on. Opened to the cluster's workers and drivers only.",
-          "minimum": 1,
-          "maximum": 65535,
-          "default": 7337
-        }
-      }
     }
   },
   "additionalProperties": false

@@ -3,7 +3,7 @@
 Two kinds of role live here:
 
 - **Host type roles**, one per value of `type:` in a network file: `webserver`, `postgres`, `gitea`, `garage`, `router`, `proxy`, `ldap`, `nats`, `openbao`, `monitoring`, `workstation`, `gitea_runner`, `transit_gateway`, `k3s_server`, `k3s_agent`, `jupyter`, `spark_master`, `spark_worker` and `spark_driver`. Each holds the NixOS configuration for that kind of VM and the steps that set up its service. Each has its own README describing its settings.
-- **Family roles**, `<family>_common` (such as `k3s_common`), with Nix that the host types of one family share. A family's types are named `<family>_<kind>`. Each renders the shared templates itself, and `scripts/check-eval.sh` renders them with the type's own. They have no type; the types' own task files may include their tasks.
+- **Family roles**, `<family>_common` (such as `k3s_common` and `spark_common`), with Nix that the host types of one family share. A family's types are named `<family>_<kind>`. Each renders the shared templates itself, and `scripts/check-eval.sh` renders them with the type's own. They have no type; the types' own task files may include their tasks.
 - **Shared roles**, used by every deploy:
 
 | Role | What it does |
@@ -127,7 +127,7 @@ A type whose service has a free-form NixOS `settings` option can take [applicati
 - `option`: the NixOS option the values are merged into, each value above the role's own definitions, such as `services.gitea.settings`.
 - `depth`: `2` for an ini file (a section, then a key), `1` for flat settings, `any` for TOML or JSON.
 - `docs`: the application's reference, which the web UI links to.
-- `reserved`: every key the role or the NixOS module sets, as `{path: [section, key], use: settings.<name>}`; a path of one name reserves a whole section, and no `use` means it can't be changed. Read the module in the pinned nixpkgs for what it fills itself.
+- `reserved`: every key the role or the NixOS module sets, as `{path: [section, key], use: settings.<name>}`; a path of one name reserves a whole section, and no `use` means it can't be changed. For flat keys that share a shape, such as Spark's `spark.*.port`, add `match:`, a regular expression the dotted key must match; `path` is then only the label the web UI shows. Read the module in the pinned nixpkgs for what it fills itself.
 - `not_secret`: keys whose last word looks secret (`KEY`, `TOKEN`, …) but whose value isn't.
 - `refuse_values`: a pattern for values that would read a secret into a setting, such as gitea's `#name#`.
 

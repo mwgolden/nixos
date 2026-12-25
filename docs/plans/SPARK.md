@@ -14,6 +14,12 @@ YARN and Kubernetes come later ([section 5](#5-later-phases)). The settings that
 
 Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
 
+Settled while building:
+  - **Decision 3** (1.2): the secret reaches every JVM as `_SPARK_AUTH_SECRET` in its environment, from a root-only `/etc/nixlab/spark/auth.env` that systemd reads (`EnvironmentFile`). `spark.authenticate.secret.file` is refused outside Kubernetes ("Secret keys provided via files is only allowed in Kubernetes mode"), and `spark.authenticate.secret` in `spark-defaults.conf` would put it in the Nix store. A worker hands the secret on to the executors it starts.
+  - **Decision 5** (1.2): the shared Nix is `roles/spark_common/templates/spark.nix.j2`, a family role as for k3s (F3), rendered from the `spark_node` filter (`plugins/filter/spark.py`).
+  - **Ports** (1.1, 1.2): executors take their port settings (`spark.blockManager.port`, `spark.shuffle.service.port`, `spark.port.maxRetries`) from their application's driver, not from their worker's configuration. So the executors' first port (`executor_port`) and the shuffle service are the master's settings, for the whole cluster, and a worker's `max_executors` says how many of those ports it opens. Drivers set `spark.port.maxRetries` to the larger of their `max_apps` and the cluster's largest `max_executors`.
+  - **Reserved keys** (1.2): application settings' reserved entries can be patterns (`match:`), for flat keys such as `spark.*.port`.
+
 - [ ] Phase 1: standalone cluster, classic drivers
 - [ ] Phase 2: Spark Connect
 - [ ] Phase 3: S3 storage
@@ -110,8 +116,8 @@ Phase 3 puts `s3` on the master, and workers and drivers follow it. The `spark-w
 | master | REST submission (6066) | off | never: `spark.master.rest.enabled=false`, reserved |
 | worker | `port` | 7078 | the master, the cluster's drivers |
 | worker | `ui_port` | 8081 | the network |
-| worker | `block_manager_port` + `max_executors` | 7079, 4 | the cluster's workers and drivers: a range of `max_executors` ports |
-| worker | `shuffle_service` (`{enabled, port}`) | off, 7337 | the cluster's workers and drivers |
+| worker | the master's `executor_port` + the worker's `max_executors` | 7079, 4 | the cluster's hosts: a range of `max_executors` ports |
+| worker | the master's `shuffle_service` (`{enabled, port}`) | off, 7337 | the cluster's hosts |
 | driver (and the master's `driver:`) | `driver_port`, `block_manager_port` + `max_apps` | 7100, 7200, 4 | the cluster's workers: a range of `max_apps` each |
 | driver | `ui_port` + `max_apps` | 4040 | the network |
 | driver | `connect.port` (phase 2) | 15002 | the network, and whatever `expose:`/`reach:` opens |

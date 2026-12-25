@@ -1,6 +1,6 @@
-# Installs and switches to the spark master's NixOS configuration. Runs on
-# the VM with become: true, from roles/host_deploy. Filled in by
-# docs/plans/SPARK.md, story 1.2; prepare.yml refuses to deploy until then.
+# Installs and switches to the Spark master's NixOS configuration, then
+# waits for the master to be alive. Runs on the VM with become: true, from
+# roles/host_deploy.
 
 - name: Install the shared NixOS configuration
   ansible.builtin.include_role:
@@ -8,13 +8,90 @@
   vars:
     nixos_base_hostname: "{{ vm.name }}"
 
-- name: Install the spark master's NixOS configuration
+- name: Create the folder for the cluster's secret
+  ansible.builtin.file:
+    path: "{{ spark.auth_env_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Look for the cluster's secret from an earlier deploy
+  ansible.builtin.stat:
+    path: "{{ spark.auth_env_file }}"
+  register: spark_master_auth_before
+
+# Before the switch, so the master finds it on its first start. systemd
+# reads it for the service (roles/spark_common's README).
+- name: Install the cluster's secret
+  ansible.builtin.copy:
+    dest: "{{ spark.auth_env_file }}"
+    content: "_SPARK_AUTH_SECRET={{ spark_auth_secret }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  register: spark_master_auth
+  no_log: true
+
+# Workers and drivers read the secret in their own deploys.
+- name: Say which hosts to redeploy for a new secret
+  ansible.builtin.include_role:
+    name: host_secrets
+    tasks_from: readers
+  vars:
+    host_secrets_readers_changed: "{{ spark_master_auth.changed and spark_master_auth_before.stat.exists }}"
+
+- name: Install the Spark configuration
+  ansible.builtin.template:
+    src: "{{ spark_common_template }}"
+    dest: /etc/nixos/spark.nix
+    mode: "0644"
+
+- name: Install the ports only the cluster's hosts may use
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: source-firewall
+  vars:
+    nixos_base_source_firewall: "{{ spark.firewall }}"
+
+- name: Install the Spark master's NixOS configuration
   ansible.builtin.copy:
     src: configuration.nix
     dest: /etc/nixos/configuration.nix
     mode: "0644"
 
-- name: Switch to the configuration
+- name: Switch to the configuration and move to the Spark master's address
   ansible.builtin.include_role:
     name: nixos_base
     tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop the master.
+    nixos_base_app_settings_health: "http://127.0.0.1:{{ spark.ui_port }}/json/"
+
+# A new secret doesn't change the unit, so the switch leaves the master on
+# the old one.
+- name: Restart the master for a new secret
+  ansible.builtin.systemd:
+    name: spark-master
+    state: restarted
+  when: spark_master_auth.changed and spark_master_auth_before.stat.exists
+
+- name: Wait for the master to be alive
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ spark.ui_port }}/json/"
+    return_content: true
+  register: spark_master_state
+  failed_when: false
+  retries: 24
+  delay: 5
+  until: (spark_master_state.json | default({})).status | default('') == 'ALIVE'
+
+- name: Require the master to be alive
+  ansible.builtin.assert:
+    that:
+      - (spark_master_state.json | default({})).status | default('') == 'ALIVE'
+    fail_msg: >-
+      The Spark master on {{ vm.name }} isn't ALIVE after 2 minutes
+      ({{ (spark_master_state.json | default({})).status | default(spark_master_state.msg | default('no answer')) }}).
+      See journalctl -u spark-master and /var/log/spark on the VM.
+    quiet: true
