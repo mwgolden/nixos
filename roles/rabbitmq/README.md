@@ -2,7 +2,7 @@
 
 A NixOS VM running [RabbitMQ](https://www.rabbitmq.com/) 4: an AMQP message broker, with its metadata, quorum queues and streams on a data disk, the management UI, and Prometheus metrics.
 
-**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). Network files can plan rabbitmq hosts, and validation checks them, but the deploy refuses until story 1.2 is done.
+**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). A single node deploys; application settings, clusters, declared users and plugins come with the plan's later stories.
 
 ```yaml
 hosts:
@@ -32,6 +32,21 @@ hosts:
 
 Validation refuses a node with no AMQP listener and two of its ports that are the same (Erlang's 4369 and 25672 included). It warns when plain AMQP is forwarded out of the network or reached from another one, and when the management UI is forwarded without `from:`.
 
+## What runs
+
+`services.rabbitmq` 4.2 on the host's address, with its data on the data disk (the server won't start without it), the management UI and Prometheus as set, and:
+
+- **Its node name is `rabbit@<address>`**, with long names. RabbitMQ keeps a node's data under its name, so it never changes, and it needs no DNS. Erlang's epmd (4369) and distribution (25672) listen on the address, but the firewall keeps them closed: a single node's are for its own CLI tools.
+- **The Erlang cookie** is written root-only at `/etc/nixlab/rabbitmq/erlang-cookie` (and root's own `~/.erlang.cookie`, for `rabbitmqctl` as root), and copied into the data folder, readable by `rabbitmq` only, each time the server starts. It's never in the Nix store.
+- **Users** come from a definitions file: the admin, tagged `administrator`, and the application user, both with full permissions on `/`, with salted SHA-256 hashes rather than passwords. RabbitMQ loads it at boot, and each deploy imports it, then deletes every user it doesn't list (`guest` included) and names them. A user made by hand in the management UI goes on the next deploy.
+- **TLS**, where the network has an OpenBao PKI: AMQPS on `tls_port` and the management UI on HTTPS, with the host's certificate; no client certificates. Without one, plain AMQP and HTTP only.
+
+The deploy waits for the node to be running, checks its listeners and the application user's password, and through the management API publishes a message to a `nixlab-verify` queue and gets it back. The switch's health check is Prometheus's `/metrics` (or the AMQP port without Prometheus), so application settings that stop the node are rolled back.
+
+```sh
+sudo rabbitmqctl list_queues       # on the VM, as root: the environment names the node
+```
+
 ## Secrets
 
 Made by the first deploy ([env.example](env.example)): `RABBITMQ_ERLANG_COOKIE` (Erlang distribution's), the management login `RABBITMQ_ADMIN_USER` and `RABBITMQ_ADMIN_PASSWORD`, and an application user `RABBITMQ_USER` and `RABBITMQ_PASSWORD`.
@@ -42,5 +57,6 @@ Made by the first deploy ([env.example](env.example)): `RABBITMQ_ERLANG_COOKIE` 
 |---|---|
 | `defaults/main.yml` | The settings' defaults |
 | `files/configuration.nix` | The VM's NixOS configuration, with the data disk |
+| `templates/rabbitmq.nix.j2` | RabbitMQ, from the `rabbitmq_node` filter ([plugins/filter/rabbitmq.py](../../plugins/filter/rabbitmq.py)) |
 | `secrets.yaml`, `env.example` | Its secrets |
 | `tasks/` | prepare, configure, verify, ports |

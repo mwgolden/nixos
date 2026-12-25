@@ -4,9 +4,19 @@ story 1.1): the type, its schema, and the rules of a single node.
     .venv/bin/python -m unittest discover -s tests
 """
 
+import base64
+import hashlib
+import json
+import pathlib
+import sys
 import unittest
 
-from test_network_config import TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+import jinja2
+
+from test_network_config import ROOT, TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+
+sys.path.insert(0, str(pathlib.Path(ROOT) / "plugins" / "filter"))
+import rabbitmq as rabbitmq_filter  # noqa: E402
 
 DISK = {"size_gb": 20, "storage": "local-lvm"}
 
@@ -105,6 +115,88 @@ class Validation(Base):
         lab_host = next(h for h in self.configs["lab"]["hosts"] if h["type"] != "router")
         lab_host["reach"] = [{"host": "home.mq-1", "port": 5672}]
         self.assertWarning("reaches port 5672, plain AMQP, from another network")
+
+
+
+class Node(Base):
+    def node(self, hid="lab.mq-1"):
+        return rabbitmq_filter.rabbitmq_node(nc.network_config_inventory(self.configs), hid)
+
+    def test_plain(self):
+        self.add()
+        node = self.node()
+        self.assertEqual((node["node_name"], node["port"], node["tls_port"], node["tls"]),
+                         ("rabbit@10.1.0.50", 5672, 0, False))
+        self.assertEqual(node["open_ports"], [5672, 15672, 15692])
+        self.assertEqual(node["listen_ports"], [4369, 5672, 15672, 15692, 25672])
+        self.assertEqual(node["health"], "http://10.1.0.50:15692/metrics")
+
+    def test_tls(self):
+        self.pki()
+        self.add(settings={"port": 0, "prometheus": {"enabled": False}})
+        node = self.node()
+        self.assertEqual((node["port"], node["tls_port"], node["tls"], node["open_ports"]),
+                         (0, 5671, True, [5671, 15672]))
+        self.assertEqual(node["health"], "tcp://10.1.0.50:5671")
+
+
+class Definitions(unittest.TestCase):
+    def test_a_hash_rabbitmq_checks(self):
+        hashed = base64.b64decode(rabbitmq_filter.rabbitmq_password_hash("s3cret-pass", "app"))
+        salt, digest = hashed[:4], hashed[4:]
+        self.assertEqual(digest, hashlib.sha256(salt + b"s3cret-pass").digest())
+        # The same password, the same hash: the file only changes with it.
+        self.assertEqual(rabbitmq_filter.rabbitmq_password_hash("s3cret-pass", "app"),
+                         rabbitmq_filter.rabbitmq_password_hash("s3cret-pass", "app"))
+        self.assertNotEqual(rabbitmq_filter.rabbitmq_password_hash("s3cret-pass", "app"),
+                            rabbitmq_filter.rabbitmq_password_hash("s3cret-pass", "admin"))
+
+    def test_the_file(self):
+        text = rabbitmq_filter.rabbitmq_definitions([
+            {"name": "admin", "password": "a" * 16, "tags": ["administrator"]},
+            {"name": "app", "password": "b" * 16, "tags": []}])
+        self.assertNotIn("a" * 16, text)
+        d = json.loads(text)
+        self.assertEqual([u["name"] for u in d["users"]], ["admin", "app"])
+        self.assertEqual({u["hashing_algorithm"] for u in d["users"]}, {"rabbit_password_hashing_sha256"})
+        self.assertEqual(d["vhosts"], [{"name": "/"}])
+        self.assertEqual({(p["user"], p["vhost"], p["read"]) for p in d["permissions"]},
+                         {("admin", "/", ".*"), ("app", "/", ".*")})
+
+
+class Template(Base):
+    def render(self, hid="lab.mq-1"):
+        node = rabbitmq_filter.rabbitmq_node(nc.network_config_inventory(self.configs), hid)
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(pathlib.Path(ROOT) / "roles" / "rabbitmq" / "templates")),
+                                 trim_blocks=True, keep_trailing_newline=True)
+        env.filters["to_json"] = json.dumps
+        return env.get_template("rabbitmq.nix.j2").render(
+            rabbitmq=node, rabbitmq_cookie_file="/etc/nixlab/rabbitmq/erlang-cookie",
+            rabbitmq_definitions_file="/etc/nixlab/rabbitmq/definitions.json", nixos_base_tls_dir="/etc/nixlab/tls")
+
+    def test_plain(self):
+        self.add()
+        text = self.render()
+        for line in ('RABBITMQ_NODENAME = "rabbit@10.1.0.50";', 'listenAddress = "10.1.0.50";',
+                     '"load_definitions" = "${credentials}/definitions.json";',
+                     'enable = true;', 'plugins = [ "rabbitmq_prometheus" ];',
+                     "networking.firewall.allowedTCPPorts = [ 5672 15672 15692 ];",
+                     '"definitions.json:/etc/nixlab/rabbitmq/definitions.json"'):
+            self.assertIn(line, text)
+        self.assertNotIn("listeners.ssl", text)
+        # The cookie is copied from its root-only file, never written into Nix.
+        self.assertIn("install -o rabbitmq -g rabbitmq -m 0400 ${cookieFile}", text)
+        self.assertNotIn("unsafeCookie", text)
+
+    def test_tls(self):
+        self.pki()
+        self.add(settings={"port": 0})
+        text = self.render()
+        for line in ('"listeners.tcp" = "none";', '"listeners.ssl.default" = "10.1.0.50:5671";',
+                     '"management.ssl.port" = "15672";', 'plugins = [ "rabbitmq_prometheus" "rabbitmq_management" ];',
+                     '"key.pem:/etc/nixlab/tls/key.pem"'):
+            self.assertIn(line, text)
+        self.assertIn("enable = false;", text)
 
 
 if __name__ == "__main__":

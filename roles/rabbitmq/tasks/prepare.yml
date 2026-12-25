@@ -38,11 +38,3 @@
       12 characters. roles/rabbitmq/env.example shows them.
     quiet: true
   no_log: true
-
-# The type is being built (docs/plans/NEW-ROLES-DEVELOPMENT.md, M8): its
-# network-file side is done, its VM side isn't yet.
-- name: Refuse to deploy until the role is finished
-  ansible.builtin.fail:
-    msg: >-
-      rabbitmq hosts can be planned in network files, but the role that
-      deploys them isn't finished yet (docs/plans/RABBITMQ.md, story 1.2).

@@ -8,6 +8,11 @@ It sits beside `nats`. Use nats for lightweight subjects and JetStream. Use Rabb
 
 Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
 
+Settled while building:
+  - **Node names** (1.2): `rabbit@<address>` with long names, not `rabbit@<name>.<domain>` (decision 2). RabbitMQ keeps a node's data under its name, so the name must hold from the first deploy, and on the VM the host's own name resolves to loopback. Phase 2's `cluster_formation.classic_config.nodes` lists the same names. epmd and distribution listen on the address, closed in the firewall until phase 2 opens them to the cluster's nodes by source (F2).
+  - **The cookie** (1.2): a root (`+`) `ExecStartPre` copies it from its root-only file into the data folder each start, as the folder is also made again there once the data disk is mounted. Root's own `~/.erlang.cookie` lets `rabbitmqctl` in.
+  - **Definitions** (1.2): salted SHA-256 hashes (`rabbit_password_hashing_sha256`), the salt derived from the user and password so the file only changes with a password; loaded at boot through `LoadCredential`, imported after each switch, and users it doesn't list deleted. The app user has no management tag, so the deploy's message check uses the admin through the management API, and checks the app user's password with `rabbitmqctl authenticate_user`.
+
 - [ ] Phase 1: one node
 - [ ] Phase 2: clusters
 - [ ] Phase 3: users, vhosts and plugins

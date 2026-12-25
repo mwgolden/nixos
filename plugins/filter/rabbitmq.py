@@ -1,0 +1,108 @@
+"""What a RabbitMQ host needs, from the network files and its secrets
+(docs/plans/RABBITMQ.md). Used by roles/rabbitmq and its tests.
+
+rabbitmq_node gives the node's name, ports and TLS from the inventory;
+rabbitmq_definitions the definitions file the role writes root-only and
+RabbitMQ loads (decision 4): users with password hashes, vhosts and
+permissions, never a password in clear.
+"""
+
+import base64
+import hashlib
+import hmac
+import importlib.util
+import json
+import pathlib
+
+_NC = []
+
+
+def _nc():
+    """network_config.py, loaded once, as k3s.py does."""
+    if not _NC:
+        path = pathlib.Path(__file__).resolve().parent / "network_config.py"
+        spec = importlib.util.spec_from_file_location("nixlab_network_config_for_rabbitmq", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _NC.append(module)
+    return _NC[0]
+
+
+def rabbitmq_password_hash(password, salt_key):
+    """A password as RabbitMQ stores it with rabbit_password_hashing_sha256:
+    base64(salt + sha256(salt + password)), with a 4-byte salt. The salt
+    comes from salt_key and the password, so the same password gives the
+    same hash, and the definitions file only changes when a password does."""
+    salt = hmac.new(str(salt_key).encode(), str(password).encode(), hashlib.sha256).digest()[:4]
+    return base64.b64encode(salt + hashlib.sha256(salt + str(password).encode()).digest()).decode()
+
+
+def rabbitmq_definitions(users):
+    """The definitions file's JSON for users [{name, password, tags,
+    vhosts}]: each user's hash, the vhosts they name (/ always), and full
+    permissions on each of their vhosts."""
+    vhosts = ["/"]
+    out_users, permissions = [], []
+    for user in users:
+        out_users.append({"name": user["name"],
+                          "password_hash": rabbitmq_password_hash(user["password"], user["name"]),
+                          "hashing_algorithm": "rabbit_password_hashing_sha256",
+                          "tags": list(user.get("tags") or [])})
+        for vhost in user.get("vhosts") or ["/"]:
+            if vhost not in vhosts:
+                vhosts.append(vhost)
+            permissions.append({"user": user["name"], "vhost": vhost,
+                                "configure": ".*", "write": ".*", "read": ".*"})
+    return json.dumps({"users": out_users, "vhosts": [{"name": v} for v in vhosts],
+                       "permissions": permissions}, indent=2, sort_keys=True) + "\n"
+
+
+def rabbitmq_node(inventory, hid):
+    """A RabbitMQ host's configuration: a dict with
+      node_name     rabbit@<address>, with long names: stable, and no DNS
+      address       its own address, which every listener binds
+      port, tls_port   AMQP's and AMQPS's (0 when off; TLS needs the
+                    network's OpenBao PKI)
+      tls           whether TLS is on (AMQPS, and the management UI on HTTPS)
+      management, prometheus   {enabled, port}
+      open_ports    ports open to the network: the listeners that are on
+      listen_ports  every port it listens on, Erlang's included, for
+                    network_verify
+      epmd_port, dist_port   Erlang's, open to nobody on a single node
+      health        the switch's health check
+    It raises ValueError for a host that isn't a rabbitmq host."""
+    nc = _nc()
+    vm = inventory["hosts"].get(hid)
+    if vm is None or vm["type"] != "rabbitmq":
+        raise ValueError(f"{hid} isn't a rabbitmq host.")
+    pki = vm["network"]["security"]["pki"]["provider"]
+    ports = dict(nc.rabbitmq_ports(vm, pki))
+    settings = vm.get("settings") or {}
+
+    def block(key):
+        return dict(nc.RABBITMQ_DEFAULTS[key], **(settings.get(key) or {}))
+
+    management, prometheus = block("management"), block("prometheus")
+    open_ports = [ports[k] for k in ("port", "tls_port", "management.port", "prometheus.port") if k in ports]
+    health = (f"http://{vm['ip']}:{prometheus['port']}/metrics" if prometheus.get("enabled") is not False
+              else f"tcp://{vm['ip']}:{ports.get('port') or ports.get('tls_port')}")
+    return {
+        "node_name": f"rabbit@{vm['ip']}",
+        "address": vm["ip"],
+        "port": ports.get("port", 0),
+        "tls_port": ports.get("tls_port", 0),
+        "tls": "tls_port" in ports,
+        "management": {"enabled": management.get("enabled") is not False, "port": int(management["port"])},
+        "prometheus": {"enabled": prometheus.get("enabled") is not False, "port": int(prometheus["port"])},
+        "open_ports": open_ports,
+        "listen_ports": sorted(set(ports.values())),
+        "epmd_port": nc.RABBITMQ_EPMD_PORT,
+        "dist_port": nc.RABBITMQ_DIST_PORT,
+        "health": health,
+    }
+
+
+class FilterModule:
+    def filters(self):
+        return {"rabbitmq_node": rabbitmq_node, "rabbitmq_definitions": rabbitmq_definitions,
+                "rabbitmq_password_hash": rabbitmq_password_hash}
