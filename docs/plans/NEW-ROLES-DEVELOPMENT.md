@@ -50,6 +50,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] K3.4 pods reaching out: validation warns when a cluster's nodes have different `reach:` entries; docs on how pod traffic looks to routers. Checked live in K3.5
   - [x] K3.5 live: Traefik on its NodePorts, an app through the proxy by name, a NodePort through the router, pods on both nodes reaching another network ([K3S.md](K3S.md#progress)). Fixed there: manifests under the data disk's mount, and a webserver's port 80 for validation
   - [x] K4.1 the gitea registry: gitea's `oci-registry` contract (`service_endpoint` now also gives a host's proxy routes, and `tls: pki_on_home`), `registry: {host, private}` on the first server, `registries.yaml` on every node (the route's HTTPS name, gitea's own, or plain HTTP; the proxy's CA where needed), a private registry's login as `hand:` keys. Checked live in K4.4
+  - [x] K4.2 images built in gitea: [docs/examples/k3s-image](../examples/k3s-image/) (a flake with `dockerTools` on the project's nixpkgs pin, which a test keeps equal to `flake.lock`, and a workflow for a `native:host` runner pushing with `skopeo`). The image builds; the workflow runs live in K4.4
 - [ ] M6 Spark, standalone, Connect, S3
 - [ ] M7 Jupyter's Spark kernel
 - [ ] M8 RabbitMQ

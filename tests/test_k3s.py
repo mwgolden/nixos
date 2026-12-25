@@ -418,6 +418,18 @@ class Registry(Base):
         self.assertEqual(self.node("lab.k3s-1")["registry"], {})
 
 
+class ImageExample(unittest.TestCase):
+    """K4.2: the example image is built from the project's nixpkgs pin."""
+
+    def test_same_pin(self):
+        import json
+        import re
+        lock = json.loads((pathlib.Path(ROOT) / "flake.lock").read_text())["nodes"]["nixpkgs"]["locked"]["rev"]
+        flake = (pathlib.Path(ROOT) / "docs" / "examples" / "k3s-image" / "flake.nix").read_text()
+        self.assertEqual(re.search(r'github:NixOS/nixpkgs/([0-9a-f]{40})', flake).group(1), lock,
+                         "docs/examples/k3s-image/flake.nix's nixpkgs should be the project's pin (flake.lock)")
+
+
 class Removing(unittest.TestCase):
     """K2.3: both roles take a node out of its cluster before destroy-host deletes it."""
 

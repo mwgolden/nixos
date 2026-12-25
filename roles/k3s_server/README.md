@@ -139,7 +139,7 @@ The cluster can pull images from a host that offers `oci-registry`, such as a [g
 
 Every node gets `/etc/rancher/k3s/registries.yaml` (root-only) pointing the registry's name at it: its proxy route's HTTPS name when it has one, Gitea's own HTTPS name on a home network with an OpenBao PKI, otherwise plain HTTP on its port. A route on a network whose proxy has its own CA gets that CA trusted for the registry. With `private: true` the first server's deploy stops until `K3S_REGISTRY_USER` and `K3S_REGISTRY_PASSWORD` (a Gitea user, and a token of theirs with `read:package`) are in its secrets; every node uses them. Changing the registry restarts k3s on each node as it's deployed.
 
-Images then go by the registry's name, such as `git.lab.home.arpa/<owner>/<image>:<tag>`.
+Images then go by the registry's name, such as `git.lab.home.arpa/<owner>/<image>:<tag>`. [docs/examples/k3s-image](../../docs/examples/k3s-image/) builds one with Nix from the nodes' own nixpkgs and pushes it from a `gitea_runner`.
 
 ## Using the cluster
 

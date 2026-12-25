@@ -1,0 +1,32 @@
+# Builds the flake's image and pushes it to this Gitea's container registry
+# (docs/plans/K3S.md, story 4.2). Runs on a gitea_runner with a native:host
+# label: the runner VM has Nix.
+#
+# Needs, in the repository's Actions secrets:
+#   REGISTRY       the registry's name, as the cluster uses it, such as
+#                  git.lab.home.arpa (k3s_server README, "A registry")
+#   REGISTRY_USER  a Gitea user that may write the owner's packages
+#   REGISTRY_TOKEN a token of theirs with write:package
+name: image
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+jobs:
+  image:
+    runs-on: native
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: nix --extra-experimental-features "nix-command flakes" build .#image
+      - name: Push it
+        env:
+          REGISTRY: ${{ secrets.REGISTRY }}
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          image="$REGISTRY/${GITHUB_REPOSITORY_OWNER,,}/hello:${GITHUB_SHA::12}"
+          nix --extra-experimental-features "nix-command flakes" run nixpkgs#skopeo -- copy \
+            --dest-creds "$REGISTRY_USER:$REGISTRY_TOKEN" \
+            docker-archive:result "docker://$image"
+          echo "Pushed $image"
