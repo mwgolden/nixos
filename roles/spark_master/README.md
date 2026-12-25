@@ -2,7 +2,7 @@
 
 A NixOS VM running a [Spark](https://spark.apache.org/) standalone master: it hands out its workers' executors to the applications its drivers run. A cluster is named by its master. Workers ([spark_worker](../spark_worker/README.md)) and driver hosts ([spark_driver](../spark_driver/README.md)) attach to it with `settings.cluster`, and the master sets what the whole cluster runs.
 
-**Being built** ([docs/plans/SPARK.md](../../docs/plans/SPARK.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). The master deploys; workers and drivers come with stories 1.3 and 1.4, and the `driver:` block with 1.4.
+**Being built** ([docs/plans/SPARK.md](../../docs/plans/SPARK.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). Masters, workers and classic drivers deploy; Spark Connect comes with phase 2.
 
 ```yaml
 hosts:
@@ -36,6 +36,8 @@ Validation refuses a worker or driver that isn't on the master's network, zone o
 ## What runs
 
 `services.spark.master` with the cluster's Spark package, bound to the host's address, its ports from the settings, and a `spark-defaults.conf` from [roles/spark_common](../spark_common/README.md): authentication and RPC encryption on, the REST submission server off. With a `proxy:` route to `ui_port`, every host of the cluster sets `spark.ui.reverseProxy` and the route's URL, so the UI's links to workers and applications go through the master. The deploy waits for the master's `/json/` to say `ALIVE`, and rolls back application settings that stop it.
+
+With a `driver:` block, applications run on the master too, as on a [spark_driver](../spark_driver/README.md) host: `pyspark` and `spark-submit` for the `spark` user and group, its own port ranges, and the deploy's small job. Under standalone, the first application takes every core: with several drivers in a cluster, set `spark.deploy.defaultCores` (or `spark.cores.max` on each).
 
 Port 7077 is open only to the cluster's workers and drivers (by source address); the UI is open to the network.
 

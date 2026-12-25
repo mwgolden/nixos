@@ -1,0 +1,73 @@
+# A host that runs applications (a driver host, or a master with a
+# driver: block), after the switch: the client configuration made again
+# for a new secret, then a tiny job run as the spark user, which must
+# come back with its count and show up on the master. Runs on the VM.
+# Skipped when the cluster has no worker yet: nothing would run the job.
+
+# A new secret doesn't change the unit, so the switch doesn't remake it.
+- name: Make the client configuration again for a new secret
+  ansible.builtin.systemd:
+    name: spark-client-conf
+    state: restarted
+  when: spark_auth_installed.changed and spark_auth_existed
+
+- name: Run a small job on the cluster
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - spark
+      - --
+      - timeout
+      - "300"
+      - /run/current-system/sw/bin/spark-submit
+      - --conf
+      - spark.cores.max=1
+      - --conf
+      - spark.executor.cores=1
+      - --conf
+      - spark.executor.memory=512m
+      - /etc/nixlab/spark/check.py
+      - "nixlab-check-{{ vm.name }}"
+  register: spark_client_job
+  changed_when: false
+  failed_when: false
+  when: spark.workers | length > 0
+
+- name: Require the job to come back
+  ansible.builtin.assert:
+    that:
+      - "'nixlab-count 1000' in spark_client_job.stdout"
+    fail_msg: >-
+      A small job from {{ vm.name }} on {{ spark.first_name }}'s cluster didn't come back
+      with its count (rc {{ spark_client_job.rc }}):
+      {{ (spark_client_job.stderr | default('')).splitlines()[-15:] | join(' / ') }}.
+      Check the cluster's workers are up, and that they reach this host's driver ports.
+    quiet: true
+  when: spark.workers | length > 0
+
+- name: Look for the job on {{ spark.first_name }}
+  ansible.builtin.uri:
+    url: "http://{{ spark.master_address }}:{{ spark.master_ui_port }}/json/"
+    return_content: true
+  register: spark_client_master
+  when: spark.workers | length > 0
+
+- name: Require the master to have run it
+  ansible.builtin.assert:
+    that:
+      - >-
+        (spark_client_master.json.completedapps | default([])) | selectattr('name', 'equalto', 'nixlab-check-' ~ vm.name)
+        | list | length > 0
+    fail_msg: >-
+      The job came back, but {{ spark.first_name }} doesn't list an application called
+      nixlab-check-{{ vm.name }} as completed: it ran somewhere else.
+    quiet: true
+  when: spark.workers | length > 0
+
+- name: Say there's no worker to run the check on
+  ansible.builtin.debug:
+    msg: >-
+      {{ spark.first_name }}'s cluster has no worker yet, so no job was run.
+      Deploy one, then deploy {{ vm.name }} again to check it.
+  when: spark.workers | length == 0

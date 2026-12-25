@@ -31,6 +31,10 @@ SPARK_WORK_DIR = "/var/lib/spark"
 # services read it with systemd's EnvironmentFile; Spark takes it from
 # _SPARK_AUTH_SECRET (a secret file is only honoured on Kubernetes).
 SPARK_AUTH_ENV_FILE = "/etc/nixlab/spark/auth.env"
+# Where applications find spark-defaults.conf with the secret in it: a
+# driver needs spark.authenticate.secret in its own configuration. Made at
+# boot, readable by the spark group only.
+SPARK_CLIENT_CONF_DIR = "/run/spark-client"
 
 
 def _range(first, last):
@@ -58,6 +62,9 @@ def spark_node(inventory, hid):
       open_ports    ports open to the whole network (the web UIs)
       open_port_ranges  [{from, to}]: ranges open to it (applications' UIs)
       listen_ports  every port it may listen on, for network_verify
+      workers       the names of the cluster's workers
+      client_conf_dir   where applications read spark-defaults.conf with
+                    the secret in it (hosts that run applications)
       firewall      nixos_base_source_firewall rules: the ports only the
                     cluster's hosts may use (F2)
     It raises ValueError for a host that isn't in a Spark cluster."""
@@ -194,6 +201,8 @@ def spark_node(inventory, hid):
         "listen_ports": sorted({port for first, last in ranges.values() for port in range(first, last + 1)}),
         "firewall": firewall,
         "auth_env_file": SPARK_AUTH_ENV_FILE,
+        "client_conf_dir": SPARK_CLIENT_CONF_DIR,
+        "workers": [hosts[n]["name"] for n in cluster["members"] if hosts[n]["type"] == "spark_worker"],
         "work_dir": SPARK_WORK_DIR,
     }
 

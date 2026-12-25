@@ -1,7 +1,8 @@
-# Ports a spark driver may listen on, besides SSH (22). Used by
-# roles/network_verify to find unexpected services. Filled in by
-# docs/plans/SPARK.md, story 1.4.
+# Ports a Spark driver host may listen on, besides SSH (22), while
+# applications run: each application's driver, block manager and UI port,
+# max_apps of each. Used by roles/network_verify to find unexpected
+# services.
 
-- name: Note the ports a spark driver listens on
+- name: Note the ports a Spark driver host listens on
   ansible.builtin.set_fact:
-    verify_expected_ports: []
+    verify_expected_ports: "{{ spark.listen_ports }}"

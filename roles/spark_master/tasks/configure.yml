@@ -76,3 +76,9 @@
       ({{ (spark_master_state.json | default({})).status | default(spark_master_state.msg | default('no answer')) }}).
       See journalctl -u spark-master and /var/log/spark on the VM.
     quiet: true
+
+- name: Check the cluster runs a job from the master's driver block
+  ansible.builtin.include_role:
+    name: spark_common
+    tasks_from: client
+  when: spark.driver | length > 0

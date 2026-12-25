@@ -25,6 +25,25 @@ let
   # The address the daemons give for themselves: the host's own, not the
   # 127.0.0.2 its name resolves to on the host.
   daemonEnvironment = { SPARK_LOCAL_HOSTNAME = "{{ spark.node_ip }}"; };
+{% if spark.driver %}
+  # Applications run here (a driver host, or a master's driver: block). A
+  # driver insists on spark.authenticate.secret in its own configuration,
+  # so it reads a copy of spark-defaults.conf with the secret added, made
+  # at boot outside the Nix store and readable by the spark group only.
+  clientConfDir = "{{ spark.client_conf_dir }}";
+  client = name: lib.hiPrio (pkgs.writeShellScriptBin name ''
+    export SPARK_CONF_DIR=${clientConfDir}
+    exec ${package}/bin/${name} "$@"
+  '');
+  # The deploy's check: a tiny job, which must come back with its count.
+  checkJob = pkgs.writeText "nixlab-spark-check.py" ''
+    import sys
+    from pyspark.sql import SparkSession
+    spark = SparkSession.builder.appName(sys.argv[1]).getOrCreate()
+    print("nixlab-count", spark.range(1000).count())
+    spark.stop()
+  '';
+{% endif %}
 in
 {
   # Set by app-settings.nix (roles/nixos_base) from the host's application settings.
@@ -64,6 +83,32 @@ in
 
 {% if spark.kind in ['master', 'worker'] %}
     systemd.services.spark-{{ spark.kind }}.serviceConfig.EnvironmentFile = authEnvironment;
+{% endif %}
+{% if spark.driver %}
+    # pyspark, spark-submit and the rest, reading the client configuration.
+    # Members of the spark group can run applications; the deploy runs its
+    # check as the spark user.
+    environment.systemPackages = map client [ "pyspark" "spark-submit" "spark-shell" "spark-sql" ];
+    environment.etc."nixlab/spark/check.py".source = checkJob;
+    systemd.services.spark-client-conf = {
+      description = "Spark's client configuration, with the cluster's secret";
+      wantedBy = [ "multi-user.target" ];
+      restartTriggers = [ confDir ];
+      serviceConfig = { Type = "oneshot"; RemainAfterExit = true; EnvironmentFile = authEnvironment; };
+      script = ''
+        install -d -m 0750 -o root -g spark ${clientConfDir}
+        umask 0027
+        { cat ${confDir}/spark-defaults.conf; echo "spark.authenticate.secret $_SPARK_AUTH_SECRET"; } \
+          > ${clientConfDir}/spark-defaults.conf.new
+        chgrp spark ${clientConfDir}/spark-defaults.conf.new
+        mv ${clientConfDir}/spark-defaults.conf.new ${clientConfDir}/spark-defaults.conf
+      '';
+    };
+{% endif %}
+{% if spark.kind == 'driver' %}
+    # The services module makes the spark user only for a master or worker.
+    users.users.spark = { isSystemUser = true; group = "spark"; description = "spark user."; };
+    users.groups.spark = { };
 {% endif %}
 {% if spark.kind == 'worker' %}
     # Executors' files, shuffle and spill are on the data disk.

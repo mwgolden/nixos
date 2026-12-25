@@ -1,6 +1,10 @@
-# Checks the spark driver after a deploy. Runs on localhost from
-# roles/host_deploy. Filled in by docs/plans/SPARK.md, story 1.4.
+# Says how to run applications. Runs on localhost from roles/host_deploy.
+# configure.yml already ran a job on the cluster from here.
 
-- name: Say the spark driver isn't finished
+- name: Show how to run applications
   ansible.builtin.debug:
-    msg: "spark_driver hosts are being built (docs/plans/SPARK.md, story 1.4): nothing to check yet."
+    msg: >-
+      {{ vm.name }} runs Spark applications on {{ spark.first_name }}'s cluster
+      ({{ spark.master_url }}), up to {{ spark.driver.max_apps }} at once: as the spark
+      user, or a member of the spark group, pyspark or spark-submit <script>.
+      Each application's UI is on port {{ spark.driver.ui_port }} on, while it runs.

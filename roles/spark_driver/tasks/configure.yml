@@ -1,6 +1,6 @@
-# Installs and switches to the spark driver's NixOS configuration. Runs on
-# the VM with become: true, from roles/host_deploy. Filled in by
-# docs/plans/SPARK.md, story 1.4; prepare.yml refuses to deploy until then.
+# Installs and switches to the Spark driver host's NixOS configuration,
+# then runs a small job on its cluster. Runs on the VM with become: true,
+# from roles/host_deploy.
 
 - name: Install the shared NixOS configuration
   ansible.builtin.include_role:
@@ -8,13 +8,42 @@
   vars:
     nixos_base_hostname: "{{ vm.name }}"
 
-- name: Install the spark driver's NixOS configuration
+# Before the switch, so the client configuration is made with it.
+- name: Install the cluster's secret
+  ansible.builtin.include_role:
+    name: spark_common
+    tasks_from: install-secret
+
+- name: Install the Spark configuration
+  ansible.builtin.template:
+    src: "{{ spark_common_template }}"
+    dest: /etc/nixos/spark.nix
+    mode: "0644"
+
+- name: Install the ports only the cluster's hosts may use
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: source-firewall
+  vars:
+    nixos_base_source_firewall: "{{ spark.firewall }}"
+
+- name: Install the Spark driver host's NixOS configuration
   ansible.builtin.copy:
     src: configuration.nix
     dest: /etc/nixos/configuration.nix
     mode: "0644"
 
-- name: Switch to the configuration
+- name: Switch to the configuration and move to the driver host's address
   ansible.builtin.include_role:
     name: nixos_base
     tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop the client
+    # configuration being made. A job's own settings are only tried by the
+    # check after it.
+    nixos_base_app_settings_health: "tcp://127.0.0.1:22"
+
+- name: Check the cluster runs a job from here
+  ansible.builtin.include_role:
+    name: spark_common
+    tasks_from: client

@@ -341,8 +341,10 @@ class Template(Base):
                      "networking.firewall.allowedTCPPortRanges = [ { from = 4040; to = 4043; } ];"):
             self.assertIn(line, text)
         self.assertNotIn("worker = {", text)
-        # The secret is never in the configuration.
-        self.assertNotIn("spark.authenticate.secret", text)
+        # The secret is never in the configuration: only the client
+        # configuration made at boot adds it, from the root-only file.
+        self.assertNotIn('"spark.authenticate.secret"', text)
+        self.assertIn('echo "spark.authenticate.secret $_SPARK_AUTH_SECRET"', text)
 
     def test_worker(self):
         self.cluster()
@@ -353,6 +355,29 @@ class Template(Base):
                      '"+${pkgs.systemd}/bin/systemd-tmpfiles --create --prefix=/var/lib/spark"'):
             self.assertIn(line, text)
         self.assertNotIn("master = {", text)
+
+    def test_driver(self):
+        self.cluster()
+        text = self.render("lab.batch")
+        for line in ('clientConfDir = "/run/spark-client";', 'export SPARK_CONF_DIR=${clientConfDir}',
+                     'environment.systemPackages = map client [ "pyspark" "spark-submit" "spark-shell" "spark-sql" ];',
+                     'echo "spark.authenticate.secret $_SPARK_AUTH_SECRET"',
+                     "serviceConfig = { Type = \"oneshot\"; RemainAfterExit = true; EnvironmentFile = authEnvironment; };",
+                     'users.users.spark = { isSystemUser = true; group = "spark"; description = "spark user."; };',
+                     "networking.firewall.allowedTCPPortRanges = [ { from = 4040; to = 4043; } ];"):
+            self.assertIn(line, text)
+        self.assertNotIn("master = {", text)
+        self.assertNotIn("worker = {", text)
+
+    def test_a_master_runs_applications_only_with_a_driver_block(self):
+        self.cluster()
+        self.assertNotIn("spark-client-conf", self.render("lab.spark"))
+        self.setUp()
+        self.cluster(master={"driver": {}})
+        text = self.render("lab.spark")
+        self.assertIn("systemd.services.spark-client-conf", text)
+        # The services module makes the spark user there.
+        self.assertNotIn("users.users.spark", text)
 
     def test_settings_are_json_in_a_nix_string(self):
         # A value with Nix's string syntax in it can't escape the string.

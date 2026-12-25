@@ -1,9 +1,10 @@
 # roles/spark_driver/files/configuration.nix
 #
-# Installed to /etc/nixos on a Spark driver host by roles/spark_driver, next to common.nix
-# and network.nix (hostname and static IP, generated from the host's
-# network file entry). Spark itself comes with docs/plans/SPARK.md,
-# story 1.4.
+# Installed to /etc/nixos on a Spark driver host by roles/spark_driver,
+# next to common.nix, network.nix (hostname and static IP), spark.nix
+# (pyspark and spark-submit for its cluster, from roles/spark_common) and
+# source-firewall.nix (the ports only the cluster's hosts may use), which
+# are generated from the network files.
 
 { config, pkgs, ... }:
 
@@ -12,5 +13,7 @@
     ./hardware-configuration.nix
     ./common.nix
     ./network.nix
+    ./spark.nix
+    ./source-firewall.nix
   ];
 }
