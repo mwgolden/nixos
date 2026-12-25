@@ -13,7 +13,17 @@ Settled while building:
   - **The cookie** (1.2): a root (`+`) `ExecStartPre` copies it from its root-only file into the data folder each start, as the folder is also made again there once the data disk is mounted. Root's own `~/.erlang.cookie` lets `rabbitmqctl` in.
   - **Definitions** (1.2): salted SHA-256 hashes (`rabbit_password_hashing_sha256`), the salt derived from the user and password so the file only changes with a password; loaded at boot through `LoadCredential`, imported after each switch, and users it doesn't list deleted. The app user has no management tag, so the deploy's message check uses the admin through the management API, and checks the app user's password with `rabbitmqctl authenticate_user`.
 
-- [ ] Phase 1: one node
+1.5, live on the test network (2026-12-25): test-router, test-vault (the network's PKI and secrets), test-proxy, and test-mq with 5671 forwarded to the workstation only and the management UI as an external route `rabbit`. Checked:
+  - Every host deployed, test-mq's own checks passing (running, listeners, the app user's password, a message through the management API). A second run changed only what every deploy changes, and the network's checks passed.
+  - From the workstation, `pika` over AMQPS through the router's forward, checking the certificate against the network's root CA: a message to a quorum queue and back. With the system's CAs alone it was refused.
+  - The management UI through the router's 443 and the proxy: 200, after the fix below.
+  - `vm_memory_high_watermark.relative: 0.5` reached the node (`rabbitmqctl environment`). `lots` stopped it; the deploy rolled back, named the key, and the node ran again with 0.5.
+  - The network was destroyed, bridge included, and its files, secrets, OpenBao files and backup deleted.
+
+  Fixed while doing it:
+  - The proxy only spoke plain HTTP to its backends, and the management UI serves HTTPS where the network has a PKI, so the route gave 502. A route now knows when its backend serves the port with its own certificate (`backend_tls`, from `_serves_tls`), and Caddy connects with `https://`, checking the backend's name against the system's roots.
+
+- [x] Phase 1: one node
 - [ ] Phase 2: clusters
 - [ ] Phase 3: users, vhosts and plugins
 

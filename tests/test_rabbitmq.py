@@ -199,5 +199,43 @@ class Template(Base):
         self.assertIn("enable = false;", text)
 
 
+
+class ProxyRoute(Base):
+    """The management UI on HTTPS behind the network's proxy (found live in
+    1.5): the route's backend is TLS, checked against the node's name."""
+
+    def routes(self):
+        inv = nc.network_config_inventory(self.configs)
+        return inv["networks"]["lab"]["proxy_routes"]
+
+    def proxy(self):
+        if not any(h["type"] == "proxy" for h in self.configs["lab"]["hosts"]):
+            self.configs["lab"]["hosts"].append({"name": "proxy2", "type": "proxy", "vm_id": 951, "ip": "10.1.0.51"})
+
+    def test_plain_without_a_pki(self):
+        self.proxy()
+        self.add(proxy=[{"name": "rabbit", "port": 15672}])
+        route = next(r for r in self.routes() if r["name"] == "rabbit")
+        self.assertFalse(route["backend_tls"])
+
+    def test_tls_with_one(self):
+        self.pki()
+        self.proxy()
+        self.add(proxy=[{"name": "rabbit", "port": 15672}])
+        route = next(r for r in self.routes() if r["name"] == "rabbit")
+        self.assertEqual((route["backend_tls"], route["backend_name"]), (True, "mq-1.lab.home.arpa"))
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(pathlib.Path(ROOT) / "roles" / "proxy" / "templates")),
+                                 trim_blocks=True, keep_trailing_newline=True)
+        text = env.get_template("proxy.nix.j2").render(proxy_pki=True, proxy_routes=self.routes(),
+                                                       proxy_internal_sources=["10.1.0.0/24"],
+                                                       nixos_base_tls_dir="/etc/nixlab/tls",
+                                                       nixos_base_pki={"instance": "home.openbao"})
+        self.assertIn("reverse_proxy https://10.1.0.50:15672 {", text)
+        self.assertIn("tls_server_name mq-1.lab.home.arpa", text)
+        # Other routes stay plain.
+        self.assertTrue(any(f"reverse_proxy {r['backend_ip']}:{r['port']}" in text
+                            for r in self.routes() if not r["backend_tls"]) or len(self.routes()) == 1)
+
+
 if __name__ == "__main__":
     unittest.main()

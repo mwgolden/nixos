@@ -2,7 +2,7 @@
 
 A NixOS VM running [RabbitMQ](https://www.rabbitmq.com/) 4: an AMQP message broker, with its metadata, quorum queues and streams on a data disk, the management UI, and Prometheus metrics.
 
-**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phase 1 is checked live in story 1.5. A single node deploys, with application settings; clusters, declared users and plugins come with the plan's later stories.
+**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phase 1 was checked live. A single node deploys, with application settings; clusters, declared users and plugins come with the plan's later stories.
 
 ```yaml
 hosts:
@@ -64,7 +64,7 @@ channel = pika.BlockingConnection(params).channel()
 channel.queue_declare("jobs", durable=True, arguments={"x-queue-type": "quorum"})
 ```
 
-The management UI, with the admin login, is best reached through the network's proxy: `proxy: [{name: rabbit, port: 15672}]` gives `https://rabbit.<domain>`. Where the network has a PKI it serves HTTPS itself. Other networks reach AMQPS through `reach:` (or `expose:` from home); plain AMQP leaving the network is warned about.
+The management UI, with the admin login, is best reached through the network's proxy: `proxy: [{name: rabbit, port: 15672}]` gives `https://rabbit.<domain>`. Where the network has a PKI it serves HTTPS itself, and the proxy connects to it over HTTPS, checking its certificate. Other networks reach AMQPS through `reach:` (or `expose:` from home); plain AMQP leaving the network is warned about.
 
 ## Monitoring
 

@@ -3281,6 +3281,17 @@ def network_config_capacity_warnings(network_configs, vms, node_memory_bytes, te
     return []
 
 
+def _serves_tls(host, port):
+    """Whether a host serves a port over TLS itself, with its certificate:
+    a RabbitMQ node's management UI where its network has an OpenBao PKI."""
+    if host.get("type") == "rabbitmq":
+        provider = host["network"]["security"]["pki"]["provider"]
+        settings = host.get("settings") or {}
+        tls_on = _int(settings.get("tls_port", RABBITMQ_DEFAULTS["tls_port"])) != 0
+        return provider == "openbao" and tls_on and dict(rabbitmq_ports(host, provider)).get("management.port") == port
+    return False
+
+
 def network_config_inventory(network_configs):
     """Turns valid network files into what the deploy playbooks use.
 
@@ -3586,6 +3597,13 @@ def network_config_inventory(network_configs):
                 "deploy_blocked": [],
             }
     inventory = {"networks": networks, "hosts": hosts}
+    # A route whose backend serves its port over TLS itself: the proxy
+    # connects with https://, checking the backend's certificate by name.
+    for net in networks.values():
+        for r in net.get("proxy_routes") or []:
+            backend = hosts.get(host_id(net["name"], r["host"]))
+            r["backend_tls"] = bool(backend) and _serves_tls(backend, r["port"])
+            r["backend_name"] = (backend.get("dns_name") or (backend.get("names") or [""])[0]) if backend else ""
     for e in host_relations(inventory):
         if e["source"] != "uses":
             continue

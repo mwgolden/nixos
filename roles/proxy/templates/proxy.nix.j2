@@ -8,6 +8,19 @@
 # Certificates: Caddy's own authority (tls internal).
 {% set tls = 'tls internal' %}
 {% endif %}
+{#- A route's backend: plain HTTP, or HTTPS checked against the backend's
+    name when it serves the port with its own certificate (backend_tls). -#}
+{% macro backend(route) -%}
+{% if route.backend_tls | default(false) -%}
+reverse_proxy https://{{ route.backend_ip }}:{{ route.port }} {
+        transport http {
+          tls_server_name {{ route.backend_name }}
+        }
+      }
+{%- else -%}
+reverse_proxy {{ route.backend_ip }}:{{ route.port }}
+{%- endif %}
+{%- endmacro %}
 {
   services.caddy.virtualHosts = {
 {% for route in proxy_routes %}
@@ -16,7 +29,7 @@
     # the proxy, including through the router's port 443.
     "{{ route.fqdn }}".extraConfig = ''
       {{ tls }}
-      reverse_proxy {{ route.backend_ip }}:{{ route.port }}
+      {{ backend(route) }}
     '';
 {% else %}
     # From {{ route.host }}'s proxy: entry. Internal: connections from
@@ -26,7 +39,7 @@
       @outside not remote_ip {{ proxy_internal_sources | join(' ') }}
       route {
         abort @outside
-        reverse_proxy {{ route.backend_ip }}:{{ route.port }}
+        {{ backend(route) }}
       }
     '';
 {% endif %}
