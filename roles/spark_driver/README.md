@@ -2,8 +2,6 @@
 
 A NixOS VM to run Spark applications from: `pyspark` and `spark-submit`, pointed at the cluster its master ([spark_master](../spark_master/README.md)) runs, with port ranges for several applications at once, and optionally a Spark Connect server for clients the project doesn't manage.
 
-**Being built** ([docs/plans/SPARK.md](../../docs/plans/SPARK.md)). Classic drivers and the Connect server deploy; reaching Connect from other networks and the PySpark library at the cluster's version come with stories 2.2 and 2.3.
-
 ```yaml
 hosts:
   - name: batch

@@ -2,8 +2,6 @@
 
 A NixOS VM running a [Spark](https://spark.apache.org/) standalone master: it hands out its workers' executors to the applications its drivers run. A cluster is named by its master. Workers ([spark_worker](../spark_worker/README.md)) and driver hosts ([spark_driver](../spark_driver/README.md)) attach to it with `settings.cluster`, and the master sets what the whole cluster runs.
 
-**Being built** ([docs/plans/SPARK.md](../../docs/plans/SPARK.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). Masters, workers and classic drivers deploy; Spark Connect comes with phase 2.
-
 ```yaml
 hosts:
   - name: spark
@@ -61,7 +59,7 @@ sudo garage bucket create spark
 sudo garage bucket allow --read --write spark --key spark
 ```
 
-The master's deploy stops until both keys are there, and says where to put them; workers and drivers read them from the master.
+`sudo garage key info spark --show-secret` shows the key again. Put both values in the master's secrets: `secrets/<network>/<master>.env`, or with the network's OpenBao, the master's entry in the network's KV mount (`<network>/<master>`, beside `SPARK_AUTH_SECRET`; the master's first deploy keeps what's there and adds its own). The master's deploy stops until both keys are there, and says where to put them; workers and drivers read them from the master.
 
 The connector is `hadoop-aws` and its analytics accelerator from the Spark package's own Hadoop, with the AWS SDK bundle it was built against (2.29.52, 641 MB, from Maven Central by hash), which the pin's lean Hadoop leaves out. It's on every host of the cluster, and on drivers' and executors' classpaths. The endpoint, region and path style are `spark-defaults.conf` keys the role sets; the key isn't, and reaches applications in the client configuration (`/run/spark-client`, made at boot, readable by the `spark` group), from which executors take it as they take the cluster's secret. A driver's deploy writes a small Parquet file to `s3a://<bucket>/nixlab-verify/<host>` and reads it back. An `https://` endpoint must have a certificate the JVM trusts.
 

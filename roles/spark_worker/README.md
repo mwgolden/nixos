@@ -2,8 +2,6 @@
 
 A NixOS VM running a [Spark](https://spark.apache.org/) worker: executors for the applications of the cluster its master ([spark_master](../spark_master/README.md)) runs, with their work folder, shuffle and spill on a data disk.
 
-**Being built** ([docs/plans/SPARK.md](../../docs/plans/SPARK.md)). Workers deploy; driver hosts come with story 1.4.
-
 ```yaml
 hosts:
   - name: spark-w1

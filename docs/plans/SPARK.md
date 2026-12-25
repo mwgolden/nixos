@@ -12,7 +12,7 @@ YARN and Kubernetes come later ([section 5](#5-later-phases)). The settings that
 
 ## Progress
 
-Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
+Phases 1 to 3 are done ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress)); YARN and Kubernetes ([section 5](#5-later-phases)) are later work. Each story was committed and pushed on its own.
 
 Settled while building:
   - **Decision 3** (1.2): the secret reaches every JVM as `_SPARK_AUTH_SECRET` in its environment, from a root-only `/etc/nixlab/spark/auth.env` that systemd reads (`EnvironmentFile`). `spark.authenticate.secret.file` is refused outside Kubernetes ("Secret keys provided via files is only allowed in Kubernetes mode"), and `spark.authenticate.secret` in `spark-defaults.conf` would put it in the Nix store. A worker hands the secret on to the executors it starts.
@@ -47,7 +47,17 @@ Settled while building:
   - A Connect driver in the DMZ couldn't ask the master's UI for alive workers, so its deploy skipped its checks; validation's `reach:` list now includes the master's UI port.
 
 - [x] Phase 2: Spark Connect
-- [ ] Phase 3: S3 storage
+3.3, live on the test network (2026-12-25): test-router, test-vault (the network's secrets and PKI), test-garage (bucket `spark`), the master test-spark with `s3: {host: test-garage, bucket: spark}`, the worker test-spark-w1 and the driver host test-batch. Checked:
+  - On the garage, `garage key create` and `garage bucket allow --read --write`, as the master's README says; the key went from the garage VM straight into the master's entry in test-vault's KV (`test/test-spark`), never printed or written to a file.
+  - `deploy-network` deployed everything, the master keeping the key and adding its shared secret. test-batch's check job wrote a Parquet file under `s3a://spark/nixlab-verify/test-batch` and read it back (100 rows); the bucket held its 3 objects. A second run changed only what every deploy changes.
+  - `s3:` moved to `{endpoint: "http://10.9.0.15:3900", bucket: spark, region: garage}` and the network redeployed: the job still wrote and read its file. The connector's configuration was the same, since the contract had given that URL; only the master's service edge went.
+  - `verify-network` passed. The network was destroyed, bridge included, and its file, secrets, OpenBao files and backup deleted.
+
+  Fixed while doing it:
+  - A driver host without Connect failed its deploy on a `when:` that gave the empty `connect` mapping instead of true or false (from 2.1).
+  - Workers got the S3 key in their root-only `auth.env`; only hosts that run applications do now, as executors take it from their driver.
+
+- [x] Phase 3: S3 storage
 
 ## 1. Target
 
