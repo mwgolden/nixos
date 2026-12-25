@@ -95,7 +95,9 @@ class ProxyRoutes(unittest.TestCase):
         self.assertEqual(lab["proxy"], "proxy")
         self.assertEqual(lab["proxy_routes"], [
             {"name": "pgweb", "fqdn": "pgweb.lab.home.arpa", "host": "postgres",
-             "backend_ip": "10.1.0.12", "port": 8080, "external": False}])
+             "backend_ip": "10.1.0.12", "port": 8080, "external": False,
+             # Plain HTTP to the backend: postgres's 8080 isn't served over TLS.
+             "backend_tls": False, "backend_name": "postgres.lab.home.arpa"}])
         # The route's name points at the proxy, not the backend.
         self.assertIn({"name": "pgweb", "fqdn": "pgweb.lab.home.arpa", "ip": "10.1.0.10"}, lab["dns_records"])
 
