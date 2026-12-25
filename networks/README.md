@@ -366,6 +366,33 @@ Some types run as a cluster of hosts ([docs/plans/NEW-ROLES-DEVELOPMENT.md](../d
 | k3s | `k3s_server` | `k3s_server` | `k3s_agent` |
 | Spark | `spark_master` | | `spark_worker`, `spark_driver` |
 
+A Spark cluster's first node is its master; workers and driver hosts attach to it:
+
+```yaml
+# networks/lab.yaml
+  - name: spark                 # the master: sets the cluster's version and ports
+    type: spark_master
+    vm_id: 140
+    ip: 10.1.0.40
+    settings:
+      version: "4.0"
+    proxy:
+      - {name: spark, port: 8080}   # the master's UI; worker and application UIs through it
+  - name: spark-w1              # runs executors
+    type: spark_worker
+    vm_id: 141
+    ip: 10.1.0.41
+    data_disk: {size_gb: 200, storage: local-lvm}
+    settings: {cluster: spark, cores: 8, memory: 28g}
+  - name: batch                 # runs pyspark and spark-submit, 8 applications at once
+    type: spark_driver
+    vm_id: 142
+    ip: 10.1.0.42
+    settings: {cluster: spark, max_apps: 8}
+```
+
+With more than one driver (a `driver:` block on the master counts), give each a share of the cores, or the first application takes them all: `spark.deploy.defaultCores` in the master's [application settings](#application-settings), or `spark.cores.max` in each driver's. See [roles/spark_master](../roles/spark_master/README.md).
+
 Every cluster's nodes:
 
 - are on one network: `join:` and `cluster:` name a host there, never `<network>.<host>`. Hosts on other networks use a cluster's services through `reach:` like any other host;
