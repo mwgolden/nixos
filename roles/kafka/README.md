@@ -100,7 +100,7 @@ A Kafka client connects to any broker, gets back the address every broker **adve
 | `INTERNAL` | `internal_port` | its address | `<address>:<internal_port>` | the cluster's other brokers |
 | `CONTROLLER` | `controller_port` | its address | (the quorum's voters) | the cluster's other nodes |
 
-So from another network through `reach:`, use `CLIENT` and the node's name; from home or the workstation through the router, `expose:` the `external_port` and use `<router wan_ip>:<wan_port>`. An `expose:` of any other port is refused: it would hand clients addresses that don't work from where they are.
+So from another network through `reach:`, use `CLIENT` and the node's name; from home or the workstation through the router, `expose:` the `external_port` and use `<router wan_ip>:<wan_port>`. In a cluster every broker needs its own `expose:`, on its own `wan_port`, or none does: a client is sent to every broker, and validation refuses some without the others. A client then bootstraps from any one of them. An `expose:` of any other port is refused: it would hand clients addresses that don't work from where they are.
 
 ## TLS
 

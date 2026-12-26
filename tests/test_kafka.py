@@ -306,6 +306,22 @@ class Cluster(Base):
         self.three()
         self.assertNoWarning("CONTROLLER listener")
 
+    def test_external_all_or_none(self):
+        self.pki()
+        self.three()
+        self.configs["lab"]["hosts"][-3]["expose"] = [{"port": 9095, "wan_port": 19091, "from": ["192.168.1.114"]}]
+        self.assertError("have an expose: of external_port, but kafka-2, kafka-3 don't")
+        self.configs["lab"]["hosts"][-2]["expose"] = [{"port": 9095, "wan_port": 19092, "from": ["192.168.1.114"]}]
+        self.configs["lab"]["hosts"][-1]["expose"] = [{"port": 9095, "wan_port": 19093, "from": ["192.168.1.114"]}]
+        self.assertEqual(self.errors(), [])
+        wan = self.configs["lab"]["hosts"][0]["wan_ip"]
+        external = [next(l["advertised"] for l in self.node(f"lab.kafka-{i}")["listeners"] if l["name"] == "EXTERNAL")
+                    for i in (1, 2, 3)]
+        self.assertEqual(external, [f"{wan}:19091", f"{wan}:19092", f"{wan}:19093"])
+        # One wan_port each: the router's own rules refuse a second forward of one.
+        self.configs["lab"]["hosts"][-1]["expose"][0]["wan_port"] = 19092
+        self.assertTrue(any("19092" in e for e in self.errors()), self.errors())
+
     def test_same_zone(self):
         self.configs["lab"]["network"]["dmz"] = {"bridge": "vmbr9", "cidr": "10.1.9.0/24", "gateway": "10.1.9.1"}
         self.add()

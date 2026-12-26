@@ -2375,6 +2375,16 @@ class _Checker:
                     self.error(f"host {node.get('name')} (network {net['name']})",
                                f"settings.node_id {node_id} is also {ids[node_id]}'s, in the same cluster.")
                 ids.setdefault(node_id, node.get("name"))
+            # A client is sent to every broker's advertised address: from
+            # outside, all of them or none (2.4).
+            brokers = [n for n in nodes if "broker" in (_cluster_settings(n).get("roles") or KAFKA_DEFAULTS["roles"])]
+            exposed = [n.get("name") for n in brokers if kafka_exposed(n)]
+            if exposed and len(exposed) != len(brokers):
+                missing = ", ".join(n.get("name") for n in brokers if n.get("name") not in exposed)
+                self.error(f"host {first} (network {net['name']})",
+                           f"its Kafka cluster's brokers {', '.join(exposed)} have an expose: of external_port, but "
+                           f"{missing} don't. A client outside the network is sent to every broker, and can't reach "
+                           "those: expose each broker's external_port on its own wan_port, or none.")
             if pki != "openbao":
                 self.warn(f"host {first} (network {net['name']})",
                           "the network has no OpenBao PKI, so its Kafka cluster's nodes log in to each other's "
