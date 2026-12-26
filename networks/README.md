@@ -195,7 +195,7 @@ hosts:
 
 Validation refuses a host on another network (isolated networks don't reach each other, except across a [transit gateway](#transit-networks)), an unknown host, a router, an `openbao` host (an isolated network gets what it needs from OpenBao at deploy time), `reach:` on a router, and a host ID on a home network, whose hosts reach each other already. It warns when the port isn't one the host is known to listen on (SSH, its type's port settings, its `proxy:` and `expose:` entries, and 443 and 80 for a gitea serving HTTPS), and when the router's `blocked_networks` doesn't cover the address, so the entry changes nothing.
 
-Moving a host to the DMZ is a change of `zone` and `ip`. Redeploy the network: the router goes first and gets its DMZ card and rules, then the host moves to the DMZ bridge.
+Moving a host to another network is a move of its entry, with the same `vm_id`: see [docs/MOVING-HOSTS.md](../docs/MOVING-HOSTS.md) (`scripts/move-host`, or **Move to network…** in the web UI). Moving a host to the DMZ is a change of `zone` and `ip`. Redeploy the network: the router goes first and gets its DMZ card and rules, then the host moves to the DMZ bridge.
 
 Validation warns, without stopping, about a host that is published but still on the LAN of a network with a DMZ: one with `expose:` entries, or a proxy with external routes.
 

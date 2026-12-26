@@ -165,7 +165,7 @@ It then lists the changes from 3.1 in three groups: *kept*, *changed*, *dropped*
 - [ ] **Phase 2: the playbook.** `move-host.yaml`, the lock through `nixlab_lock_also` and its check against `from`, the step 2 check, the preflight, the secrets copy of `<host>` and `<host>-users` (`host_secrets` reading another network's store), and the follow-up list. The warning in `deploy-host` (decision 6).
 - [ ] **Phase 3: the server.** `POST /api/networks/{src}/move` (preview and save), `move-host` in `runs.ACTIONS`, with `nixlab_lock_also` set to `from` as for `transit_routers`, and **move pending** in the network model.
 - [ ] **Phase 4: the UI.** The dialog, the two-file review, **Move now** with the release chain, the follow-up buttons, and the **move pending** and ghost nodes on the diagram.
-- [ ] **Phase 5: docs.** [MOVING-HOSTS.md](../MOVING-HOSTS.md) (the playbook, the UI), [ui/README.md](../../ui/README.md), [networks/README.md](../../networks/README.md), and a decision in [ARCHITECTURE.md](../ARCHITECTURE.md).
+- [x] **Phase 5: docs.** [MOVING-HOSTS.md](../MOVING-HOSTS.md) (the playbook, the UI), [ui/README.md](../../ui/README.md), [networks/README.md](../../networks/README.md), and a decision in [ARCHITECTURE.md](../ARCHITECTURE.md).
 - [ ] **Phase 6: live.** On the test pair from [test-transit](../../networks/examples/test-transit/README.md) (F6: `test` and `test2` with `test-tgw`), with VM IDs from the test range: move a webserver from `test` to `test2` and back, a runner, a host with a data disk (then check its data is still there), and a postgres host used by a jupyter's `connections:` on the other network, so its login changes between the store and `hand:` keys. Check a `reach:` across the gateway is rewritten. Interrupt one move after the switch and run again.
 
 ## 8. Tests
@@ -190,5 +190,5 @@ One commit each, pushed, in this order. Each names its story (`M1.1: …`).
 - [x] **M3.2 Runs and move pending.** `move-host` in `runs.ACTIONS` with `nixlab_lock_also`, and **move pending** in the network model (the host's VM still tagged for another network), with the ghost on the source. Tests.
 - [x] **M4.1 The dialog and the review.** **Move to network…** in the host panel, the dialog's fields and its kept, changed and dropped groups with blockers and offers, and **Review and save…** with both diffs. Headless harness check.
 - [x] **M4.2 Moving from the UI.** **Move now** with the release chain, the follow-up buttons, the **move pending** node and the ghost on the diagram, and the router deploy warning while a move is pending. *Done as:* `ui/web/src/NetworkMove.tsx` with M4.1, in one commit. Move pending is a notice in the host's panel with **Move now**, and the ghost is a notice on the source network's page, linking to the host where it now is and warning against deploying that router first; neither is drawn on the topology yet.
-- [ ] **M5.1 Docs.** Phase 5.
+- [x] **M5.1 Docs.** Phase 5.
 - [ ] **M6.1 Live.** Phase 6, on the test pair.
