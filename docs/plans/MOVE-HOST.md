@@ -10,7 +10,7 @@ This plan adds **Move to network…** to the UI. It is backed by a file change m
 
 ## Progress
 
-Not started. Waiting on the decisions in [section 6](#6-decisions). Its dependency, [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md), is done (phase 0 below).
+In progress (started 2026-12-26). Every recommendation in [section 6](#6-decisions) is taken. Its dependency, [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md), is done (phase 0 below). The work is split into the stories in [section 9](#9-stories), one commit each.
 
 Checked against the project on 2026-12-26, after the transit gateway and the new host types (k3s, Jupyter, Spark, RabbitMQ, Kafka). Clusters, service contracts, secrets per declared entry and `hand:` keys, transit `reach:` entries and the multi-network lock are now covered below. The check of how `destroy-network` treats a `moved` VM is done (3.4).
 
@@ -153,7 +153,7 @@ It then lists the changes from 3.1 in three groups: *kept*, *changed*, *dropped*
 1. **One playbook or a flag on deploy-host?** *Recommended: a new `move-host.yaml`.* It can refuse to create a VM, lock two networks and copy secrets, none of which `deploy-host` should do for an ordinary deploy. Both share `host_deploy`.
 2. **Where the file change lives.** *Recommended: a Python module (`plugins/filter/network_move.py`, next to `network_config.py`), with a thin `scripts/move-host` that edits the files on a workstation.* A terminal user then gets the same edit as the UI, not a list of instructions.
 3. **How the run knows the source network.** *Recommended: `-e from=<src>`, checked against the VM's tag.* Reading only the tag would mean locking the second network after Proxmox had already been read.
-4. **A gitea's runners, and clusters.** *Recommended: refuse at first.* Moving several hosts in one move (a gitea and its runners, or every node of a cluster) can come later, if it is ever needed. A cluster's move would also have to keep F4's one-at-a-time order and its quorum, so it is more than a loop over hosts.
+4. **A gitea's runners, and clusters.** *Recommended: refuse at first.* Moving several hosts in one move (a gitea and its runners, or every node of a cluster) can come later, if it is ever needed. A cluster's move is more than a loop over hosts: every node's address changes, and for most types the address is part of a node's identity (RabbitMQ's `rabbit@<address>` names and its data under them, Kafka's static controller voters, etcd's peer addresses under k3s). If it is ever built, a type opts in with a hook of its own, `roles/<type>/tasks/move-cluster.yml`, the same shape as `safe-to-restart.yml` and `before-destroy.yml`, and only types with one are offered. Spark, whose nodes keep nothing by address, would be first; RabbitMQ and Kafka are better rebuilt on the target and their data moved.
 5. **Follow-up deploys.** *Recommended: list them, and let the UI offer each one as a button.* Running them automatically redeploys routers in the middle of a move, which touches every host on both networks.
 6. **deploy-host on a host tagged for another network.** *Recommended: warn and continue.* This keeps the documented path working. Stopping would be safer, but it changes [MOVING-HOSTS.md](../MOVING-HOSTS.md).
 7. **Proxies.** *Recommended: refuse.* Moving one reroutes every route of both networks.
@@ -175,3 +175,20 @@ It then lists the changes from 3.1 in three groups: *kept*, *changed*, *dropped*
 - **The playbook's checks**, with a fake Proxmox config: a missing VM, a VM with the wrong tag, a name already taken on the target, target secrets that differ (in `<host>` or `<host>-users`), and missing `hand:` keys.
 - **The server:** a conflict on either file's hash, a busy network, one commit holding both files.
 - **The UI**, in the headless harness: the dialog's groups, the review, and the **move pending** node.
+
+## 9. Stories
+
+One commit each, pushed, in this order. Each names its story (`M1.1: …`).
+
+- [ ] **M1.1 Refusals and the host's own entry.** `plugins/filter/network_move.py`: `move_plan(configs, host, dst, ip, zone, gitea)` from the network files as data. The refusals in section 5 (router, openbao, `core`, proxy, transit gateway, cluster nodes, a gitea with runners, an unknown network, the same network, a DMZ the target hasn't got). The edits to the host's own entry in 3.1, as editor changes relative to the entry, each with its reason: `ip` and `zone`, `reach`, `expose`, `proxy`, `aliases`, `settings.gitea`, and the entry's own `uses:`, `uses_ignore` and service references. Tests in `tests/test_move_host.py`.
+- [ ] **M1.2 Other entries that name the host.** The other rows of 3.1: DMZ `reach:` on the source, other networks' `reach: <src>.<host>` (upstream and transit, with the gateway's tables checked), `uses:` and `uses_ignore` naming it, other hosts' service references, runners of a moving gitea as a blocker, the moved application settings file and layout entry, the `reach:` entries offered for uses that would be left unopened (ticked by default, each with an id to leave it out), the logins that change between the store and `hand:` keys, and the detected relationships listed to check by hand.
+- [ ] **M1.3 Applying it, and `scripts/move-host`.** `move_texts`: the plan applied to the files' texts through `editor.apply`, keeping comments (the entry is cut out with `item_yaml` and appended whole), and checked as a whole with every network file and the application settings. `scripts/move-host`, which writes the files on a workstation and prints the changes, with `--dry-run`. Tests for kept comments, an invalid result and a host with no VM.
+- [ ] **M2.1 `move-host.yaml`: the lock and the step 2 check.** The playbook, asserting `nixlab_lock_also` names `from`; `move_host_state(vm config, entry, from, network)` deciding move, redeploy or stop; and its tests with fake Proxmox configs (a missing VM, the wrong name, the wrong tag, already moved).
+- [ ] **M2.2 The preflight and the secrets copy.** Step 3's checks (a name already taken on the target, the source secrets readable, the target's the same or empty, `hand:` keys filled, the target's router and signer), and step 4: `<host>` and `<host>-users` copied through `host_secrets` from the other network's store. Tests for the comparisons.
+- [ ] **M2.3 The move, the follow-ups and the deploy-host warning.** Steps 5–7 through `host_deploy` and the diagrams, the follow-up list (`move_followups`) with `-e follow_ups=true`, and the warning in `deploy-host` for a host tagged for another network (decision 6).
+- [ ] **M3.1 The move endpoint.** `POST /api/networks/{src}/move/preview` and `POST /api/networks/{src}/move`: both files' hashes and the settings file's, both networks' locks, validation as a whole, one commit holding both files, the moved settings file and the layout, then a push. Tests.
+- [ ] **M3.2 Runs and move pending.** `move-host` in `runs.ACTIONS` with `nixlab_lock_also`, and **move pending** in the network model (the host's VM still tagged for another network), with the ghost on the source. Tests.
+- [ ] **M4.1 The dialog and the review.** **Move to network…** in the host panel, the dialog's fields and its kept, changed and dropped groups with blockers and offers, and **Review and save…** with both diffs. Headless harness check.
+- [ ] **M4.2 Moving from the UI.** **Move now** with the release chain, the follow-up buttons, the **move pending** node and the ghost on the diagram, and the router deploy warning while a move is pending.
+- [ ] **M5.1 Docs.** Phase 5.
+- [ ] **M6.1 Live.** Phase 6, on the test pair.
