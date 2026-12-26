@@ -71,6 +71,31 @@
     label: "{{ item.path }}"
   no_log: true
 
+# Static voters (decision 2): a running cluster's controllers can't change
+# by configuration alone, as each node's quorum state names them. Before
+# anything changes, compare the voters this node runs with now against the
+# file's, unless -e force=true (the README's reformat steps).
+- name: Look for the voters this node runs with
+  ansible.builtin.shell:
+    cmd: >-
+      f=$(systemctl cat apache-kafka 2>/dev/null | grep -o '/nix/store/[^ ]*server.properties' | head -1);
+      [ -n "$f" ] && [ -f /var/lib/kafka/logs/meta.properties ] && sed -n 's/^controller.quorum.voters *= *//p' "$f" || true
+  register: kafka_voters_before
+  changed_when: false
+
+- name: Refuse to change a running cluster's controllers
+  ansible.builtin.assert:
+    that:
+      - kafka_voters_before.stdout | trim == '' or kafka_voters_before.stdout | trim == kafka.voters | join(',')
+    fail_msg: >-
+      {{ vm.name }} runs with the controllers {{ kafka_voters_before.stdout | trim }}, and the network file
+      now gives {{ kafka.voters | join(',') }}. Kafka's static voters can't change on a running cluster: its
+      controllers keep the old set in their quorum state, and a node told another one may form a second
+      quorum. roles/kafka/README.md ("Changing the controllers") has the steps; run again with
+      -e force=true once the controllers' metadata is to be reformatted.
+    quiet: true
+  when: not (force | default(false) | bool)
+
 - name: Install the Kafka configuration
   ansible.builtin.template:
     src: kafka.nix.j2
@@ -138,7 +163,8 @@
     msg: >-
       {{ kafka_controllers_up.stdout | int }} of the cluster's {{ kafka.voter_addresses | length }}
       controllers answer, and its quorum needs more than half: the checks that need it run with
-      the next node's deploy.
+      the next node's deploy. A node added to a running cluster needs the others deployed
+      too, so their firewalls let it in: deploy-network does both.
   when: not kafka_quorum_possible
 
 - name: Check the cluster

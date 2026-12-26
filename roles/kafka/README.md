@@ -2,7 +2,7 @@
 
 A NixOS VM running [Apache Kafka](https://kafka.apache.org/) 4 in KRaft mode (no ZooKeeper): a broker and a controller in one node, with its logs on a data disk. Clients log in with SASL/SCRAM-SHA-512, over TLS where the network has an OpenBao PKI. Kafka is for logs that are kept and replayed: event streams, change data capture, and feeds for Spark.
 
-Clusters of several nodes, declared users, ACLs and topics come with the plan's later phases ([docs/plans/KAFKA.md](../../docs/plans/KAFKA.md)).
+It runs alone or as a cluster ([Clusters](#clusters)). Declared users, ACLs and topics come with the plan's later phases ([docs/plans/KAFKA.md](../../docs/plans/KAFKA.md)).
 
 ```yaml
 hosts:
@@ -48,6 +48,40 @@ Each deploy checks that the quorum has a leader, produces a message to `nixlab-v
 | `heap` | `1g` | The JVM's heap (`-Xms` and `-Xmx`). The VM needs room beside it: 4 GB for the default. |
 
 Validation refuses a node alone that isn't both a broker and a controller, a `node_id` that isn't a whole number, a heap that isn't a size, and two of its ports that are the same. It warns about `external_port` forwarded without `from:`, and about a node reached from outside its network when the network has no PKI.
+
+## Clusters
+
+More nodes join the first one with `join:`, each with its own `node_id`:
+
+```yaml
+  - name: kafka-1
+    type: kafka
+    data_disk: {size_gb: 100, storage: local-lvm}
+  - name: kafka-2
+    type: kafka
+    data_disk: {size_gb: 100, storage: local-lvm}
+    settings: {join: kafka-1, node_id: 2}
+  - name: kafka-3
+    type: kafka
+    data_disk: {size_gb: 100, storage: local-lvm}
+    settings: {join: kafka-1, node_id: 3}
+```
+
+- **Roles.** Every node is a broker and a controller unless `roles` says otherwise: `[controller]` for a node that only keeps the metadata, `[broker]` for one that only holds partitions. A cluster needs at least one of each. The controllers vote in the metadata quorum, which needs most of them: three tolerate one down, two none (validation warns about two, and about an even number).
+- **The voters** are the file's controllers (`controller.quorum.voters`), fixed for the cluster's life ([below](#changing-the-controllers)).
+- **Secrets.** The joining nodes use the first node's users.
+- **Ports.** `INTERNAL` and `CONTROLLER` are open only to the cluster's own nodes.
+- **Replication.** The defaults follow the cluster's brokers: up to 3 replicas, `min.insync.replicas` 2 from three brokers.
+- **The first deploy.** A new cluster's first nodes start before the quorum can form, so their deploys say the checks wait, and the node whose deploy completes a majority of controllers runs them. A broker that can't reach its quorum for a minute stops, and systemd starts it again 10 seconds later. Each deploy then checks that the quorum's voters are the file's controllers, and the registered brokers are among the file's. Once every broker has registered, it also checks a message out and back.
+
+### Changing the controllers
+
+With static voters, the controllers' quorum state names its members, and the cluster's metadata (its topics, users and ACLs) lives in that quorum. So the set of controllers can't change on a running cluster, and the deploy refuses a file whose controllers differ from those a node runs with. Adding or removing a broker-only node is fine. Add one with `deploy-network`, not `deploy-host`: the other nodes' firewalls let in only the cluster's nodes as they were at their own last deploy.
+
+To change the controllers anyway:
+
+- **A lab cluster whose data can go:** stop Kafka on every node (`systemctl stop apache-kafka`), delete each node's `/var/lib/kafka/logs`, change the file, and run `deploy-network -e force=true`. Every node formats again on its first start, and the cluster starts empty, with the same ID.
+- **To keep the data:** make a new cluster under another first node's name (so another cluster ID), move the data across with MirrorMaker 2 or the applications themselves, and destroy the old one.
 
 ## Listeners and the addresses Kafka hands out
 

@@ -281,6 +281,23 @@ class Cluster(Base):
         self.three()
         self.assertNoWarning("voting nodes")
 
+    def test_separate_roles(self):
+        self.add(settings={"roles": ["controller"]})
+        self.add(name="kafka-2", vm_id=956, ip="10.1.0.56", settings={"join": "kafka-1", "node_id": 2, "roles": ["broker"]})
+        self.assertEqual(self.errors(), [])
+        controller, broker = self.node("lab.kafka-1"), self.node("lab.kafka-2")
+        self.assertEqual([l["name"] for l in controller["listeners"]], ["CONTROLLER"])
+        self.assertEqual((controller["open_ports"], controller["health"]), ([], "tcp://10.1.0.55:9093"))
+        self.assertEqual([l["name"] for l in broker["listeners"]], ["CLIENT", "INTERNAL"])
+        self.assertEqual((broker["voters"], broker["health"], broker["broker_ids"]), (["1@10.1.0.55:9093"], "tcp://127.0.0.1:9092", [2]))
+        text = Template.render(self, "lab.kafka-2")
+        # A broker-only node connects to CONTROLLER, so it maps it too.
+        self.assertIn('"listener.security.protocol.map" = [ "CLIENT:SASL_PLAINTEXT" "INTERNAL:SASL_PLAINTEXT" "CONTROLLER:SASL_PLAINTEXT" ];', text)
+        self.assertIn('"listener.name.controller.plain.sasl.jaas.config" = controllerJaas;', text)
+        text = Template.render(self, "lab.kafka-1")
+        self.assertIn('"process.roles" = [ "controller" ];', text)
+        self.assertNotIn("advertised.listeners", text)
+
     def test_plain_controller_logins_without_a_pki(self):
         self.three()
         self.assertWarning("log in to each other's CONTROLLER listener with the admin's password in clear")

@@ -45,7 +45,8 @@ in
 {% endif %}
       # {{ kafka.protocol }} everywhere: SCRAM logins (PLAIN on CONTROLLER), and TLS where the
       # network has an OpenBao PKI (decision 6). Never unauthenticated.
-      "listener.security.protocol.map" = [ {% for l in kafka.listeners %}"{{ l.name }}:{{ kafka.protocol }}" {% endfor %}];
+      # CONTROLLER too on a broker-only node, which connects to it.
+      "listener.security.protocol.map" = [ {% for l in kafka.listeners %}"{{ l.name }}:{{ kafka.protocol }}" {% endfor %}{% if 'controller' not in kafka.roles %}"CONTROLLER:{{ kafka.protocol }}" {% endif %}];
       "controller.listener.names" = "CONTROLLER";
       "controller.quorum.voters" = [ {% for v in kafka.voters %}"{{ v }}" {% endfor %}];
       "sasl.enabled.mechanisms" = "SCRAM-SHA-512";
