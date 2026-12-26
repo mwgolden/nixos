@@ -559,7 +559,7 @@ class Endpoints(UiTestCase if UiTestCase else unittest.TestCase):
 
     def test_schema_describes_gitea(self):
         spec = self.client.get("/api/schema").json()["app_settings"]
-        self.assertEqual(sorted(spec), ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres", "rabbitmq", "spark_driver", "spark_master", "spark_worker"])
+        self.assertEqual(sorted(spec), ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "kafka", "ldap", "monitoring", "nats", "postgres", "rabbitmq", "spark_driver", "spark_master", "spark_worker"])
         self.assertEqual(spec["gitea"]["option"], "services.gitea.settings")
         self.assertIn("migrations", spec["gitea"]["catalogue"]["keys"])
 
@@ -677,6 +677,23 @@ class MoreTypes(unittest.TestCase):
         _, warnings = self.problems(kind, values)
         self.assertTrue(any(fragment in w for w in warnings), f"no warning containing {fragment!r} in {warnings}")
 
+    def test_kafka(self):
+        self.assertOk("kafka", {"log.retention.hours": 72, "num.partitions": 3, "auto.create.topics.enable": True,
+                                "default.replication.factor": 1, "log.cleanup.policy": "compact"})
+        self.assertError("kafka", {"listeners": "PLAINTEXT://:9092"}, "use settings.port")
+        self.assertError("kafka", {"advertised.listeners": "CLIENT://x:9092"}, "use settings.port")
+        self.assertError("kafka", {"node.id": 2}, "use settings.node_id")
+        self.assertError("kafka", {"listener.name.client.ssl.client.auth": "required"}, "can't be changed here")
+        self.assertError("kafka", {"sasl.enabled.mechanisms": "PLAIN"}, "can't be changed here")
+        self.assertError("kafka", {"super.users": "User:x"}, "can't be changed here")
+        self.assertError("kafka", {"allow.everyone.if.no.acl.found": True}, "can't be changed here")
+        self.assertError("kafka", {"controller.quorum.voters": "1@x:9093"}, "can't be changed here")
+        self.assertError("kafka", {"config.providers": "env"}, "can't be changed here")
+        self.assertError("kafka", {"log.dirs": "/tmp"}, "can't be changed here")
+        self.assertError("kafka", {"log.retention.hours": "${file:/run/credentials/apache-kafka.service/secrets.properties:admin_password}"},
+                         "config providers")
+        self.assertWarning("kafka", {"log.retention.hour": 72}, "Did you mean log.retention.hours?")
+
     def test_rabbitmq(self):
         self.assertOk("rabbitmq", {"vm_memory_high_watermark.relative": 0.6, "disk_free_limit.absolute": "2GB",
                                    "default_queue_type": "quorum", "log.console.level": "info"})
@@ -691,7 +708,7 @@ class MoreTypes(unittest.TestCase):
 
     def test_every_type_with_a_spec(self):
         kinds = sorted(k for k in nc.HOST_TYPES if nc.app_settings_spec(k))
-        self.assertEqual(kinds, ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "ldap", "monitoring", "nats", "postgres", "rabbitmq", "spark_driver", "spark_master", "spark_worker"])
+        self.assertEqual(kinds, ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "kafka", "ldap", "monitoring", "nats", "postgres", "rabbitmq", "spark_driver", "spark_master", "spark_worker"])
         for k in ("router", "openbao"):
             self.assertIsNone(nc.app_settings_spec(k))
 

@@ -18,6 +18,9 @@ Formats:
   cuttlefish   RabbitMQ's priv/schema/*.schema files, one after another:
                each {mapping, "key", ...} is a rabbitmq.conf key, with
                $name for a segment of the user's choosing. Flat (depth 1).
+  kafka-configdef  the HTML kafka.server.KafkaConfig prints: each broker
+               config's <a id="brokerconfigs_<key>"> and its Type row.
+               Flat (depth 1).
 """
 
 import json
@@ -95,8 +98,23 @@ def parse_cuttlefish(text):
     return keys
 
 
-FORMATS = {"ini-example": parse_ini_example, "pg-describe": parse_pg_describe, "cuttlefish": parse_cuttlefish}
-DEPTH = {"pg-describe": 1, "cuttlefish": 1}
+def parse_kafka_configdef(text):
+    """{key: type} from Kafka's broker config documentation: "bool" for
+    boolean, "num" for int, long, short and double, else "string"."""
+    kinds = {"boolean": "bool", "int": "num", "long": "num", "short": "num", "double": "num"}
+    keys = {}
+    for block in text.split("<li>")[1:]:
+        name = re.search(r'id="brokerconfigs_([^"]+)"', block)
+        if not name:
+            continue
+        kind = re.search(r"<th>Type:</th><td>([^<]*)</td>", block)
+        keys[name.group(1)] = kinds.get(kind.group(1).strip() if kind else "", "string")
+    return keys
+
+
+FORMATS = {"ini-example": parse_ini_example, "pg-describe": parse_pg_describe, "cuttlefish": parse_cuttlefish,
+           "kafka-configdef": parse_kafka_configdef}
+DEPTH = {"pg-describe": 1, "cuttlefish": 1, "kafka-configdef": 1}
 
 
 def main(argv):

@@ -92,6 +92,10 @@
   ansible.builtin.include_role:
     name: nixos_base
     tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop the broker: Kafka
+    # checks its configuration before it opens a listener.
+    nixos_base_app_settings_health: "{{ kafka.health.split('://')[0] }}://{{ kafka.health.split('://')[1] }}"
 
 # New secrets don't change the unit, so the switch leaves the server on the
 # old admin password.

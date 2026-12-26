@@ -1,0 +1,38 @@
+# How kafka hosts take application settings: per-host keys of
+# server.properties (flat `dotted.key = value`), kept in
+# app-settings/<network>/<host>.yaml beside the network files
+# (docs/plans/completed/APP-SETTINGS.md). Read by
+# plugins/filter/network_config.py.
+#
+# They go straight into services.apache-kafka.settings, which the module
+# writes to server.properties; each key is one entry, dots and all. The
+# role's replication and topic defaults are lib.mkDefault, so a setting
+# here wins. A value Kafka can't parse stops the broker as it starts, and
+# the deploy rolls back. The catalogue comes from the broker configs'
+# documentation the package prints (scripts/app-settings-keys kafka).
+
+option: services.apache-kafka.settings
+depth: 1
+docs: https://kafka.apache.org/documentation/#brokerconfigs
+
+reserved:
+  - {path: [process.roles], use: settings.roles}
+  - {path: [node.id], use: settings.node_id}
+  - {path: ["log.dirs"], match: '^(log\.dirs?|metadata\.log\.dir)$'}
+  - {path: ["listeners"], match: '^(advertised\.)?listeners$', use: settings.port}
+  - {path: ["listener.security.protocol.map"], match: '^listener\.'}
+  - {path: [inter.broker.listener.name], match: '^inter\.broker\.'}
+  - {path: ["controller.quorum.*"], match: '^controller\.(quorum\.|listener\.names$)'}
+  - {path: ["sasl.*"], match: '^(sasl|ssl|security)\.'}
+  - {path: [authorizer.class.name], match: '^(authorizer\.class\.name|super\.users|allow\.everyone\.if\.no\.acl\.found)$'}
+  - {path: ["config.providers*"], match: '^config\.providers'}
+  - {path: [broker.rack]}
+  - {path: [broker.id]}
+
+not_secret: []
+
+# Kafka resolves ${provider:path:key} in any value through its config
+# providers, and the role's file provider can read the secrets file.
+refuse_values:
+  pattern: "\\$\\{[A-Za-z0-9_]+:"
+  why: Kafka's config providers read files into a value written ${provider:...}, the secrets file included.
