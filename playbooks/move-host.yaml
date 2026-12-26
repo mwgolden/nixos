@@ -123,6 +123,41 @@
                       + nixlab.hosts[network ~ '.' ~ host].deploy_blocked }}"
         quiet: true
 
+    # Step 3, the preflight. The network files' checks against Proxmox
+    # (network_config, above) already refused a name taken on network
+    # (docs/MOVING-HOSTS.md, case 3); the deploy's prepare checks the
+    # secrets, hand: keys and OpenBao before it changes the VM.
+    - name: Check {{ network }}'s router answers
+      ansible.builtin.wait_for:
+        host: "{{ nixlab.networks[network].router_wan_ip }}"
+        port: 22
+        timeout: 15
+      register: move_router
+      failed_when: false
+      when: nixlab.networks[network].type == 'isolated'
+
+    - name: Require {{ network }}'s router
+      ansible.builtin.assert:
+        that:
+          - move_router is skipped or move_router.msg is not defined  # a timeout has a msg
+        fail_msg: >-
+          Nothing was changed. {{ network }}'s router ({{ nixlab.networks[network].router_id }},
+          {{ nixlab.networks[network].router_wan_ip }}) doesn't answer, and the host would have no way out
+          there. Deploy it first: ansible-playbook playbooks/deploy-host.yaml -e network={{ network }}
+          -e host={{ nixlab.networks[network].router }}
+        quiet: true
+
+    # Step 4: its secrets, from where it was to where it goes. Each set is
+    # compared first, and the run stops if the target holds other values.
+    - name: Copy its secrets to {{ network }}
+      ansible.builtin.include_tasks: tasks/move-host-secrets.yml
+      loop: "{{ nixlab.hosts[network ~ '.' ~ host] | host_move_secret_names }}"
+      loop_control:
+        loop_var: move_secrets_name
+      vars:
+        move_host_inventory: "{{ network ~ '.' ~ host }}"
+      when: move_state.state == 'move'
+
 # Step 5: the same deploy as deploy-host, which finds the VM where it was
 # (placement), moves its card and address, and writes its new tags.
 - name: Move {{ host }}

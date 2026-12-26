@@ -774,6 +774,56 @@ def move_host_state(vms, vm_id, name, source, network):
                        f"-e from={tagged[0]} if that's where it is."}
 
 
+# Types with a second set of secrets at <host>-users, made from their
+# declared entries (docs/plans/HOST-SECRETS-SHARING.md, story 2). A
+# RabbitMQ or Kafka node's is its first node's, and a move takes only a
+# lone first node, so it is the host's own.
+USERS_TYPES = ("postgres", "jupyter", "rabbitmq", "kafka")
+
+
+def move_secret_names(vm):
+    """The sets of secrets a move copies for a host: <host> for a type that
+    reads secrets of its own, and <host>-users for one with declared entries."""
+    nc = _nc()
+    names = [vm["name"]] if vm["type"] in nc.SECRET_TYPES else []
+    if vm["type"] in USERS_TYPES:
+        names.append(f"{vm['name']}-users")
+    return names
+
+
+def move_secrets(source, target, name, src, dst, src_where="", dst_where=""):
+    """Step 3 and 4 for one set of secrets: source and target the values
+    each network has under name. Returns {action, message, keys}: action
+    copy (the target has none), same, keep (only the target has some:
+    the host gets those), none (neither has any: the deploy makes them),
+    or differ (both have some, not the same: the run stops). keys are the
+    keys that differ, never the values."""
+    source, target = dict(source or {}), dict(target or {})
+    src_where = src_where or f"{src}'s {name}"
+    dst_where = dst_where or f"{dst}'s {name}"
+    if not source and not target:
+        return {"action": "none", "keys": [],
+                "message": f"{name}: neither {src} nor {dst} has any; the deploy makes what the host needs."}
+    if not target:
+        return {"action": "copy", "keys": sorted(source),
+                "message": f"{name}: copied from {src_where} to secrets/{dst}/{name}.env "
+                           f"({len(source)} key{'s' if len(source) != 1 else ''}), which the deploy imports. "
+                           f"{src_where} is kept."}
+    if not source:
+        return {"action": "keep", "keys": [],
+                "message": f"{name}: {src} has none, {dst_where} has some: the host gets those."}
+    if source == target:
+        return {"action": "same", "keys": [],
+                "message": f"{name}: {dst_where} already holds the same values; nothing to copy."}
+    keys = sorted(k for k in set(source) | set(target) if source.get(k) != target.get(k))
+    return {"action": "differ", "keys": keys,
+            "message": f"Nothing was changed. {dst_where} holds other values for {name} than {src_where} "
+                       f"(keys {', '.join(keys)}), so the moved host would get another host's credentials "
+                       f"(docs/MOVING-HOSTS.md, \"Secrets are found by name\"). If {dst}'s are left over from "
+                       f"an earlier host, remove them, then run again; to keep {dst}'s, copy them to {src} "
+                       f"first."}
+
+
 def move_host_lock_error(source, network, also, lock="network"):
     """Why the run's locks don't cover both networks, or "". also: the
     run's nixlab_lock_also. The run must hold the source network's lock
@@ -792,4 +842,5 @@ class FilterModule:
         # Ansible's filter names are global: these are host_move_*, since
         # the template move's filters have move_plan.
         return {"host_move_plan": move_plan, "host_move_suggest_ip": move_suggest_ip,
-                "host_move_state": move_host_state, "host_move_lock_error": move_host_lock_error}
+                "host_move_state": move_host_state, "host_move_lock_error": move_host_lock_error,
+                "host_move_secret_names": move_secret_names, "host_move_secrets": move_secrets}

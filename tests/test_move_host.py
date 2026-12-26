@@ -444,6 +444,63 @@ class Lock(unittest.TestCase):
         self.assertNotIn("Load and check the network files", run.stdout)
 
 
+class Secrets(unittest.TestCase):
+    def test_names(self):
+        self.assertEqual(nm.move_secret_names({"name": "web", "type": "webserver"}), [])
+        self.assertEqual(nm.move_secret_names({"name": "git", "type": "gitea"}), ["git"])
+        self.assertEqual(nm.move_secret_names({"name": "pg", "type": "postgres"}), ["pg", "pg-users"])
+        self.assertEqual(nm.move_secret_names({"name": "mq", "type": "rabbitmq"}), ["mq", "mq-users"])
+
+    def decide(self, source, target):
+        return nm.move_secrets(source, target, "pg", "lab", "home")
+
+    def test_copy_when_the_target_has_none(self):
+        found = self.decide({"A": "1"}, {})
+        self.assertEqual((found["action"], found["keys"]), ("copy", ["A"]))
+        self.assertIn("secrets/home/pg.env", found["message"])
+
+    def test_same(self):
+        self.assertEqual(self.decide({"A": "1"}, {"A": "1"})["action"], "same")
+
+    def test_differ_names_keys_never_values(self):
+        found = self.decide({"A": "secret1", "B": "x"}, {"A": "secret2", "B": "x", "C": "y"})
+        self.assertEqual((found["action"], found["keys"]), ("differ", ["A", "C"]))
+        self.assertNotIn("secret", found["message"].replace("Secrets are", ""))
+        self.assertIn("Nothing was changed", found["message"])
+
+    def test_only_the_target_or_neither(self):
+        self.assertEqual(self.decide({}, {"A": "1"})["action"], "keep")
+        self.assertEqual(self.decide({}, {})["action"], "none")
+
+
+class SecretsTasks(unittest.TestCase):
+    """playbooks/tasks/move-host-secrets.yml reads both sides without making
+    anything, and never writes the source."""
+
+    def setUp(self):
+        self.tasks = yaml.safe_load((ROOT / "playbooks" / "tasks" / "move-host-secrets.yml").read_text())
+
+    def test_reads_make_nothing(self):
+        reads = [t for t in self.tasks if t.get("ansible.builtin.include_role", {}).get("name") == "host_secrets"]
+        self.assertEqual(len(reads), 2)
+        for t in reads:
+            self.assertEqual(t["vars"]["host_secrets_spec"], {})
+            self.assertFalse(t["vars"]["host_secrets_required"])
+
+    def test_writes_only_the_target_and_never_over_a_file(self):
+        copy_block = next(t for t in self.tasks if "block" in t)
+        writes = [t for t in copy_block["block"] if "ansible.builtin.copy" in t]
+        self.assertEqual(len(writes), 1)
+        self.assertIn("secrets/{{ network }}/", writes[0]["ansible.builtin.copy"]["dest"])
+        self.assertFalse(writes[0]["ansible.builtin.copy"]["force"])
+        self.assertTrue(writes[0]["no_log"])
+
+    def test_the_playbook_copies_only_for_a_move(self):
+        plays = yaml.safe_load((ROOT / "playbooks" / "move-host.yaml").read_text())
+        task = next(t for t in plays[0]["tasks"] if t.get("ansible.builtin.include_tasks") == "tasks/move-host-secrets.yml")
+        self.assertEqual(task["when"], "move_state.state == 'move'")
+
+
 class SuggestIp(unittest.TestCase):
     def test_first_free_outside_dhcp(self):
         cfg = configs()
