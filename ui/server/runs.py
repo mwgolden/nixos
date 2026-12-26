@@ -86,6 +86,12 @@ ACTIONS = {
                         "transit_routers": "transit_routers"}, "network"),
     "deploy-host": ("playbooks/deploy-host.yaml", ("network", "host"),
                     {"restart": "proxmox_vm_restart"}, "network"),
+    # A host's VM moved to the network its entry is now in (docs/plans/
+    # MOVE-HOST.md, 3.2): from is the network it leaves, whose lock the run
+    # takes too (nixlab_lock_also). follow_ups redeploys what the move
+    # touched afterwards (step 7).
+    "move-host": ("playbooks/move-host.yaml", ("network", "host", "from"),
+                  {"restart": "proxmox_vm_restart", "follow_ups": "follow_ups"}, "network"),
     "destroy-host": ("playbooks/destroy-host.yaml", ("network", "host", "confirm"), {}, "network"),
     "destroy-network": ("playbooks/destroy-network.yaml", ("network", "confirm"),
                         {"remove_bridge": "remove_bridge"}, "network"),
@@ -319,7 +325,7 @@ class Runs:
         return tool.from_iso_problem(str(path), {"name": name, "rev": pin.get("rev"), "narHash": pin.get("narHash")})
 
     def check(self, action, network=None, host=None, confirm=None, options=None, files=None, template=None,
-              snapshot=None, iso=None):
+              snapshot=None, iso=None, source=None):
         """The extra vars for a run, after checking its arguments against
         the files it will read (files_for)."""
         if action not in self.actions:
@@ -336,6 +342,15 @@ class Runs:
             if host not in hosts:
                 raise RunError(f"There is no host '{host or ''}' in {nets.label(network)}.")
             extra["host"] = host
+        if "from" in needs:
+            if not source or not NAME_RE.match(source) or source not in nets.names():
+                raise RunError(f"There is no network '{source or ''}' for the host to come from.")
+            if source == network:
+                raise RunError(f"{host} is already on {network}: a move needs the network it comes from.")
+            extra["from"] = source
+            extra["nixlab_lock_also"] = source
+        elif source is not None:
+            raise RunError(f"{action} isn't a move.")
         if "snapshot" in needs or "rollback-snapshot" in needs:
             if not isinstance(snapshot, str) or not SNAPSHOT_RE.match(snapshot):
                 raise RunError(f"'{snapshot or ''}' isn't a move snapshot's name (nixlab-pre-...).")
@@ -426,7 +441,7 @@ class Runs:
         return playbook, extra, flags
 
     def start(self, action, network=None, host=None, confirm=None, options=None, user=None, then=None,
-              template=None, snapshot=None, iso=None):
+              template=None, snapshot=None, iso=None, source=None):
         """then: (what, fn) to do once the run succeeds, such as deleting the
         network file after a destroy. what is recorded on the run; fn's
         result (a message) or its error is added when it's done. Lost if
@@ -434,16 +449,18 @@ class Runs:
         if action not in self.actions:
             raise RunError(f"Unknown action '{action}'.")
         files = self.files_for(action)
-        playbook, extra, flags = self.check(action, network, host, confirm, options, files, template, snapshot, iso)
+        playbook, extra, flags = self.check(action, network, host, confirm, options, files, template, snapshot, iso,
+                                            source)
         if files and "release" in (files.get("record") or {}):
             # Pinned explicitly: it wins over releases/selected, which may change during the run.
             extra["network_config_dir"] = str(files["dir"])
         kind = self.actions[action][3]
         with self.mutex:
             if kind:
-                busy = self.locks.busy(kind, network)
-                if busy:
-                    raise RunError(busy, 409)
+                for name in [network] + [n for n in extra.get("nixlab_lock_also", "").split(",") if n]:
+                    busy = self.locks.busy(kind, name)
+                    if busy:
+                        raise RunError(busy, 409)
             started = datetime.datetime.now()
             run_id = f"{started:%Y%m%d-%H%M%S}-{action}-{secrets.token_hex(3)}"
             path = self.dir / run_id
@@ -456,6 +473,7 @@ class Runs:
                 shown = ["ansible-playbook"] + command[1:]
             run = {
                 "id": run_id, "action": action, "playbook": playbook, "network": network, "host": host,
+                **({"from": source} if source else {}),
                 **({"template": template} if template else {}),
                 **({"snapshot": snapshot} if snapshot else {}),
                 **({"iso": iso} if iso else {}),

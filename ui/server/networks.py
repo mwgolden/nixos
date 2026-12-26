@@ -106,6 +106,14 @@ def selected_dir(root, environ=os.environ):
     return selected if selected.exists() else networks_dir(root, environ)
 
 
+def _move_from(tags, network):
+    """The network a host's VM is tagged for while its entry is on
+    network, or None: tags are its net- tags."""
+    if not tags or network in tags:
+        return None
+    return tags[0]
+
+
 class Networks:
     """The network files in <root>/networks, and the checks on them."""
 
@@ -548,6 +556,10 @@ class Networks:
         status = {(v["vmid"], v.get("name")): v.get("status") for v in vms or []}
         runs = {(v["vmid"], v.get("name")): next((t[len("tpl-"):] for t in re.split(r"[;, ]+", str(v.get("tags") or ""))
                                                   if t.startswith("tpl-")), None) for v in vms or []}
+        # The networks each VM is tagged for, for a move between the commit
+        # and the run (docs/plans/MOVE-HOST.md, 3.4).
+        tagged = {(v["vmid"], v.get("name")): [t[len("net-"):] for t in re.split(r"[;, ]+", str(v.get("tags") or ""))
+                                               if t.startswith("net-")] for v in vms or []}
         loaded = self.vars.loaded.get("templates") or {}
         declared = loaded.get("templates") if isinstance(loaded.get("templates"), dict) else {}
 
@@ -571,10 +583,20 @@ class Networks:
                 "release": release(wanted),
                 "runs": runs.get((host["vm_id"], host["name"])) if known else None,
                 "runs_release": release(runs.get((host["vm_id"], host["name"]))) if known else None,
+                # Move pending: its VM is still tagged for the network it
+                # comes from; move-host moves it. None when it isn't.
+                "move_from": _move_from(tagged.get((host["vm_id"], host["name"])), name) if known else None,
             })
         mine = {h["id"] for h in hosts}
+        # Ghosts: VMs still tagged for this network whose entry has moved to
+        # another network's file.
+        moved_out = []
+        for other in inventory["hosts"].values():
+            if other["network"]["name"] != name and name in (tagged.get((other["vm_id"], other["name"])) or []):
+                moved_out.append({"id": other["id"], "name": other["name"], "vm_id": other["vm_id"],
+                                  "to": other["network"]["name"]})
         relations = self.nc.host_relations(inventory)
-        return {"name": name, "deployed_known": known, "model": model, "hosts": hosts,
+        return {"name": name, "deployed_known": known, "model": model, "hosts": hosts, "moved_out": moved_out,
                 "relations": [e for e in relations if e["from"] in mine or e["to"] in mine],
                 "suggestions": [f for f in self.nc.host_relations_suggested(inventory, relations) if f["from"] in mine]}
 

@@ -103,7 +103,7 @@ def move_texts(networks, host, dst, ip=None, zone="lan", gitea=None, declined=()
     """What moving host (a host ID) to dst does to the files: {plan,
     texts: {network: (old, new)}, app_settings: {from, to, text} or None,
     layout: {network, old, new (None: delete it)} or None, message, valid,
-    errors, warnings}. ip defaults to a free address. Nothing is written.
+    errors, warnings, followups: what to redeploy after the run}. ip defaults to a free address. Nothing is written.
     texts is empty when the move is refused."""
     nm = _module(networks)
     texts = _texts(networks)
@@ -115,7 +115,7 @@ def move_texts(networks, host, dst, ip=None, zone="lan", gitea=None, declined=()
         plan = nm.move_plan(configs, host, dst, ip, zone, gitea, declined)
     except nm.MoveError as err:
         raise MoveError(str(err)) from err
-    out = {"plan": plan, "texts": {}, "app_settings": None, "layout": None, "message": None,
+    out = {"plan": plan, "texts": {}, "app_settings": None, "layout": None, "message": None, "followups": [],
            "valid": False, "errors": [], "warnings": []}
     if plan["refused"]:
         return out
@@ -147,6 +147,12 @@ def move_texts(networks, host, dst, ip=None, zone="lan", gitea=None, declined=()
     out["warnings"] = warnings
     out["valid"] = not out["errors"] and not plan["blockers"]
     out["message"] = move_message(plan, out)
+    # What to redeploy afterwards (step 7), as the run lists it.
+    try:
+        after = networks.nc.network_config_inventory(nm.moved_configs(configs, plan))
+        out["followups"] = nm.move_followups(after, plan["new_id"], src)
+    except Exception:  # the result has problems; the checks above say which
+        out["followups"] = []
     return out
 
 

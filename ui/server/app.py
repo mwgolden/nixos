@@ -12,10 +12,10 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import editor
+from . import editor, move
 from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role, step_up_needed
 from .locks import Locks
-from .networks import InvalidNetworks, LiveSettings, Networks, selected_dir
+from .networks import NAME_RE, InvalidNetworks, LiveSettings, Networks, selected_dir
 from .openbao import OpenBaoHealth, UnsealError
 from .backup import Backup
 from .remote import RemoteError, Remotes
@@ -131,6 +131,19 @@ class SaveRequest(BaseModel):
     app_settings: dict[str, AppSettingsSave] = {}
 
 
+class MoveRequest(BaseModel):
+    """A host's move to another network (docs/plans/MOVE-HOST.md, section 4)."""
+    host: str
+    network: str
+    ip: str | None = None
+    zone: str = "lan"
+    gitea: str | None = None
+    declined: list[str] = []
+    # For the save: the preview's hashes of every file it changes, by path
+    # under the networks folder ("" for a file that doesn't exist yet).
+    hashes: dict[str, str] = {}
+
+
 class SignRequest(BaseModel):
     instance: str
     user: str
@@ -156,6 +169,7 @@ class RunRequest(BaseModel):
     iso: str | None = None  # iso-upload, and template-build from an ISO in build/
     options: dict[str, bool | int] = {}
     code: str = ""  # a fresh TOTP code, for actions that ask again
+    source: str | None = None  # move-host: the network the host comes from
 
 
 class WebFiles(StaticFiles):
@@ -661,6 +675,100 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 result["push_error"] = repo.push()
         return result
 
+    # Moving a host to another network (docs/plans/MOVE-HOST.md, section 4):
+    # both files, the host's application settings and its diagram position
+    # in one commit. The run (move-host) is started on its own, afterwards.
+
+    def move_result(src, request):
+        require_name(src)
+        require_name(request.network)
+        if not NAME_RE.match(request.host or ""):
+            raise HTTPException(400, f"'{request.host}' isn't a host name.")
+        if networks.read_text(src) is None:
+            raise HTTPException(404, f"There is no {networks.label(src)}.")
+        try:
+            return move.move_texts(networks, f"{src}.{request.host}", request.network, request.ip,
+                                   request.zone, request.gitea, request.declined)
+        except move.MoveError as err:
+            raise HTTPException(409, str(err)) from None
+
+    def move_files(result):
+        """{path under the networks folder: (text on disk or None, text after)}."""
+        files = {f"{n}.yaml": (old, new) for n, (old, new) in result["texts"].items()}
+        app = result["app_settings"]
+        if app:
+            folder = networks.nc.APP_SETTINGS_DIR
+            files[f"{folder}/{app['from']}"] = (app["text"], None)
+            target = networks.dir / folder / app["to"]
+            files[f"{folder}/{app['to']}"] = (target.read_text() if target.is_file() else None, app["text"])
+        layout = result["layout"]
+        if layout:
+            files[f"{layout['network']}.layout.json"] = (layout["old"], layout["new"])
+        return files
+
+    def move_vm(plan):
+        """What Proxmox says of the host's VM: {available, exists, networks}.
+        Without a VM the move is only a change to the files (no Move now)."""
+        state = proxmox.vms()
+        if not state["available"]:
+            return {"available": False, "exists": None, "networks": [], "error": state["error"]}
+        _, entry = next(((i, h) for i, h in enumerate((editor.data(networks.read_text(plan["src"])) or {})
+                                                        .get("hosts") or [])
+                         if isinstance(h, dict) and h.get("name") == plan["name"]), (None, {}))
+        vm = next((v for v in state["vms"] if int(v["vmid"]) == int(entry.get("vm_id") or -1)), None)
+        tags = [t for t in re.split(r"[;, ]+", (vm or {}).get("tags") or "") if t]
+        return {"available": True, "exists": vm is not None and vm.get("name") == plan["name"],
+                "networks": [t[4:] for t in tags if t.startswith("net-")], "error": None}
+
+    @api.post("/api/networks/{src}/move/preview")
+    def move_preview(src: str, request: MoveRequest):
+        """What moving a host to another network changes, with each file's
+        diff and hash, and its checks as a whole. Nothing is written."""
+        result = move_result(src, request)
+        files = move_files(result)
+        plan = result["plan"]
+        return {"plan": plan, "valid": result["valid"], "errors": result["errors"], "warnings": result["warnings"],
+                "message": result["message"], "followups": result["followups"],
+                "files": {path: {"diff": editor.diff(old or "", new or "", path, path) if path.endswith(".yaml") else "",
+                                 "deleted": new is None, "created": old is None}
+                          for path, (old, new) in files.items()},
+                "hashes": {path: editor.text_hash(old) if old is not None else "" for path, (old, _) in files.items()},
+                "vm": move_vm(plan) if not plan["refused"] else None,
+                "busy": [b for b in (locks.busy("network", n) for n in sorted({src, request.network})) if b]}
+
+    @api.post("/api/networks/{src}/move")
+    def move_save(src: str, request: MoveRequest, raw: Request):
+        """Saves a move made with move/preview: refused if any file it
+        changes differs from the preview's, if either network is busy, or
+        if the result has problems. One commit, then a push."""
+        result = move_result(src, request)
+        plan = result["plan"]
+        if plan["refused"]:
+            return JSONResponse({"detail": "The move is refused.", "errors": plan["refused"]}, status_code=422)
+        files = move_files(result)
+        for path, (old, _) in files.items():
+            if request.hashes.get(path) != (editor.text_hash(old) if old is not None else ""):
+                return JSONResponse({"detail": f"{path} changed since the move was previewed. "
+                                               "Preview it again."}, status_code=409)
+        for name in sorted({src, request.network}):
+            busy = locks.busy("network", name)
+            if busy:
+                return JSONResponse({"detail": f"Not saved while a run uses {name}. {busy}"}, status_code=409)
+        if not result["valid"]:
+            return JSONResponse({"detail": "Not saved: the move is blocked, or the files would have problems.",
+                                 "errors": plan["blockers"] + result["errors"]}, status_code=422)
+        paths = move.write(networks, result)
+        out = {"plan": plan, "paths": paths, "commit": None, "commit_error": None, "push_error": None}
+        repo = Repo(networks.dir)
+        if repo.why_not() is None:
+            try:
+                out["commit"] = repo.commit_files(paths, result["message"], author=who(raw)[1])
+            except GitError as err:
+                out["commit_error"] = f"Saved, but not committed: {err}"
+            if out["commit"]:
+                out["push_error"] = repo.push()
+        return out
+
     @api.get("/api/networks/{name}/history")
     def history(name: str):
         """The network file's newest commits, each with the hosts it added,
@@ -976,7 +1084,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                     raise RunError(problem, 409)
             return runs.start(request.action, request.network, request.host, request.confirm, request.options,
                               user=session["user"], template=request.template, snapshot=request.snapshot,
-                              iso=request.iso)
+                              iso=request.iso, source=request.source)
         except RunError as err:
             return run_error(err)
 
