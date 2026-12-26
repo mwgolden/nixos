@@ -172,6 +172,13 @@ hosts:
       web_mqtt: {port: 0}
       auth: ldap
       ldap: {host: ldap, management_group: mq-admins}
+  - name: kafka
+    type: kafka
+    vm_id: 9920
+    ip: 10.99.0.28
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
   - name: spark-driver
     type: spark_driver
     vm_id: 9918

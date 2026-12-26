@@ -6,7 +6,11 @@ It sits beside `nats` and `rabbitmq` ([RABBITMQ.md](RABBITMQ.md)). Kafka is for 
 
 ## Progress
 
-Not started. Each story is committed and pushed on its own.
+Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
+
+Settled while building:
+  - **The cluster ID** (1.1): `kafka_cluster_id` is a UUID 5 (the DNS namespace) of `<network>.<first node>`, in Kafka's URL-safe base64 without padding. Kafka's own IDs never start with `-`, which its tools would read as a flag, so such a name is hashed again with a counter.
+  - **Single-node rules** (1.1): a node alone must be both a broker and a controller (phase 2's `join:` lets a node be one). The `EXTERNAL` listener's port counts among the node's ports only when an `expose:` forwards it.
 
 - [ ] Phase 1: one node
 - [ ] Phase 2: clusters

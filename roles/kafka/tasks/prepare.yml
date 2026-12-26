@@ -1,0 +1,43 @@
+# Checks the Kafka host's secrets before anything changes. Runs on
+# localhost from roles/host_deploy. Facts it sets land on the VM's
+# inventory entry, where configure.yml and verify.yml use them.
+
+# From secrets/<network>/<host>.env, or the network's OpenBao host; see
+# roles/host_secrets. The first deploy makes them.
+- name: Read Kafka's secrets
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ vm.name }}"
+    host_secrets_missing_hint: "Copy roles/kafka/env.example there, or leave it out and the deploy makes them."
+
+- name: Note Kafka's secrets
+  ansible.builtin.set_fact:
+    kafka_admin_password: "{{ dotenv_values.KAFKA_ADMIN_PASSWORD | default('') }}"
+    kafka_user: "{{ dotenv_values.KAFKA_USER | default('') }}"
+    kafka_password: "{{ dotenv_values.KAFKA_PASSWORD | default('') }}"
+  no_log: true
+
+# The user name goes into SCRAM credentials and ACLs; the passwords into a
+# properties file, so no line breaks.
+- name: Check Kafka's secrets
+  ansible.builtin.assert:
+    that:
+      - kafka_user is match('^[A-Za-z0-9_-]+$')
+      - kafka_user != 'admin'
+      - kafka_admin_password is match('^[^\n\r]{12,}$')
+      - kafka_password is match('^[^\n\r]{12,}$')
+    fail_msg: >-
+      In {{ host_secrets_where }}: KAFKA_USER must be letters, digits, '_'
+      and '-', and not admin; the passwords at least 12 characters, on one
+      line. roles/kafka/env.example shows them.
+    quiet: true
+  no_log: true
+
+# The type is being built (docs/plans/NEW-ROLES-DEVELOPMENT.md, M9): its
+# network-file side is done, its VM side isn't yet.
+- name: Refuse to deploy until the role is finished
+  ansible.builtin.fail:
+    msg: >-
+      kafka hosts can be planned in network files, but the role that
+      deploys them isn't finished yet (docs/plans/KAFKA.md, story 1.2).

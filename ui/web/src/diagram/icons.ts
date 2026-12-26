@@ -83,6 +83,8 @@ export const TYPE_ICONS: Record<string, Icon> = {
   spark_driver: g("M6 2.5v3 M6 8.5v3 M1.5 7h3 M7.5 7h3 M3 4l1.8 1.8 M3 10l1.8-1.8 M9 4 7.2 5.8 M9.5 11.5h5 M12.5 9.5l2 2-2 2"),
   // A rabbit's head, as RabbitMQ is drawn: two tall ears over a block.
   rabbitmq: g("M3 14V7.5h10V14z M4.5 7.5V2h2v5.5 M9.5 7.5V2h2v5.5 M10 11h1"),
+  // A log: stacked records, the newest one being appended.
+  kafka: g("M2.5 3h11 M2.5 6.5h11 M2.5 10h7 M11.5 10h2 M2.5 13.5h4"),
   // A hub with spokes: routes between attached networks.
   transit_gateway: g("M8 6.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5z M8 2v4.25 M8 9.75V14 M2.5 4.5l4 2.5 M13.5 4.5l-4 2.5 M2.5 11.5l4-2.5 M13.5 11.5l-4-2.5"),
 };

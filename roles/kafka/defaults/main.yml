@@ -1,0 +1,15 @@
+# Defaults for kafka hosts (docs/plans/KAFKA.md). The schema,
+# networks/schema/kafka.json, describes each setting.
+
+kafka_settings_defaults:
+  roles: [broker, controller]
+  node_id: 1
+  port: 9092
+  external_port: 9095
+  internal_port: 9091
+  controller_port: 9093
+  heap: 1g
+
+kafka_settings: "{{ kafka_settings_defaults | combine(vm.settings, recursive=true) }}"
+
+data_disk_device: "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_kafka-data"

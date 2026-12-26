@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/kafka",
+  "title": "settings: of a kafka host",
+  "description": "An Apache Kafka node in KRaft mode, a broker, a controller or both, with its logs on a data disk. Clients log in with SASL/SCRAM, over TLS where the network has an OpenBao PKI. Defaults are in roles/kafka/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "roles": {
+      "type": "array",
+      "description": "What the node is: a broker (holds partitions, serves clients), a controller (keeps the cluster's metadata), or both. A node alone must be both.",
+      "items": {"type": "string", "enum": ["broker", "controller"]},
+      "minItems": 1,
+      "uniqueItems": true,
+      "default": ["broker", "controller"],
+      "x-advanced": true
+    },
+    "node_id": {
+      "type": "integer",
+      "description": "The node's ID, unique in its cluster. It must never change: Kafka keeps it in the node's logs.",
+      "minimum": 0,
+      "default": 1
+    },
+    "port": {
+      "type": "integer",
+      "description": "The CLIENT listener, for the network and reach: entries: SASL_SSL with the network's PKI, SASL_PLAINTEXT without.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 9092
+    },
+    "external_port": {
+      "type": "integer",
+      "description": "The EXTERNAL listener, run only when an expose: forwards this port: it advertises the router's address, so clients outside the network can follow it.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 9095
+    },
+    "internal_port": {
+      "type": "integer",
+      "description": "The INTERNAL listener, between a cluster's brokers.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 9091,
+      "x-advanced": true
+    },
+    "controller_port": {
+      "type": "integer",
+      "description": "The CONTROLLER listener, for the cluster's metadata quorum.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 9093,
+      "x-advanced": true
+    },
+    "heap": {
+      "type": "string",
+      "description": "The JVM's heap (-Xms and -Xmx), such as 512m or 2g.",
+      "pattern": "^[1-9][0-9]*[mMgG]$",
+      "default": "1g"
+    }
+  },
+  "additionalProperties": false
+}

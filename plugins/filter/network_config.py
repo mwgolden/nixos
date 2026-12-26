@@ -20,7 +20,7 @@ NETWORK_TYPES = ("home", "isolated", "transit")
 # The one host of a transit network (docs/plans/completed/TRANSIT-GATEWAY.md).
 TRANSIT_GATEWAY = "transit_gateway"
 HOST_TYPES = ("webserver", "postgres", "gitea", "garage", "router", "proxy", "ldap", "nats", "openbao", "monitoring", "workstation", "gitea_runner", "transit_gateway",
-              "k3s_server", "k3s_agent", "jupyter", "spark_master", "spark_worker", "spark_driver", "rabbitmq")
+              "k3s_server", "k3s_agent", "jupyter", "spark_master", "spark_worker", "spark_driver", "rabbitmq", "kafka")
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 # Hosts on a home network are named under this, directly: <name>.home.arpa
 # (and <alias>.home.arpa), so the home router's DNS needs only one record
@@ -175,7 +175,7 @@ _SCHEMAS = {}
 
 # Host types whose data lives on a second disk, which they must have.
 DATA_DISK_TYPES = ("postgres", "gitea", "garage", "nats", "openbao", "monitoring", "k3s_server", "k3s_agent",
-                   "jupyter", "spark_worker", "rabbitmq")
+                   "jupyter", "spark_worker", "rabbitmq", "kafka")
 
 
 def settings_schema(kind):
@@ -2294,6 +2294,68 @@ class _Checker:
                 self.warn(where, f"{at} is an administrator: it can change every user, vhost and permission, "
                                  "which the next deploy then puts back. The role's admin login is there already.")
 
+    def check_kafka(self, net, hosts):
+        """kafka hosts (docs/plans/KAFKA.md, 1.1): roles, node_id, heap,
+        ports that differ, and forwards of only the EXTERNAL listener, which
+        is the one that advertises the router's address."""
+        own = self.hosts_by_network.get(net["name"], [])
+        pki = _resolve_security(net["name"], net["security"],
+                                next((h.get("name") for h in own if h.get("type") == "openbao"), None))["pki"]["provider"]
+        for host in hosts:
+            if host.get("type") != "kafka":
+                continue
+            where = f"host {host.get('name')} (network {net['name']})"
+            settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+            roles = settings.get("roles", KAFKA_DEFAULTS["roles"])
+            if not isinstance(roles, list) or not roles or any(r not in KAFKA_ROLES for r in roles) \
+                    or len(set(roles)) != len(roles):
+                self.error(where, "settings.roles must list broker, controller or both, each once.")
+            elif "controller" not in roles or "broker" not in roles:
+                # One node is its own cluster: it needs both (phase 2 adds
+                # nodes that are one or the other).
+                missing = "controller" if "controller" not in roles else "broker"
+                self.error(where, f"settings.roles has no {missing}, and a node alone must be both: its cluster "
+                                  f"would have no {missing}.")
+            node_id = settings.get("node_id", KAFKA_DEFAULTS["node_id"])
+            if isinstance(node_id, bool) or not isinstance(node_id, int) or not 0 <= node_id <= KAFKA_MAX_NODE_ID:
+                self.error(where, f"settings.node_id must be a whole number from 0 to {KAFKA_MAX_NODE_ID}.")
+            heap = settings.get("heap", KAFKA_DEFAULTS["heap"])
+            if not isinstance(heap, str) or not KAFKA_HEAP_RE.match(heap):
+                self.error(where, f"settings.heap must be a size such as 512m or 1g, not {heap!r}.")
+            exposed = kafka_exposed(host)
+            ports = kafka_ports(host, exposed)
+            seen = {}
+            for what, port in ports:
+                if port is None or not 1 <= port <= 65535:
+                    self.error(where, f"settings.{what} must be a port from 1 to 65535.")
+                    continue
+                if port in seen:
+                    self.error(where, f"settings.{what} is {port}, the same as settings.{seen[port]}.")
+                seen.setdefault(port, what)
+            named = dict(kafka_ports(host, True))
+            for entry in host.get("expose") or []:
+                if not isinstance(entry, dict):
+                    continue
+                port = _int(entry.get("port"))
+                other = next((w for w in ("port", "internal_port", "controller_port") if named.get(w) == port), None)
+                if other:
+                    self.error(where, f"expose entry {entry.get('name') or port} forwards settings.{other} ({port}), "
+                                      "but Kafka hands clients the addresses its listeners advertise, and only "
+                                      f"external_port ({named['external_port']}) advertises the router's. "
+                                      "Forward external_port instead.")
+                elif port == named["external_port"] and not entry.get("from"):
+                    self.warn(where, f"external_port {port} is forwarded without from:, so anything that reaches the "
+                                     "router can try its logins. Limit it to the addresses that need it.")
+            if pki != "openbao":
+                hid = host_id(net["name"], host.get("name"))
+                reached = exposed or any(isinstance(e, dict) and e.get("host") == hid
+                                         for others in self.hosts_by_network.values() for o in others
+                                         for e in (o.get("reach") or []))
+                if reached:
+                    self.warn(where, "the network has no OpenBao PKI, so its listeners are SASL_PLAINTEXT, and it's "
+                                     "reached from outside the network: SCRAM keeps passwords off the wire, but "
+                                     "messages cross it in clear.")
+
     def check_spark_s3(self, where, s3):
         """A master's s3: (docs/plans/SPARK.md, 3.1): a host that offers s3
         (check_services checks that), or an endpoint; and a bucket."""
@@ -2994,6 +3056,7 @@ class _Checker:
             self.check_jupyter(net, self.hosts_by_network.get(net["name"], []))
             self.check_spark(net, self.hosts_by_network.get(net["name"], []))
             self.check_rabbitmq(net, self.hosts_by_network.get(net["name"], []))
+            self.check_kafka(net, self.hosts_by_network.get(net["name"], []))
             self.check_services(net, self.hosts_by_network.get(net["name"], []))
         for net, where, label, target in self.pending_reach:
             hosts = {h.get("name"): h for h in self.hosts_by_network.get(net["name"], [])}
@@ -4188,7 +4251,7 @@ def _candidate(inventory, ip, bridge, delay, timeout):
 # prepare.yml), so they use their network's secrets store. openbao makes
 # its own; gitea_runner reads its gitea's, which its runner edge covers.
 SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "workstation", "k3s_server", "jupyter",
-                "spark_master", "spark_driver", "rabbitmq")
+                "spark_master", "spark_driver", "rabbitmq", "kafka")
 # Edges in host_relations whose target must be up before the host that
 # uses it is deployed. The rest (a proxy's backends, monitoring targets)
 # only describe traffic: either side can be deployed first.
@@ -4501,6 +4564,54 @@ def rabbitmq_ports(host, pki_provider, plugins=()):
             if value and (key == "port" or pki_provider == "openbao"):
                 ports.append((f"{name}.{key}", value))
     return ports + [("epmd", RABBITMQ_EPMD_PORT), ("distribution", RABBITMQ_DIST_PORT)]
+
+
+# Kafka (docs/plans/KAFKA.md), in KRaft mode: each node a broker, a
+# controller or both. CLIENT on port (SASL_SSL with an OpenBao PKI, else
+# SASL_PLAINTEXT), EXTERNAL on external_port only with an expose: of it
+# (advertising the router's address), INTERNAL between brokers and
+# CONTROLLER for the quorum.
+KAFKA_ROLES = ("broker", "controller")
+KAFKA_DEFAULTS = {"roles": ["broker", "controller"], "node_id": 1, "port": 9092, "external_port": 9095,
+                  "internal_port": 9091, "controller_port": 9093, "heap": "1g"}
+KAFKA_PORT_KEYS = ("port", "external_port", "internal_port", "controller_port")
+# Kafka's node.id is an int; this keeps it well inside.
+KAFKA_MAX_NODE_ID = 2147483647
+KAFKA_HEAP_RE = re.compile(r"^[1-9][0-9]*[mMgG]$")
+
+
+def kafka_exposed(host):
+    """Whether a kafka host has an expose: of its external_port: only then
+    does it run the EXTERNAL listener."""
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    external = _int(settings.get("external_port", KAFKA_DEFAULTS["external_port"]))
+    return any(isinstance(e, dict) and _int(e.get("port")) == external for e in host.get("expose") or [])
+
+
+def kafka_ports(host, exposed=None):
+    """A Kafka node's listening ports, as [(setting, port)]: its client,
+    internal and controller listeners, and external_port when it's
+    exposed (exposed None: work it out)."""
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    exposed = kafka_exposed(host) if exposed is None else exposed
+    return [(key, _int(settings.get(key, KAFKA_DEFAULTS[key]))) for key in KAFKA_PORT_KEYS
+            if key != "external_port" or exposed]
+
+
+def kafka_cluster_id(network, first):
+    """A Kafka cluster's ID (docs/plans/KAFKA.md, decision 3): a name-based
+    UUID of <network>.<first node>, as Kafka writes one (URL-safe base64 of
+    its 16 bytes, no padding). Stable without a store, the same on every
+    node. Kafka's own never start with '-', which its tools would read as a
+    flag, so such a name is hashed again with a counter."""
+    import base64
+    import uuid
+    for attempt in range(100):
+        name = f"{network}.{first}" + (f"#{attempt}" if attempt else "")
+        text = base64.urlsafe_b64encode(uuid.uuid5(uuid.NAMESPACE_DNS, name).bytes).decode().rstrip("=")
+        if not text.startswith("-"):
+            return text
+    raise ValueError(f"no Kafka cluster ID for {network}.{first}")
 
 
 # Spark (docs/plans/SPARK.md): workers and drivers attach to a master,
@@ -6045,6 +6156,7 @@ class FilterModule:
             "service_endpoint": service_endpoint,
             "service_target": service_target,
             "type_offers": type_offers,
+            "kafka_cluster_id": kafka_cluster_id,
             "host_relations_suggested": host_relations_suggested,
             "network_secrets_store": network_secrets_store,
             "network_security": network_security,

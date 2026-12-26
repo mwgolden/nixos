@@ -396,7 +396,8 @@ The target layout, reached in stages (see [PLAN.md](plans/completed/PLAN.md)):
 │   ├── jupyter/                 # JupyterHub and JupyterLab (type: jupyter)
 │   ├── spark_master/, spark_worker/, spark_driver/  # a Spark cluster for PySpark (being built)
 │   ├── spark_common/            # the Nix the Spark types render (a family role, no type)
-│   ├── rabbitmq/                # RabbitMQ message broker (being built)
+│   ├── rabbitmq/                # RabbitMQ message broker
+│   ├── kafka/                   # Apache Kafka, KRaft (being built)
 │   └── transit_gateway/         # routes between attached isolated networks (type: transit_gateway)
 ├── modules/                     # NixOS modules shared by every VM, and pyspark-client.nix (PySpark's Connect client at a cluster's version)
 └── proxmox/                     # template bootstrap

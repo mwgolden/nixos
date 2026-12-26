@@ -1,0 +1,21 @@
+# Installs and switches to the Kafka host's NixOS configuration. Runs on
+# the VM with become: true, from roles/host_deploy. Filled in by
+# docs/plans/KAFKA.md, story 1.2; prepare.yml refuses to deploy until then.
+
+- name: Install the shared NixOS configuration
+  ansible.builtin.include_role:
+    name: nixos_base
+  vars:
+    nixos_base_hostname: "{{ vm.name }}"
+    nixos_base_data_disk_serial: kafka-data
+
+- name: Install the Kafka host's NixOS configuration
+  ansible.builtin.copy:
+    src: configuration.nix
+    dest: /etc/nixos/configuration.nix
+    mode: "0644"
+
+- name: Switch to the configuration
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: switch
