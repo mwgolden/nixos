@@ -4722,7 +4722,9 @@ def rabbitmq_ports(host, pki_provider, plugins=()):
 # CONTROLLER for the quorum.
 KAFKA_ROLES = ("broker", "controller")
 KAFKA_DEFAULTS = {"roles": ["broker", "controller"], "node_id": 1, "port": 9092, "external_port": 9095,
-                  "internal_port": 9091, "controller_port": 9093, "heap": "1g"}
+                  "internal_port": 9091, "controller_port": 9093, "heap": "1g",
+                  # Metrics (3.3): the Prometheus JMX exporter's Java agent.
+                  "prometheus": {"enabled": True, "port": 9404}}
 KAFKA_PORT_KEYS = ("port", "external_port", "internal_port", "controller_port")
 # Kafka's node.id is an int; this keeps it well inside.
 KAFKA_MAX_NODE_ID = 2147483647
@@ -4806,12 +4808,22 @@ def kafka_exposed(host):
 
 def kafka_ports(host, exposed=None):
     """A Kafka node's listening ports, as [(setting, port)]: its client,
-    internal and controller listeners, and external_port when it's
-    exposed (exposed None: work it out)."""
+    internal and controller listeners, external_port when it's exposed
+    (exposed None: work it out), and the metrics' port when they're on."""
     settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
     exposed = kafka_exposed(host) if exposed is None else exposed
-    return [(key, _int(settings.get(key, KAFKA_DEFAULTS[key]))) for key in KAFKA_PORT_KEYS
-            if key != "external_port" or exposed]
+    ports = [(key, _int(settings.get(key, KAFKA_DEFAULTS[key]))) for key in KAFKA_PORT_KEYS
+             if key != "external_port" or exposed]
+    prometheus = kafka_prometheus(host)
+    return ports + ([("prometheus.port", prometheus["port"])] if prometheus["enabled"] else [])
+
+
+def kafka_prometheus(host):
+    """A Kafka node's {enabled, port} for its metrics (3.3)."""
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    given = settings.get("prometheus") if isinstance(settings.get("prometheus"), dict) else {}
+    block = dict(KAFKA_DEFAULTS["prometheus"], **given)
+    return {"enabled": block.get("enabled") is not False, "port": _int(block.get("port"))}
 
 
 def kafka_cluster_id(network, first):

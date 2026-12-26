@@ -65,6 +65,7 @@ def kafka_node(inventory, hid):
       brokers_by_id      {node ID: CLIENT's name:port} for each broker, for
                          admin commands that must reach one that stays
       heap               the JVM's heap
+      prometheus         {enabled, port}: the JMX exporter's metrics (3.3)
     It raises ValueError for a host that isn't a kafka host."""
     nc = _nc()
     hosts = inventory["hosts"]
@@ -118,9 +119,11 @@ def kafka_node(inventory, hid):
         "voters": voters,
         "cluster_id": nc.kafka_cluster_id(first["network"]["name"], first["name"]),
         "brokers": brokers,
-        "open_ports": [l["port"] for l in listeners if l["name"] in ("CLIENT", "EXTERNAL")],
+        "open_ports": [l["port"] for l in listeners if l["name"] in ("CLIENT", "EXTERNAL")]
+                      + ([nc.kafka_prometheus(vm)["port"]] if nc.kafka_prometheus(vm)["enabled"] else []),
         "firewall": firewall,
-        "listen_ports": sorted({l["port"] for l in listeners}),
+        "listen_ports": sorted({l["port"] for l in listeners}
+                               | ({nc.kafka_prometheus(vm)["port"]} if nc.kafka_prometheus(vm)["enabled"] else set())),
         "health": f"tcp://{vm['ip']}:{int(settings['controller_port'])}" if "controller" in roles
                   else f"tcp://127.0.0.1:{int(settings['port'])}",
         "first": hid == first["id"],
@@ -137,6 +140,7 @@ def kafka_node(inventory, hid):
                           f"{hosts[n].get('dns_name') or (hosts[n].get('names') or [hosts[n]['ip']])[0]}:{int(node_settings(hosts[n])['port'])}"
                           for n in nodes if "broker" in node_settings(hosts[n])["roles"]},
         "heap": str(settings["heap"]),
+        "prometheus": nc.kafka_prometheus(vm),
     }
 
 

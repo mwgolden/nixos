@@ -160,6 +160,26 @@
           }
         }
       }
+    },
+    "prometheus": {
+      "type": "object",
+      "description": "Metrics for a monitoring host's scrape job: the Prometheus JMX exporter, on the node's address.",
+      "x-advanced": true,
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Run the exporter.",
+          "default": true
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Where Prometheus scrapes it.",
+          "default": 9404
+        }
+      }
     }
   },
   "additionalProperties": false

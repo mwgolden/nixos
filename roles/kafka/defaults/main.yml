@@ -9,6 +9,9 @@ kafka_settings_defaults:
   internal_port: 9091
   controller_port: 9093
   heap: 1g
+  prometheus:
+    enabled: true
+    port: 9404
 
 kafka_settings: "{{ kafka_settings_defaults | combine(vm.settings, recursive=true) }}"
 

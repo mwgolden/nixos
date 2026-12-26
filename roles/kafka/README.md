@@ -46,6 +46,9 @@ Each deploy checks that the quorum has a leader, produces a message to `nixlab-v
 | `internal_port` | 9091 | `INTERNAL`, between a cluster's brokers. |
 | `controller_port` | 9093 | `CONTROLLER`, for the metadata quorum. |
 | `heap` | `1g` | The JVM's heap (`-Xms` and `-Xmx`). The VM needs room beside it: 4 GB for the default. |
+| `prometheus` | on, 9404 | Metrics for a monitoring host's scrape job ([Monitoring](#monitoring)). |
+| `join` | | The cluster's first node, for a node that joins it ([Clusters](#clusters)). |
+| `users`, `acls`, `topics` | | The cluster's users, ACLs and topics, on the first node only ([Users and ACLs](#users-and-acls), [Topics](#topics)). |
 
 Validation refuses a node alone that isn't both a broker and a controller, a `node_id` that isn't a whole number, a heap that isn't a size, and two of its ports that are the same. It warns about `external_port` forwarded without `from:`, and about a node reached from outside its network when the network has no PKI.
 
@@ -199,6 +202,18 @@ consumer.subscribe(["events"])
 ```
 
 Without a PKI, use `SASL_PLAINTEXT` and leave out the CA.
+
+## Monitoring
+
+Each node runs the [Prometheus JMX exporter](https://github.com/prometheus/jmx_exporter) as a Java agent, on `prometheus.port` (9404) of its address, without a login, with rules after the exporter's own for Kafka: `kafka_server_*`, `kafka_controller_*`, `kafka_network_*` and so on, rates as `_total` counters. `prometheus: {enabled: false}` turns it off. A monitoring host scrapes every node:
+
+```yaml
+    settings:
+      scrape:
+        - {job: kafka, targets: ["kafka-1:9404", "kafka-2:9404", "kafka-3:9404"]}
+```
+
+Grafana's community Kafka dashboards for the JMX exporter read these names. Each deploy checks the endpoint answers with Kafka's metrics.
 
 ## Application settings
 

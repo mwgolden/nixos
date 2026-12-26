@@ -505,6 +505,18 @@
       failed_when: kafka_anonymous.rc == 0
       when: "'broker' in kafka.roles"
 
+# The JMX exporter starts with the JVM; Kafka's own metrics show once the
+# node is running.
+- name: Check the metrics answer
+  ansible.builtin.uri:
+    url: "http://{{ kafka.address }}:{{ kafka.prometheus.port }}/metrics"
+    return_content: true
+  register: kafka_metrics
+  until: kafka_metrics.status == 200 and 'kafka_server' in kafka_metrics.content
+  retries: 24
+  delay: 5
+  when: kafka.prometheus.enabled
+
 # A cluster's feature level stays at the old release's until it's raised
 # (decision 8): every node then needs the new release, and it can't be
 # lowered, so it is its own run, -e kafka_finalize_upgrade=true. Only

@@ -64,7 +64,11 @@ class Registration(unittest.TestCase):
     def test_schema_defaults_match(self):
         props = nc.settings_schema("kafka")["properties"]
         for key, value in nc.KAFKA_DEFAULTS.items():
-            self.assertEqual(props[key]["default"], value, key)
+            if isinstance(value, dict):
+                for sub, subvalue in value.items():
+                    self.assertEqual(props[key]["properties"][sub]["default"], subvalue, f"{key}.{sub}")
+            else:
+                self.assertEqual(props[key]["default"], value, key)
 
 
 class Validation(Base):
@@ -93,9 +97,10 @@ class Validation(Base):
 
     def test_ports(self):
         self.assertEqual(nc.kafka_ports({"settings": {}}),
-                         [("port", 9092), ("internal_port", 9091), ("controller_port", 9093)])
+                         [("port", 9092), ("internal_port", 9091), ("controller_port", 9093), ("prometheus.port", 9404)])
         self.assertEqual(nc.kafka_ports({"settings": {}, "expose": [{"port": 9095}]}),
-                         [("port", 9092), ("external_port", 9095), ("internal_port", 9091), ("controller_port", 9093)])
+                         [("port", 9092), ("external_port", 9095), ("internal_port", 9091), ("controller_port", 9093),
+                          ("prometheus.port", 9404)])
         self.add(settings={"internal_port": 9092})
         self.assertError("settings.internal_port is 9092, the same as settings.port")
 
@@ -146,7 +151,8 @@ class Node(Base):
         self.assertEqual(n["name"], "kafka-1.lab.home.arpa")
         self.assertEqual(n["voters"], ["1@10.1.0.55:9093"])
         self.assertEqual(n["cluster_id"], nc.kafka_cluster_id("lab", "kafka-1"))
-        self.assertEqual((n["brokers"], n["open_ports"], n["firewall"], n["listen_ports"]), (1, [9092], [], [9091, 9092, 9093]))
+        self.assertEqual((n["brokers"], n["open_ports"], n["firewall"], n["listen_ports"]),
+                         (1, [9092, 9404], [], [9091, 9092, 9093, 9404]))
         # CONTROLLER, which opens before a new cluster has its quorum.
         self.assertEqual(n["health"], "tcp://10.1.0.55:9093")
         self.assertEqual((n["first"], n["first_name"], n["controller_ids"], n["broker_ids"]), (True, "kafka-1", [1], [1]))
@@ -159,7 +165,7 @@ class Node(Base):
         self.assertEqual((n["protocol"], n["node_id"], n["heap"]), ("SASL_SSL", 7, "2g"))
         self.assertIn(("EXTERNAL", "10.1.0.55", 9095, f"{wan}:19095"),
                       [(l["name"], l["bind"], l["port"], l["advertised"]) for l in n["listeners"]])
-        self.assertEqual(n["open_ports"], [9092, 9095])
+        self.assertEqual(n["open_ports"], [9092, 9095, 9404])
         # The certificate has the router's address, which EXTERNAL advertises.
         vm = nc.network_config_inventory(self.configs)["hosts"]["lab.kafka-1"]
         self.assertIn(wan, pki_filter.tls_cert_names(vm)["ip"])
@@ -193,8 +199,8 @@ class Template(Base):
                      '"sasl.mechanism.controller.protocol" = "PLAIN";',
                      '"listener.name.client.scram-sha-512.sasl.jaas.config" = "${scram};";',
                      '"offsets.topic.replication.factor" = lib.mkDefault 1;', '"min.insync.replicas" = lib.mkDefault 1;',
-                     'jvmOptions = [ "-Xms1g" "-Xmx1g" ];', 'Restart = "always";', '"secrets.properties:/etc/nixlab/kafka/secrets.properties"',
-                     "networking.firewall.allowedTCPPorts = [ 9092 ];"):
+                     'jvmOptions = [ "-Xms1g" "-Xmx1g"', 'Restart = "always";', '"secrets.properties:/etc/nixlab/kafka/secrets.properties"',
+                     "networking.firewall.allowedTCPPorts = [ 9092 9404 ];"):
             self.assertIn(line, text)
         self.assertNotIn("ssl.keystore", text)
         # Passwords only as references the file config provider resolves.
@@ -209,7 +215,7 @@ class Template(Base):
         text = self.render()
         for line in ('"ssl.keystore.type" = "PEM";', '"ssl.truststore.location" = "${credentials}/ca.pem";',
                      '"key.pem:/etc/nixlab/tls/key.pem"', '"ca.pem:/etc/nixos/nixlab-root.crt"',
-                     '"CLIENT:SASL_SSL" "EXTERNAL:SASL_SSL"', "networking.firewall.allowedTCPPorts = [ 9092 9095 ];"):
+                     '"CLIENT:SASL_SSL" "EXTERNAL:SASL_SSL"', "networking.firewall.allowedTCPPorts = [ 9092 9095 9404 ];"):
             self.assertIn(line, text)
 
 
@@ -236,7 +242,7 @@ class Cluster(Base):
         # INTERNAL and CONTROLLER only for the cluster's other nodes.
         self.assertEqual(n["firewall"], [{"name": "kafka-internal", "port": 9091, "sources": ["10.1.0.55", "10.1.0.56"]},
                                          {"name": "kafka-controller", "port": 9093, "sources": ["10.1.0.55", "10.1.0.56"]}])
-        self.assertEqual(n["open_ports"], [9092])
+        self.assertEqual(n["open_ports"], [9092, 9404])
         inv = nc.network_config_inventory(self.configs)
         edges = {(e["from"], e["to"]) for e in nc.host_relations(inv) if e["source"] == "cluster"}
         self.assertEqual(edges, {("lab.kafka-2", "lab.kafka-1"), ("lab.kafka-3", "lab.kafka-1")})
@@ -287,7 +293,7 @@ class Cluster(Base):
         self.assertEqual(self.errors(), [])
         controller, broker = self.node("lab.kafka-1"), self.node("lab.kafka-2")
         self.assertEqual([l["name"] for l in controller["listeners"]], ["CONTROLLER"])
-        self.assertEqual((controller["open_ports"], controller["health"]), ([], "tcp://10.1.0.55:9093"))
+        self.assertEqual((controller["open_ports"], controller["health"]), ([9404], "tcp://10.1.0.55:9093"))
         self.assertEqual([l["name"] for l in broker["listeners"]], ["CLIENT", "INTERNAL"])
         self.assertEqual((broker["voters"], broker["health"], broker["broker_ids"]), (["1@10.1.0.55:9093"], "tcp://127.0.0.1:9092", [2]))
         text = Template.render(self, "lab.kafka-2")
@@ -546,6 +552,30 @@ class Topics(Base):
         self.assertEqual(kafka_filter.kafka_topic_config_argv({"name": "jobs", "config": {"cleanup.policy": "compact,delete", "retention.ms": 5}}),
                          ["--alter", "--entity-type", "topics", "--entity-name", "jobs", "--add-config",
                           "cleanup.policy=[compact,delete],retention.ms=5"])
+
+
+class Metrics(Base):
+    """3.3: the Prometheus JMX exporter."""
+
+    def test_on_by_default(self):
+        self.add()
+        text = Template.render(self)
+        self.assertIn('"-javaagent:${pkgs.prometheus-jmx-javaagent}/lib/jmx_prometheus_javaagent-${pkgs.prometheus-jmx-javaagent.version}.jar=10.1.0.55:9404:${jmxRules}"', text)
+
+    def test_off_and_port(self):
+        self.add(settings={"prometheus": {"enabled": False}})
+        self.assertNotIn("javaagent", Template.render(self))
+        self.assertEqual(Node.node(self)["open_ports"], [9092])
+        self.setUp()
+        self.add(settings={"prometheus": {"port": 9092}})
+        self.assertError("settings.prometheus.port is 9092, the same as settings.port")
+
+    def test_rules(self):
+        self.add()
+        text = Template.render(self)
+        self.assertIn('jmxRules = (pkgs.formats.yaml { }).generate "kafka-jmx-exporter.yml" {', text)
+        self.assertIn('"pattern" = "kafka.(\\\\w+)<type=(.+), name=(.+)PerSec\\\\w*><>Count";', text)
+        self.assertIn('"name" = "kafka_$1_$2_$3_total";', text)
 
 
 class ClusterId(unittest.TestCase):
