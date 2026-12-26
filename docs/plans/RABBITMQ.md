@@ -20,6 +20,14 @@ Settled while building:
 
   - **The contract** (3.4): `offers.yml` gained what RabbitMQ needed, generically: `tls_port` (clients use the TLS port with an OpenBao PKI, the plain one otherwise or when it's 0), a login `from: cluster` (the first node's secrets, whichever node is named) with `users:` (a named declared user instead of the app user, its password at `<first node>-users`, checked against the first node's `users`), `when_listed` (mqtt and stomp only while the cluster's `plugins` list them), and `default: true` (naming only the host means `amqp`). `nixlab.amqp(name, vhost="/")` connects by address: the node's certificate has its address, so TLS needs no DNS.
 
+3.5, live on the same network, after 3.4 (2026-12-25), with test-mq's MQTT over TLS (8883) and its management UI forwarded to the workstation only:
+  - **A second vhost** (3.1's declared user): `shop-app`, declared on `shop`, worked there and was refused on `/` (3.4's cell, above).
+  - **MQTT over TLS** (3.2): from the workstation through the router's forward, with the network's root CA, as the app user: TLS 1.3, a QoS 1 publish came back to the subscriber. A wrong password and an anonymous client were refused; the system's CAs alone failed the certificate check; plain MQTT (1883) isn't forwarded and timed out. Each deploy's plugin check passed with `mqtt` on.
+  - **Hand-made users and vhosts** (3.1): a user `handmade` and an empty vhost made through the management API were removed by the next deploy, which named them. A vhost with a queue stopped the deploy, naming it; with `-e rabbitmq_drop_vhosts=true` it was removed.
+  - `verify-network` passed. The network was destroyed, bridge included, and its files, secrets and the destroy's OpenBao backup deleted.
+
+  Fixed there, in 3.1: `rabbitmqctl list_queues --formatter json` prints an empty list on two lines, so the check for queues compared text that never matched, and called every vhost full; the output is now parsed (`rabbitmq_with_queues`). And the removal's message says "vhost" for one.
+
 3.4, live on the test network (2026-12-25): test-router, test-vault (the PKI), test-mq (vhost `shop` with the declared user `shop-app`, the `mqtt` plugin) and test-jupyter, whose `data` kernel has `pika` and connections to test-mq as the app user and as `shop-app`. The cell ran in the kernel's Python, in a unit with a dynamic user and the connections' logins, as a user's server has them:
   - `nixlab.connections()` gave both; `nixlab.amqp()` was `amqps://…@10.9.0.21:5671/%2F`, checked against the network's CA. It declared a quorum queue, published and got `hello from jupyter` back.
   - `shop-app` on `shop` published and got its message; on `/` it was refused (access denied), and it can't see `/`'s queue from `shop`.
@@ -58,7 +66,7 @@ Settled while building:
 
 - [x] Phase 1: one node
 - [x] Phase 2: clusters
-- [ ] Phase 3: users, vhosts and plugins
+- [x] Phase 3: users, vhosts and plugins
 
 ## 1. Target
 

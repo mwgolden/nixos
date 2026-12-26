@@ -101,6 +101,16 @@ Stream clients are told to reconnect to a stream's members by name: each node ad
 
 Each deploy checks every plugin is running and every listener is up.
 
+MQTT clients log in as any RabbitMQ user (the app user, a declared user), on `/` unless the user name says otherwise (`<vhost>:<user>`). From the workstation, with `expose: [{port: 8883, from: [<its address>]}]` and the network's root CA, with [paho-mqtt](https://pypi.org/project/paho-mqtt/):
+
+```python
+import paho.mqtt.client as mqtt
+client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+client.username_pw_set("app", "<RABBITMQ_PASSWORD>")
+client.tls_set(ca_certs="nixlab-root.crt")
+client.connect("mq-1.lab.home.arpa", 8883)   # the router's address, by that name in /etc/hosts
+```
+
 ## What runs
 
 `services.rabbitmq` 4.2 on the host's address, with its data on the data disk (the server won't start without it), the management UI and Prometheus as set, and:

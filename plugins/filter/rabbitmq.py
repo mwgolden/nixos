@@ -188,7 +188,20 @@ def rabbitmq_node(inventory, hid):
     }
 
 
+def rabbitmq_with_queues(results):
+    """The items of looped `rabbitmqctl list_queues --formatter json`
+    results that have queues. The CLI prints an empty list on two lines
+    ("[" and "]"), so the output is parsed, not compared as text."""
+    full = []
+    for result in results or []:
+        text = (result.get("stdout") or "").strip()
+        if text and json.loads(text):
+            full.append(result.get("item"))
+    return full
+
+
 class FilterModule:
     def filters(self):
         return {"rabbitmq_node": rabbitmq_node, "rabbitmq_definitions": rabbitmq_definitions,
-                "rabbitmq_password_hash": rabbitmq_password_hash, "rabbitmq_declared": rabbitmq_declared}
+                "rabbitmq_password_hash": rabbitmq_password_hash, "rabbitmq_declared": rabbitmq_declared,
+                "rabbitmq_with_queues": rabbitmq_with_queues}

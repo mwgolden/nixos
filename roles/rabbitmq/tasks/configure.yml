@@ -267,9 +267,7 @@
 
 - name: Refuse to remove a vhost with queues
   vars:
-    rabbitmq_vhosts_full: >-
-      {{ rabbitmq_vhosts_queues.results | default([])
-         | rejectattr('stdout', 'in', ['', '[]']) | map(attribute='item') | list }}
+    rabbitmq_vhosts_full: "{{ rabbitmq_vhosts_queues.results | default([]) | rabbitmq_with_queues }}"
   ansible.builtin.assert:
     that:
       - rabbitmq_vhosts_full | length == 0 or (rabbitmq_drop_vhosts | default(false) | bool)
@@ -290,7 +288,10 @@
 
 - name: Say which vhosts were removed
   ansible.builtin.debug:
-    msg: "Removed the vhosts {{ rabbitmq_vhosts_extra | join(', ') }} from {{ vm.name }}'s cluster: the network file doesn't list them."
+    msg: >-
+      Removed the vhost{{ 's' if rabbitmq_vhosts_extra | length > 1 else '' }}
+      {{ rabbitmq_vhosts_extra | join(', ') }} from {{ vm.name }}'s cluster: the network file
+      doesn't list {{ 'them' if rabbitmq_vhosts_extra | length > 1 else 'it' }}.
   when: rabbitmq_vhosts_extra | length > 0
 
 - name: Check the node's listeners

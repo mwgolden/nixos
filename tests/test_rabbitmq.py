@@ -671,6 +671,15 @@ class Contract(Base):
         self.assertTrue(nc.host_offers(inv["hosts"]["lab.mq-2"], "mqtt", find))
 
 
+class VhostsWithQueues(unittest.TestCase):
+    """3.1, fixed in 3.5: an empty vhost's listing is "[" and "]" on two lines."""
+
+    def test_parsed(self):
+        results = [{"item": "empty", "stdout": "[\n]"}, {"item": "blank", "stdout": ""},
+                   {"item": "full", "stdout": '[\n{"name":"jobs"}\n]'}]
+        self.assertEqual(rabbitmq_filter.rabbitmq_with_queues(results), ["full"])
+
+
 class ContractConsumers(Base):
     """3.4: a consumer naming a RabbitMQ host, as a Jupyter kernel does."""
 
