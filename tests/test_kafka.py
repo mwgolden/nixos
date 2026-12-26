@@ -313,6 +313,44 @@ class Cluster(Base):
         self.assertError("is in zone dmz, but its cluster's first node")
 
 
+class Rolling(Base):
+    """2.3: a cluster's nodes deploy one at a time, each waiting until the
+    cluster can do without it; the feature level is raised on request."""
+
+    def tasks(self, name):
+        import yaml
+        return yaml.safe_load((pathlib.Path(ROOT) / "roles" / "kafka" / "tasks" / name).read_text())
+
+    def test_one_after_another(self):
+        Cluster.three(self)
+        inv = nc.network_config_inventory(self.configs)
+        relations = nc.host_relations(inv)
+        rolling = [(e["from"], e["to"]) for e in relations if e["source"] == "rolling"]
+        self.assertEqual(rolling, [("lab.kafka-2", "lab.kafka-1"), ("lab.kafka-3", "lab.kafka-2")])
+        order = nc.network_config_deploy_order(inv, "lab", relations)
+        self.assertLess(order.index("lab.kafka-1"), order.index("lab.kafka-2"))
+        self.assertLess(order.index("lab.kafka-2"), order.index("lab.kafka-3"))
+
+    def test_the_wait(self):
+        tasks = self.tasks("safe-to-restart.yml")
+        blocks = [t for t in tasks if "block" in t]
+        # Nothing to wait for alone, before Kafka runs, or before a quorum.
+        self.assertEqual(blocks[0]["when"], ["(kafka.broker_ids + kafka.controller_ids) | unique | length > 1",
+                                             "kafka_restart_active.stdout == 'active'"])
+        self.assertIn("kafka_restart_status.rc | default(1) == 0", blocks[1]["when"])
+        text = json.dumps(blocks[1]["block"])
+        for fragment in ("describe", "--replication", "--under-replicated-partitions", "Isr: {{ kafka.node_id }}",
+                         "-e force=true"):
+            self.assertIn(fragment, text)
+
+    def test_finalize_raises_only_metadata(self):
+        tasks = self.tasks("configure.yml")
+        raise_ = next(t for t in tasks if t.get("name") == "Raise the cluster's metadata version")
+        self.assertIn("--metadata", raise_["ansible.builtin.command"]["argv"])
+        self.assertNotIn("--release-version", json.dumps(tasks))
+        self.assertIn("kafka_finalize_upgrade | default(false) | bool", raise_["when"])
+
+
 class ClusterId(unittest.TestCase):
     def test_stable_and_kafkas_form(self):
         a = nc.kafka_cluster_id("lab", "kafka-1")

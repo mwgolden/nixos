@@ -1,0 +1,120 @@
+# Waits until this node may restart (docs/plans/KAFKA.md, decision 7;
+# NEW-ROLES-DEVELOPMENT.md, F4): the controller quorum has a leader and
+# every voter is caught up, and, on a broker, no partition is
+# under-replicated, and none has this broker as its only in-sync replica.
+# Runs on the VM, from nixos_base's switch.yml, before every switch;
+# -e force=true skips it. Nothing to wait for on a node of its own, or when
+# Kafka isn't running yet.
+
+- name: Note whether Kafka runs here
+  ansible.builtin.command:
+    cmd: systemctl is-active apache-kafka
+  register: kafka_restart_active
+  changed_when: false
+  failed_when: false
+
+- name: Look at {{ vm.name }}'s cluster
+  when:
+    - (kafka.broker_ids + kafka.controller_ids) | unique | length > 1
+    - kafka_restart_active.stdout == 'active'
+  block:
+    # A new cluster's first nodes have no quorum yet, and nothing to lose by
+    # restarting: only a quorum that answers is waited for. Asked for half a
+    # minute, as the node before this one may have just restarted and the
+    # quorum be electing a leader (found live: one quick question took that
+    # for no quorum, and skipped the waits).
+    - name: Ask whether the quorum answers
+      ansible.builtin.command:
+        argv: [kafka-metadata-quorum.sh, --bootstrap-controller, "{{ kafka.voter_addresses | join(',') }}",
+               --command-config, "{{ kafka_controller_config }}", describe, --status]
+      register: kafka_restart_status
+      changed_when: false
+      failed_when: false
+      retries: 6
+      delay: 5
+      until: kafka_restart_status.rc == 0
+
+- name: Wait for the cluster to do without {{ vm.name }}, now it has a quorum
+  when:
+    - (kafka.broker_ids + kafka.controller_ids) | unique | length > 1
+    - kafka_restart_active.stdout == 'active'
+    - kafka_restart_status.rc | default(1) == 0
+  block:
+    # Lag is how far each voter's metadata log is behind the leader's; a
+    # node that restarted catches up in seconds once it's back.
+    - name: Wait for every voter to be caught up
+      ansible.builtin.command:
+        argv: [kafka-metadata-quorum.sh, --bootstrap-controller, "{{ kafka.voter_addresses | join(',') }}",
+               --command-config, "{{ kafka_controller_config }}", describe, --replication]
+      register: kafka_restart_quorum
+      changed_when: false
+      failed_when: false
+      retries: 60
+      delay: 5
+      until: >-
+        kafka_restart_quorum.rc == 0
+        and kafka_restart_quorum.stdout_lines | select('search', '\s(Leader|Follower)\s*$') | list | length
+            == kafka.controller_ids | length
+        and kafka_restart_quorum.stdout_lines | select('search', '\s(Leader|Follower)\s*$')
+            | map('split') | map(attribute=3) | map('int') | max == 0
+
+    - name: Require every voter to be caught up
+      ansible.builtin.assert:
+        that:
+          - kafka_restart_quorum.rc == 0
+          - >-
+            kafka_restart_quorum.stdout_lines | select('search', '\s(Leader|Follower)\s*$') | list | length
+            == kafka.controller_ids | length
+        fail_msg: >-
+          Not restarting {{ vm.name }}: its cluster's controller quorum isn't whole and caught up
+          ({{ (kafka_restart_quorum.stdout ~ ' ' ~ kafka_restart_quorum.stderr) | trim | truncate(600) }}),
+          so restarting it could stop the quorum. Bring the other controllers back first, or run
+          again with -e force=true.
+        quiet: true
+
+    - name: Wait until no partition is under-replicated
+      ansible.builtin.command:
+        argv: [kafka-topics.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+               --describe, --under-replicated-partitions]
+      register: kafka_restart_under
+      changed_when: false
+      failed_when: false
+      retries: 60
+      delay: 5
+      until: kafka_restart_under.rc == 0 and kafka_restart_under.stdout | trim == ''
+      when: "'broker' in kafka.roles"
+
+    - name: Require no partition to be under-replicated
+      ansible.builtin.assert:
+        that:
+          - kafka_restart_under.rc == 0
+          - kafka_restart_under.stdout | trim == ''
+        fail_msg: >-
+          Not restarting {{ vm.name }}: some partitions are missing replicas, and could go
+          offline without it: {{ (kafka_restart_under.stdout ~ ' ' ~ kafka_restart_under.stderr) | trim | truncate(600) }}.
+          Bring the cluster's other brokers back, or run again with -e force=true.
+        quiet: true
+      when: "'broker' in kafka.roles"
+
+    # A partition whose only in-sync replica is here (a topic with one
+    # replica, or one whose others have fallen behind) goes offline while
+    # this broker restarts.
+    - name: List the partitions with only this broker in sync
+      ansible.builtin.shell:
+        cmd: >-
+          kafka-topics.sh --bootstrap-server {{ kafka_bootstrap }} --command-config {{ kafka_admin_config }} --describe |
+          grep -E 'Isr: {{ kafka.node_id }}(\s|$)' || true
+      register: kafka_restart_alone
+      changed_when: false
+      when: "'broker' in kafka.roles"
+
+    - name: Refuse to take a partition's last in-sync replica down
+      ansible.builtin.assert:
+        that:
+          - kafka_restart_alone.stdout | trim == ''
+        fail_msg: >-
+          Not restarting {{ vm.name }}: it is the only in-sync replica of these partitions, which
+          would go offline while it restarts: {{ kafka_restart_alone.stdout | trim | truncate(600) }}.
+          Give the topics more replicas, or run again with -e force=true.
+        quiet: true
+      when: "'broker' in kafka.roles"

@@ -326,3 +326,56 @@
       changed_when: false
       failed_when: kafka_anonymous.rc == 0
       when: "'broker' in kafka.roles"
+
+# A cluster's feature level stays at the old release's until it's raised
+# (decision 8): every node then needs the new release, and it can't be
+# lowered, so it is its own run, -e kafka_finalize_upgrade=true. Only
+# metadata.version is raised: kraft.version would move the quorum to
+# dynamic voters, which the role doesn't use. The controller refuses a
+# level a registered node doesn't support.
+- name: Read the cluster's metadata version
+  ansible.builtin.shell:
+    cmd: >-
+      kafka-features.sh --bootstrap-server {{ kafka_bootstrap }} --command-config {{ kafka_admin_config }} describe |
+      grep -P '^Feature: metadata\.version\t'
+  register: kafka_features
+  changed_when: false
+  failed_when: false
+  when: kafka_quorum_possible and 'broker' in kafka.roles
+
+- name: Note the metadata version, finalized and supported
+  ansible.builtin.set_fact:
+    kafka_metadata_finalized: "{{ kafka_features.stdout | regex_search('FinalizedVersionLevel: (\\S+)', '\\1') | first | default('') }}"
+    kafka_metadata_supported: "{{ kafka_features.stdout | regex_search('SupportedMaxVersion: (\\S+)', '\\1') | first | default('') }}"
+  when: kafka_quorum_possible and 'broker' in kafka.roles and kafka_features.rc == 0
+
+- name: Say the cluster can finalize its upgrade
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }}'s cluster runs metadata version {{ kafka_metadata_finalized }}, and this node supports
+      {{ kafka_metadata_supported }}. Once every node of the cluster runs this release, raise it with
+      -e kafka_finalize_upgrade=true; it can't be lowered again.
+  when:
+    - kafka_quorum_possible and 'broker' in kafka.roles and kafka_features.rc == 0
+    - kafka_metadata_finalized != kafka_metadata_supported
+    - not (kafka_finalize_upgrade | default(false) | bool)
+
+- name: Raise the cluster's metadata version
+  ansible.builtin.command:
+    argv: [kafka-features.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+           upgrade, --metadata, "{{ kafka_metadata_supported }}"]
+  register: kafka_finalized
+  when:
+    - kafka_quorum_possible and 'broker' in kafka.roles and kafka_features.rc == 0
+    - kafka_metadata_finalized != kafka_metadata_supported
+    - kafka_finalize_upgrade | default(false) | bool
+
+- name: Say what the finalization did
+  ansible.builtin.debug:
+    msg: >-
+      {{ ('Raised ' ~ vm.name ~ "'s cluster from metadata version " ~ kafka_metadata_finalized ~ ' to '
+          ~ kafka_metadata_supported ~ '.') if kafka_finalized is changed
+         else (vm.name ~ "'s cluster already runs metadata version " ~ kafka_metadata_finalized ~ ': nothing to raise.') }}
+  when:
+    - kafka_finalize_upgrade | default(false) | bool
+    - kafka_quorum_possible and 'broker' in kafka.roles and kafka_features.rc == 0

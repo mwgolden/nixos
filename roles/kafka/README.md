@@ -74,6 +74,12 @@ More nodes join the first one with `join:`, each with its own `node_id`:
 - **Replication.** The defaults follow the cluster's brokers: up to 3 replicas, `min.insync.replicas` 2 from three brokers.
 - **The first deploy.** A new cluster's first nodes start before the quorum can form, so their deploys say the checks wait, and the node whose deploy completes a majority of controllers runs them. A broker that can't reach its quorum for a minute stops, and systemd starts it again 10 seconds later. Each deploy then checks that the quorum's voters are the file's controllers, and the registered brokers are among the file's. Once every broker has registered, it also checks a message out and back.
 
+### Deploys one node at a time
+
+A cluster's nodes deploy one after another. Before each one restarts, the deploy waits (5 minutes at most) until the controller quorum is whole and caught up and, on a broker, no partition is under-replicated, and it refuses to restart a broker that is a partition's only in-sync replica. `-e force=true` skips the waits.
+
+To move a cluster to a new release, change every node's `template:` and move them one at a time (`move-template.yaml`), each waiting as above. The cluster keeps its old feature level (`metadata.version`) until every node runs the new release; each deploy says when it can be raised, which `-e kafka_finalize_upgrade=true` does. It can't be lowered, so the cluster can't go back after that.
+
 ### Changing the controllers
 
 With static voters, the controllers' quorum state names its members, and the cluster's metadata (its topics, users and ACLs) lives in that quorum. So the set of controllers can't change on a running cluster, and the deploy refuses a file whose controllers differ from those a node runs with. Adding or removing a broker-only node is fine. Add one with `deploy-network`, not `deploy-host`: the other nodes' firewalls let in only the cluster's nodes as they were at their own last deploy.

@@ -4616,6 +4616,9 @@ CLUSTER_RULES["kafka"] = {
     "two_voters": "warn",
     "why": "joins its Kafka cluster",
     "port": ("controller_port", KAFKA_DEFAULTS["controller_port"]),
+    # Restarting brokers at once takes partitions offline, and most of the
+    # controllers the quorum (decision 7).
+    "rolling": "peers",
 }
 
 
