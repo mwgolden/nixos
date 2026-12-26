@@ -56,8 +56,9 @@ let
   # $CREDENTIALS_DIRECTORY that only the user's server can read.
   nixlabModule = pkgs.writeTextDir "nixlab/__init__.py" ''
     """This kernel's connections to the network's services, set up by the deploy
-    (roles/jupyter). nixlab.connections() lists them; postgresql(), s3(), nats()
-    and amqp() give a client's arguments for one, by name when there are several."""
+    (roles/jupyter). nixlab.connections() lists them; postgresql(), s3(), nats(),
+    amqp() and kafka() give a client's arguments for one, by name when there are
+    several."""
     import json
     import os
     from urllib.parse import quote
@@ -124,6 +125,22 @@ let
         if tls:
             url += "?ssl_options=" + quote(repr({"ca_certs": "/etc/ssl/certs/ca-certificates.crt"}), safe="")
         return url
+
+
+    def kafka(name=None, **extra):
+        """confluent_kafka.Producer(nixlab.kafka()), or Consumer(nixlab.kafka(**{"group.id": ...})):
+        a librdkafka configuration, SASL with SCRAM-SHA-512, over TLS checked against the
+        network's CA where the brokers have the network's certificate. extra adds to it."""
+        env, c = _pick(name, "kafka")
+        tls = env("TLS") == "pki"
+        conf = {"bootstrap.servers": env("ADDRESS") + ":" + env("PORT"),
+                "security.protocol": "SASL_SSL" if tls else "SASL_PLAINTEXT",
+                "sasl.mechanisms": "SCRAM-SHA-512",
+                "sasl.username": c.get("user", ""), "sasl.password": c.get("password", "")}
+        if tls:
+            conf["ssl.ca.location"] = "/etc/ssl/certs/ca-certificates.crt"
+        conf.update(extra)
+        return conf
   '';
 
   # The host's application settings (app-settings/<network>/<host>.yaml,

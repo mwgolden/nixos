@@ -280,6 +280,19 @@ class NixlabModule(unittest.TestCase):
                          ("10.1.0.50", 5671, "/", "p@ss/w"))
         self.assertIsNotNone(params.ssl_options)
 
+    def test_kafka(self):
+        env = {"NIXLAB_CONNECTIONS": "KAFKA_1", "NIXLAB_KAFKA_1_SERVICE": "kafka", "NIXLAB_KAFKA_1_ADDRESS": "10.1.0.55",
+               "NIXLAB_KAFKA_1_PORT": "9092", "NIXLAB_KAFKA_1_TLS": "pki"}
+        m = self.module(env, {"kafka_1": {"user": "app", "password": "pw"}})
+        self.assertEqual(m.kafka(), {"bootstrap.servers": "10.1.0.55:9092", "security.protocol": "SASL_SSL",
+                                     "sasl.mechanisms": "SCRAM-SHA-512", "sasl.username": "app", "sasl.password": "pw",
+                                     "ssl.ca.location": "/etc/ssl/certs/ca-certificates.crt"})
+        self.assertEqual(m.kafka(**{"group.id": "nb"})["group.id"], "nb")
+        env["NIXLAB_KAFKA_1_TLS"] = "none"
+        m = self.module(env, {"kafka_1": {"user": "app", "password": "pw"}})
+        self.assertEqual(m.kafka()["security.protocol"], "SASL_PLAINTEXT")
+        self.assertNotIn("ssl.ca.location", m.kafka())
+
     def test_names_and_absence(self):
         m = self.module(self.ENV, self.CREDS)
         self.assertEqual(m.s3("garage")["aws_access_key_id"], "GK1")

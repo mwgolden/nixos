@@ -203,6 +203,30 @@ consumer.subscribe(["events"])
 
 Without a PKI, use `SASL_PLAINTEXT` and leave out the CA.
 
+### From other hosts
+
+Other roles reach Kafka through its contract, [offers.yml](offers.yml): `kafka`. A consumer names any broker of the cluster as its bootstrap server. On the network, or from one that reaches it, it gets `CLIENT`. From the network's upstream (home, for an isolated network) it gets the router's address and the broker's `wan_port`, when the brokers have an `expose:` of `external_port`. It logs in as the app user, or as one of the first node's `users` named with `user`.
+
+A [Jupyter](../jupyter/README.md) kernel does this with a connection, and `nixlab.kafka()` gives `confluent-kafka` its configuration:
+
+```yaml
+          packages: [confluent-kafka]
+          connections:
+            - {host: kafka-1}                  # the app user
+            - {host: kafka-1, user: report}    # a declared user
+```
+
+```python
+import nixlab
+from confluent_kafka import Consumer, Producer
+producer = Producer(nixlab.kafka("kafka_1"))
+producer.produce("events", b"hello from jupyter")
+producer.flush()
+consumer = Consumer(nixlab.kafka("kafka_1", **{"group.id": "notebook", "auto.offset.reset": "earliest"}))
+consumer.subscribe(["events"])
+print(consumer.poll(10).value())
+```
+
 ## Monitoring
 
 Each node runs the [Prometheus JMX exporter](https://github.com/prometheus/jmx_exporter) as a Java agent, on `prometheus.port` (9404) of its address, without a login, with rules after the exporter's own for Kafka: `kafka_server_*`, `kafka_controller_*`, `kafka_network_*` and so on, rates as `_total` counters. `prometheus: {enabled: false}` turns it off. A monitoring host scrapes every node:

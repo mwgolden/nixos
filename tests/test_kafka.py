@@ -578,6 +578,46 @@ class Metrics(Base):
         self.assertIn('"name" = "kafka_$1_$2_$3_total";', text)
 
 
+class Contract(Base):
+    """3.4: what a kafka host offers (roles/kafka/offers.yml)."""
+
+    def endpoint(self, hid="lab.kafka-2", consumer=None, user=None):
+        return nc.service_endpoint(nc.network_config_inventory(self.configs), hid, "kafka", consumer, user)
+
+    def test_on_the_network(self):
+        self.pki()
+        Cluster.three(self)
+        self.configs["lab"]["hosts"][-3]["settings"] = {"users": ["shop"]}
+        e = self.endpoint(consumer="lab.postgres")
+        self.assertEqual((e["address"], e["port"], e["tls"], e["via"]), ("10.1.0.56", 9092, "pki", "network"))
+        self.assertEqual(e["login"], {"kind": "secrets", "path": "kafka-1", "user_key": "KAFKA_USER", "user": "",
+                                      "password_key": "KAFKA_PASSWORD"})
+        e = self.endpoint(user="shop")
+        self.assertEqual((e["login"]["path"], e["login"]["password_key"]), ("kafka-1-users", "KAFKA_USER_SHOP_PASSWORD"))
+        self.assertEqual(nc._only_service("kafka"), "kafka")
+
+    def test_from_upstream_through_the_router(self):
+        self.pki()
+        self.add(expose=[{"port": 9095, "wan_port": 19095, "from": ["192.168.1.114"]}])
+        wan = self.configs["lab"]["hosts"][0]["wan_ip"]
+        e = self.endpoint("lab.kafka-1", consumer="home.gitea")
+        self.assertEqual((e["address"], e["port"], e["via"]), (wan, 19095, "expose"))
+        # Without an expose:, the upstream gets CLIENT, which it reaches with reach: or not at all.
+        self.setUp()
+        self.add()
+        self.assertEqual(self.endpoint("lab.kafka-1", consumer="home.gitea")["via"], "network")
+
+    def test_a_jupyter_kernel(self):
+        self.add(settings={"users": ["nb"]})
+        self.configs["lab"]["hosts"].append({
+            "name": "jupyter", "type": "jupyter", "vm_id": 970, "ip": "10.1.0.70", "data_disk": dict(DISK),
+            "settings": {"kernels": [{"name": "data", "packages": ["confluent-kafka"],
+                                      "connections": [{"host": "kafka-1"}, {"host": "kafka-1", "user": "nb"}]}]}})
+        self.assertEqual(self.errors(), [])
+        self.configs["lab"]["hosts"][-1]["settings"]["kernels"][0]["connections"].append({"host": "kafka-1", "user": "nobody"})
+        self.assertError("user 'nobody' isn't one of kafka-1's settings.users")
+
+
 class ClusterId(unittest.TestCase):
     def test_stable_and_kafkas_form(self):
         a = nc.kafka_cluster_id("lab", "kafka-1")

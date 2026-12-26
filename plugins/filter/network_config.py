@@ -4568,7 +4568,7 @@ def _jupyter_uses(host):
 
 # The services Jupyter's nixlab module has a helper for (a kernel's
 # connections:). RabbitMQ's and Kafka's come with their plans.
-JUPYTER_CONNECTION_SERVICES = ("postgresql", "nats", "s3", "amqp")
+JUPYTER_CONNECTION_SERVICES = ("postgresql", "nats", "s3", "amqp", "kafka")
 
 
 JUPYTER_DEFAULT_PORT = 8000
@@ -5022,6 +5022,10 @@ def host_cluster(inventory, hid):
 #           service is plain (tls none, login none) whatever tls and login
 #           say (a Spark Connect server with auth: none). unset: pki: the
 #           setting unset is plain unless the network has an OpenBao PKI
+#   outside  the setting holding the port a consumer on the network's
+#           upstream uses instead, when the host has an expose: of it: the
+#           router's address and the forward's wan_port (a Kafka broker's
+#           EXTERNAL listener, which advertises them)
 #   default  true on the one service a consumer gets by naming only the
 #           host, for a type that offers several (a RabbitMQ host's amqp)
 #   Settings may be dotted (connect.port).
@@ -5167,8 +5171,18 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
             value = ",".join(f"dc={part}" for part in h["network"]["domain"].split("."))
         extras[name] = value
     consumer_net = hosts[consumer]["network"]["name"] if consumer in hosts else None
+    name, address = h.get("dns_name") or (h.get("names") or [h["ip"]])[0], h["ip"]
+    via = "network"
+    # A consumer on the upstream network reaches the host only through its
+    # router's forward, where the offer has a listener for that.
+    if offer.get("outside") and consumer_net and consumer_net == h["network"].get("upstream"):
+        outside = _int(_setting(h, offer["outside"]))
+        forward = next((e for e in h.get("expose") or [] if _int(e.get("port")) == outside), None)
+        if forward and h["network"].get("router_wan_ip"):
+            name = address = h["network"]["router_wan_ip"]
+            port, via = _int(forward.get("wan_port", outside)), "expose"
     return {"host": target, "service": service,
-            "name": h.get("dns_name") or (h.get("names") or [h["ip"]])[0], "address": h["ip"],
+            "name": name, "address": address, "via": via,
             "port": port, "tls": tls, "routes": routes, "pki": pki["provider"],
             "same_network": consumer_net == h["network"]["name"],
             "login": login, "extras": extras}
