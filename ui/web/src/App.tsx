@@ -452,6 +452,18 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
             {blockedHosts.length === 1 ? "it" : "each"} on the topology to add the missing rule.
           </div>
         )}
+        {(d?.moved_out ?? []).length > 0 && (
+          <div className="notice warn">
+            Move pending (docs/plans/MOVE-HOST.md):{" "}
+            {d!.moved_out!.map((m, i) => (
+              <span key={m.id}>{i > 0 && ", "}<code>{m.name}</code> (VM {m.vm_id}) is on{" "}
+                <a href={`#/networks/${m.to}/host/${encodeURIComponent(m.name)}`}>{m.to}</a> in the files</span>
+            ))}
+            , and {d!.moved_out!.length === 1 ? "its VM is" : "their VMs are"} still here. Deploying this network's router
+            first would drop {d!.moved_out!.length === 1 ? "its" : "their"} DNS records and rules while{" "}
+            {d!.moved_out!.length === 1 ? "it still runs" : "they still run"} here: run the move from the other network first.
+          </div>
+        )}
         {!canOperate && <p className="muted small">Running anything needs the operator role.</p>}
         {releases && release.data && (
           <p className="muted small release-line">

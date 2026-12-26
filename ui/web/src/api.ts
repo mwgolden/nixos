@@ -257,6 +257,9 @@ export interface HostState {
   release?: string | null;
   runs?: string | null; // what its VM's tpl- tag says it runs; null if not deployed, adopted or known
   runs_release?: string | null;
+  // Move pending (docs/plans/MOVE-HOST.md, 3.4): its entry is on this network,
+  // its VM still tagged for this one. null when it isn't, or Proxmox isn't read.
+  move_from?: string | null;
 }
 
 export interface ProxmoxState {
@@ -279,6 +282,8 @@ export interface Diagram {
   // declared (docs/plans/completed/HOST-DEPENDENCIES.md).
   relations?: Relation[];
   suggestions?: Suggestion[];
+  // VMs still tagged for this network whose entry moved to another (a move pending).
+  moved_out?: { id: string; name: string; vm_id: number; to: string }[];
 }
 
 /** An edge of host_relations (plugins/filter/network_config.py). */
@@ -380,6 +385,65 @@ export interface RunRequest {
   iso?: string; // iso-upload, and template-build from an ISO in build/
   options?: Record<string, boolean | number>; // on/off options, and deploy-network's parallel (1 to 8)
   code?: string; // a fresh code from the authenticator app, for destroys and rebuilds
+  source?: string; // move-host: the network the host comes from
+}
+
+/** A host's move to another network (POST /api/networks/{src}/move/preview). */
+export interface MoveRequest {
+  host: string;
+  network: string;
+  ip?: string | null;
+  zone?: string;
+  gitea?: string | null;
+  declined?: string[];
+  hashes?: Record<string, string>;
+}
+
+export interface MoveChange {
+  group: "kept" | "changed" | "dropped" | "offered" | "login" | "check";
+  where: string;
+  text: string;
+}
+
+export interface MovePlan {
+  host: string;
+  new_id: string;
+  src: string;
+  dst: string;
+  name: string;
+  ip: string | null;
+  zone: string;
+  refused: string[];
+  blockers: string[];
+  changes: MoveChange[];
+  offers: { id: string; network: string; where: string; text: string; ticked: boolean }[];
+}
+
+export interface MoveFollowUp {
+  host: string;
+  why: string;
+  command: string;
+}
+
+export interface MovePreview {
+  plan: MovePlan;
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  message: string | null;
+  followups: MoveFollowUp[];
+  files: Record<string, { diff: string; deleted: boolean; created: boolean }>;
+  hashes: Record<string, string>;
+  vm: { available: boolean; exists: boolean | null; networks: string[]; error: string | null } | null;
+  busy: string[];
+}
+
+export interface MoveSaved {
+  plan: MovePlan;
+  paths: string[];
+  commit: string | null;
+  commit_error: string | null;
+  push_error: string | null;
 }
 
 export type TemplateStateName = "declared" | "failed" | "foreign" | "unrecorded" | "built" | "checked" | "stale";
@@ -916,6 +980,14 @@ export const api = {
   previewRelease: (tag: string) => call<ReleasePreview>(`/api/releases/${encodeURIComponent(tag)}/preview`),
   selectRelease: (tag: string) =>
     call<ReleasePreview & { selected: Selected }>(`/api/releases/${encodeURIComponent(tag)}/select`, { method: "POST" }),
+  movePreview: (src: string, body: MoveRequest) =>
+    call<MovePreview>(`/api/networks/${encodeURIComponent(src)}/move/preview`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }),
+  moveSave: (src: string, body: MoveRequest) =>
+    call<MoveSaved>(`/api/networks/${encodeURIComponent(src)}/move`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }),
   preview: (name: string, body: { text?: string; changes?: Change[]; app_settings?: Record<string, AppSettingsDraft> }) =>
     call<Preview>(`/api/networks/${encodeURIComponent(name)}/preview`, {
       method: "POST",
