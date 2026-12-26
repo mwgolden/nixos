@@ -733,6 +733,63 @@ def move_suggest_ip(configs, network, zone="lan"):
     return None
 
 
+# ---- The run: playbooks/move-host.yaml (3.2) ----
+
+def _vm_tags(vm):
+    config = vm.get("config") or {}
+    return [t for t in re.split(r"[;, ]+", config.get("tags") or vm.get("tags") or "") if t]
+
+
+def move_host_state(vms, vm_id, name, source, network):
+    """Step 2: whether the run is a move. vms: proxmox_vm_info's
+    proxmox_vms; vm_id and name the host's entry in network's file; source
+    the network the VM should be on (-e from). Returns {state, message,
+    networks}: state move (the VM is on source), redeploy (already tagged
+    for network: the move happened, or was interrupted after its tags were
+    written) or stop, with message saying why and what to run."""
+    vm = next((v for v in vms or [] if int(v.get("vmid", -1)) == int(vm_id)), None)
+    if vm is None:
+        return {"state": "stop", "networks": [],
+                "message": f"VM {vm_id} doesn't exist; this isn't a move. Deploy it with deploy-host: "
+                           f"ansible-playbook playbooks/deploy-host.yaml -e network={network} -e host={name}"}
+    if vm.get("name") != name:
+        return {"state": "stop", "networks": [],
+                "message": f"VM {vm_id} is named '{vm.get('name')}', not '{name}'. A move keeps the VM's name; "
+                           f"rename it in Proxmox first (qm set {vm_id} --name {name}), or fix vm_id in "
+                           f"networks/{network}.yaml."}
+    tagged = [t[len("net-"):] for t in _vm_tags(vm) if t.startswith("net-")]
+    if network in tagged:
+        return {"state": "redeploy", "networks": tagged,
+                "message": f"VM {vm_id} is already tagged for {network}: the move happened (or stopped after its "
+                           f"tags were written), so this run carries on as a redeploy."}
+    if source in tagged:
+        return {"state": "move", "networks": tagged,
+                "message": f"VM {vm_id} ({name}) is on {source}; moving it to {network}."}
+    if not tagged:
+        return {"state": "stop", "networks": [],
+                "message": f"VM {vm_id} has no network tag, so where it is can't be checked (it was deployed before "
+                           f"tagging). Deploy it once on {source} to tag it, then run the move again."}
+    return {"state": "stop", "networks": tagged,
+            "message": f"VM {vm_id} is tagged for {', '.join(tagged)}, not {source}: run with "
+                       f"-e from={tagged[0]} if that's where it is."}
+
+
+def move_host_lock_error(source, network, also, lock="network"):
+    """Why the run's locks don't cover both networks, or "". also: the
+    run's nixlab_lock_also. The run must hold the source network's lock
+    too, so nothing deploys it while its host moves out."""
+    if str(lock).lower() in ("false", "no", "off", "0", ""):
+        return ""
+    names = [n.strip() for n in str(also or "").split(",") if n.strip()]
+    if source not in names:
+        return (f"Run with -e nixlab_lock_also={source}, so the run holds {source}'s lock as well as "
+                f"{network}'s: nothing else may deploy {source} while its host moves out.")
+    return ""
+
+
 class FilterModule:
     def filters(self):
-        return {"move_plan": move_plan, "move_suggest_ip": move_suggest_ip}
+        # Ansible's filter names are global: these are host_move_*, since
+        # the template move's filters have move_plan.
+        return {"host_move_plan": move_plan, "host_move_suggest_ip": move_suggest_ip,
+                "host_move_state": move_host_state, "host_move_lock_error": move_host_lock_error}

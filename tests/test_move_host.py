@@ -7,7 +7,9 @@ the change to the network files in plugins/filter/network_move.py.
 
 import copy
 import importlib.util
+import os
 import pathlib
+import subprocess
 import unittest
 
 import yaml
@@ -383,6 +385,63 @@ class Detected(Base):
                          "reach": [{"host": "home.gitea", "port": 3000}]})
         plan = self.plan(cfg, "home.gitea", "test", "10.9.0.50")
         self.assertTrue(any("doesn't declare uses: home.gitea" in c["text"] for c in groups(plan, "check")))
+
+
+def vm(vmid=902, name="test-web", tags="nixlab;net-test;type-webserver"):
+    return {"vmid": vmid, "name": name, "config": {"tags": tags}}
+
+
+class State(unittest.TestCase):
+    def state(self, vms, source="test", network="test2"):
+        return nm.move_host_state(vms, 902, "test-web", source, network)
+
+    def test_a_move(self):
+        self.assertEqual(self.state([vm()])["state"], "move")
+
+    def test_missing_vm_is_not_a_move(self):
+        found = self.state([vm(vmid=903, name="test-proxy")])
+        self.assertEqual(found["state"], "stop")
+        self.assertIn("isn't a move", found["message"])
+        self.assertIn("deploy-host.yaml -e network=test2 -e host=test-web", found["message"])
+
+    def test_wrong_name(self):
+        found = self.state([vm(name="other")])
+        self.assertEqual(found["state"], "stop")
+        self.assertIn("qm set 902 --name test-web", found["message"])
+
+    def test_already_moved_is_a_redeploy(self):
+        self.assertEqual(self.state([vm(tags="nixlab;net-test2")])["state"], "redeploy")
+
+    def test_tagged_elsewhere(self):
+        found = self.state([vm(tags="nixlab;net-lab")])
+        self.assertEqual(found["state"], "stop")
+        self.assertIn("-e from=lab", found["message"])
+
+    def test_untagged(self):
+        self.assertIn("no network tag", self.state([vm(tags="")])["message"])
+
+    def test_tags_outside_config(self):
+        self.assertEqual(self.state([{"vmid": "902", "name": "test-web", "tags": "net-test"}])["state"], "move")
+
+
+class Lock(unittest.TestCase):
+    def test_needs_the_source_network(self):
+        self.assertIn("nixlab_lock_also=lab", nm.move_host_lock_error("lab", "home", ""))
+        self.assertIn("nixlab_lock_also=lab", nm.move_host_lock_error("lab", "home", "shared"))
+        self.assertEqual(nm.move_host_lock_error("lab", "home", "shared, lab"), "")
+
+    def test_without_locks(self):
+        self.assertEqual(nm.move_host_lock_error("lab", "home", "", lock="false"), "")
+
+    @unittest.skipUnless((ROOT / ".venv" / "bin" / "ansible-playbook").exists(), "needs .venv with Ansible")
+    def test_the_playbook_stops_before_reading_anything(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PROXMOX_")}
+        run = subprocess.run([str(ROOT / ".venv" / "bin" / "ansible-playbook"), "playbooks/move-host.yaml",
+                              "-e", "from=test", "-e", "network=test2", "-e", "host=x"],
+                             cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("Run with -e nixlab_lock_also=test", run.stdout)
+        self.assertNotIn("Load and check the network files", run.stdout)
 
 
 class SuggestIp(unittest.TestCase):

@@ -1,0 +1,158 @@
+# Moves a host's VM to another network (docs/plans/MOVE-HOST.md, 3.2):
+# its network card to the new bridge and the VM to its new address, with
+# its disks. Run it after the network files say where the host now is (the
+# web UI's Move to network..., or scripts/move-host, which edit them).
+#
+#   source proxmox/.env
+#   ansible-playbook playbooks/move-host.yaml -e from=lab -e network=home -e host=runner \
+#     -e nixlab_lock_also=lab
+#
+# network and host name the host's entry in the file it is now in, as for
+# deploy-host. from is the network the VM is on; the run checks the VM's
+# net-<from> tag. nixlab_lock_also=<from> makes the run hold both
+# networks' locks.
+#
+# A move never clones, destroys or recreates a VM: if VM <vm_id> doesn't
+# exist, the run stops (deploy it with deploy-host instead). If the VM is
+# already tagged for network, the move happened, or stopped part way, and
+# the run carries on as a redeploy, so running it again is always safe.
+
+- name: Check the move of {{ host | default('') }}
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab_lock: network
+
+  tasks:
+    # One run at a time per network; with nixlab_lock_also, both.
+    - ansible.builtin.import_tasks: tasks/lock.yml
+
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    # from is a word of Jinja's own, so it is read as vars['from'].
+    - name: Note where the host comes from
+      ansible.builtin.set_fact:
+        move_from: "{{ vars['from'] | default('') }}"
+
+    - name: Check the arguments
+      ansible.builtin.assert:
+        that:
+          - network | default('') | length > 0
+          - host | default('') | length > 0
+          - move_from | length > 0
+          - move_from != network
+        fail_msg: >-
+          Run with -e from=<the network the VM is on> -e network=<the file its entry is in now>
+          -e host=<host name> -e nixlab_lock_also=<from>.
+        quiet: true
+
+    - name: Require both networks' locks
+      ansible.builtin.assert:
+        that:
+          - move_lock_error | length == 0
+        fail_msg: "{{ move_lock_error }}"
+        quiet: true
+      vars:
+        move_lock_error: >-
+          {{ move_from | host_move_lock_error(network, nixlab_lock_also | default(''),
+                                              nixlab_lock | default('network')) }}
+
+    - name: Load and check the network files, and read Proxmox
+      ansible.builtin.include_role:
+        name: network_config
+      vars:
+        network_config_name: "{{ network }}"
+        network_config_check_proxmox: true
+
+    - name: Require the host in that network
+      ansible.builtin.assert:
+        that:
+          - host in (network_config.hosts | default([]) | map(attribute='name'))
+        fail_msg: >-
+          networks/{{ network }}.yaml has no host named '{{ host }}'. Move its entry there first
+          (scripts/move-host, or the web UI's Move to network...).
+        quiet: true
+
+    - name: Require the network it comes from
+      ansible.builtin.assert:
+        that:
+          - move_from in network_configs
+        fail_msg: "There is no network file for {{ move_from }}."
+        quiet: true
+
+    - name: Require Proxmox to have been read
+      ansible.builtin.assert:
+        that:
+          - network_config_vms.proxmox_vms is defined
+        fail_msg: "A move reads Proxmox to find the VM: don't pass -e network_config_check_proxmox=false."
+        quiet: true
+
+    # Step 2: the VM must exist, by this name, on from (or already on network).
+    - name: Check it is a move
+      ansible.builtin.set_fact:
+        move_state: >-
+          {{ network_config_vms.proxmox_vms | host_move_state(
+               (network_config.hosts | selectattr('name', 'equalto', host) | first).vm_id,
+               host, move_from, network) }}
+
+    - name: Stop if it isn't one
+      ansible.builtin.assert:
+        that:
+          - move_state.state != 'stop'
+        fail_msg: "{{ move_state.message }}"
+        quiet: true
+
+    - name: Say what the run does
+      ansible.builtin.debug:
+        msg: "{{ move_state.message }}"
+
+    - name: Add the host to the inventory
+      ansible.builtin.include_role:
+        name: network_config
+        tasks_from: inventory
+      vars:
+        network_config_deploy: ["{{ network }}.{{ host }}"]
+
+    # An unopened use of its own would leave it unable to work where it
+    # goes (docs/plans/completed/HOST-DEPENDENCIES.md, section 4).
+    - name: Require nothing to block deploying {{ host }}
+      ansible.builtin.assert:
+        that:
+          - nixlab.hosts[network ~ '.' ~ host].deploy_blocked | length == 0
+        fail_msg: "{{ ['Nothing was changed. Fix these in the network files first:']
+                      + nixlab.hosts[network ~ '.' ~ host].deploy_blocked }}"
+        quiet: true
+
+# Step 5: the same deploy as deploy-host, which finds the VM where it was
+# (placement), moves its card and address, and writes its new tags.
+- name: Move {{ host }}
+  hosts: nixlab_deploy
+  serial: 1
+  gather_facts: false
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Deploy the host
+      ansible.builtin.include_role:
+        name: host_deploy
+
+# Step 6: both networks' diagrams.
+- name: Draw the networks of {{ host }}
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Write the diagrams
+      ansible.builtin.include_role:
+        name: network_config
+        tasks_from: diagram
+      vars:
+        network_diagram_networks: "{{ [network, move_from] | unique | list }}"
+
+    - name: Remind which routers to redeploy when its address changes
+      ansible.builtin.include_tasks: tasks/upstream-reminder.yml
+      vars:
+        upstream_reminder_hosts: ["{{ network ~ '.' ~ host }}"]
