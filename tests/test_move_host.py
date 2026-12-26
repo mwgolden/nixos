@@ -1,0 +1,276 @@
+"""Tests for moving a host to another network (docs/plans/MOVE-HOST.md):
+the change to the network files in plugins/filter/network_move.py.
+(test_move.py is the template move's.)
+
+    .venv/bin/python -m unittest discover -s tests -p test_move_host.py
+"""
+
+import copy
+import importlib.util
+import pathlib
+import unittest
+
+import yaml
+
+from test_network_config import TEMPLATE_IP, TEMPLATE_VM_ID, network_config as nc
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+FIXTURES = ROOT / "tests" / "fixtures" / "networks"
+TRANSIT = ROOT / "networks" / "examples" / "test-transit"
+
+spec = importlib.util.spec_from_file_location("network_move", ROOT / "plugins" / "filter" / "network_move.py")
+nm = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(nm)
+
+BASE = {p.stem: yaml.safe_load(p.read_text()) for p in list(FIXTURES.glob("*.yaml")) + list(TRANSIT.glob("*.yaml"))}
+
+
+def configs():
+    """home and lab from the fixtures, and the test-transit pair: test and
+    test2 attached to test-tgw, routing both ways."""
+    return copy.deepcopy(BASE)
+
+
+def errors(cfg):
+    files = [{"file": n, "config": c} for n, c in sorted(cfg.items())]
+    return nc.network_config_errors(files, TEMPLATE_VM_ID, TEMPLATE_IP)
+
+
+def add(cfg, network, host):
+    cfg[network]["hosts"].append(host)
+    return host
+
+
+def entry_ops(plan, key):
+    return [c for c in plan["entry"] if c["path"][0] == key]
+
+
+def groups(plan, group):
+    return [c for c in plan["changes"] if c["group"] == group]
+
+
+class Base(unittest.TestCase):
+    def plan(self, cfg, host, dst, ip, **kw):
+        self.assertEqual(errors(cfg), [], "the files a test starts from must be valid")
+        return nm.move_plan(cfg, host, dst, ip, **kw)
+
+
+class Refusals(Base):
+    def refused(self, cfg, host, dst="test2", ip="10.9.2.50", **kw):
+        return " ".join(self.plan(cfg, host, dst, ip, **kw)["refused"])
+
+    def test_router(self):
+        self.assertIn("way out", self.refused(configs(), "test.test-router"))
+
+    def test_proxy(self):
+        self.assertIn("decision 7", self.refused(configs(), "test.test-proxy"))
+
+    def test_openbao(self):
+        cfg = configs()
+        add(cfg, "test", {"name": "bao", "type": "openbao", "vm_id": 905, "ip": "10.9.0.20",
+                          "data_disk": {"size_gb": 10, "storage": "local-lvm"}})
+        self.assertIn("pin its identity", self.refused(cfg, "test.bao"))
+
+    def test_transit_gateway_and_transit_target(self):
+        self.assertIn("only host", self.refused(configs(), "test-tgw.test-tgw", dst="test"))
+        self.assertIn("transit network", self.refused(configs(), "test.test-web", dst="test-tgw"))
+
+    def test_core(self):
+        cfg = configs()
+        add(cfg, "home", {"name": "ws", "type": "webserver", "vm_id": 130, "ip": "192.168.1.30", "core": True})
+        self.assertIn("home core", self.refused(cfg, "home.ws"))
+
+    def test_same_and_unknown_network(self):
+        self.assertIn("already on", self.refused(configs(), "test.test-web", dst="test", ip="10.9.0.50"))
+        self.assertIn("no network", self.refused(configs(), "test.test-web", dst="nowhere"))
+
+    def test_dmz_the_target_hasnt_got(self):
+        self.assertIn("no DMZ", self.refused(configs(), "test.test-web", zone="dmz"))
+
+    def test_no_address(self):
+        self.assertIn("needs an address", self.refused(configs(), "test.test-web", ip=None))
+
+    def test_cluster_node(self):
+        cfg = configs()
+        add(cfg, "test", {"name": "k1", "type": "k3s_server", "vm_id": 930, "ip": "10.9.0.30",
+                          "data_disk": {"size_gb": 20, "storage": "local-lvm"}})
+        add(cfg, "test", {"name": "a1", "type": "k3s_agent", "vm_id": 931, "ip": "10.9.0.31",
+                          "data_disk": {"size_gb": 20, "storage": "local-lvm"}, "settings": {"cluster": "k1"}})
+        self.assertIn("never spans networks", self.refused(cfg, "test.k1"))
+        self.assertIn("never spans networks", self.refused(cfg, "test.a1"))
+
+    def test_lone_first_node_moves(self):
+        cfg = configs()
+        add(cfg, "test", {"name": "k1", "type": "k3s_server", "vm_id": 930, "ip": "10.9.0.30",
+                          "data_disk": {"size_gb": 20, "storage": "local-lvm"}})
+        self.assertEqual(self.plan(cfg, "test.k1", "test2", "10.9.2.30")["refused"], [])
+
+    def test_gitea_with_runners(self):
+        cfg = configs()
+        add(cfg, "test", {"name": "git", "type": "gitea", "vm_id": 932, "ip": "10.9.0.32",
+                          "data_disk": {"size_gb": 20, "storage": "local-lvm"}})
+        add(cfg, "test", {"name": "run", "type": "gitea_runner", "vm_id": 933, "ip": "10.9.0.33"})
+        self.assertIn("test.run", self.refused(cfg, "test.git"))
+
+
+class OwnEntry(Base):
+    def test_address_and_kept_keys(self):
+        plan = self.plan(configs(), "test.test-web", "test2", "10.9.2.50")
+        self.assertEqual(plan["refused"] + plan["blockers"], [])
+        self.assertIn({"op": "set", "path": ["ip"], "value": "10.9.2.50"}, plan["entry"])
+        self.assertTrue(any("vm_id 902" in c["text"] for c in groups(plan, "kept")))
+
+    def test_proxy_dropped_without_a_proxy(self):
+        plan = self.plan(configs(), "test.test-web", "test2", "10.9.2.50")
+        self.assertEqual(entry_ops(plan, "proxy"), [{"op": "delete", "path": ["proxy"]}])
+
+    def test_proxy_kept_with_a_proxy(self):
+        cfg = configs()
+        add(cfg, "test", {"name": "web2", "type": "webserver", "vm_id": 934, "ip": "10.9.0.34",
+                          "proxy": [{"name": "two", "port": 80}]})
+        add(cfg, "test2", {"name": "p2", "type": "proxy", "vm_id": 935, "ip": "10.9.2.35"})
+        plan = self.plan(cfg, "test.web2", "test2", "10.9.2.50")
+        self.assertEqual(entry_ops(plan, "proxy"), [])
+        self.assertTrue(any("two.test2.home.arpa" in c["text"] for c in plan["changes"]))
+
+    def test_expose_kept_on_isolated_dropped_on_home(self):
+        to_test = self.plan(configs(), "lab.postgres", "test", "10.9.0.50")
+        self.assertEqual(entry_ops(to_test, "expose"), [])
+        to_home = self.plan(configs(), "lab.postgres", "home", "192.168.1.50")
+        self.assertEqual(entry_ops(to_home, "expose"), [{"op": "delete", "path": ["expose"]}])
+
+    def test_aliases_only_between_home_networks(self):
+        cfg = configs()
+        add(cfg, "home", {"name": "ws", "type": "webserver", "vm_id": 130, "ip": "192.168.1.30",
+                          "aliases": ["www"]})
+        plan = self.plan(cfg, "home.ws", "lab", "10.1.0.50")
+        self.assertEqual(entry_ops(plan, "aliases"), [{"op": "delete", "path": ["aliases"]}])
+
+    def test_zone_back_to_lan(self):
+        cfg = configs()
+        cfg["test"]["network"]["dmz"] = {"bridge": "vmbr8", "cidr": "10.9.1.0/24", "gateway": "10.9.1.1"}
+        add(cfg, "test", {"name": "edge", "type": "webserver", "vm_id": 936, "ip": "10.9.1.36", "zone": "dmz"})
+        plan = self.plan(cfg, "test.edge", "test2", "10.9.2.50")
+        self.assertEqual(entry_ops(plan, "zone"), [{"op": "delete", "path": ["zone"]}])
+
+
+class OwnReach(Base):
+    def lab_web(self, cfg, reach):
+        return add(cfg, "lab", {"name": "web", "type": "webserver", "vm_id": 937, "ip": "10.1.0.37",
+                                "reach": reach})
+
+    def test_upstream_kept_on_a_network_with_the_same_upstream(self):
+        cfg = configs()
+        self.lab_web(cfg, [{"host": "home.gitea", "port": 3000}])
+        plan = self.plan(cfg, "lab.web", "test", "10.9.0.50")
+        self.assertEqual(entry_ops(plan, "reach"), [])
+
+    def test_upstream_dropped_when_moving_onto_it(self):
+        cfg = configs()
+        self.lab_web(cfg, [{"host": "home.gitea", "port": 3000}])
+        plan = self.plan(cfg, "lab.web", "home", "192.168.1.50")
+        self.assertEqual(entry_ops(plan, "reach"), [{"op": "delete", "path": ["reach"]}])
+        self.assertTrue(any("nothing stands between" in c["text"] for c in groups(plan, "dropped")))
+
+    def test_transit_reach_dropped_on_the_far_side(self):
+        # test2-web reaches test.test-proxy across test-tgw; moved onto test,
+        # it's on the proxy's own network.
+        plan = self.plan(configs(), "test2.test2-web", "test", "10.9.0.50")
+        self.assertEqual(entry_ops(plan, "reach"), [{"op": "delete", "path": ["reach"]}])
+
+    def test_transit_reach_dropped_without_a_gateway(self):
+        cfg = configs()
+        self.lab_web(cfg, [{"host": "home.gitea", "port": 3000}])
+        add(cfg, "test", {"name": "site", "type": "webserver", "vm_id": 938, "ip": "10.9.0.38",
+                          "reach": [{"host": "test2.test2-web", "port": 80}]})
+        plan = self.plan(cfg, "test.site", "lab", "10.1.0.50")
+        self.assertEqual(entry_ops(plan, "reach"), [{"op": "delete", "path": ["reach"]}])
+        self.assertTrue(any("no rule can open" in c["text"] for c in groups(plan, "dropped")))
+
+
+class OwnUses(Base):
+    def test_rewritten_for_where_it_is(self):
+        cfg = configs()
+        add(cfg, "lab", {"name": "web", "type": "webserver", "vm_id": 937, "ip": "10.1.0.37",
+                         "reach": [{"host": "home.gitea", "port": 3000}],
+                         "uses": [{"host": "postgres", "port": 5432}, {"host": "home.gitea", "port": 3000}],
+                         "uses_ignore": [{"host": "router", "why": "not really"}]})
+        plan = self.plan(cfg, "lab.web", "home", "192.168.1.50")
+        self.assertIn({"op": "set", "path": ["uses"],
+                       "value": [{"host": "lab.postgres", "port": 5432}, {"host": "gitea", "port": 3000}]},
+                      plan["entry"])
+        self.assertIn({"op": "set", "path": ["uses_ignore"],
+                       "value": [{"host": "lab.router", "why": "not really"}]}, plan["entry"])
+
+
+class Runner(Base):
+    def runner(self, cfg, settings=None):
+        entry = {"name": "run", "type": "gitea_runner", "vm_id": 939, "ip": "10.9.0.39"}
+        add(cfg, "test", {"name": "git", "type": "gitea", "vm_id": 932, "ip": "10.9.0.32",
+                          "data_disk": {"size_gb": 20, "storage": "local-lvm"}})
+        if settings:
+            entry["settings"] = settings
+        return add(cfg, "test", entry)
+
+    def git2(self, cfg, name="git2", vm_id=940):
+        add(cfg, "test2", {"name": name, "type": "gitea", "vm_id": vm_id, "ip": f"10.9.2.{vm_id - 900}",
+                           "data_disk": {"size_gb": 20, "storage": "local-lvm"}})
+
+    def test_no_gitea_on_the_target(self):
+        cfg = configs()
+        self.runner(cfg)
+        self.assertIn("no gitea", " ".join(self.plan(cfg, "test.run", "test2", "10.9.2.50")["blockers"]))
+
+    def test_named_gitea_cleared_and_the_only_one_used(self):
+        cfg = configs()
+        self.runner(cfg, {"gitea": "git"})
+        self.git2(cfg)
+        plan = self.plan(cfg, "test.run", "test2", "10.9.2.50")
+        self.assertEqual(plan["blockers"], [])
+        self.assertIn({"op": "delete", "path": ["settings", "gitea"]}, plan["entry"])
+
+    def test_two_giteas_need_a_choice(self):
+        cfg = configs()
+        self.runner(cfg)
+        self.git2(cfg)
+        self.git2(cfg, "git3", 941)
+        self.assertIn("more than one", " ".join(self.plan(cfg, "test.run", "test2", "10.9.2.50")["blockers"]))
+        chosen = self.plan(cfg, "test.run", "test2", "10.9.2.50", gitea="git3")
+        self.assertEqual(chosen["blockers"], [])
+        self.assertIn({"op": "set", "path": ["settings", "gitea"], "value": "git3"}, chosen["entry"])
+
+
+class OwnServices(Base):
+    def jupyter(self, cfg, network, ip, connections):
+        return add(cfg, network, {"name": "nb", "type": "jupyter", "vm_id": 942, "ip": ip,
+                                  "data_disk": {"size_gb": 20, "storage": "local-lvm"},
+                                  "settings": {"kernels": [{"name": "data", "packages": [], "connections": connections}]}})
+
+    def test_rewritten(self):
+        cfg = configs()
+        self.jupyter(cfg, "home", "192.168.1.42", [{"host": "garage"}])
+        plan = self.plan(cfg, "home.nb", "lab", "10.1.0.50")
+        self.assertEqual(plan["blockers"], [])
+        self.assertIn({"op": "set", "path": ["settings", "kernels", 0, "connections", 0, "host"],
+                       "value": "home.garage"}, plan["entry"])
+
+    def test_unreachable_is_a_blocker(self):
+        cfg = configs()
+        self.jupyter(cfg, "lab", "10.1.0.42", [{"host": "postgres", "user": "aw_analyst"}])
+        plan = self.plan(cfg, "lab.nb", "test", "10.9.0.50")
+        self.assertIn("can't reach lab.postgres", " ".join(plan["blockers"]))
+
+
+class SuggestIp(unittest.TestCase):
+    def test_first_free_outside_dhcp(self):
+        cfg = configs()
+        self.assertEqual(nm.move_suggest_ip(cfg, "test2"), "10.9.2.10")
+        add(cfg, "test2", {"name": "x", "type": "webserver", "vm_id": 950, "ip": "10.9.2.10"})
+        self.assertEqual(nm.move_suggest_ip(cfg, "test2"), "10.9.2.12")  # .11 is test2-web
+
+    def test_no_dmz(self):
+        self.assertIsNone(nm.move_suggest_ip(configs(), "test2", "dmz"))
+
+
+if __name__ == "__main__":
+    unittest.main()
