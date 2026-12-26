@@ -80,6 +80,22 @@ in
       "management.ssl.keyfile" = "${credentials}/key.pem";
 {% endif %}
 {% endif %}
+{% if rabbitmq.ldap %}
+      # LDAP logins against {{ rabbitmq.ldap.host }}'s ldap service, after the
+      # role's own users: a user binds as itself, and its groups say what it
+      # may use (docs/plans/RABBITMQ.md, 3.3).
+      "auth_backends.1" = "internal";
+      "auth_backends.2" = "ldap";
+      "auth_ldap.servers.1" = "{{ rabbitmq.ldap.address }}";
+      "auth_ldap.port" = "{{ rabbitmq.ldap.port }}";
+      "auth_ldap.user_dn_pattern" = {{ rabbitmq.ldap.user_dn_pattern | to_json | replace('${', '\\${') }};
+      "auth_ldap.other_bind" = "as_user";
+      # Members of its group use {{ rabbitmq.ldap.vhost }}, with every permission there.
+      "auth_ldap.queries.vhost_access" = {{ ("{'and', [{equals, \"${vhost}\", \"" ~ rabbitmq.ldap.vhost ~ "\"}, {in_group, \"" ~ rabbitmq.ldap.group_dn ~ "\"}]}") | to_json | replace('${', '\\${') }};
+{% if rabbitmq.ldap.management_dn %}
+      "auth_ldap.queries.tags" = {{ ("[{management, {in_group, \"" ~ rabbitmq.ldap.management_dn ~ "\"}}]") | to_json }};
+{% endif %}
+{% endif %}
 {% for p in rabbitmq.plugins if p.name in ('mqtt', 'stomp', 'stream') %}
       # {{ p.name }}: on the node's address, plain and TLS as its settings say.
 {% if p.port %}

@@ -170,6 +170,8 @@ hosts:
     settings:
       plugins: [mqtt, stomp, stream, web_mqtt, web_stomp, shovel, federation]
       web_mqtt: {port: 0}
+      auth: ldap
+      ldap: {host: ldap, management_group: mq-admins}
   - name: spark-driver
     type: spark_driver
     vm_id: 9918

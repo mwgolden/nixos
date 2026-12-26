@@ -2144,6 +2144,7 @@ class _Checker:
                                      "anything that reaches the router can try its logins. Limit it, or use a "
                                      "proxy: route.")
             self.check_rabbitmq_users(where, host.get("settings") if isinstance(host.get("settings"), dict) else {})
+            self.check_rabbitmq_ldap(where, host.get("settings") if isinstance(host.get("settings"), dict) else {})
             # From another network, through a transit gateway or upstream.
             hid = host_id(net["name"], host.get("name"))
             for other_net, others in self.hosts_by_network.items():
@@ -2191,6 +2192,42 @@ class _Checker:
                                  "so it does nothing.")
             elif not any(rabbitmq_plugin_ports(host, name).values()):
                 self.error(where, f"settings.{name} turns off both its listeners; take {name} out of plugins instead.")
+
+    def check_rabbitmq_ldap(self, where, settings):
+        """auth: and ldap: (docs/plans/RABBITMQ.md, 3.3). check_services
+        checks ldap.host offers ldap; check_cluster keeps both to the first
+        node."""
+        auth = settings.get("auth", "internal")
+        if auth not in ("internal", "ldap"):
+            self.error(where, f"settings.auth must be internal or ldap, not {auth!r}.")
+            return
+        ldap = settings.get("ldap")
+        if ldap is None:
+            if auth == "ldap":
+                self.error(where, "auth is ldap, so settings.ldap.host must name a host that offers ldap.")
+            return
+        if not isinstance(ldap, dict):
+            self.error(where, "settings.ldap must be a mapping: {host, group, vhost, management_group}.")
+            return
+        for key in ldap:
+            if key not in ("host",) + tuple(RABBITMQ_LDAP_DEFAULTS):
+                self.error(where, f"settings.ldap has {key!r}; it takes host, {', '.join(RABBITMQ_LDAP_DEFAULTS)}.")
+        if auth != "ldap":
+            self.warn(where, "settings.ldap is set, but auth isn't ldap, so it does nothing.")
+            return
+        if not ldap.get("host"):
+            self.error(where, "auth is ldap, so settings.ldap.host must name a host that offers ldap.")
+        elif "." in str(ldap.get("host")):
+            self.warn(where, f"settings.ldap.host {ldap.get('host')} is on another network: LDAP logins are "
+                             "plain, so users' passwords cross the transit gateway or the upstream in clear.")
+        for key in ("group", "management_group"):
+            value = ldap.get(key, RABBITMQ_LDAP_DEFAULTS[key])
+            if (value or key == "group") and not (isinstance(value, str) and RABBITMQ_LDAP_GROUP_RE.match(value)):
+                self.error(where, f"settings.ldap.{key} must be a group's name: letters, digits, '.', '_' and '-'.")
+        vhosts = settings.get("vhosts") if isinstance(settings.get("vhosts"), list) else []
+        vhost = ldap.get("vhost", "/")
+        if vhost != "/" and vhost not in vhosts:
+            self.error(where, f"settings.ldap.vhost {vhost!r} isn't / or one of settings.vhosts.")
 
     def check_rabbitmq_users(self, where, settings):
         """vhosts: and users: (docs/plans/RABBITMQ.md, 3.1). Only the first
@@ -4339,6 +4376,20 @@ RABBITMQ_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 RABBITMQ_VHOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 RABBITMQ_USER_TAGS = ("management", "policymaker", "monitoring", "administrator")
 RABBITMQ_USER_KEYS = ("name", "vhost", "configure", "write", "read", "tags")
+# LDAP logins (3.3): against a host that offers ldap, binding as the user;
+# a group lets its members use one vhost, another the management UI.
+RABBITMQ_LDAP_DEFAULTS = {"group": "rabbitmq", "vhost": "/", "management_group": ""}
+RABBITMQ_LDAP_GROUP_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def _rabbitmq_uses(host):
+    """With auth: ldap, a first node logs users in against settings.ldap.host;
+    the nodes that join it follow."""
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    ldap = settings.get("ldap") if isinstance(settings.get("ldap"), dict) else {}
+    if settings.get("auth") == "ldap" and ldap.get("host") and not settings.get("join"):
+        return [{"ref": ldap["host"], "service": "ldap", "setting": "ldap.host", "why": "logs its users in"}]
+    return []
 
 
 def rabbitmq_users(settings):
@@ -4364,7 +4415,7 @@ def _rabbitmq_secret_key(name):
 # quorum queues and streams, so two nodes are warned about; every node
 # reaches every other on epmd and distribution, so they share a zone.
 CLUSTER_RULES["rabbitmq"] = {
-    "cluster_wide": ("plugins", "users", "vhosts"),
+    "cluster_wide": ("plugins", "users", "vhosts", "auth", "ldap"),
     "voters": lambda nodes: list(nodes),
     "two_voters": "warn",
     "why": "joins its RabbitMQ cluster",
@@ -4737,7 +4788,8 @@ def _spark_master_uses(host):
     return []
 
 
-SERVICE_USES = {"jupyter": _jupyter_uses, "k3s_server": _k3s_uses, "spark_master": _spark_master_uses}
+SERVICE_USES = {"jupyter": _jupyter_uses, "k3s_server": _k3s_uses, "spark_master": _spark_master_uses,
+                "rabbitmq": _rabbitmq_uses}
 
 
 def _service_target(network, ref, hosts_by_id):

@@ -99,6 +99,9 @@ def rabbitmq_node(inventory, hid):
       rabbit_plugins   the RabbitMQ plugins those need, with their
                     management UI pages when the UI is on
       advertised_host  the name stream clients are told to connect to
+      ldap          None, or with auth: ldap the cluster's LDAP logins: {host,
+                    address, port, user_dn_pattern, group_dn (its members
+                    use vhost), vhost, management_dn ("" for none)}
       users         the cluster's declared users, from its first node,
                     with their defaults ({name, vhost, configure, write,
                     read, tags}); their passwords are at
@@ -138,6 +141,21 @@ def rabbitmq_node(inventory, hid):
     cluster = nc.host_cluster(inventory, hid)
     nodes = cluster["nodes"] if cluster else [hid]
     first = hosts[cluster["first"]] if cluster else vm
+    # LDAP logins (3.3), the cluster's, from its first node's settings and
+    # the ldap host's contract: never from its role.
+    first_settings = first.get("settings") or {}
+    ldap = None
+    if first_settings.get("auth") == "ldap" and isinstance(first_settings.get("ldap"), dict):
+        given = dict(nc.RABBITMQ_LDAP_DEFAULTS, **first_settings["ldap"])
+        target = nc.service_target(inventory, first["id"], given["host"])
+        endpoint = nc.service_endpoint(inventory, target, "ldap", first["id"]) if target else None
+        if endpoint:
+            base = endpoint["extras"]["base_dn"]
+            ldap = {"host": endpoint["name"], "address": endpoint["address"], "port": endpoint["port"],
+                    "user_dn_pattern": f"uid=${{username}},ou=people,{base}",
+                    "group_dn": f"cn={given['group']},ou=groups,{base}", "vhost": given["vhost"],
+                    "management_dn": (f"cn={given['management_group']},ou=groups,{base}"
+                                      if given["management_group"] else "")}
     others = sorted({hosts[n]["ip"] for n in nodes if n != hid})
     firewall = [{"name": "rabbitmq-epmd", "port": nc.RABBITMQ_EPMD_PORT, "sources": others},
                 {"name": "rabbitmq-dist", "port": nc.RABBITMQ_DIST_PORT, "sources": others}] if others else []
@@ -161,7 +179,8 @@ def rabbitmq_node(inventory, hid):
         "vhosts": [v for v in (first.get("settings") or {}).get("vhosts") or [] if isinstance(v, str)],
         "users": nc.rabbitmq_users(first.get("settings")),
         "plugins": plugins,
-        "rabbit_plugins": rabbit_plugins,
+        "rabbit_plugins": rabbit_plugins + (["rabbitmq_auth_backend_ldap"] if ldap else []),
+        "ldap": ldap,
         # Where stream clients are sent for a stream's members: the name
         # its certificate has, else its address (the host's own name is
         # loopback on the VM).

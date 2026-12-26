@@ -2,7 +2,7 @@
 
 A NixOS VM running [RabbitMQ](https://www.rabbitmq.com/) 4: an AMQP message broker, with its metadata, quorum queues and streams on a data disk, the management UI, and Prometheus metrics.
 
-**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phases 1 and 2 were checked live. Single nodes and clusters deploy, one node at a time, with application settings, declared users and vhosts, and plugins, and `destroy-host` takes a node out of its cluster; LDAP logins and the `amqp` contract come with the plan's later stories.
+**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phases 1 and 2 were checked live. Single nodes and clusters deploy, one node at a time, with application settings, declared users and vhosts, plugins and LDAP logins, and `destroy-host` takes a node out of its cluster; the `amqp` contract comes with the plan's later stories.
 
 ```yaml
 hosts:
@@ -33,6 +33,7 @@ hosts:
 | `vhosts` | `[]` | Vhosts besides `/`, on the first node only ([Users and vhosts](#users-and-vhosts)). |
 | `users` | `[]` | More logins, on the first node only. |
 | `plugins` | `[]` | Plugins for the whole cluster, on the first node only ([Plugins](#plugins)). |
+| `auth`, `ldap` | `internal` | LDAP logins too, on the first node only ([LDAP logins](#ldap-logins)). |
 | `mqtt`, `stomp`, `stream`, `web_mqtt`, `web_stomp` | see below | Each plugin's listeners on this node: `{port, tls_port}`. |
 
 Validation refuses a node with no AMQP listener and two of its ports that are the same (Erlang's 4369 and 25672 included). It warns when plain AMQP is forwarded out of the network or reached from another one, and when the management UI is forwarded without `from:`.
@@ -55,6 +56,24 @@ Each user has one vhost (`/` by default), and `configure`, `write` and `read`: r
 The first node's deploy makes each user's password, `RABBITMQ_USER_<NAME>_PASSWORD` in `<first node>-users` (its name upper-cased, anything but letters and digits as `_`). The other nodes read them. Take one out of OpenBao, or `secrets/<network>/<first node>-users.env`, as for any host's secret.
 
 The role owns the cluster's users and vhosts. A user the file doesn't list goes on the next deploy, which names it: one made by hand in the management UI too. An empty vhost the file doesn't list goes the same way. One with queues stops the deploy, which names it, since its queues and their messages would go with it: add it to `vhosts`, or deploy with `-e rabbitmq_drop_vhosts=true` to delete it.
+
+## LDAP logins
+
+With `auth: ldap` on the first node, the users of a host that offers `ldap` (an [ldap](../ldap/README.md) host) can log in too, over AMQP, the plugins' protocols and the management UI:
+
+```yaml
+settings:
+  auth: ldap
+  ldap:
+    host: users              # a host that offers ldap; <network>.<host> on another network
+    group: rabbitmq          # its members may log in (the default)
+    vhost: /                 # and use this vhost, with every permission there (the default)
+    management_group: mq-admins   # its members also get the management UI; leave it out for none
+```
+
+The role's own users come first: the admin, the app user and `settings.users` log in as before, and an LDAP user with one of their names never does. Any other login is checked against the ldap host, by binding as `uid=<user>,ou=people,<base_dn>` with the user's password. Its groups are looked up over that same bind: a member of `group` may use `vhost`, and a member of `management_group` gets the `management` tag. The address, the port and `base_dn` come from the ldap host's contract. Make the groups in lldap and put users in them; nothing is made for you.
+
+lldap shows a user only the groups it's in, which is all RabbitMQ asks about, so no search account is needed. LDAP is plain: users' passwords go between the nodes and the ldap host in clear, so validation warns about an ldap host on another network.
 
 ## Plugins
 

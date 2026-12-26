@@ -89,6 +89,45 @@
       "uniqueItems": true,
       "default": []
     },
+    "auth": {
+      "type": "string",
+      "enum": [
+        "internal",
+        "ldap"
+      ],
+      "default": "internal",
+      "description": "Who may log in, on the first node only: the role's own users (internal), or those too plus an LDAP host's users (ldap)."
+    },
+    "ldap": {
+      "type": "object",
+      "description": "With auth: ldap, the host whose users log in, and the groups that let them.",
+      "additionalProperties": false,
+      "required": [
+        "host"
+      ],
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "A host that offers ldap, such as an ldap host.",
+          "x-host-ref": "ldap"
+        },
+        "group": {
+          "type": "string",
+          "description": "Its members may log in, with every permission on vhost.",
+          "default": "rabbitmq"
+        },
+        "vhost": {
+          "type": "string",
+          "description": "The vhost the group's members use: / or one of vhosts.",
+          "default": "/"
+        },
+        "management_group": {
+          "type": "string",
+          "description": "Its members also get the management UI (the management tag). Empty for none.",
+          "default": ""
+        }
+      }
+    },
     "port": {
       "type": "integer",
       "description": "Plain AMQP. 0 turns it off, leaving only tls_port.",

@@ -552,6 +552,71 @@ class Plugins(Base):
         self.assertTrue(route["backend_tls"])
 
 
+class Ldap(Base):
+    """3.3: LDAP logins against a host that offers ldap."""
+
+    def ldap_host(self):
+        self.configs["lab"]["hosts"].append({"name": "users", "type": "ldap", "vm_id": 960, "ip": "10.1.0.60"})
+
+    def test_the_node(self):
+        self.ldap_host()
+        self.add(settings={"vhosts": ["shop"], "auth": "ldap",
+                           "ldap": {"host": "users", "vhost": "shop", "management_group": "mq-admins"}})
+        self.add(name="mq-2", vm_id=952, ip="10.1.0.52", settings={"join": "mq-1"})
+        self.add(name="mq-3", vm_id=953, ip="10.1.0.53", settings={"join": "mq-1"})
+        self.assertEqual(self.errors(), [])
+        ldap = Cluster.node(self, "lab.mq-3")["ldap"]
+        base = ldap["user_dn_pattern"].split("ou=people,")[1]
+        self.assertEqual(ldap["address"], "10.1.0.60")
+        self.assertEqual(ldap["user_dn_pattern"], "uid=${username},ou=people," + base)
+        self.assertEqual((ldap["group_dn"], ldap["vhost"], ldap["management_dn"]),
+                         (f"cn=rabbitmq,ou=groups,{base}", "shop", f"cn=mq-admins,ou=groups,{base}"))
+        self.assertIn("rabbitmq_auth_backend_ldap", Cluster.node(self, "lab.mq-3")["rabbit_plugins"])
+        inv = nc.network_config_inventory(self.configs)
+        edges = {(e["from"], e["to"]) for e in nc.host_relations(inv) if e["source"] == "service"}
+        self.assertIn(("lab.mq-1", "lab.users"), edges)
+
+    def test_the_template(self):
+        self.ldap_host()
+        self.add(settings={"auth": "ldap", "ldap": {"host": "users"}})
+        text = Template.render(self)
+        self.assertIn('"auth_backends.1" = "internal";', text)
+        self.assertIn('"auth_backends.2" = "ldap";', text)
+        self.assertIn('"auth_ldap.user_dn_pattern" = "uid=\\${username},ou=people,', text)
+        self.assertIn('"auth_ldap.other_bind" = "as_user";', text)
+        self.assertIn('"auth_ldap.queries.vhost_access" = "{\'and\', [{equals, \\"\\${vhost}\\", \\"/\\"}, '
+                      '{in_group, \\"cn=rabbitmq,ou=groups,', text)
+        self.assertNotIn("auth_ldap.queries.tags", text)
+        self.setUp()
+        self.add()
+        self.assertNotIn("auth_ldap", Template.render(self))
+
+    def test_rules(self):
+        for settings, text in (({"auth": "ldap"}, "auth is ldap, so settings.ldap.host must name"),
+                               ({"auth": "kerberos"}, "settings.auth must be internal or ldap"),
+                               ({"auth": "ldap", "ldap": {"host": "users", "group": "a b"}},
+                                "settings.ldap.group must be a group's name"),
+                               ({"auth": "ldap", "ldap": {"host": "users", "vhost": "shop"}},
+                                "settings.ldap.vhost 'shop' isn't / or one of settings.vhosts"),
+                               ({"auth": "ldap", "ldap": {"host": "users", "bind": "x"}}, "settings.ldap has 'bind'"),
+                               ({"auth": "ldap", "ldap": {"host": "mq-1"}}, "doesn't offer ldap")):
+            self.setUp()
+            self.ldap_host()
+            self.add(settings=settings)
+            self.assertError(text)
+        self.setUp()
+        self.ldap_host()
+        self.add(settings={"ldap": {"host": "users"}})
+        self.assertWarning("settings.ldap is set, but auth isn't ldap")
+
+    def test_only_on_the_first_node(self):
+        self.ldap_host()
+        self.add()
+        self.add(name="mq-2", vm_id=952, ip="10.1.0.52", settings={"join": "mq-1", "auth": "ldap",
+                                                                    "ldap": {"host": "users"}})
+        self.assertError("auth")
+
+
 class ProxyRoute(Base):
     """The management UI on HTTPS behind the network's proxy (found live in
     1.5): the route's backend is TLS, checked against the node's name."""
