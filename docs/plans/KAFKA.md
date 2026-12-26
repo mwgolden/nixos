@@ -24,8 +24,15 @@ Settled while building:
   - **Single-node rules** (1.1): a node alone must be both a broker and a controller (phase 2's `join:` lets a node be one). The `EXTERNAL` listener's port counts among the node's ports only when an `expose:` forwards it.
 
 - [x] Phase 1: one node
-- [ ] Phase 2: clusters
+- [x] Phase 2: clusters
 - [ ] Phase 3: users, ACLs, topics and metrics
+
+Phase 2, live on the test network (2026-12-26): test-router, test-vault, test-kafka-1 to test-kafka-3 combined, test-kafka-4 broker-only, every broker's `external_port` forwarded to the workstation on its own port. A producer on the workstation sent numbered messages to `q26` (4 partitions, 3 replicas, `min.insync.replicas` 2) with `acks=all` and idempotence through the forwards, the whole time:
+  - **Rolling deploys.** A setting changed on all four nodes, then `deploy-network`: they restarted one at a time, each after its waits. No producer error; the longest time without a confirmed write was 1.49 s.
+  - **A node powered off.** test-kafka-2 stopped hard from Proxmox: partition 1's leadership moved to broker 3, the partitions with a replica on 2 went on with two in sync, and writes didn't pause. Started again, it caught up 58 under-replicated partitions in about a minute.
+  - **Removing a broker.** `destroy-host` on test-kafka-4 moved its 3 partitions of `q26` to brokers 1 to 3 while the producer wrote, then stopped and unregistered it; all four partitions ended with three replicas in sync.
+  - **Nothing lost.** 158,942 messages sent and confirmed, 0 errors; a drain found all 158,942 in the topic, none missing, no duplicates, nothing unconfirmed.
+  - The network was destroyed, bridge included, and its files, secrets and the destroy's OpenBao backup deleted.
 
 Phase 1, live on the test network (2026-12-25 and 26): test-router, test-vault (the network's PKI and secrets) and test-kafka, its `external_port` forwarded to the workstation only (`wan_port` 19095).
   - The first deploy formatted the disk with the SCRAM users and passed its own checks: the quorum's leader, a message out and back as the app user, a client without a login refused. Later deploys changed only what every deploy changes (OpenBao's certificate, the build link, the switch); `verify-network` passed.
