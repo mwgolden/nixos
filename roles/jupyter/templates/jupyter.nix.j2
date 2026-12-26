@@ -56,8 +56,8 @@ let
   # $CREDENTIALS_DIRECTORY that only the user's server can read.
   nixlabModule = pkgs.writeTextDir "nixlab/__init__.py" ''
     """This kernel's connections to the network's services, set up by the deploy
-    (roles/jupyter). nixlab.connections() lists them; postgresql(), s3() and
-    nats() give a client's arguments for one, by name when there are several."""
+    (roles/jupyter). nixlab.connections() lists them; postgresql(), s3(), nats()
+    and amqp() give a client's arguments for one, by name when there are several."""
     import json
     import os
     from urllib.parse import quote
@@ -109,6 +109,21 @@ let
         env, c = _pick(name, "nats")
         return {"servers": ["nats://" + env("ADDRESS") + ":" + env("PORT")],
                 "user": c.get("user", ""), "password": c.get("password", "")}
+
+
+    def amqp(name=None, vhost="/"):
+        """pika.BlockingConnection(pika.URLParameters(nixlab.amqp())): an AMQP
+        URL, over TLS checked against the network's CA where RabbitMQ has the
+        network's certificate. vhost is the one to use: a declared user's own,
+        when it isn't /."""
+        env, c = _pick(name, "amqp")
+        tls = env("TLS") == "pki"
+        url = (("amqps" if tls else "amqp") + "://" + quote(c.get("user", ""), safe="") + ":"
+               + quote(c.get("password", ""), safe="") + "@" + env("ADDRESS") + ":" + env("PORT")
+               + "/" + quote(vhost, safe=""))
+        if tls:
+            url += "?ssl_options=" + quote(repr({"ca_certs": "/etc/ssl/certs/ca-certificates.crt"}), safe="")
+        return url
   '';
 
   # The host's application settings (app-settings/<network>/<host>.yaml,

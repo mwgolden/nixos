@@ -2480,6 +2480,8 @@ class _Checker:
                     continue
                 network, _, name = ref.rpartition(".") if "." in ref else (net["name"], "", ref)
                 target = next((h for h in self.hosts_by_network.get(network, []) if h.get("name") == name), None)
+                find = lambda n, network=network: next(
+                    (h for h in self.hosts_by_network.get(network, []) if h.get("name") == n), None)
                 if target is None:
                     self.error(where, f"settings.{use['setting']} is '{ref}', which isn't a host"
                                       f"{' on network ' + network if network else ''}.")
@@ -2490,13 +2492,30 @@ class _Checker:
                     offered = ", ".join(sorted(type_offers(target.get("type")))) or "nothing"
                     self.error(where, f"settings.{use['setting']} is '{ref}', which doesn't offer {use['service']} "
                                       f"(it offers {offered}).")
-                elif use["service"] is not None and not host_offers(target, use["service"]):
-                    needed = type_offers(target.get("type"))[use["service"]]["when_set"]
-                    self.error(where, f"settings.{use['setting']} is '{ref}', which doesn't offer {use['service']} "
-                                      f"without settings.{needed}. Give it one, or name a host that has it.")
+                elif use["service"] is not None and not host_offers(target, use["service"], find):
+                    offer = type_offers(target.get("type"))[use["service"]]
+                    if offer.get("when_set"):
+                        self.error(where, f"settings.{use['setting']} is '{ref}', which doesn't offer {use['service']} "
+                                          f"without settings.{offer['when_set']}. Give it one, or name a host that has it.")
+                    else:
+                        listed = offer["when_listed"]
+                        whose = " (its cluster's first node's)" if listed.get("from") == "cluster" else ""
+                        self.error(where, f"settings.{use['setting']} is '{ref}', which doesn't offer {use['service']} "
+                                          f"unless settings.{listed['setting']}{whose} lists {listed['has']}. Add it, "
+                                          "or name a host that has it.")
                 else:
                     service = use["service"] or _only_service(target.get("type"))
                     login = (type_offers(target.get("type")).get(service) or {}).get("login")
+                    users = login.get("users") if isinstance(login, dict) and login.get("secrets") == "own" else None
+                    if users and use.get("user"):
+                        owner = target
+                        if login.get("from") == "cluster":
+                            first = _cluster_first_name(target)
+                            owner = (find(first) if first and first != target.get("name") else None) or target
+                        if use["user"] not in _declared_names(owner, users["setting"]):
+                            self.error(where, f"settings.{use['setting']}: user '{use['user']}' isn't one of "
+                                              f"{owner.get('name')}'s settings.{users['setting']}. Declare it there, "
+                                              "or leave user out to log in as its app user.")
                     if use["service"] == "spark-connect":
                         self.check_spark_client(net, where, host, use, target, network)
                     if isinstance(login, dict) and login.get("secrets") == "users" and not use.get("user"):
@@ -4337,7 +4356,7 @@ def _jupyter_uses(host):
 
 # The services Jupyter's nixlab module has a helper for (a kernel's
 # connections:). RabbitMQ's and Kafka's come with their plans.
-JUPYTER_CONNECTION_SERVICES = ("postgresql", "nats", "s3")
+JUPYTER_CONNECTION_SERVICES = ("postgresql", "nats", "s3", "amqp")
 
 
 JUPYTER_DEFAULT_PORT = 8000
@@ -4640,20 +4659,32 @@ def host_cluster(inventory, hid):
 #   tls     none; pki: served with the network's certificate when it has
 #           a PKI from OpenBao; pki_on_home: the same, on a home network only
 #           (an isolated network's proxy serves it instead)
+#   tls_port  with tls pki, the setting holding the TLS port, when TLS is
+#           on another port than port's: clients use it where the network
+#           has an OpenBao PKI (and it isn't 0), else port without TLS
 #   login   none; hand (made by hand, never read from the store); or
 #           {secrets: own, user: KEY or {value: text}, password: KEY}, its
 #           own secrets; or {secrets: users, password: "{USER}_PASSWORD"},
-#           a declared user's password at <host>-users
+#           a declared user's password at <host>-users. With secrets: own,
+#           from: cluster reads its cluster's first node's secrets, and
+#           users: {setting, password: "..._{USER}_..."} lets a client name
+#           one of that node's declared users (the setting's entries'
+#           names) instead, whose password is at <first node>-users
 #   extras  {name: {setting, or, from}}: values a client needs; or:
 #           domain_dn falls back to the network's domain as dc=...
 #           components; from: cluster reads the setting from the host's
 #           cluster's first node (a Spark driver's version is its master's)
 #   when_set  a setting the host must have for the service to be on (a
 #           Spark driver offers spark-connect only with connect:)
+#   when_listed  {setting, has, from}: the service is on only when the
+#           list setting has that entry; from: cluster reads it from the
+#           first node (a RabbitMQ cluster's plugins)
 #   plain_when  {setting, is}: when the host's setting has that value, the
 #           service is plain (tls none, login none) whatever tls and login
 #           say (a Spark Connect server with auth: none). unset: pki: the
 #           setting unset is plain unless the network has an OpenBao PKI
+#   default  true on the one service a consumer gets by naming only the
+#           host, for a type that offers several (a RabbitMQ host's amqp)
 #   Settings may be dotted (connect.port).
 _OFFERS = {}
 
@@ -4675,20 +4706,50 @@ def offering(kind, service):
     return service in type_offers(kind)
 
 
-def host_offers(host, service):
-    """Whether one host offers a service: its type does, and the setting
-    the offer's when_set names is set (a Spark driver's connect)."""
+def host_offers(host, service, find=None):
+    """Whether one host offers a service: its type does, the setting the
+    offer's when_set names is set (a Spark driver's connect), and the list
+    its when_listed names has the entry (a RabbitMQ cluster's plugins).
+    find(name) returns a host of its network by name, for its cluster's
+    first node; without it, the host's own settings are read."""
     offer = type_offers(host.get("type")).get(service)
     if offer is None:
         return False
     needed = offer.get("when_set")
-    return not needed or (host.get("settings") or {}).get(needed) is not None
+    if needed and (host.get("settings") or {}).get(needed) is None:
+        return False
+    listed = offer.get("when_listed")
+    if listed:
+        source = host
+        if listed.get("from") == "cluster" and find is not None:
+            first = _cluster_first_name(host)
+            source = (find(first) if first and first != host.get("name") else None) or host
+        values = _setting(source, listed["setting"])
+        return isinstance(values, list) and listed["has"] in values
+    return True
+
+
+def _secret_slug(name):
+    """A name as a secret key's part: upper case, anything but letters and
+    digits as '_' (host_secrets_key's rule)."""
+    return re.sub(r"[^A-Z0-9]", "_", str(name).upper())
+
+
+def _declared_names(host, setting):
+    """The names of a host's declared entries in a list setting: strings,
+    or mappings' name."""
+    values = _setting(host, setting)
+    return [v.get("name") if isinstance(v, dict) else v for v in values] if isinstance(values, list) else []
 
 
 def _only_service(kind):
-    """The one service a type offers, or None when it offers none or several."""
+    """The service a consumer gets by naming only the host: the one its type
+    offers, or the one marked default: true among several; else None."""
     offers = type_offers(kind)
-    return next(iter(offers)) if len(offers) == 1 else None
+    if len(offers) == 1:
+        return next(iter(offers))
+    marked = [name for name, offer in offers.items() if offer.get("default")]
+    return marked[0] if len(marked) == 1 else None
 
 
 def _setting(host, name):
@@ -4722,6 +4783,8 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
         raise ValueError(f"{target}, a {h['type']} host, doesn't offer {service}.")
     port = _int(_setting(h, offer["port"])) if offer.get("port") else None
     pki = h["network"]["security"]["pki"]
+    cluster = host_cluster(inventory, target)
+    first = hosts[cluster["first"]] if cluster else h
     plain = offer.get("plain_when")
     if plain:
         value = _setting(h, plain["setting"])
@@ -4730,6 +4793,12 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
         plain = value == plain["is"]
     serves_https = not plain and pki["provider"] == "openbao" and (
         offer.get("tls") == "pki" or (offer.get("tls") == "pki_on_home" and h["network"]["type"] == "home"))
+    if offer.get("tls_port"):
+        tls_port = _int(_setting(h, offer["tls_port"]))
+        if serves_https and tls_port:
+            port = tls_port
+        else:
+            serves_https = False
     tls = "pki" if serves_https else "none"
     # The proxy routes to the service, for a consumer that wants its HTTPS name.
     routes = [{"fqdn": r["fqdn"], "external": r["external"]} for r in h["network"].get("proxy_routes") or []
@@ -4737,9 +4806,14 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
     login_spec = "none" if plain else (offer.get("login") or "none")
     if login_spec in ("none", "hand"):
         login = {"kind": login_spec}
+    elif login_spec.get("secrets") == "own" and user and login_spec.get("users"):
+        owner = first if login_spec.get("from") == "cluster" else h
+        login = {"kind": "secrets", "path": f"{owner['name']}-users", "user_key": "", "user": user,
+                 "password_key": login_spec["users"]["password"].replace("{USER}", _secret_slug(user))}
     elif login_spec.get("secrets") == "own":
+        owner = first if login_spec.get("from") == "cluster" else h
         u = login_spec.get("user")
-        login = {"kind": "secrets", "path": h["name"], "user_key": u if isinstance(u, str) else "",
+        login = {"kind": "secrets", "path": owner["name"], "user_key": u if isinstance(u, str) else "",
                  "user": u["value"] if isinstance(u, dict) else "", "password_key": login_spec["password"]}
     else:
         if not user:
@@ -4748,10 +4822,7 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
                  "password_key": login_spec["password"].replace("{USER}", str(user).upper())}
     extras = {}
     for name, spec in (offer.get("extras") or {}).items():
-        source = h
-        if spec.get("from") == "cluster":
-            cluster = host_cluster(inventory, target)
-            source = hosts[cluster["first"]] if cluster else h
+        source = first if spec.get("from") == "cluster" else h
         value = _setting(source, spec["setting"])
         if not value and spec.get("or") == "domain_dn":
             value = ",".join(f"dc={part}" for part in h["network"]["domain"].split("."))

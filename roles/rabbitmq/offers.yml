@@ -1,0 +1,35 @@
+# What a rabbitmq host offers other hosts (docs/plans/NEW-ROLES-DEVELOPMENT.md,
+# F8; docs/plans/RABBITMQ.md, 3.4). Other roles learn about it only from
+# this file, through the service_endpoint filter.
+#
+# Any node of a cluster can be named; its logins are the cluster's, in its
+# first node's secrets. A client logs in as the app user (RABBITMQ_USER),
+# or as one of the first node's settings.users, named with user, whose
+# password is at <first node>-users. Where the network has an OpenBao PKI
+# a client connects to the TLS port, with the node's certificate; else to
+# the plain one. mqtt and stomp are offered only when the cluster runs
+# those plugins. Naming only the host means amqp.
+services:
+  amqp:
+    default: true
+    port: port
+    tls_port: tls_port
+    tls: pki
+    login: &login
+      secrets: own
+      from: cluster
+      user: RABBITMQ_USER
+      password: RABBITMQ_PASSWORD
+      users: {setting: users, password: "RABBITMQ_USER_{USER}_PASSWORD"}
+  mqtt:
+    port: mqtt.port
+    tls_port: mqtt.tls_port
+    tls: pki
+    when_listed: {setting: plugins, has: mqtt, from: cluster}
+    login: *login
+  stomp:
+    port: stomp.port
+    tls_port: stomp.tls_port
+    tls: pki
+    when_listed: {setting: plugins, has: stomp, from: cluster}
+    login: *login

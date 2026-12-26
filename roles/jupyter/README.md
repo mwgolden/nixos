@@ -65,21 +65,23 @@ A kernel can use other hosts' services without credentials in any notebook:
       kernels:
         - name: data
           display_name: Data
-          packages: [pandas, sqlalchemy, psycopg, boto3, nats-py]
+          packages: [pandas, sqlalchemy, psycopg, boto3, nats-py, pika]
           connections:
             - {host: postgres, user: analyst}   # one of its settings.users
             - {host: garage}                    # s3
             - {host: shared.nats}               # another network: see below
+            - {host: mq-1}                      # amqp, a RabbitMQ node
 ```
 
 ```python
 import nixlab, pandas, sqlalchemy, boto3
 pandas.read_sql("select 1", sqlalchemy.create_engine(nixlab.postgresql()))
 boto3.client("s3", **nixlab.s3()).list_buckets()
-nixlab.connections()        # {'postgres_analyst': 'postgresql', 'garage': 's3', 'shared_nats': 'nats'}
+pika.BlockingConnection(pika.URLParameters(nixlab.amqp()))   # import pika; vhost= for another vhost
+nixlab.connections()        # {'postgres_analyst': 'postgresql', 'garage': 's3', 'shared_nats': 'nats', 'mq_1': 'amqp'}
 ```
 
-A connection names a host that offers `postgresql`, `s3` or `nats` (by its contract, whatever its type); `service` picks one when it offers several, and `user` one of a postgres host's users. The kernel gets the address, port and extras as `NIXLAB_*` variables, and the login as a file only its user's server can read (`$CREDENTIALS_DIRECTORY`). On the hub's network the login comes from the host's own secrets, so deploy it first. For a host on another network the deploy stops, naming the keys to copy into this hub's secrets (`CONN_<NETWORK>_<HOST>_USER`, `_PASSWORD`) and where they are; the connection itself also needs a route (`reach:`, a transit gateway). Every user of the hub shares these logins.
+A connection names a host that offers `postgresql`, `s3`, `nats` or `amqp` (by its contract, whatever its type); `service` picks one when it offers several, and `user` one of a postgres host's users, or a RabbitMQ cluster's declared users. `nixlab.amqp()` is `amqps://` checked against the network's CA where the RabbitMQ node has the network's certificate (`NIXLAB_<NAME>_TLS` is `pki`), else `amqp://`. The kernel gets the address, port and extras as `NIXLAB_*` variables, and the login as a file only its user's server can read (`$CREDENTIALS_DIRECTORY`). On the hub's network the login comes from the host's own secrets, so deploy it first. For a host on another network the deploy stops, naming the keys to copy into this hub's secrets (`CONN_<NETWORK>_<HOST>_USER`, `_PASSWORD`) and where they are; the connection itself also needs a route (`reach:`, a transit gateway). Every user of the hub shares these logins.
 
 ## A Spark kernel
 

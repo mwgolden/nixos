@@ -617,6 +617,95 @@ class Ldap(Base):
         self.assertError("auth")
 
 
+class Contract(Base):
+    """3.4: what a rabbitmq host offers (roles/rabbitmq/offers.yml)."""
+
+    def cluster(self, **first):
+        self.add(settings=first)
+        self.add(name="mq-2", vm_id=952, ip="10.1.0.52", settings={"join": "mq-1"})
+
+    def endpoint(self, hid="lab.mq-2", service="amqp", user=None):
+        return nc.service_endpoint(nc.network_config_inventory(self.configs), hid, service, user=user)
+
+    def test_offers(self):
+        self.assertEqual(sorted(nc.type_offers("rabbitmq")), ["amqp", "mqtt", "stomp"])
+
+    def test_plain_without_a_pki(self):
+        self.cluster()
+        e = self.endpoint()
+        self.assertEqual((e["address"], e["port"], e["tls"]), ("10.1.0.52", 5672, "none"))
+        # The app login, in the first node's secrets.
+        self.assertEqual(e["login"], {"kind": "secrets", "path": "mq-1", "user_key": "RABBITMQ_USER", "user": "",
+                                      "password_key": "RABBITMQ_PASSWORD"})
+
+    def test_tls_port_with_a_pki(self):
+        self.pki()
+        self.cluster(tls_port=5681)
+        self.assertEqual((self.endpoint("lab.mq-1")["port"], self.endpoint("lab.mq-1")["tls"]), (5681, "pki"))
+        self.assertEqual((self.endpoint()["port"], self.endpoint()["tls"]), (5671, "pki"))
+
+    def test_tls_port_off(self):
+        self.pki()
+        self.add(settings={"tls_port": 0})
+        e = self.endpoint("lab.mq-1")
+        self.assertEqual((e["port"], e["tls"]), (5672, "none"))
+
+    def test_a_declared_user(self):
+        self.cluster(users=[{"name": "shop-app", "vhost": "shop"}], vhosts=["shop"])
+        e = self.endpoint(user="shop-app")
+        self.assertEqual(e["login"], {"kind": "secrets", "path": "mq-1-users", "user_key": "", "user": "shop-app",
+                                      "password_key": "RABBITMQ_USER_SHOP_APP_PASSWORD"})
+        self.assertEqual(e["login"]["password_key"], nc._rabbitmq_secret_key("shop-app"))
+
+    def test_plugins(self):
+        self.pki()
+        self.cluster(plugins=["mqtt"], mqtt={"tls_port": 8884})
+        e = self.endpoint("lab.mq-1", "mqtt")
+        self.assertEqual((e["port"], e["tls"]), (8884, "pki"))
+        # Each node's own listeners; mq-2 has the default.
+        self.assertEqual(self.endpoint("lab.mq-2", "mqtt")["port"], 8883)
+        inv = nc.network_config_inventory(self.configs)
+        self.assertTrue(nc.host_offers(inv["hosts"]["lab.mq-1"], "mqtt"))
+        self.assertFalse(nc.host_offers(inv["hosts"]["lab.mq-1"], "stomp"))
+        find = lambda n: inv["hosts"].get(f"lab.{n}")
+        self.assertTrue(nc.host_offers(inv["hosts"]["lab.mq-2"], "mqtt", find))
+
+
+class ContractConsumers(Base):
+    """3.4: a consumer naming a RabbitMQ host, as a Jupyter kernel does."""
+
+    def hub(self, **conn):
+        self.configs["lab"]["hosts"].append({
+            "name": "jupyter", "type": "jupyter", "vm_id": 970, "ip": "10.1.0.70",
+            "data_disk": {"size_gb": 10, "storage": "local-lvm"},
+            "settings": {"kernels": [{"name": "data", "packages": ["pika"], "connections": [conn]}]}})
+
+    def test_a_node_of_a_cluster(self):
+        self.add(settings={"users": [{"name": "nb"}]})
+        self.add(name="mq-2", vm_id=952, ip="10.1.0.52", settings={"join": "mq-1"})
+        self.hub(host="mq-2", user="nb")
+        self.assertEqual(self.errors(), [])
+        inv = nc.network_config_inventory(self.configs)
+        edges = {(e["from"], e["to"]) for e in nc.host_relations(inv) if e["source"] == "service"}
+        self.assertIn(("lab.jupyter", "lab.mq-2"), edges)
+
+    def test_a_user_that_isnt_declared(self):
+        self.add()
+        self.hub(host="mq-1", user="nobody")
+        self.assertError("user 'nobody' isn't one of mq-1's settings.users")
+
+    def test_a_plugin_that_is_off(self):
+        self.add(settings={"plugins": ["stomp"]})
+        self.add(name="mq-2", vm_id=952, ip="10.1.0.52", settings={"join": "mq-1"})
+        self.hub(host="mq-2", service="mqtt")
+        self.assertError("doesn't offer mqtt unless settings.plugins (its cluster's first node's) lists mqtt")
+
+    def test_no_helper_for_stomp(self):
+        self.add(settings={"plugins": ["stomp"]})
+        self.hub(host="mq-1", service="stomp")
+        self.assertError("kernels have no helper for stomp yet")
+
+
 class ProxyRoute(Base):
     """The management UI on HTTPS behind the network's proxy (found live in
     1.5): the route's backend is TLS, checked against the node's name."""

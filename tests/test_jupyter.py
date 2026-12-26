@@ -262,6 +262,24 @@ class NixlabModule(unittest.TestCase):
                                   "aws_access_key_id": "GK1", "aws_secret_access_key": "secret"})
         self.assertEqual(m.nats(), {"servers": ["nats://10.1.0.18:4222"], "user": "app", "password": "pw"})
 
+    def test_amqp(self):
+        env = {"NIXLAB_CONNECTIONS": "MQ,MQ_SHOP", "NIXLAB_MQ_SERVICE": "amqp", "NIXLAB_MQ_ADDRESS": "10.1.0.50",
+               "NIXLAB_MQ_PORT": "5671", "NIXLAB_MQ_TLS": "pki",
+               "NIXLAB_MQ_SHOP_SERVICE": "amqp", "NIXLAB_MQ_SHOP_ADDRESS": "10.1.0.50",
+               "NIXLAB_MQ_SHOP_PORT": "5672", "NIXLAB_MQ_SHOP_TLS": "none"}
+        m = self.module(env, {"mq": {"user": "app", "password": "p@ss/w"}, "mq_shop": {"user": "shop", "password": "x"}})
+        url = m.amqp("mq")
+        self.assertTrue(url.startswith("amqps://app:p%40ss%2Fw@10.1.0.50:5671/%2F?ssl_options="), url)
+        self.assertEqual(m.amqp("mq_shop", vhost="shop"), "amqp://shop:x@10.1.0.50:5672/shop")
+        try:
+            import pika
+        except ImportError:
+            return
+        params = pika.URLParameters(url)
+        self.assertEqual((params.host, params.port, params.virtual_host, params.credentials.password),
+                         ("10.1.0.50", 5671, "/", "p@ss/w"))
+        self.assertIsNotNone(params.ssl_options)
+
     def test_names_and_absence(self):
         m = self.module(self.ENV, self.CREDS)
         self.assertEqual(m.s3("garage")["aws_access_key_id"], "GK1")

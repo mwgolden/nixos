@@ -35,12 +35,13 @@ def jupyter_connections(inventory, hid):
       connections  one per (host, service, user) any kernel names: {name
                    (NIXLAB_<name>_* in kernels, nixlab_<name lower>.json in
                    $CREDENTIALS_DIRECTORY), service, host, address, port,
-                   fqdn, extras, same_network, login (service_endpoint's),
+                   fqdn, tls (none, or pki: with the network's
+                   certificate), extras, same_network, login (service_endpoint's),
                    user (a known user name, or ""), hand (for another
                    network: {user, password} key names in the hub's own
                    secrets, "" when not needed), hint}
       kernel_env   {kernel name: {variable: value}}: NIXLAB_CONNECTIONS and
-                   each connection's address, port, name and extras
+                   each connection's address, port, name, tls and extras
       hand_spec    the hand: keys for host_secrets
       kernel_spark {kernel name: {connection, remote (SPARK_REMOTE), tls,
                    version (the cluster's Spark, for its Connect client),
@@ -94,6 +95,7 @@ def jupyter_connections(inventory, hid):
                     hint = where
                 by_key[key] = {"name": name, "service": endpoint["service"], "host": target,
                                "address": endpoint["address"], "port": endpoint["port"], "fqdn": endpoint["name"],
+                               "tls": endpoint["tls"],
                                "extras": endpoint["extras"], "same_network": endpoint["same_network"],
                                "login": login, "user": login.get("user") or conn.get("user") or "",
                                "hand": hand, "hint": hint}
@@ -114,7 +116,8 @@ def jupyter_connections(inventory, hid):
         for name in names:
             c = next(x for x in connections if x["name"] == name)
             env.update({f"NIXLAB_{name}_SERVICE": c["service"], f"NIXLAB_{name}_ADDRESS": c["address"],
-                        f"NIXLAB_{name}_PORT": str(c["port"] or ""), f"NIXLAB_{name}_NAME": c["fqdn"]})
+                        f"NIXLAB_{name}_PORT": str(c["port"] or ""), f"NIXLAB_{name}_NAME": c["fqdn"],
+                        f"NIXLAB_{name}_TLS": c["tls"]})
             for extra, value in c["extras"].items():
                 env[f"NIXLAB_{name}_{_slug(extra)}"] = str(value or "")
         kernel_env[kernel["name"]] = env if names else {}

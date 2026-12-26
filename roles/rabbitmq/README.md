@@ -177,6 +177,31 @@ channel = pika.BlockingConnection(params).channel()
 channel.queue_declare("jobs", durable=True, arguments={"x-queue-type": "quorum"})
 ```
 
+### From other hosts
+
+Other roles reach RabbitMQ through its contract, [offers.yml](offers.yml): `amqp`, and `mqtt` and `stomp` when the cluster's `plugins` list them. A consumer names any node of the cluster, by its name or `<network>.<host>`, and gets that node's address and port: the TLS port where the network has an OpenBao PKI (and `tls_port` isn't 0), else the plain one. Naming only the host means `amqp`. It logs in as the app user, or as one of the first node's `users` when it names one with `user`; the passwords are the first node's (`<first node>` and `<first node>-users`), so deploy the cluster first. A user that isn't declared, or a plugin's service while the cluster doesn't run it, stops validation. From another network the login is a `hand:` key in the consumer's own secrets, as for any contract.
+
+A [Jupyter](../jupyter/README.md) kernel does this with a connection, and `nixlab.amqp()` gives the URL:
+
+```yaml
+          packages: [pika]
+          connections:
+            - {host: mq-1}                    # the app user, on /
+            - {host: mq-1, user: shop-app}    # a declared user
+```
+
+```python
+import nixlab, pika
+connection = pika.BlockingConnection(pika.URLParameters(nixlab.amqp("mq_1")))
+channel = connection.channel()
+channel.queue_declare("notebook", durable=True, arguments={"x-queue-type": "quorum"})
+channel.basic_publish("", "notebook", b"hello from jupyter")
+method, properties, body = channel.basic_get("notebook", auto_ack=True)
+print(body)
+# A declared user on its own vhost:
+pika.URLParameters(nixlab.amqp("mq_1_shop_app", vhost="shop"))
+```
+
 The management UI, with the admin login, is best reached through the network's proxy: `proxy: [{name: rabbit, port: 15672}]` gives `https://rabbit.<domain>`. Where the network has a PKI it serves HTTPS itself, and the proxy connects to it over HTTPS, checking its certificate. Other networks reach AMQPS through `reach:` (or `expose:` from home); plain AMQP leaving the network is warned about.
 
 ## Monitoring
