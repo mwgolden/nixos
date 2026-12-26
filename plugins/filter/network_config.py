@@ -2326,6 +2326,8 @@ class _Checker:
             heap = settings.get("heap", KAFKA_DEFAULTS["heap"])
             if not isinstance(heap, str) or not KAFKA_HEAP_RE.match(heap):
                 self.error(where, f"settings.heap must be a size such as 512m or 1g, not {heap!r}.")
+            if not settings.get("join"):
+                self.check_kafka_users(where, settings)
             exposed = kafka_exposed(host)
             ports = kafka_ports(host, exposed)
             seen = {}
@@ -2394,6 +2396,64 @@ class _Checker:
                 if not any(role in (_cluster_settings(n).get("roles") or KAFKA_DEFAULTS["roles"]) for n in nodes):
                     self.error(f"host {first} (network {net['name']})",
                                f"its Kafka cluster has no {role}: give one of its nodes roles with {role}.")
+
+    def check_kafka_users(self, where, settings):
+        """A first node's users and ACLs (docs/plans/KAFKA.md, 3.1)."""
+        users = settings.get("users")
+        if users is not None and not isinstance(users, list):
+            self.error(where, "settings.users must be a list of user names.")
+            users = []
+        seen, keys = set(), {}
+        for user in users or []:
+            if not isinstance(user, str) or not KAFKA_NAME_RE.match(user):
+                self.error(where, f"settings.users: {user!r} must be 1 to 64 letters, digits, '_' and '-'.")
+                continue
+            if user in ("admin", "app"):
+                self.error(where, f"settings.users can't name {user}: "
+                                  + ("it is the cluster's super user, from its secrets." if user == "admin" else
+                                     "in acls it means the app user (KAFKA_USER in the secrets), whatever its name."))
+            if user in seen:
+                self.error(where, f"settings.users names {user} twice.")
+            seen.add(user)
+            key = "KAFKA_USER_" + _secret_slug(user) + "_PASSWORD"
+            if key in keys and keys[key] != user:
+                self.error(where, f"settings.users {keys[key]} and {user} would share the secret {key}; rename one.")
+            keys.setdefault(key, user)
+        acls = settings.get("acls")
+        if acls is not None and not isinstance(acls, list):
+            self.error(where, "settings.acls must be a list.")
+            return
+        for i, acl in enumerate(acls or []):
+            at = f"settings.acls[{i}]"
+            if not isinstance(acl, dict):
+                self.error(where, f"{at} must be a mapping with user, resource, name and operations.")
+                continue
+            unknown = sorted(set(acl) - KAFKA_ACL_KEYS)
+            if unknown:
+                self.error(where, f"{at} has {', '.join(unknown)}; it takes {', '.join(sorted(KAFKA_ACL_KEYS))}.")
+            if acl.get("user") not in seen and acl.get("user") != "app":
+                self.error(where, f"{at}.user is {acl.get('user')!r}, which isn't one of settings.users "
+                                  "(or app, for the app user).")
+            resource = acl.get("resource")
+            if resource not in KAFKA_ACL_RESOURCES:
+                self.error(where, f"{at}.resource must be one of {', '.join(KAFKA_ACL_RESOURCES)}.")
+                continue
+            if resource == "cluster":
+                if acl.get("name") is not None or acl.get("pattern") is not None:
+                    self.error(where, f"{at}: the cluster resource has no name or pattern.")
+            elif not isinstance(acl.get("name"), str) or not acl.get("name"):
+                self.error(where, f"{at}.name must name the {resource.replace('_', ' ')}, or start it with "
+                                  "pattern: prefixed ('*' for every one).")
+            if acl.get("pattern", "literal") not in ("literal", "prefixed"):
+                self.error(where, f"{at}.pattern must be literal or prefixed.")
+            ops = acl.get("operations")
+            if not isinstance(ops, list) or not ops:
+                self.error(where, f"{at}.operations must list one or more of {', '.join(KAFKA_ACL_RESOURCES[resource])}.")
+                continue
+            bad = [o for o in ops if o not in KAFKA_ACL_RESOURCES[resource]]
+            if bad:
+                self.error(where, f"{at}.operations: {', '.join(map(str, bad))} can't be used on a {resource} "
+                                  f"(it takes {', '.join(KAFKA_ACL_RESOURCES[resource])}).")
 
     def check_spark_s3(self, where, s3):
         """A master's s3: (docs/plans/SPARK.md, 3.1): a host that offers s3
@@ -4620,7 +4680,7 @@ KAFKA_HEAP_RE = re.compile(r"^[1-9][0-9]*[mMgG]$")
 # A cluster's nodes join its first node with join: (phase 2); its
 # controllers vote in the metadata quorum (static voters, decision 2).
 CLUSTER_RULES["kafka"] = {
-    "cluster_wide": (),
+    "cluster_wide": ("users", "acls"),
     "voters": lambda nodes: [n for n in nodes
                              if "controller" in ((_cluster_settings(n).get("roles")) or KAFKA_DEFAULTS["roles"])],
     "two_voters": "warn",
@@ -4630,6 +4690,41 @@ CLUSTER_RULES["kafka"] = {
     # controllers the quorum (decision 7).
     "rolling": "peers",
 }
+
+
+# Declared users and ACLs (docs/plans/KAFKA.md, 3.1), on the first node.
+# A user's password is KAFKA_USER_<NAME>_PASSWORD at <first node>-users.
+# Each resource's operations, as Kafka allows them (snake case here; the
+# role gives kafka-acls their CamelCase).
+KAFKA_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+KAFKA_ACL_RESOURCES = {
+    "topic": ("read", "write", "create", "delete", "alter", "describe", "describe_configs", "alter_configs", "all"),
+    "group": ("read", "describe", "delete", "all"),
+    "transactional_id": ("describe", "write", "all"),
+    "cluster": ("create", "cluster_action", "describe_configs", "alter_configs", "idempotent_write", "alter",
+                "describe", "all"),
+}
+KAFKA_ACL_KEYS = {"user", "resource", "name", "pattern", "operations"}
+
+
+def kafka_users(settings):
+    """A first node's declared users' names, those that are text."""
+    users = (settings or {}).get("users")
+    return [u for u in users if isinstance(u, str)] if isinstance(users, list) else []
+
+
+def kafka_acls(settings):
+    """A first node's ACLs, with their defaults: [{user, resource, name,
+    pattern, operations}]. Entries that aren't mappings are left out
+    (validation names them)."""
+    acls = (settings or {}).get("acls")
+    out = []
+    for acl in acls if isinstance(acls, list) else []:
+        if isinstance(acl, dict):
+            out.append({"user": acl.get("user"), "resource": acl.get("resource"),
+                        "name": "kafka-cluster" if acl.get("resource") == "cluster" else acl.get("name"),
+                        "pattern": acl.get("pattern", "literal"), "operations": list(acl.get("operations") or [])})
+    return out
 
 
 def kafka_exposed(host):

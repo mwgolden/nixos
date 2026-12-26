@@ -69,6 +69,64 @@
       "description": "The JVM's heap (-Xms and -Xmx), such as 512m or 2g.",
       "pattern": "^[1-9][0-9]*[mMgG]$",
       "default": "1g"
+    },
+    "users": {
+      "type": "array",
+      "description": "The cluster's users besides admin and the app user, on its first node: each gets a password at <first node>-users, made on the first deploy. Users not listed are removed.",
+      "items": {
+        "type": "string"
+      },
+      "x-advanced": true
+    },
+    "acls": {
+      "type": "array",
+      "description": "What the declared users may do, on the first node. Once set, the app user's allow-everything goes, and ACLs not listed are removed.",
+      "x-advanced": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "One of users."
+          },
+          "resource": {
+            "type": "string",
+            "enum": [
+              "topic",
+              "group",
+              "transactional_id",
+              "cluster"
+            ],
+            "description": "What the ACL is on."
+          },
+          "name": {
+            "type": "string",
+            "description": "The topic, group or transactional ID; '*' for every one. Not for cluster."
+          },
+          "pattern": {
+            "type": "string",
+            "enum": [
+              "literal",
+              "prefixed"
+            ],
+            "default": "literal",
+            "description": "literal: that name; prefixed: every name starting with it."
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "read, write, describe, create, delete, alter, describe_configs, alter_configs, idempotent_write, cluster_action or all, as the resource allows."
+          }
+        },
+        "required": [
+          "user",
+          "resource",
+          "operations"
+        ]
+      }
     }
   },
   "additionalProperties": false

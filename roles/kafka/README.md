@@ -93,6 +93,25 @@ To change the controllers anyway:
 - **A lab cluster whose data can go:** stop Kafka on every node (`systemctl stop apache-kafka`), delete each node's `/var/lib/kafka/logs`, change the file, and run `deploy-network -e force=true`. Every node formats again on its first start, and the cluster starts empty, with the same ID.
 - **To keep the data:** make a new cluster under another first node's name (so another cluster ID), move the data across with MirrorMaker 2 or the applications themselves, and destroy the old one.
 
+## Users and ACLs
+
+Besides `admin` and the app user, the first node can declare the cluster's users, and what each may do:
+
+```yaml
+    settings:
+      users: [shop, report]
+      acls:
+        - {user: shop, resource: topic, name: orders, operations: [write, describe]}
+        - {user: shop, resource: cluster, operations: [idempotent_write]}
+        - {user: report, resource: topic, name: orders, operations: [read, describe]}
+        - {user: report, resource: group, name: report-, pattern: prefixed, operations: [read]}
+```
+
+- **Passwords.** Each user gets a password, `KAFKA_USER_<NAME>_PASSWORD` at `<first node>-users` in the network's secrets, made on the first node's deploy; the deploy sets its SCRAM credentials, and sets them again when the password changes.
+- **The role owns them.** A user Kafka has that the file doesn't list (one made by hand with `kafka-configs`) is removed, and the deploy names it; so is an ACL the file doesn't give.
+- **ACLs** take a `resource` (`topic`, `group`, `transactional_id` or `cluster`), a `name` (not for `cluster`; `*` for every one), a `pattern` (`literal`, the default, or `prefixed`) and `operations` (`read`, `write`, `describe`, `create`, `delete`, `alter`, `describe_configs`, `alter_configs`, `idempotent_write`, `cluster_action` or `all`, as the resource allows). They only allow.
+- **The app user.** Until `acls` is set, the app user may use every topic, group and transactional ID. Once it is, the app user keeps only what the deploy's own check needs (the `nixlab-verify` topic, the `nixlab-verify-` groups); give it more with `acls`, as `user: app` (which means the app user, whatever `KAFKA_USER` names; `users` can't declare an `app` of its own).
+
 ## Listeners and the addresses Kafka hands out
 
 A Kafka client connects to any broker, gets back the address every broker **advertises**, and then talks to each one there. An address that works inside the network doesn't work from home through a port forward, so each listener advertises what works for those who use it:

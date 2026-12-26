@@ -29,6 +29,7 @@ kafka_secrets_file: "{{ kafka_dir }}/secrets.properties"
 kafka_admin_config: "{{ kafka_dir }}/admin.properties"
 kafka_app_config: "{{ kafka_dir }}/app.properties"
 kafka_controller_config: "{{ kafka_dir }}/controller.properties"
+kafka_users_dir: "{{ kafka_dir }}/users"
 # What the tools on the VM connect to: the CLIENT listener by its name,
 # which the certificate has (on the VM it's loopback, which CLIENT binds).
 kafka_bootstrap: "{{ kafka.name }}:{{ kafka_settings.port }}"

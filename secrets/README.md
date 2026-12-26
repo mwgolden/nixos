@@ -39,7 +39,7 @@ Everything here except this README is gitignored. Each file holds `KEY=value` li
 | spark_master | `<host>.env`: the cluster's shared authentication secret; made by the first deploy | [roles/spark_master/env.example](../roles/spark_master/env.example) |
 | spark_driver | `<host>.env`: its Spark Connect token; made by the first deploy | [roles/spark_driver/env.example](../roles/spark_driver/env.example) |
 | rabbitmq | `<host>.env`: the Erlang cookie, the management login and an application user; `<host>-users.env`: a password per user of `settings.users`; both made by the first deploy, and read by the nodes that join it | [roles/rabbitmq/env.example](../roles/rabbitmq/env.example) |
-| kafka | `<host>.env`: the `admin` super user's password and an application user; made by the first deploy | [roles/kafka/env.example](../roles/kafka/env.example) |
+| kafka | `<host>.env`: the `admin` super user's password and an application user; `<host>-users.env`: a password per user of `settings.users`; both made by the first deploy | [roles/kafka/env.example](../roles/kafka/env.example) |
 | monitoring | `<host>.env`: Grafana's admin password and secret key | [roles/monitoring/env.example](../roles/monitoring/env.example) |
 | workstation | `<host>.env`, optional: the user's password hash, and secret environment variables (`WORKSTATION_ENV_<NAME>`) | [roles/workstation/env.example](../roles/workstation/env.example) |
 

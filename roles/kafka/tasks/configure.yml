@@ -96,6 +96,50 @@
     quiet: true
   when: not (force | default(false) | bool)
 
+# One client configuration per declared user (3.1), for the deploy's check
+# of their logins; users the file doesn't list lose theirs.
+- name: Create the folder for the users' client configurations
+  ansible.builtin.file:
+    path: "{{ kafka_users_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the users' client configurations
+  ansible.builtin.copy:
+    dest: "{{ kafka_users_dir }}/{{ item.key }}.properties"
+    content: |
+      security.protocol={{ kafka.protocol }}
+      sasl.mechanism=SCRAM-SHA-512
+      sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="{{ item.key }}" password="{{ item.value }}";
+      {% if kafka.tls %}
+      ssl.truststore.type=PEM
+      ssl.truststore.location=/etc/nixos/nixlab-root.crt
+      {% endif %}
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ kafka_user_passwords | default({}) | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  no_log: true
+
+- name: Find users' client configurations the file doesn't give
+  ansible.builtin.find:
+    paths: "{{ kafka_users_dir }}"
+    patterns: "*.properties"
+  register: kafka_users_files
+
+- name: Remove them
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ kafka_users_files.files | map(attribute='path') | map('basename') | map('regex_replace', '\\.properties$', '')
+       | reject('in', kafka.users) | map('regex_replace', '^', kafka_users_dir ~ '/') | map('regex_replace', '$', '.properties')
+       | list }}
+
 - name: Install the Kafka configuration
   ansible.builtin.template:
     src: kafka.nix.j2
@@ -211,15 +255,95 @@
       when: "'broker' in kafka.roles and kafka_app_login.rc != 0"
       no_log: true
 
-    # Until phase 3's ACLs (docs/plans/KAFKA.md, 1.2): every topic, group and
-    # transactional ID. Adding an ACL that's there changes nothing.
-    - name: Allow the app user every topic and group
-      ansible.builtin.command:
-        argv: [kafka-acls.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
-               --add, --allow-principal, "User:{{ kafka_user }}", --operation, All, "--{{ item }}", "*", --force]
-      loop: [topic, group, transactional-id]
-      changed_when: false
+    # Users and ACLs go through a broker (CLIENT).
+    - name: Apply the cluster's users and ACLs
       when: "'broker' in kafka.roles"
+      block:
+        # Declared users (3.1): SCRAM credentials for each, set where its login
+        # fails (a new user, or a new password), and every other user but
+        # admin and the app user removed. The role owns them, as it owns
+        # RabbitMQ's.
+        - name: Check the declared users' logins
+          ansible.builtin.command:
+            argv: [kafka-broker-api-versions.sh, --bootstrap-server, "{{ kafka_bootstrap }}",
+                   --command-config, "{{ kafka_users_dir }}/{{ item }}.properties"]
+          loop: "{{ kafka.users }}"
+          register: kafka_users_login
+          changed_when: false
+          failed_when: false
+
+        - name: Set the declared users' passwords
+          ansible.builtin.command:
+            argv: [kafka-configs.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+                   --alter, --entity-type, users, --entity-name, "{{ item.item }}",
+                   --add-config, "SCRAM-SHA-512=[iterations=8192,password={{ kafka_user_passwords[item.item] }}]"]
+          loop: "{{ kafka_users_login.results | rejectattr('rc', 'equalto', 0) | list }}"
+          loop_control:
+            label: "{{ item.item }}"
+          no_log: true
+
+        - name: List the cluster's SCRAM users
+          ansible.builtin.command:
+            argv: [kafka-configs.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+                   --describe, --entity-type, users]
+          register: kafka_scram_users
+          changed_when: false
+
+        - name: Note the users the network file doesn't give it
+          ansible.builtin.set_fact:
+            kafka_users_extra: >-
+              {{ kafka_scram_users.stdout | regex_findall("user-principal '([^']+)'") | unique
+                 | difference(kafka.users + ['admin', kafka_user]) }}
+
+        - name: Remove the users the network file doesn't give it
+          ansible.builtin.command:
+            argv: [kafka-configs.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+                   --alter, --entity-type, users, --entity-name, "{{ item }}", --delete-config, SCRAM-SHA-512]
+          loop: "{{ kafka_users_extra }}"
+
+        - name: Say which users were removed
+          ansible.builtin.debug:
+            msg: >-
+              Removed {{ kafka_users_extra | join(', ') }} from {{ vm.name }}'s cluster: the network file
+              doesn't list {{ 'it' if kafka_users_extra | length == 1 else 'them' }}. Add a user to
+              settings.users to keep it.
+          when: kafka_users_extra | length > 0
+
+        # ACLs: the file's, and the app user's (everything until acls is set,
+        # then only the deploy's own check). Any other ACL goes.
+        - name: List the cluster's ACLs
+          ansible.builtin.command:
+            argv: [kafka-acls.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}", --list]
+          register: kafka_acls_now
+          changed_when: false
+
+        - name: Work out the ACLs to add and remove
+          ansible.builtin.set_fact:
+            kafka_acl_changes: >-
+              {{ kafka_acls_now.stdout | kafka_acls_listed
+                 | kafka_acl_changes(kafka.acls | kafka_acls_wanted(kafka_user, kafka.acls_set)) }}
+
+        - name: Add the ACLs the network file gives
+          ansible.builtin.command:
+            argv: "{{ ['kafka-acls.sh', '--bootstrap-server', kafka_bootstrap, '--command-config', kafka_admin_config] + (item | kafka_acl_argv('add')) }}"
+          loop: "{{ kafka_acl_changes.add }}"
+          loop_control:
+            label: "{{ item.principal }} {{ item.operation }} {{ item.resource }} {{ item.name }} {{ item.pattern }}"
+
+        - name: Remove the ACLs it doesn't
+          ansible.builtin.command:
+            argv: "{{ ['kafka-acls.sh', '--bootstrap-server', kafka_bootstrap, '--command-config', kafka_admin_config] + (item | kafka_acl_argv('remove')) }}"
+          loop: "{{ kafka_acl_changes.remove }}"
+          loop_control:
+            label: "{{ item.principal }} {{ item.operation }} {{ item.resource }} {{ item.name }} {{ item.pattern }}"
+
+        - name: Say which ACLs were removed
+          ansible.builtin.debug:
+            msg: >-
+              Removed these ACLs from {{ vm.name }}'s cluster, which the network file doesn't give:
+              {% for a in kafka_acl_changes.remove %}{{ a.principal }} {{ a.operation }} on {{ a.resource | lower }}
+              {{ a.name }}{{ ' (prefixed)' if a.pattern == 'PREFIXED' else '' }}{{ '; ' if not loop.last else '' }}{% endfor %}.
+          when: kafka_acl_changes.remove | length > 0
 
     - name: Check the controller quorum has a leader
       ansible.builtin.command:

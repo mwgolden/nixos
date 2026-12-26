@@ -33,6 +33,7 @@ ALLOWED_NAMES = {
     "{{ spark.first_name }}": "its Spark cluster's master (settings.cluster)",
     "{{ rabbitmq.first_name }}": "its RabbitMQ cluster's first node (settings.join)",
     "{{ kafka.first_name }}": "its Kafka cluster's first node (settings.join)",
+    "{{ kafka.first_name }}-users": "its Kafka cluster's declared users, at the first node's second set",
     "{{ rabbitmq.first_name }}-users": "its RabbitMQ cluster's declared users, at the first node's second set",
     "{{ conn.login.path }}": "a login service_endpoint returned, for a connection on its network (jupyter)",
 }

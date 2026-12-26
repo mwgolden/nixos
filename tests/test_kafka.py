@@ -399,6 +399,96 @@ Topic: one\tTopicId: def\tPartitionCount: 1\tReplicationFactor: 1\tConfigs:
             kafka_filter.kafka_reassignment(self.DESCRIBE, 4, [1, 2, 4])
 
 
+class Users(Base):
+    """3.1: declared users and ACLs, on the first node."""
+
+    LISTED = """Current ACLs for resource `ResourcePattern(resourceType=CLUSTER, name=kafka-cluster, patternType=LITERAL)`:
+\t(principal=User:shop, host=*, operation=IDEMPOTENT_WRITE, permissionType=ALLOW)
+
+Current ACLs for resource `ResourcePattern(resourceType=TOPIC, name=orders, patternType=LITERAL)`:
+\t(principal=User:shop, host=*, operation=DESCRIBE, permissionType=ALLOW)
+\t(principal=User:shop, host=*, operation=WRITE, permissionType=ALLOW)
+
+Current ACLs for resource `ResourcePattern(resourceType=TOPIC, name=*, patternType=LITERAL)`:
+\t(principal=User:app, host=*, operation=ALL, permissionType=ALLOW)
+
+Current ACLs for resource `ResourcePattern(resourceType=GROUP, name=shop-, patternType=PREFIXED)`:
+\t(principal=User:shop, host=*, operation=READ, permissionType=ALLOW)
+"""
+    ACLS = [{"user": "shop", "resource": "topic", "name": "orders", "operations": ["write", "describe"]},
+            {"user": "shop", "resource": "group", "name": "shop-", "pattern": "prefixed", "operations": ["read"]},
+            {"user": "shop", "resource": "cluster", "operations": ["idempotent_write"]}]
+
+    def test_valid(self):
+        self.add(settings={"users": ["shop", "report"], "acls": self.ACLS})
+        self.assertEqual(self.errors(), [])
+        n = kafka_filter.kafka_node(nc.network_config_inventory(self.configs), "lab.kafka-1")
+        self.assertEqual((n["users"], n["acls_set"]), (["shop", "report"], True))
+        self.assertEqual(n["acls"][2]["name"], "kafka-cluster")
+
+    def test_rules(self):
+        for settings, text in (({"users": ["admin"]}, "can't name admin"), ({"users": ["app"]}, "can't name app"),
+                               ({"users": ["a b"]}, "must be 1 to 64 letters"),
+                               ({"users": ["shop", "shop"]}, "names shop twice"),
+                               ({"users": ["a-b", "a_b"]}, "would share the secret KAFKA_USER_A_B_PASSWORD"),
+                               ({"users": ["shop"], "acls": [{"user": "nobody", "resource": "topic", "name": "t", "operations": ["read"]}]},
+                                "isn't one of settings.users"),
+                               ({"users": ["shop"], "acls": [{"user": "shop", "resource": "queue", "name": "t", "operations": ["read"]}]},
+                                "resource must be one of"),
+                               ({"users": ["shop"], "acls": [{"user": "shop", "resource": "group", "name": "g", "operations": ["write"]}]},
+                                "write can't be used on a group"),
+                               ({"users": ["shop"], "acls": [{"user": "shop", "resource": "topic", "operations": ["read"]}]},
+                                "name must name the topic"),
+                               ({"users": ["shop"], "acls": [{"user": "shop", "resource": "cluster", "name": "x", "operations": ["alter"]}]},
+                                "the cluster resource has no name"),
+                               ({"users": ["shop"], "acls": [{"user": "shop", "resource": "topic", "name": "t", "operations": ["read"],
+                                                              "host": "1.2.3.4"}]}, "has host")):
+            self.setUp()
+            self.add(settings=settings)
+            self.assertError(text)
+
+    def test_only_on_the_first_node(self):
+        self.add()
+        self.add(name="kafka-2", vm_id=956, ip="10.1.0.56", settings={"join": "kafka-1", "node_id": 2, "users": ["x"]})
+        self.assertError("settings.users is set for the whole cluster on its first node")
+
+    def test_listed(self):
+        listed = kafka_filter.kafka_acls_listed(self.LISTED)
+        self.assertEqual(len(listed), 5)
+        self.assertEqual(listed[0], {"resource": "CLUSTER", "name": "kafka-cluster", "pattern": "LITERAL", "principal": "User:shop",
+                                     "host": "*", "operation": "IDEMPOTENT_WRITE", "permission": "ALLOW"})
+        self.assertEqual(listed[-1]["pattern"], "PREFIXED")
+
+    def test_changes(self):
+        listed = kafka_filter.kafka_acls_listed(self.LISTED)
+        acls = nc.kafka_acls({"acls": self.ACLS})
+        changes = kafka_filter.kafka_acl_changes(listed, kafka_filter.kafka_acls_wanted(acls, "app", True))
+        # The app user's allow-everything goes; the check's own come.
+        self.assertEqual([(a["principal"], a["name"]) for a in changes["remove"]], [("User:app", "*")])
+        self.assertEqual(sorted((a["resource"], a["name"], a["pattern"]) for a in changes["add"]),
+                         [("GROUP", "nixlab-verify-", "PREFIXED"), ("TOPIC", "nixlab-verify", "LITERAL")])
+        # Before acls is set, the app user may use everything.
+        wanted = kafka_filter.kafka_acls_wanted([], "app", False)
+        self.assertEqual(sorted(a["resource"] for a in wanted), ["GROUP", "TOPIC", "TRANSACTIONAL_ID"])
+        self.assertEqual(kafka_filter.kafka_acl_changes(listed, kafka_filter.kafka_acls_wanted(acls, "app", True))["add"],
+                         changes["add"])
+
+    def test_the_app_user_in_acls(self):
+        self.add(settings={"users": [], "acls": [{"user": "app", "resource": "topic", "name": "jobs", "operations": ["read"]}]})
+        self.assertEqual(self.errors(), [])
+        wanted = kafka_filter.kafka_acls_wanted(nc.kafka_acls({"acls": [{"user": "app", "resource": "topic", "name": "jobs",
+                                                                        "operations": ["read"]}]}), "svc", True)
+        self.assertIn(("User:svc", "jobs", "READ"), [(a["principal"], a["name"], a["operation"]) for a in wanted])
+
+    def test_argv(self):
+        listed = kafka_filter.kafka_acls_listed(self.LISTED)
+        self.assertEqual(kafka_filter.kafka_acl_argv(listed[0], "add"),
+                         ["--add", "--allow-principal", "User:shop", "--operation", "IdempotentWrite", "--cluster"])
+        self.assertEqual(kafka_filter.kafka_acl_argv(listed[-1], "remove"),
+                         ["--remove", "--allow-principal", "User:shop", "--operation", "Read", "--group", "shop-",
+                          "--resource-pattern-type", "PREFIXED", "--force"])
+
+
 class ClusterId(unittest.TestCase):
     def test_stable_and_kafkas_form(self):
         a = nc.kafka_cluster_id("lab", "kafka-1")

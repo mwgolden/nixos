@@ -59,6 +59,8 @@ def kafka_node(inventory, hid):
                          and brokers, as the file has them
       voter_addresses    each controller's address:port, for the deploy's
                          check that a majority answers
+      users, acls, acls_set   the cluster's declared users and ACLs, from
+                         its first node (3.1), and whether it sets acls
       brokers_by_id      {node ID: CLIENT's name:port} for each broker, for
                          admin commands that must reach one that stays
       heap               the JVM's heap
@@ -126,6 +128,9 @@ def kafka_node(inventory, hid):
         "broker_ids": sorted(int(node_settings(hosts[n])["node_id"]) for n in nodes
                              if "broker" in node_settings(hosts[n])["roles"]),
         "voter_addresses": [f"{hosts[n]['ip']}:{int(node_settings(hosts[n])['controller_port'])}" for n in controllers],
+        "users": nc.kafka_users(first.get("settings")),
+        "acls": nc.kafka_acls(first.get("settings")),
+        "acls_set": "acls" in (first.get("settings") or {}),
         "brokers_by_id": {int(node_settings(hosts[n])["node_id"]):
                           f"{hosts[n].get('dns_name') or (hosts[n].get('names') or [hosts[n]['ip']])[0]}:{int(node_settings(hosts[n])['port'])}"
                           for n in nodes if "broker" in node_settings(hosts[n])["roles"]},
@@ -178,6 +183,81 @@ def kafka_reassignment(describe, leaving, remaining):
     return {"version": 1, "partitions": moves}
 
 
+_ACL_RESOURCE_RE = re.compile(r"resourceType=(\w+), name=(.*), patternType=(\w+)\)`:")
+_ACL_ENTRY_RE = re.compile(r"\(principal=([^,]+), host=([^,]+), operation=(\w+), permissionType=(\w+)\)")
+
+
+def kafka_acls_listed(listing):
+    """The ACLs `kafka-acls.sh --list` prints, each {resource (TOPIC, GROUP,
+    TRANSACTIONAL_ID, CLUSTER), name, pattern (LITERAL, PREFIXED),
+    principal, host, operation (READ, IDEMPOTENT_WRITE, ...), permission}."""
+    out, resource = [], None
+    for line in str(listing).splitlines():
+        m = _ACL_RESOURCE_RE.search(line)
+        if m:
+            resource = {"resource": m.group(1), "name": m.group(2), "pattern": m.group(3)}
+            continue
+        m = _ACL_ENTRY_RE.search(line)
+        if m and resource:
+            out.append(dict(resource, principal=m.group(1), host=m.group(2), operation=m.group(3),
+                            permission=m.group(4)))
+    return out
+
+
+def _acl(resource, name, pattern, user, operation):
+    return {"resource": resource.upper(), "name": name, "pattern": pattern.upper(), "principal": f"User:{user}",
+            "host": "*", "operation": operation.upper(), "permission": "ALLOW"}
+
+
+def kafka_acls_wanted(acls, app_user, acls_set):
+    """The ACLs the cluster should have (docs/plans/KAFKA.md, 3.1): the
+    first node's acls (kafka_acls), and the app user's: every topic, group
+    and transactional ID until acls is set, then only what the deploy's own
+    check uses (the nixlab-verify topic and nixlab-verify- groups)."""
+    wanted = []
+    for acl in acls or []:
+        user = app_user if acl["user"] == "app" else acl["user"]
+        for op in acl["operations"]:
+            wanted.append(_acl(acl["resource"], acl["name"], acl["pattern"], user, op))
+    if acls_set:
+        wanted += [_acl("topic", "nixlab-verify", "literal", app_user, "all"),
+                   _acl("group", "nixlab-verify-", "prefixed", app_user, "all")]
+    else:
+        wanted += [_acl(r, "*", "literal", app_user, "all") for r in ("topic", "group", "transactional_id")]
+    return wanted
+
+
+def kafka_acl_changes(listed, wanted):
+    """{add, remove}: the wanted ACLs that aren't there, and those there
+    that aren't wanted (a super user needs none, so admin's go too)."""
+    key = lambda a: (a["resource"], a["name"], a["pattern"], a["principal"], a["host"], a["operation"], a["permission"])
+    have, want = {key(a): a for a in listed}, {key(a): a for a in wanted}
+    return {"add": [want[k] for k in want if k not in have], "remove": [have[k] for k in have if k not in want]}
+
+
+_ACL_RESOURCE_FLAG = {"TOPIC": "--topic", "GROUP": "--group", "TRANSACTIONAL_ID": "--transactional-id"}
+
+
+def kafka_acl_argv(acl, action):
+    """kafka-acls.sh's arguments to add or remove one ACL, after the
+    bootstrap and command config: its operation in CamelCase, which is how
+    the tool takes it (IdempotentWrite, not IDEMPOTENT_WRITE)."""
+    op = "".join(part.capitalize() for part in acl["operation"].split("_"))
+    argv = [f"--{action}", f"--{'allow' if acl['permission'] == 'ALLOW' else 'deny'}-principal", acl["principal"],
+            "--operation", op]
+    if acl["resource"] == "CLUSTER":
+        argv.append("--cluster")
+    else:
+        argv += [_ACL_RESOURCE_FLAG[acl["resource"]], acl["name"]]
+    if acl["pattern"] != "LITERAL":
+        argv += ["--resource-pattern-type", acl["pattern"]]
+    if acl["host"] != "*":
+        argv += [f"--{'allow' if acl['permission'] == 'ALLOW' else 'deny'}-host", acl["host"]]
+    return argv + (["--force"] if action == "remove" else [])
+
+
 class FilterModule:
     def filters(self):
-        return {"kafka_node": kafka_node, "kafka_topics": kafka_topics, "kafka_reassignment": kafka_reassignment}
+        return {"kafka_node": kafka_node, "kafka_topics": kafka_topics, "kafka_reassignment": kafka_reassignment,
+                "kafka_acls_listed": kafka_acls_listed, "kafka_acls_wanted": kafka_acls_wanted,
+                "kafka_acl_changes": kafka_acl_changes, "kafka_acl_argv": kafka_acl_argv}
