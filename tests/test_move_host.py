@@ -261,6 +261,130 @@ class OwnServices(Base):
         self.assertIn("can't reach lab.postgres", " ".join(plan["blockers"]))
 
 
+class Others(Base):
+    def api(self, cfg, **extra):
+        """test.api, a webserver that test2's cli reaches across test-tgw."""
+        add(cfg, "test", dict({"name": "api", "type": "webserver", "vm_id": 943, "ip": "10.9.0.43"}, **extra))
+        return add(cfg, "test2", {"name": "cli", "type": "webserver", "vm_id": 944, "ip": "10.9.2.44",
+                                  "reach": [{"host": "test.api", "port": 80}],
+                                  "uses": [{"host": "test.api", "port": 80}]})
+
+    def test_reach_and_uses_rewritten(self):
+        cfg = configs()
+        self.api(cfg)
+        plan = self.plan(cfg, "test.api", "home", "192.168.1.50")
+        self.assertIn({"op": "set", "path": ["hosts", 2, "reach"], "value": [{"host": "home.api", "port": 80}]},
+                      plan["files"]["test2"])
+        self.assertIn({"op": "set", "path": ["hosts", 2, "uses"], "value": [{"host": "home.api", "port": 80}]},
+                      plan["files"]["test2"])
+        self.assertEqual(plan["blockers"], [])
+        self.assertEqual(errors(nm.moved_configs(cfg, plan)), [])
+
+    def test_reach_dropped_when_nothing_opens_it(self):
+        cfg = configs()
+        self.api(cfg)
+        plan = self.plan(cfg, "test.api", "lab", "10.1.0.50")
+        self.assertIn({"op": "delete", "path": ["hosts", 2, "reach"]}, plan["files"]["test2"])
+        # cli's use of it is left unopened, which blocks deploying cli, not the move.
+        self.assertTrue(any("blocks deploying test2.cli" in c["text"] for c in groups(plan, "check")))
+        self.assertEqual(plan["blockers"], [])
+
+    def test_dmz_reach_on_the_source_dropped(self):
+        cfg = configs()
+        cfg["lab"]["network"]["dmz"] = {"bridge": "vmbr8", "cidr": "10.1.1.0/24", "gateway": "10.1.1.1"}
+        add(cfg, "lab", {"name": "edge", "type": "webserver", "vm_id": 945, "ip": "10.1.1.45", "zone": "dmz",
+                         "reach": [{"host": "postgres", "port": 5432}]})
+        plan = self.plan(cfg, "lab.postgres", "test", "10.9.0.50")
+        lab = plan["files"]["lab"]
+        self.assertIn({"op": "delete", "path": ["hosts", 2, "reach"]}, lab)
+
+    def test_service_reference_rewritten(self):
+        cfg = configs()
+        add(cfg, "home", {"name": "nb", "type": "jupyter", "vm_id": 942, "ip": "192.168.1.42",
+                          "data_disk": {"size_gb": 20, "storage": "local-lvm"},
+                          "settings": {"kernels": [{"name": "data", "packages": [],
+                                                    "connections": [{"host": "garage"}]}]}})
+        plan = self.plan(cfg, "home.garage", "lab", "10.1.0.50")
+        self.assertIn({"op": "set", "path": ["hosts", 3, "settings", "kernels", 0, "connections", 0, "host"],
+                       "value": "lab.garage"}, plan["files"]["home"])
+        # garage's login was read from home's store; on lab it's put in by hand.
+        self.assertTrue(any("by hand" in c["text"] and "GARAGE_SECRET_ACCESS_KEY" in c["text"]
+                            for c in groups(plan, "login")))
+
+    def test_service_consumer_that_couldnt_reach_it(self):
+        cfg = configs()
+        add(cfg, "lab", {"name": "nb", "type": "jupyter", "vm_id": 942, "ip": "10.1.0.42",
+                         "data_disk": {"size_gb": 20, "storage": "local-lvm"},
+                         "settings": {"kernels": [{"name": "data", "packages": [],
+                                                   "connections": [{"host": "postgres", "user": "aw_analyst"}]}]}})
+        plan = self.plan(cfg, "lab.postgres", "test", "10.9.0.50")
+        self.assertIn("lab.nb couldn't reach postgres on test", " ".join(plan["blockers"]))
+
+    def test_login_back_in_the_store(self):
+        cfg = configs()
+        add(cfg, "lab", {"name": "nb", "type": "jupyter", "vm_id": 942, "ip": "10.1.0.42",
+                         "data_disk": {"size_gb": 20, "storage": "local-lvm"},
+                         "reach": [{"host": "home.garage", "port": 3900}],
+                         "uses": [{"host": "home.garage", "port": 3900}],
+                         "settings": {"kernels": [{"name": "data", "packages": [],
+                                                   "connections": [{"host": "home.garage"}]}]}})
+        plan = self.plan(cfg, "lab.nb", "home", "192.168.1.50")
+        self.assertIn({"op": "set", "path": ["settings", "kernels", 0, "connections", 0, "host"], "value": "garage"},
+                      plan["entry"])
+        self.assertTrue(any("no longer used" in c["text"] for c in groups(plan, "login")))
+
+    def test_app_settings_and_layout(self):
+        plan = self.plan(configs(), "test.test-web", "test2", "10.9.2.50")
+        self.assertEqual(plan["app_settings"], {"from": "test/test-web.yaml", "to": "test2/test-web.yaml"})
+        self.assertEqual(plan["layout"], {"network": "test", "host": "test-web"})
+        self.assertEqual(plan["new_id"], "test2.test-web")
+
+
+class Offers(Base):
+    def test_own_use_across_the_gateway(self):
+        cfg = configs()
+        add(cfg, "test", {"name": "api", "type": "webserver", "vm_id": 943, "ip": "10.9.0.43",
+                          "uses": [{"host": "test-web", "port": 80}]})
+        plan = self.plan(cfg, "test.api", "test2", "10.9.2.50")
+        self.assertEqual([o["id"] for o in plan["offers"]], ["test2.api->test.test-web:80/tcp"])
+        self.assertIn({"op": "append", "path": ["reach"], "value": {"host": "test.test-web", "port": 80}},
+                      plan["entry"])
+        self.assertEqual(plan["blockers"], [])
+        self.assertEqual(errors(nm.moved_configs(cfg, plan)), [])
+
+    def test_declining_an_own_use_blocks(self):
+        cfg = configs()
+        add(cfg, "test", {"name": "api", "type": "webserver", "vm_id": 943, "ip": "10.9.0.43",
+                          "uses": [{"host": "test-web", "port": 80}]})
+        plan = self.plan(cfg, "test.api", "test2", "10.9.2.50", declined=["test2.api->test.test-web:80/tcp"])
+        self.assertIn("stops the move-host run", " ".join(plan["blockers"]))
+        self.assertFalse([c for c in plan["entry"] if c["op"] == "append"])
+
+    def test_expose_offered_on_the_target(self):
+        cfg = configs()
+        cfg["home"]["hosts"][0]["uses"] = [{"host": "garage", "port": 3900}]
+        plan = self.plan(cfg, "home.garage", "lab", "10.1.0.50")
+        self.assertIn({"op": "append", "path": ["expose"], "value": {"port": 3900, "from": ["home.webserver"]}},
+                      plan["entry"])
+        self.assertEqual(errors(nm.moved_configs(cfg, plan)), [])
+
+    def test_own_use_nothing_can_open(self):
+        cfg = configs()
+        add(cfg, "test", {"name": "api", "type": "webserver", "vm_id": 943, "ip": "10.9.0.43",
+                          "uses": [{"host": "test-web", "port": 80}]})
+        plan = self.plan(cfg, "test.api", "lab", "10.1.0.50")
+        self.assertIn("nothing can open it", " ".join(plan["blockers"]))
+
+
+class Detected(Base):
+    def test_listed_to_check(self):
+        cfg = configs()
+        add(cfg, "lab", {"name": "web", "type": "webserver", "vm_id": 937, "ip": "10.1.0.37",
+                         "reach": [{"host": "home.gitea", "port": 3000}]})
+        plan = self.plan(cfg, "home.gitea", "test", "10.9.0.50")
+        self.assertTrue(any("doesn't declare uses: home.gitea" in c["text"] for c in groups(plan, "check")))
+
+
 class SuggestIp(unittest.TestCase):
     def test_first_free_outside_dhcp(self):
         cfg = configs()

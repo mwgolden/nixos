@@ -14,11 +14,19 @@ what the move would do, as changes in the web UI editor's form
     files      {network: [changes]} to the other entries that name the host,
                paths from the top of the file ("hosts", index, ...)
     changes    every change, for the dialog and the review: {group, where,
-               text}, group kept, changed, dropped, offered or check
+               text}, group kept, changed, dropped, offered, login (a
+               service's login moving between the store and hand: keys)
+               or check (detected relationships, and uses left unopened)
     offers     the rules offered to open uses the move would leave
                unopened: {id, network, where, text}; ticked unless their id
                is in declined
-    ...        and the host, src, dst, name, ip and zone
+    app_settings  {from, to}: the application settings file to move, under
+               app-settings/, if it exists
+    layout     {network, host}: the layout entry to drop, if it exists
+    ...        and the host, new_id, src, dst, name, ip and zone
+
+The source file's changes are made before the entry is cut out of it, so
+their host indexes are the file's as it is (moved_configs does that).
 
 move_texts (ui/server/move.py) applies it to the files' texts, keeping
 their comments, and checks the result as a whole.
@@ -218,8 +226,12 @@ class Plan:
     def result(self):
         m = self.m
         return {"host": m.hid, "src": m.src, "dst": m.dst, "name": m.name, "ip": m.ip, "zone": m.zone,
+                "new_id": m.nc.host_id(m.dst, m.name),
                 "refused": self.refused, "blockers": self.blockers, "entry": self.entry,
-                "files": self.files, "changes": self.changes, "offers": self.offers}
+                "files": self.files, "changes": self.changes, "offers": self.offers,
+                # Moved and dropped beside the files, if they're there.
+                "app_settings": {"from": f"{m.src}/{m.name}.yaml", "to": f"{m.dst}/{m.name}.yaml"},
+                "layout": {"network": m.src, "host": m.name}}
 
 
 def _refusals(m):
@@ -429,6 +441,241 @@ def _own_services(plan, raw, where):
         plan.note("changed", label, f"{use['ref']} → {ref}")
 
 
+def _others(plan):
+    """3.1, other entries that name the host: their reach:, uses:,
+    uses_ignore: and service references, rewritten for where it now is."""
+    m = plan.m
+    for net, config in m.configs.items():
+        for i, raw in enumerate(config.get("hosts") or []):
+            if not isinstance(raw, dict) or (net == m.src and raw.get("name") == m.name):
+                continue
+            hid = m.nc.host_id(net, raw.get("name"))
+            if hid not in m.hosts:
+                continue
+            where = f"networks/{net}.yaml: host {raw['name']}"
+            _other_reach(plan, net, i, raw, hid, where)
+            _other_uses(plan, net, i, raw, where)
+            _other_services(plan, net, i, raw, hid, where)
+
+
+def _names_mover(m, net, ref):
+    network, name = _resolve(net, ref)
+    return network == m.src and name == m.name
+
+
+def _other_reach(plan, net, i, raw, hid, where):
+    m = plan.m
+    entries = raw.get("reach")
+    if not isinstance(entries, list) or not any(isinstance(e, dict) and _names_mover(m, net, e.get("host"))
+                                                for e in entries):
+        return
+    new = []
+    for entry in entries:
+        if not (isinstance(entry, dict) and _names_mover(m, net, entry.get("host"))):
+            new.append(entry)
+            continue
+        label = f"{where}, reach {entry['host']}"
+        kept, why = reach_entry(m, m.where_of(hid), m.after, entry)
+        if kept is None:
+            plan.note("dropped", label, why)
+            continue
+        new.append(kept)
+        plan.note("changed" if kept["host"] != entry["host"] else "kept", label,
+                  f"→ {kept['host']}" if kept["host"] != entry["host"] else "still opened the same way.")
+    if new != entries:
+        plan.file_change(net, {"op": "set", "path": ["hosts", i, "reach"], "value": new} if new else
+                         {"op": "delete", "path": ["hosts", i, "reach"]})
+
+
+def _other_uses(plan, net, i, raw, where):
+    m = plan.m
+    for key in ("uses", "uses_ignore"):
+        entries = raw.get(key)
+        if not isinstance(entries, list):
+            continue
+        new, changed = [], False
+        for entry in entries:
+            if isinstance(entry, dict) and _names_mover(m, net, entry.get("host")):
+                ref = _ref(net, m.dst, m.name)
+                plan.note("changed", f"{where}, {key} {entry['host']}", f"→ {ref}")
+                entry, changed = dict(entry, host=ref), True
+            new.append(entry)
+        if changed:
+            plan.file_change(net, {"op": "set", "path": ["hosts", i, key], "value": new})
+
+
+def _other_services(plan, net, i, raw, hid, where):
+    m = plan.m
+    find = m.nc.SERVICE_USES.get(raw.get("type"))
+    for use in find(raw) if find else []:
+        if not _names_mover(m, net, use["ref"]):
+            continue
+        label = f"{where}, settings.{use['setting']}"
+        kind, problem = m.path(m.where_of(hid), m.after)
+        if kind is None:
+            plan.blockers.append(f"{label}: {hid} couldn't reach {m.name} on {m.dst} "
+                                 f"({problem or 'no rule can open it'}). Change the setting, or move it too.")
+            continue
+        ref = _ref(net, m.dst, m.name)
+        path = _setting_path(use["setting"])
+        if isinstance(_get(raw, path), dict):
+            path.append("host")
+        plan.file_change(net, {"op": "set", "path": ["hosts", i] + path, "value": ref})
+        plan.note("changed", label, f"{use['ref']} → {ref}")
+
+
+# ---- The files after the move, and what they say ----
+
+def _apply_plain(doc, changes):
+    """changes (the editor's set, delete and append) made to plain data."""
+    for change in changes:
+        path, op = change["path"], change["op"]
+        node = doc
+        for key in path[:-1]:
+            if isinstance(node, dict) and node.get(key) is None:
+                node[key] = {}
+            node = node[key]
+        key = path[-1]
+        if op == "set":
+            node[key] = copy.deepcopy(change["value"])
+        elif op == "delete":
+            if isinstance(node, dict):
+                node.pop(key, None)
+            elif isinstance(node, list) and -len(node) <= key < len(node):
+                del node[key]
+        elif op == "append":
+            if not isinstance(node.get(key) if isinstance(node, dict) else node[key], list):
+                node[key] = []
+            node[key].append(copy.deepcopy(change["value"]))
+    return doc
+
+
+def moved_configs(configs, plan):
+    """The network files as data after plan: the other entries' changes
+    made, then the host's entry, changed, taken from the source and
+    appended to the target."""
+    after = copy.deepcopy(configs)
+    for net, changes in plan["files"].items():
+        _apply_plain(after[net], changes)
+    hosts = after[plan["src"]]["hosts"]
+    index = next(i for i, e in enumerate(hosts) if isinstance(e, dict) and e.get("name") == plan["name"])
+    entry = _apply_plain(hosts.pop(index), plan["entry"])
+    after[plan["dst"]].setdefault("hosts", []).append(entry)
+    return after
+
+
+def _after(plan):
+    """(configs, inventory) after the plan, or (configs, None) with a
+    blocker when the inventory can't be made from them."""
+    m = plan.m
+    after = moved_configs(m.configs, plan.result())
+    try:
+        return after, m.nc.network_config_inventory(copy.deepcopy(after))
+    except Exception as err:
+        plan.blockers.append(f"The files after the move can't be read ({err}); the checks say why.")
+        return after, None
+
+
+def _where_after(inventory, hid):
+    return _Where.of(inventory["hosts"][hid])
+
+
+def _offers(plan, after, inv):
+    """Uses into or out of the host that the move leaves unopened: the
+    reach: (or expose:) that opens each is offered, ticked unless declined.
+    Unopened uses of its own would stop the move-host run, so leaving one
+    out is a blocker; another host's only blocks deploying that host."""
+    m = plan.m
+    new = m.nc.host_id(m.dst, m.name)
+    mover_after = Mover.__new__(Mover)
+    mover_after.nc, mover_after.configs = m.nc, after
+    for e in m.nc.host_relations(inv):
+        if e["source"] != "uses" or not e.get("blocked") or new not in (e["from"], e["to"]):
+            continue
+        a, b = _where_after(inv, e["from"]), _where_after(inv, e["to"])
+        own = e["from"] == new
+        label = f"networks/{a.net['name']}.yaml: host {a.name}, uses {_ref(a.net['name'], b.net['name'], b.name)}"
+        kind, problem = Mover.path(mover_after, a, b)
+        if e["port"] is None or kind not in ("reach", "transit", "expose"):
+            text = (f"{label}: nothing can open it ({problem or _why_not(kind, problem, a, b)})" if e["port"]
+                    else f"{label}: it names no port, so no rule can be offered; add one")
+            (plan.blockers.append(text + "." + (" Remove the use, or don't move it there." if own else ""))
+             if own else plan.note("check", label, text + f"; it blocks deploying {e['from']}."))
+            continue
+        offer_id = f"{e['from']}->{e['to']}:{e['port']}/{e['proto']}"
+        rule = {"port": e["port"]} if e["proto"] == "tcp" else {"port": e["port"], "proto": e["proto"]}
+        if kind == "expose":
+            owner, key = b, "expose"
+            if a.net["name"] == b.net.get("upstream"):
+                rule["from"] = [e["from"]]
+            text = f"forward port {e['port']} on {b.net['name']}'s router to {b.name} (expose:)"
+        else:
+            owner, key = a, "reach"
+            rule = {"host": _ref(a.net["name"], b.net["name"], b.name), **rule}
+            text = f"open {a.name}'s use of {rule['host']} with reach: {rule['host']}:{e['port']}"
+        offer = {"id": offer_id, "network": owner.net["name"], "where": label, "text": text,
+                 "ticked": offer_id not in plan.declined}
+        plan.offers.append(offer)
+        if not offer["ticked"]:
+            if own:
+                plan.blockers.append(f"{label} would be left unopened, which stops the move-host run: tick "
+                                     f"the offered rule, or remove the use.")
+            else:
+                plan.note("check", label, f"left unopened: it blocks deploying {e['from']}.")
+            continue
+        plan.note("offered", label, text)
+        if owner.name == m.name and owner.net["name"] == m.dst:
+            plan.entry.append({"op": "append", "path": [key], "value": rule})
+        else:
+            i, _ = m.raw_entry(owner.net["name"], owner.name)
+            plan.file_change(owner.net["name"], {"op": "append", "path": ["hosts", i, key], "value": rule})
+
+
+def _crosses(endpoint):
+    return endpoint["login"]["kind"] == "secrets" and not endpoint["same_network"]
+
+
+def _logins(plan, inv):
+    """Service uses into or out of the host whose login moves between the
+    store and hand: keys (docs/plans/HOST-SECRETS-SHARING.md, story 3)."""
+    m = plan.m
+    new = m.nc.host_id(m.dst, m.name)
+    before_id = {new: m.hid}
+    for cid, c in inv["hosts"].items():
+        find = m.nc.SERVICE_USES.get(c["type"])
+        for use in find(c) if find else []:
+            target = m.nc._service_target(c["network"]["name"], use["ref"], inv["hosts"])
+            if target is None or new not in (cid, target):
+                continue
+            try:
+                after = m.nc.service_endpoint(inv, target, use["service"], cid, use.get("user"))
+                before = m.nc.service_endpoint(m.inventory, before_id.get(target, target), use["service"],
+                                               before_id.get(cid, cid), use.get("user"))
+            except (ValueError, KeyError):
+                continue
+            if _crosses(before) == _crosses(after):
+                continue
+            login = after["login"]
+            label = f"networks/{c['network']['name']}.yaml: host {c['name']}, settings.{use['setting']}"
+            if _crosses(after):
+                plan.note("login", label, f"{after['service']} on {target} is now on another network: {cid} can't "
+                                          f"read its login from the store, so it is put in by hand (hand: keys in "
+                                          f"{cid}'s secrets, from {login['path']}: {login['password_key']}).")
+            else:
+                plan.note("login", label, f"{after['service']} on {target} is now on the same network: {cid} reads "
+                                          f"its login from the store, and its hand: keys for it are no longer used.")
+
+
+def _detected(plan):
+    """Relationships validation detects but nothing declares (HOST-DEPENDENCIES.md,
+    section 3): listed to check by hand, with their evidence."""
+    m = plan.m
+    for f in m.nc.host_relations_suggested(m.inventory):
+        if f["ignored"] or m.hid not in (f["from"], f["to"]):
+            continue
+        plan.note("check", f["evidence"][0]["where"], m.nc._finding_message(m.inventory, f))
+
+
 def move_plan(configs, host, dst, ip=None, zone="lan", gitea=None, declined=()):
     """What moving host (a host ID) to network dst, at ip in zone, changes in
     the network files: see the module's docstring. configs: {network: the
@@ -443,6 +690,12 @@ def move_plan(configs, host, dst, ip=None, zone="lan", gitea=None, declined=()):
     if plan.refused:
         return plan.result()
     _own_entry(plan)
+    _others(plan)
+    after, inv = _after(plan)
+    if inv is not None:
+        _offers(plan, after, inv)
+        _logins(plan, inv)
+    _detected(plan)
     return plan.result()
 
 
