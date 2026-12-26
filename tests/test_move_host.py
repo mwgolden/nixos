@@ -437,10 +437,11 @@ class Lock(unittest.TestCase):
     def test_the_playbook_stops_before_reading_anything(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith("PROXMOX_")}
         run = subprocess.run([str(ROOT / ".venv" / "bin" / "ansible-playbook"), "playbooks/move-host.yaml",
-                              "-e", "from=test", "-e", "network=test2", "-e", "host=x"],
+                              # Names no real network has, so its lock never meets a real run's.
+                              "-e", "from=movetest-a", "-e", "network=movetest-b", "-e", "host=x"],
                              cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
         self.assertNotEqual(run.returncode, 0)
-        self.assertIn("Run with -e nixlab_lock_also=test", run.stdout)
+        self.assertIn("Run with -e nixlab_lock_also=movetest-a", run.stdout)
         self.assertNotIn("Load and check the network files", run.stdout)
 
 
@@ -536,6 +537,49 @@ class Playbooks(unittest.TestCase):
         task = next(t for t in plays[0]["tasks"] if t.get("name") == "Say when this is a move")
         self.assertIn("move-host.yaml", task["ansible.builtin.debug"]["msg"])
         self.assertIn("vm_tagged_networks", task["vars"]["deploy_host_tagged"])
+
+
+class AddressSwitch(unittest.TestCase):
+    """roles/nixos_base/tasks/switch.yml: a VM still on the address
+    first-address.py set at boot gets its new one without a reboot (found
+    live, M6.1)."""
+
+    def task(self):
+        tasks = yaml.safe_load((ROOT / "roles" / "nixos_base" / "tasks" / "switch.yml").read_text())
+        block = next(t for t in tasks if t.get("name") == "Switch to NixOS configuration and move the VM")["block"]
+        return next(t for t in block if t.get("name") == "Switch to NixOS configuration in the background")
+
+    def test_applies_the_address_after_the_switch(self):
+        task = self.task()
+        argv = task["ansible.builtin.command"]["argv"]
+        self.assertIn("'nixos-rebuild', 'switch']", argv)
+        self.assertIn("+ nixos_base_nixpkgs_args", argv)
+        script = task["vars"]["nixos_base_switch_then_address"]
+        self.assertLess(script.index('"$@"'), script.index("systemctl restart network-addresses-ens18"))
+        self.assertIn("ip -4 addr flush dev ens18", script)
+        self.assertIn('exit "$rc"', script)
+        self.assertEqual(task["environment"]["NIXLAB_IP"], "{{ final.ip }}")
+        self.assertEqual((task["async"], task["poll"]), (300, 0))
+
+    def test_only_when_the_address_is_missing(self):
+        script = self.task()["vars"]["nixos_base_switch_then_address"]
+        self.assertIn('! ip -4 -o addr show dev ens18 | grep -q " inet $NIXLAB_IP/"', script)
+
+    def test_the_script_runs_the_switch_and_keeps_its_status(self):
+        """The script as sh runs it, with stand-ins for the VM's commands."""
+        import tempfile
+        script = self.task()["vars"]["nixos_base_switch_then_address"]
+        with tempfile.TemporaryDirectory() as tmp:
+            log = pathlib.Path(tmp) / "log"
+            for name, body in (("ip", 'echo "ip $*" >> "$LOG"; [ "$1 $2" = "-4 -o" ] && echo "2: ens18 inet 10.0.0.5/24"; exit 0'),
+                               ("systemctl", 'echo "systemctl $*" >> "$LOG"'), ("resolvconf", 'echo "resolvconf $*" >> "$LOG"')):
+                (pathlib.Path(tmp) / name).write_text(f"#!/bin/sh\n{body}\n")
+                (pathlib.Path(tmp) / name).chmod(0o755)
+            env = {"PATH": f"{tmp}:/usr/bin:/bin", "LOG": str(log), "NIXLAB_IP": "10.0.0.9", "NIXLAB_GATEWAY": "10.0.0.1"}
+            # Without the unit (a stand-in path that isn't there): only the switch runs.
+            run = subprocess.run(["/bin/sh", "-c", script, "nixlab-switch", "sh", "-c", "exit 3"], env=env)
+            self.assertEqual(run.returncode, 3)
+            self.assertFalse(log.exists())
 
 
 class SuggestIp(unittest.TestCase):

@@ -92,6 +92,16 @@ class Texts(Base):
         result = move.move_texts(self.networks, "test.test-web", "test2")
         self.assertEqual(result["plan"]["ip"], "10.9.2.10")
 
+    def test_only_the_warnings_it_adds(self):
+        test2 = self.text("test2").replace("      - {host: test.test-proxy, port: 443}\n",
+                                           "      - {host: test.test-proxy, port: 443}\n"
+                                           "      - {host: test.test-proxy, port: 8443}\n", 1)
+        (self.dir / "test2.yaml").write_text(test2)
+        self.assertTrue(any("8443" in w for w in self.networks._check(
+            {n: self.networks.read_text(n) for n in self.networks.names()})[3]))
+        result = move.move_texts(self.networks, "test.test-web", "test2", "10.9.2.50")
+        self.assertFalse([w for w in result["warnings"] if "8443" in w])
+
     def test_message(self):
         result = move.move_texts(self.networks, "test.test-web", "test2", "10.9.2.50")
         self.assertTrue(result["message"].startswith("Move test-web from test to test2\n\n- changed:"))

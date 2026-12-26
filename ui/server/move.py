@@ -103,7 +103,8 @@ def move_texts(networks, host, dst, ip=None, zone="lan", gitea=None, declined=()
     """What moving host (a host ID) to dst does to the files: {plan,
     texts: {network: (old, new)}, app_settings: {from, to, text} or None,
     layout: {network, old, new (None: delete it)} or None, message, valid,
-    errors, warnings, followups: what to redeploy after the run}. ip defaults to a free address. Nothing is written.
+    errors, warnings (those the move adds), followups: what to redeploy
+    after the run}. ip defaults to a free address. Nothing is written.
     texts is empty when the move is refused."""
     nm = _module(networks)
     texts = _texts(networks)
@@ -144,7 +145,9 @@ def move_texts(networks, host, dst, ip=None, zone="lan", gitea=None, declined=()
 
     _, parse_errors, errors, warnings = networks._check(new, app_texts)
     out["errors"] = list(parse_errors.values()) + errors
-    out["warnings"] = warnings
+    # Only what the move adds: the files' own warnings are on their pages.
+    before = set(networks._check(texts)[3])
+    out["warnings"] = [w for w in warnings if w not in before]
     out["valid"] = not out["errors"] and not plan["blockers"]
     out["message"] = move_message(plan, out)
     # What to redeploy afterwards (step 7), as the run lists it.

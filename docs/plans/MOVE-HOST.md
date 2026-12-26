@@ -10,7 +10,7 @@ This plan adds **Move to network…** to the UI. It is backed by a file change m
 
 ## Progress
 
-In progress (started 2026-12-26). Every recommendation in [section 6](#6-decisions) is taken. Its dependency, [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md), is done (phase 0 below). The work is split into the stories in [section 9](#9-stories), one commit each.
+Done (2026-12-26): every story in [section 9](#9-stories) is built, and the live check passed. Every recommendation in [section 6](#6-decisions) is taken. Its dependency, [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md), is done (phase 0 below). The work is split into the stories in [section 9](#9-stories), one commit each.
 
 Checked against the project on 2026-12-26, after the transit gateway and the new host types (k3s, Jupyter, Spark, RabbitMQ, Kafka). Clusters, service contracts, secrets per declared entry and `hand:` keys, transit `reach:` entries and the multi-network lock are now covered below. The check of how `destroy-network` treats a `moved` VM is done (3.4).
 
@@ -161,12 +161,12 @@ It then lists the changes from 3.1 in three groups: *kept*, *changed*, *dropped*
 ## 7. Phases
 
 - [x] **Phase 0: [HOST-DEPENDENCIES.md](completed/HOST-DEPENDENCIES.md) phases 1–3.** The relationship graph, `uses:` and detection. Done in that plan.
-- [ ] **Phase 1: the file change.** `network_move.py`, reading `host_relations`: the edit, the list of changes and the refusals in sections 3.1 and 5, then validation as a whole, including clusters, service references with their `hand:` changes and transit `reach:` entries. `scripts/move-host`.
-- [ ] **Phase 2: the playbook.** `move-host.yaml`, the lock through `nixlab_lock_also` and its check against `from`, the step 2 check, the preflight, the secrets copy of `<host>` and `<host>-users` (`host_secrets` reading another network's store), and the follow-up list. The warning in `deploy-host` (decision 6).
-- [ ] **Phase 3: the server.** `POST /api/networks/{src}/move` (preview and save), `move-host` in `runs.ACTIONS`, with `nixlab_lock_also` set to `from` as for `transit_routers`, and **move pending** in the network model.
-- [ ] **Phase 4: the UI.** The dialog, the two-file review, **Move now** with the release chain, the follow-up buttons, and the **move pending** and ghost nodes on the diagram.
+- [x] **Phase 1: the file change.** `network_move.py`, reading `host_relations`: the edit, the list of changes and the refusals in sections 3.1 and 5, then validation as a whole, including clusters, service references with their `hand:` changes and transit `reach:` entries. `scripts/move-host`.
+- [x] **Phase 2: the playbook.** `move-host.yaml`, the lock through `nixlab_lock_also` and its check against `from`, the step 2 check, the preflight, the secrets copy of `<host>` and `<host>-users` (`host_secrets` reading another network's store), and the follow-up list. The warning in `deploy-host` (decision 6).
+- [x] **Phase 3: the server.** `POST /api/networks/{src}/move` (preview and save), `move-host` in `runs.ACTIONS`, with `nixlab_lock_also` set to `from` as for `transit_routers`, and **move pending** in the network model.
+- [x] **Phase 4: the UI.** The dialog, the two-file review, **Move now** with the release chain, the follow-up buttons, and the **move pending** and ghost nodes on the diagram.
 - [x] **Phase 5: docs.** [MOVING-HOSTS.md](../MOVING-HOSTS.md) (the playbook, the UI), [ui/README.md](../../ui/README.md), [networks/README.md](../../networks/README.md), and a decision in [ARCHITECTURE.md](../ARCHITECTURE.md).
-- [ ] **Phase 6: live.** On the test pair from [test-transit](../../networks/examples/test-transit/README.md) (F6: `test` and `test2` with `test-tgw`), with VM IDs from the test range: move a webserver from `test` to `test2` and back, a runner, a host with a data disk (then check its data is still there), and a postgres host used by a jupyter's `connections:` on the other network, so its login changes between the store and `hand:` keys. Check a `reach:` across the gateway is rewritten. Interrupt one move after the switch and run again.
+- [x] **Phase 6: live.** On the test pair from [test-transit](../../networks/examples/test-transit/README.md) (F6: `test` and `test2` with `test-tgw`), with VM IDs from the test range: move a webserver from `test` to `test2` and back, a runner, a host with a data disk (then check its data is still there), and a postgres host used by a jupyter's `connections:` on the other network, so its login changes between the store and `hand:` keys. Check a `reach:` across the gateway is rewritten. Interrupt one move after the switch and run again.
 
 ## 8. Tests
 
@@ -191,4 +191,11 @@ One commit each, pushed, in this order. Each names its story (`M1.1: …`).
 - [x] **M4.1 The dialog and the review.** **Move to network…** in the host panel, the dialog's fields and its kept, changed and dropped groups with blockers and offers, and **Review and save…** with both diffs. Headless harness check.
 - [x] **M4.2 Moving from the UI.** **Move now** with the release chain, the follow-up buttons, the **move pending** node and the ghost on the diagram, and the router deploy warning while a move is pending. *Done as:* `ui/web/src/NetworkMove.tsx` with M4.1, in one commit. Move pending is a notice in the host's panel with **Move now**, and the ghost is a notice on the source network's page, linking to the host where it now is and warning against deploying that router first; neither is drawn on the topology yet.
 - [x] **M5.1 Docs.** Phase 5.
-- [ ] **M6.1 Live.** Phase 6, on the test pair.
+- [x] **M6.1 Live.** Phase 6, on the test pair. *Done 2026-12-26*, on `test`, `test2` and `test-tgw` (VMs 901–920, destroyed afterwards), with `scripts/move-host` and `move-host.yaml`:
+  - `test.test-web` to `test2`; `test.test-nats` (a data disk, file secrets) to `test2` and back, its data disk's marker file still there each time, its secrets copied the first time and found the same the second; `test2.test2-web` to `test`, whose `reach:` across the gateway was dropped and whose `uses:` became a bare name.
+  - The first move stopped after the switch, waiting for SSH on the new address (the first fix below). Run again, it failed the same way. With the fix, running it once more carried on as a redeploy: it found the VM where it had been and finished the move. That covered the plan's interrupted-move check.
+  - `-e follow_ups=true` redeployed both routers and the proxy. Without it, `verify-network` failed on exactly what the follow-up list names (stale DNS records and transit rules on the routers) until those routers were redeployed.
+  - Not live: a runner (it needs a gitea on the target) and a login moving to `hand:` keys. Both are covered by the unit tests.
+  - **Found and fixed:**
+    - A clone runs on the address `first-address.py` sets at boot ([TEMPLATE-IP.md](TEMPLATE-IP.md)), so its static `network-addresses-ens18` unit has never run, and a switch doesn't restart a unit that isn't running. Any address change of a VM that hasn't rebooted since it was cloned waited for a reboot: a move between networks, and a move to the DMZ too. `nixos_base`'s `switch.yml` now flushes the old address and starts that unit after the background switch when the new address isn't there, with the default route and the nameservers. (Checked live as a shell task; it then became a `/bin/sh -c` script in the switch's `argv`, so the switch still always takes the pinned nixpkgs, as `test_pin.py` requires. That form was checked with Ansible locally and in `tests/test_move_host.py`.)
+    - `scripts/move-host` and the dialog listed every warning of every network file. They now list only the ones the move adds.

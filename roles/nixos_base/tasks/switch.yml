@@ -201,9 +201,39 @@
   block:
     # The new address drops this SSH connection, so the switch runs in the
     # background and keeps going on the VM after the connection is gone.
+    #
+    # Then the address itself. A clone boots on the address first-address.py
+    # sets from its cloud-init drive (docs/plans/TEMPLATE-IP.md), so until it
+    # reboots, network-addresses-ens18 has never run: the switch doesn't
+    # restart a unit that isn't running, and the VM would keep its old
+    # address until it reboots (found moving a host, docs/plans/MOVE-HOST.md
+    # M6.1). So when the switch leaves ens18 without the new address, its old
+    # one goes and the static unit sets the new one, with the default route
+    # and the nameservers (first-address.py's resolvconf entry for ens18).
     - name: Switch to NixOS configuration in the background
       ansible.builtin.command:
-        argv: "{{ ['nixos-rebuild', 'switch'] + nixos_base_nixpkgs_args }}"
+        argv: "{{ ['/bin/sh', '-c', nixos_base_switch_then_address, 'nixlab-switch', 'nixos-rebuild', 'switch']
+                  + nixos_base_nixpkgs_args }}"
+      environment:
+        NIXLAB_IP: "{{ final.ip }}"
+        NIXLAB_GATEWAY: "{{ final.gateway | default('') }}"
+      vars:
+        # "$@" is the switch; then the address, when the switch left it out.
+        nixos_base_switch_then_address: |
+          set -u
+          "$@"
+          rc=$?
+          if [ "$rc" -eq 0 ] && [ -e /etc/systemd/system/network-addresses-ens18.service ] \
+             && ! ip -4 -o addr show dev ens18 | grep -q " inet $NIXLAB_IP/"; then
+            ip -4 addr flush dev ens18
+            systemctl restart network-addresses-ens18.service || rc=$?
+            if [ -n "$NIXLAB_GATEWAY" ]; then
+              ip -4 route replace default via "$NIXLAB_GATEWAY" dev ens18 || rc=$?
+            fi
+            resolvconf -d ens18 2>/dev/null || true
+            resolvconf -u || true
+          fi
+          exit "$rc"
       async: 300
       poll: 0
       register: switch_job
