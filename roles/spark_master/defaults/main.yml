@@ -1,0 +1,25 @@
+# Defaults for spark_master hosts (docs/plans/SPARK.md). The schema,
+# networks/schema/spark_master.json, describes each setting.
+
+spark_master_settings_defaults:
+  manager: standalone
+  version: "4.0"
+  port: 7077
+  ui_port: 8080
+  executor_port: 7079
+  shuffle_service:
+    enabled: false
+    port: 7337
+
+spark_master_settings: "{{ spark_master_settings_defaults | combine(vm.settings, recursive=true) }}"
+
+# What this host is in its cluster, worked out from the network files
+# (plugins/filter/spark.py). roles/spark_common's template is rendered from it.
+spark: "{{ nixlab | spark_node(vm.id) }}"
+
+# The Nix shared by the Spark roles (docs/plans/NEW-ROLES-DEVELOPMENT.md, F3).
+spark_common_template: "{{ role_path }}/../spark_common/templates/spark.nix.j2"
+
+# Services stopped while a template move takes its snapshot
+# (playbooks/tasks/move-snapshot.yml). Read from this file by the move.
+spark_master_move_quiesce: [spark-master]

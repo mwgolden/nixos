@@ -1,0 +1,29 @@
+# Defaults for k3s_agent hosts (docs/plans/K3S.md). settings.cluster names
+# the cluster's first server, a k3s_server host on the same network.
+
+k3s_agent_settings_defaults:
+  cluster: ""
+
+k3s_agent_settings: "{{ k3s_agent_settings_defaults | combine(vm.settings, recursive=true) }}"
+
+# What this node is in its cluster, worked out from the network files
+# (plugins/filter/k3s.py). roles/k3s_common's template is rendered from it.
+k3s: "{{ nixlab | k3s_node(vm.id) }}"
+
+# The agent token on the VM, root-only, outside the Nix store. An agent
+# has no server token.
+k3s_token_file: ""
+k3s_agent_token_file: /etc/nixlab/k3s/agent-token
+
+# The Nix shared by the k3s roles (docs/plans/NEW-ROLES-DEVELOPMENT.md, F3).
+k3s_common_template: "{{ role_path }}/../k3s_common/templates/k3s.nix.j2"
+
+# The node's own credentials, which k3s writes when it joins: enough to
+# read its own Node object.
+k3s_agent_kubeconfig: /var/lib/rancher/k3s/agent/kubelet.kubeconfig
+
+data_disk_device: "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_k3s_agent-data"
+
+# Services stopped while a template move takes its snapshot
+# (playbooks/tasks/move-snapshot.yml). Read from this file by the move.
+k3s_agent_move_quiesce: [k3s]

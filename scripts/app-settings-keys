@@ -9,6 +9,8 @@
 #   scripts/app-settings-keys [--template <name>] gitea
 #   scripts/app-settings-keys monitoring     # Grafana
 #   scripts/app-settings-keys postgres       # the role's default major version
+#   scripts/app-settings-keys rabbitmq       # its plugins' cuttlefish schemas
+#   scripts/app-settings-keys kafka          # its broker configs' documentation
 #
 # --template: a template in site/templates.yaml (default: the site's
 # default). Run it again after a template's pin changes. Uses Nix when it's
@@ -29,7 +31,9 @@ case "$kind" in
   postgres)
     version=$(sed -n 's/^  version: \([0-9]*\).*/\1/p' roles/postgres/defaults/main.yml | head -n 1)
     package="postgresql_$version"; format=pg-describe; how="run bin/postgres --describe-config" ;;
-  *) echo "usage: scripts/app-settings-keys [--template <name>] <type>; known types: gitea, monitoring, postgres" >&2; exit 2 ;;
+  rabbitmq) package=rabbitmq-server; format=cuttlefish; how="schemas priv/schema" ;;
+  kafka) package=apacheKafka; format=kafka-configdef; how="run bin/kafka-run-class.sh kafka.server.KafkaConfig" ;;
+  *) echo "usage: scripts/app-settings-keys [--template <name>] <type>; known types: gitea, monitoring, postgres, rabbitmq, kafka" >&2; exit 2 ;;
 esac
 
 # The template's release and pin, from the settings the playbooks read.
@@ -49,6 +53,8 @@ nix eval --raw --impure --expr "$pkgs.$1.version"; echo
 case "$2" in
   src) src=$(nix build --no-link --print-out-paths --impure --expr "$pkgs.$1.src" | tail -n 1); cat "$src/$3" ;;
   run) out=$(nix build --no-link --print-out-paths --impure --expr "$pkgs.$1" | tail -n 1); "$out/$3" "${@:6}" ;;
+  schemas) out=$(nix build --no-link --print-out-paths --impure --expr "$pkgs.$1" | tail -n 1)
+    find -L "$out/" -path "*/$3/*.schema" -exec cat {} + ;;
 esac
 '
 # find_reference's arguments: package, src|run, path, rev, narHash, then the

@@ -1,0 +1,38 @@
+# Defaults for kafka hosts (docs/plans/KAFKA.md). The schema,
+# networks/schema/kafka.json, describes each setting.
+
+kafka_settings_defaults:
+  roles: [broker, controller]
+  node_id: 1
+  port: 9092
+  external_port: 9095
+  internal_port: 9091
+  controller_port: 9093
+  heap: 1g
+  prometheus:
+    enabled: true
+    port: 9404
+
+kafka_settings: "{{ kafka_settings_defaults | combine(vm.settings, recursive=true) }}"
+
+data_disk_device: "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_kafka-data"
+
+# Services stopped while a template move takes its snapshot
+# (playbooks/tasks/move-snapshot.yml). Read from this file by the move.
+kafka_move_quiesce: [apache-kafka]
+
+# What this node is, from the network files (plugins/filter/kafka.py).
+kafka: "{{ nixlab | kafka_node(vm.id) }}"
+
+# Root-only files on the VM, outside the Nix store: the secrets the server
+# loads as a credential (decision 4), and client configurations for the
+# deploy's checks and the tools, as admin and as the app user.
+kafka_dir: /etc/nixlab/kafka
+kafka_secrets_file: "{{ kafka_dir }}/secrets.properties"
+kafka_admin_config: "{{ kafka_dir }}/admin.properties"
+kafka_app_config: "{{ kafka_dir }}/app.properties"
+kafka_controller_config: "{{ kafka_dir }}/controller.properties"
+kafka_users_dir: "{{ kafka_dir }}/users"
+# What the tools on the VM connect to: the CLIENT listener by its name,
+# which the certificate has (on the VM it's loopback, which CLIENT binds).
+kafka_bootstrap: "{{ kafka.name }}:{{ kafka_settings.port }}"

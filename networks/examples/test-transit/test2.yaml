@@ -1,0 +1,31 @@
+# The other side of the test-transit example (README.md here): a router and
+# a web server that reaches test's proxy across the transit gateway.
+network:
+  name: test2
+  type: isolated
+  bridge: vmbr7
+  cidr: 10.9.2.0/24
+  gateway: 10.9.2.1
+  nameserver: 10.9.2.1
+  upstream: home
+  dhcp:
+    start: 10.9.2.100
+    end: 10.9.2.199
+    lease_time: 12h
+
+hosts:
+  - name: test2-router
+    type: router
+    vm_id: 911
+    ip: 10.9.2.1
+    # Must be free on the home LAN.
+    wan_ip: 192.168.1.91
+
+  - name: test2-web
+    type: webserver
+    vm_id: 912
+    ip: 10.9.2.11
+    reach:
+      - {host: test.test-proxy, port: 443}
+    uses:
+      - {host: test.test-proxy, port: 443, why: the other network's routes}

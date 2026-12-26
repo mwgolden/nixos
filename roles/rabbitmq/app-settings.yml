@@ -1,0 +1,38 @@
+# How rabbitmq hosts take application settings: per-host keys of
+# rabbitmq.conf (flat `dotted.key = value`), kept in
+# app-settings/<network>/<host>.yaml beside the network files
+# (docs/plans/completed/APP-SETTINGS.md). Read by
+# plugins/filter/network_config.py.
+#
+# They go into nixlab.rabbitmq.settings, which rabbitmq.nix declares and
+# passes on to services.rabbitmq.configItems as text (that option takes only
+# strings), which the module writes to rabbitmq.conf; each key is one
+# entry, dots and all. RabbitMQ refuses a key
+# it doesn't know when it starts, and the deploy rolls back. The
+# catalogue comes from the package's cuttlefish schemas
+# (scripts/app-settings-keys rabbitmq).
+
+option: nixlab.rabbitmq.settings
+depth: 1
+docs: https://www.rabbitmq.com/docs/configure#config-items
+
+reserved:
+  - {path: ["listeners.*"], match: '^listeners\.', use: settings.port}
+  - {path: ["management.tcp.*"], match: '^management\.(tcp|ssl)\.', use: settings.management}
+  - {path: ["prometheus.tcp.*"], match: '^prometheus\.(tcp|ssl)\.', use: settings.prometheus}
+  - {path: ["mqtt.listeners.*"], match: '^(mqtt|stomp|stream)\.listeners(\.|$)', use: settings.mqtt}
+  - {path: ["web_mqtt.tcp.*"], match: '^(web_mqtt|web_stomp)\.(tcp|ssl)\.', use: settings.web_mqtt}
+  - {path: ["stream.advertised_*"], match: '^stream\.advertised_'}
+  - {path: [mqtt.allow_anonymous], match: '^(mqtt|stomp)\.(allow_anonymous|default_user|default_pass)$'}
+  - {path: ["anonymous_login_*"], match: '^anonymous_login_'}
+  - {path: ["ssl_options.*"], match: '^ssl_options\.'}
+  - {path: ["cluster_formation.*"], match: '^cluster_formation\.'}
+  - {path: [cluster_name]}
+  - {path: ["default_user*"], match: '^default_(user|pass|vhost|permissions|user_tags)'}
+  - {path: ["loopback_users*"], match: '^loopback_users'}
+  - {path: [load_definitions]}
+  - {path: ["definitions.*"], match: '^definitions\.'}
+  - {path: ["auth_backends.*"], match: '^auth_(backends|ldap)\.'}
+  - {path: ["log.file*"], match: '^log\.(file|dir)'}
+
+not_secret: []

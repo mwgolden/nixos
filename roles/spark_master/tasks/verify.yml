@@ -1,0 +1,18 @@
+# Checks the master's web UI answers from outside the VM and says where the
+# cluster is. Runs on localhost from roles/host_deploy. On an isolated
+# network only the router can reach the VM, so the check runs there.
+# configure.yml already saw the master ALIVE.
+
+- name: Check the web UI answers
+  ansible.builtin.wait_for:
+    host: "{{ final.ip }}"
+    port: "{{ spark.ui_port }}"
+    timeout: 60
+  delegate_to: "{{ final.via_router or 'localhost' }}"
+
+- name: Show where the cluster is
+  ansible.builtin.debug:
+    msg: >-
+      The Spark {{ spark.version }} master is up on {{ vm.name }}: {{ spark.master_url }},
+      its UI at {{ spark.reverse_proxy_url or ('http://' ~ final.ip ~ ':' ~ spark.ui_port) }}.
+      Workers and drivers attach with settings.cluster: {{ vm.name }}.

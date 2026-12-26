@@ -19,6 +19,10 @@ network:
     bridge: vmbr19
     cidr: 10.99.1.0/24
     gateway: 10.99.1.1
+  # Certificates from its own OpenBao, so what a host does with one (a
+  # Spark Connect server's TLS) is evaluated too.
+  security:
+    pki: {provider: openbao, instance: eval.openbao}
 hosts:
   - name: router
     type: router
@@ -91,7 +95,102 @@ hosts:
     data_disk:
       size_gb: 10
       storage: local-lvm
+    # The network's TLS root (security.pki above).
+    settings:
+      pki: true
+      tls: pki
   - name: workstation
     type: workstation
     vm_id: 9912
     ip: 10.99.0.20
+  - name: k3s-server
+    type: k3s_server
+    vm_id: 9913
+    ip: 10.99.0.21
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+    # etcd, as with more than one server: clusterInit is evaluated too.
+    settings:
+      cluster_init: true
+      ingress: {enabled: true}
+  - name: k3s-agent
+    type: k3s_agent
+    vm_id: 9914
+    ip: 10.99.0.22
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+    settings:
+      cluster: k3s-server
+  - name: jupyter
+    type: jupyter
+    vm_id: 9915
+    ip: 10.99.0.23
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+    # LDAP logins, so the LDAP authenticator's configuration is evaluated too.
+    settings:
+      auth: ldap
+      ldap: {host: ldap, group: jupyter}
+      limits: {memory: 2G, cpus: 1, idle: 1h}
+      local_users: [alice]
+      # A Spark kernel too, so its Connect client and launcher are evaluated.
+      kernels:
+        - {name: data, packages: [pandas]}
+        - {name: spark, packages: [], spark: {connect: spark-driver}}
+  - name: spark
+    type: spark_master
+    vm_id: 9916
+    ip: 10.99.0.24
+    settings:
+      driver: {max_apps: 2}
+      shuffle_service: {enabled: true}
+      # S3, so the S3A connector's jars are evaluated too.
+      s3: {endpoint: "https://s3.example.com", bucket: eval}
+  - name: spark-worker
+    type: spark_worker
+    vm_id: 9917
+    ip: 10.99.0.25
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+    settings:
+      cluster: spark
+  - name: rabbitmq
+    type: rabbitmq
+    vm_id: 9919
+    ip: 10.99.0.27
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+    # Every plugin, the web ones' plain listeners off, for the template's
+    # plugin keys.
+    settings:
+      plugins: [mqtt, stomp, stream, web_mqtt, web_stomp, shovel, federation]
+      web_mqtt: {port: 0}
+      auth: ldap
+      ldap: {host: ldap, management_group: mq-admins}
+  - name: kafka
+    type: kafka
+    vm_id: 9920
+    ip: 10.99.0.28
+    data_disk:
+      size_gb: 10
+      storage: local-lvm
+  - name: spark-driver
+    type: spark_driver
+    vm_id: 9918
+    ip: 10.99.0.26
+    settings:
+      cluster: spark
+      # Spark Connect with a token, so the server and Caddy are evaluated too.
+      connect: {auth: token}
+      kernels:
+        - name: data
+          packages: [pandas]
+          connections: [{host: nats}, {host: garage}]
+    proxy:
+      - name: notebooks
+        port: 8000

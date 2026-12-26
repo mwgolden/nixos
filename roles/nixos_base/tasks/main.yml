@@ -49,6 +49,14 @@
     dest: /etc/nixos/common.nix
     mode: "0644"
 
+# Nix that roles may import, from modules/: the PySpark Connect client at
+# a cluster's version (Spark's driver hosts, Jupyter's Spark kernels).
+- name: Install the shared Nix functions roles import
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../modules/pyspark-client.nix"
+    dest: /etc/nixos/pyspark-client.nix
+    mode: "0644"
+
 # The host's application settings, and what changes in them
 # (docs/plans/completed/APP-SETTINGS.md).
 - name: Install the application settings

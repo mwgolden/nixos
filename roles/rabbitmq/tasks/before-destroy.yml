@@ -1,0 +1,113 @@
+# Takes a RabbitMQ node out of its cluster before destroy-host deletes its
+# VM (docs/plans/RABBITMQ.md, story 2.3; docs/plans/NEW-ROLES-DEVELOPMENT.md,
+# F5): removes its replicas from the quorum queues and streams, stops it,
+# and has the first node forget it. Runs on localhost, with the commands
+# run on the VM and on the cluster's first node, which destroy-host adds to
+# the inventory. A failure here stops destroy-host before anything is
+# deleted, unless -e force=true.
+
+- name: Note the node's cluster
+  ansible.builtin.set_fact:
+    rabbitmq_destroy_cluster: "{{ nixlab | host_cluster(vm.id) or {'first': vm.id, 'nodes': [vm.id]} }}"
+    rabbitmq_destroy_node: "{{ (nixlab | rabbitmq_node(vm.id)).node_name }}"
+
+# destroy-host refuses the first node while others join it, unless forced.
+- name: Say the first node goes without being taken out
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }} is its cluster's first node{{ ', so the cluster loses the node its others join, and its file must name a new first one' if rabbitmq_destroy_cluster.nodes | length > 1 else '' }};
+      nothing is taken out of it.
+  when: rabbitmq_destroy_cluster.first == vm.id
+
+- name: Take {{ vm.name }} out of its cluster
+  when: rabbitmq_destroy_cluster.first != vm.id
+  vars:
+    rabbitmq_destroy_first_node: "{{ (nixlab | rabbitmq_node(rabbitmq_destroy_cluster.first)).node_name }}"
+    rabbitmq_destroy_first_env:
+      RABBITMQ_NODENAME: "{{ rabbitmq_destroy_first_node }}"
+      RABBITMQ_USE_LONGNAME: "true"
+      HOME: /root
+  block:
+    # Quorum queues and streams need a majority: two nodes can't lose one.
+    - name: Refuse to leave a cluster of two
+      ansible.builtin.assert:
+        that:
+          - rabbitmq_destroy_cluster.nodes | length != 3
+        fail_msg: >-
+          Removing {{ vm.name }} leaves its cluster with two nodes, and quorum queues
+          and streams stop if either goes. Add a node first, or run again with -e force=true.
+        quiet: true
+      when: not (force | default(false) | bool)
+
+    - name: Look for {{ vm.name }} in its cluster
+      ansible.builtin.command:
+        cmd: rabbitmqctl -q cluster_status --formatter json
+      environment: "{{ rabbitmq_destroy_first_env }}"
+      register: rabbitmq_destroy_status
+      changed_when: false
+      delegate_to: "{{ rabbitmq_destroy_cluster.first }}"
+      become: true
+
+    - name: Note whether it's a member
+      ansible.builtin.set_fact:
+        rabbitmq_destroy_member: >-
+          {{ rabbitmq_destroy_node in (rabbitmq_destroy_status.stdout | from_json).disk_nodes | default([]) }}
+
+    # Run on the first node, so a node that's down is taken out too. Each
+    # queue's or stream's remaining members keep its data.
+    - name: Remove {{ vm.name }}'s replicas from the quorum queues
+      ansible.builtin.command:
+        cmd: rabbitmq-queues -q shrink {{ rabbitmq_destroy_node }}
+      environment: "{{ rabbitmq_destroy_first_env }}"
+      register: rabbitmq_destroy_shrink
+      changed_when: rabbitmq_destroy_shrink.stdout | trim | length > 0
+      delegate_to: "{{ rabbitmq_destroy_cluster.first }}"
+      become: true
+      when: rabbitmq_destroy_member | bool
+
+    - name: Remove {{ vm.name }}'s replicas from the streams
+      ansible.builtin.command:
+        cmd: rabbitmq-streams -q shrink {{ rabbitmq_destroy_node }}
+      environment: "{{ rabbitmq_destroy_first_env }}"
+      register: rabbitmq_destroy_shrink_streams
+      changed_when: rabbitmq_destroy_shrink_streams.stdout | trim | length > 0
+      delegate_to: "{{ rabbitmq_destroy_cluster.first }}"
+      become: true
+      when: rabbitmq_destroy_member | bool
+
+    # forget_cluster_node needs the node stopped. A VM that's off, or
+    # doesn't answer, is stopped already.
+    - name: Stop RabbitMQ on {{ vm.name }}
+      ansible.builtin.command:
+        cmd: rabbitmqctl -q stop_app
+      environment:
+        RABBITMQ_NODENAME: "{{ rabbitmq_destroy_node }}"
+        RABBITMQ_USE_LONGNAME: "true"
+        HOME: /root
+      register: rabbitmq_destroy_stop
+      changed_when: rabbitmq_destroy_stop.rc == 0
+      failed_when: false
+      ignore_unreachable: true
+      delegate_to: "{{ vm.id }}"
+      become: true
+      when: rabbitmq_destroy_member | bool
+
+    - name: Have the first node forget {{ vm.name }}
+      ansible.builtin.command:
+        cmd: rabbitmqctl -q forget_cluster_node {{ rabbitmq_destroy_node }}
+      environment: "{{ rabbitmq_destroy_first_env }}"
+      register: rabbitmq_destroy_forget
+      changed_when: true
+      retries: 6
+      delay: 5
+      until: rabbitmq_destroy_forget.rc == 0
+      delegate_to: "{{ rabbitmq_destroy_cluster.first }}"
+      become: true
+      when: rabbitmq_destroy_member | bool
+
+    - name: Say what happened
+      ansible.builtin.debug:
+        msg: >-
+          {{ ('Took ' ~ vm.name ~ ' out of its quorum queues and streams, and '
+              ~ nixlab.hosts[rabbitmq_destroy_cluster.first].name ~ ' forgot it.') if rabbitmq_destroy_member | bool
+             else (vm.name ~ " isn't a member of its cluster any more; nothing to take out.") }}

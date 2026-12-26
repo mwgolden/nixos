@@ -1,0 +1,86 @@
+# Checks the Kafka host's secrets before anything changes. Runs on
+# localhost from roles/host_deploy. Facts it sets land on the VM's
+# inventory entry, where configure.yml and verify.yml use them.
+
+# From secrets/<network>/<host>.env, or the network's OpenBao host; see
+# roles/host_secrets. The first deploy makes them. A node that joins a
+# cluster uses its first node's: one set of users for the whole cluster
+# (decision 4; docs/plans/HOST-SECRETS-SHARING.md, story 1).
+- name: Read Kafka's secrets
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ vm.name }}"
+    host_secrets_missing_hint: "Copy roles/kafka/env.example there, or leave it out and the deploy makes them."
+  when: kafka.first
+
+- name: Read the cluster's secrets from {{ kafka.first_name }}
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ kafka.first_name }}"
+    host_secrets_missing_hint: >-
+      A node that joins a Kafka cluster uses its first node's users. Deploy
+      {{ kafka.first_name }} first; its deploy makes them.
+  when: not kafka.first
+
+- name: Note Kafka's secrets
+  ansible.builtin.set_fact:
+    kafka_admin_password: "{{ dotenv_values.KAFKA_ADMIN_PASSWORD | default('') }}"
+    kafka_user: "{{ dotenv_values.KAFKA_USER | default('') }}"
+    kafka_password: "{{ dotenv_values.KAFKA_PASSWORD | default('') }}"
+  no_log: true
+
+# The user name goes into SCRAM credentials and ACLs; the passwords into a
+# properties file, the JAAS configuration (in quotes) and the format's
+# SCRAM option ([name=..,password=..]), so none of \ " , [ ] = or spaces.
+- name: Check Kafka's secrets
+  vars:
+    kafka_password_re: '^[A-Za-z0-9._~!@#%^*+/:-]{12,}$'
+  ansible.builtin.assert:
+    that:
+      - kafka_user is match('^[A-Za-z0-9_-]+$')
+      - kafka_user != 'admin'
+      - kafka_admin_password is match(kafka_password_re)
+      - kafka_password is match(kafka_password_re)
+    fail_msg: >-
+      In {{ host_secrets_where }}: KAFKA_USER must be letters, digits, '_'
+      and '-', and not admin; the passwords at least 12 letters, digits and
+      . _ ~ ! @ # % ^ * + / : -. roles/kafka/env.example shows them.
+    quiet: true
+  no_log: true
+
+# Declared users (docs/plans/KAFKA.md, 3.1): one password each, as
+# KAFKA_USER_<NAME>_PASSWORD at <first node>-users, which the first node's
+# deploy makes for a user it doesn't have yet. The other nodes read them
+# (docs/plans/HOST-SECRETS-SHARING.md, story 2).
+- name: Read the declared users' passwords
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ kafka.first_name }}-users"
+    host_secrets_spec: "{{ (kafka.users | host_secrets_entries_spec('KAFKA_USER')) if kafka.first else {} }}"
+    host_secrets_missing_hint: >-
+      They're made by {{ kafka.first_name }}'s deploy, for the users its settings.users lists.
+      Deploy it first.
+  when: kafka.users | length > 0
+
+- name: Note the declared users' passwords
+  ansible.builtin.set_fact:
+    kafka_user_passwords: >-
+      {{ (dotenv_values | host_secrets_entries(kafka.users, 'KAFKA_USER')) if kafka.users | length > 0 else {} }}
+  no_log: true
+
+- name: Check the declared users' passwords
+  vars:
+    kafka_password_re: '^[A-Za-z0-9._~!@#%^*+/:-]{12,}$'
+  ansible.builtin.assert:
+    that:
+      - kafka_user_passwords.values() | reject('match', kafka_password_re) | list | length == 0
+      - kafka_user not in kafka_user_passwords
+    fail_msg: >-
+      In {{ kafka.first_name }}-users: each user of settings.users needs a password of at
+      least 12 letters, digits and . _ ~ ! @ # % ^ * + / : - (KAFKA_USER_<NAME>_PASSWORD),
+      and none may be named as the app login (KAFKA_USER).
+    quiet: true
+  no_log: true

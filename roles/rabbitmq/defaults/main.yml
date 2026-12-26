@@ -1,0 +1,35 @@
+# Defaults for rabbitmq hosts (docs/plans/RABBITMQ.md). The schema,
+# networks/schema/rabbitmq.json, describes each setting.
+
+rabbitmq_settings_defaults:
+  port: 5672
+  tls_port: 5671
+  management:
+    enabled: true
+    port: 15672
+  prometheus:
+    enabled: true
+    port: 15692
+
+rabbitmq_settings: "{{ rabbitmq_settings_defaults | combine(vm.settings, recursive=true) }}"
+
+data_disk_device: "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_rabbitmq-data"
+
+# Services stopped while a template move takes its snapshot
+# (playbooks/tasks/move-snapshot.yml). Read from this file by the move.
+rabbitmq_move_quiesce: [rabbitmq]
+
+# What this node is, from the network files (plugins/filter/rabbitmq.py).
+rabbitmq: "{{ nixlab | rabbitmq_node(vm.id) }}"
+
+# Root-only files on the VM, outside the Nix store: the Erlang cookie (also
+# root's own, for rabbitmqctl) and the definitions file (users, vhosts,
+# permissions) RabbitMQ loads at boot and the deploy imports.
+rabbitmq_cookie_file: /etc/nixlab/rabbitmq/erlang-cookie
+rabbitmq_definitions_file: /etc/nixlab/rabbitmq/definitions.json
+
+# rabbitmqctl and rabbitmq-diagnostics, as root, name the node.
+rabbitmq_cli_env:
+  RABBITMQ_NODENAME: "{{ rabbitmq.node_name }}"
+  RABBITMQ_USE_LONGNAME: "true"
+  HOME: /root

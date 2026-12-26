@@ -28,11 +28,12 @@
     # The secrets come from root-only files in /var/lib/lldap-secrets,
     # written by roles/ldap, through systemd credentials (%d is their
     # folder). Resetting the admin password on every start keeps it equal
-    # to the one in the secrets file.
+    # to the one in the secrets file: "always" does that and goes on, where
+    # lldap 0.6's "true" resets it once and then stops the server.
     environment = {
       LLDAP_JWT_SECRET_FILE = "%d/jwt_secret";
       LLDAP_LDAP_USER_PASS_FILE = "%d/admin_password";
-      LLDAP_FORCE_LDAP_USER_PASS_RESET = "true";
+      LLDAP_FORCE_LDAP_USER_PASS_RESET = "always";
     };
   };
 

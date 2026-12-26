@@ -1,0 +1,90 @@
+# Checks the RabbitMQ host's secrets before anything changes. Runs on
+# localhost from roles/host_deploy. Facts it sets land on the VM's
+# inventory entry, where configure.yml and verify.yml use them.
+
+# From secrets/<network>/<host>.env, or the network's OpenBao host; see
+# roles/host_secrets. The first deploy makes them. A node that joins a
+# cluster uses its first node's: one cookie and one set of users for the
+# whole cluster (docs/plans/HOST-SECRETS-SHARING.md, story 1).
+- name: Read RabbitMQ's secrets
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ vm.name }}"
+    host_secrets_missing_hint: "Copy roles/rabbitmq/env.example there, or leave it out and the deploy makes them."
+  when: rabbitmq.first
+
+- name: Read the cluster's secrets from {{ rabbitmq.first_name }}
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ rabbitmq.first_name }}"
+    host_secrets_missing_hint: >-
+      A node that joins a RabbitMQ cluster uses its first node's cookie and
+      users. Deploy {{ rabbitmq.first_name }} first; its deploy makes them.
+  when: not rabbitmq.first
+
+- name: Note RabbitMQ's secrets
+  ansible.builtin.set_fact:
+    rabbitmq_cookie: "{{ dotenv_values.RABBITMQ_ERLANG_COOKIE | default('') }}"
+    rabbitmq_admin_user: "{{ dotenv_values.RABBITMQ_ADMIN_USER | default('') }}"
+    rabbitmq_admin_password: "{{ dotenv_values.RABBITMQ_ADMIN_PASSWORD | default('') }}"
+    rabbitmq_user: "{{ dotenv_values.RABBITMQ_USER | default('') }}"
+    rabbitmq_password: "{{ dotenv_values.RABBITMQ_PASSWORD | default('') }}"
+  no_log: true
+
+# The cookie goes in a file whole; user names into definitions and URLs.
+- name: Check RabbitMQ's secrets
+  ansible.builtin.assert:
+    that:
+      - rabbitmq_cookie is match('^[A-Za-z0-9]{32,255}$')
+      - rabbitmq_admin_user is match('^[A-Za-z0-9_-]+$')
+      - rabbitmq_user is match('^[A-Za-z0-9_-]+$')
+      - rabbitmq_admin_user != rabbitmq_user
+      - rabbitmq_admin_user != 'guest' and rabbitmq_user != 'guest'
+      - rabbitmq_admin_password | length >= 12
+      - rabbitmq_password | length >= 12
+    fail_msg: >-
+      In {{ host_secrets_where }}: RABBITMQ_ERLANG_COOKIE must be 32 to 255
+      letters and digits; RABBITMQ_ADMIN_USER and RABBITMQ_USER letters,
+      digits, '_' and '-', different, and not guest; the passwords at least
+      12 characters. roles/rabbitmq/env.example shows them.
+    quiet: true
+  no_log: true
+
+# Declared users (docs/plans/RABBITMQ.md, 3.1): one password each, as
+# RABBITMQ_USER_<NAME>_PASSWORD at <first node>-users, which the first
+# node's deploy makes for a user it doesn't have yet. The other nodes read
+# them (docs/plans/HOST-SECRETS-SHARING.md, story 2).
+- name: Read the declared users' passwords
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ rabbitmq.first_name }}-users"
+    host_secrets_spec: >-
+      {{ (rabbitmq.users | map(attribute='name') | list | host_secrets_entries_spec('RABBITMQ_USER'))
+         if rabbitmq.first else {} }}
+    host_secrets_missing_hint: >-
+      They're made by {{ rabbitmq.first_name }}'s deploy, for the users its settings.users lists.
+      Deploy it first.
+  when: rabbitmq.users | length > 0
+
+- name: Note the declared users' passwords
+  ansible.builtin.set_fact:
+    rabbitmq_user_passwords: >-
+      {{ (dotenv_values | host_secrets_entries(rabbitmq.users | map(attribute='name') | list, 'RABBITMQ_USER'))
+         if rabbitmq.users | length > 0 else {} }}
+  no_log: true
+
+- name: Check the declared users' passwords
+  ansible.builtin.assert:
+    that:
+      - rabbitmq_user_passwords.values() | reject('match', '^.{12,}$') | list | length == 0
+      - rabbitmq_admin_user not in rabbitmq_user_passwords
+      - rabbitmq_user not in rabbitmq_user_passwords
+    fail_msg: >-
+      In {{ rabbitmq.first_name }}-users: each user of settings.users needs a password of
+      at least 12 characters (RABBITMQ_USER_<NAME>_PASSWORD), and none may be named as
+      the admin or app login (RABBITMQ_ADMIN_USER, RABBITMQ_USER).
+    quiet: true
+  no_log: true

@@ -1,0 +1,47 @@
+# Checks the Spark master's secret before anything changes. Runs on
+# localhost from roles/host_deploy. Facts it sets land on the VM's
+# inventory entry, where configure.yml and verify.yml use them.
+
+# With s3:, the cluster's S3 access key is put in the master's secrets by
+# hand (docs/plans/SPARK.md, decision 9): made on the S3 server, never by
+# this deploy. Worked out here: include_role's vars are evaluated in
+# host_secrets' own role.
+- name: Note the secrets the master needs
+  ansible.builtin.set_fact:
+    spark_master_secrets_spec: >-
+      {{ (lookup('ansible.builtin.file', role_path ~ '/secrets.yaml') | from_yaml)
+         | combine({'S3_ACCESS_KEY_ID': {'hand': 'an access key of ' ~ (spark.s3.host or spark.s3.endpoint)
+                                                 ~ ' allowed to read and write bucket ' ~ spark.s3.bucket
+                                                 ~ ' (roles/spark_master/README.md, S3 storage)'},
+                    'S3_SECRET_ACCESS_KEY': {'hand': 'that key\'s secret'}}
+                   if spark.s3 else {}) }}
+
+# From secrets/<network>/<host>.env, or the network's OpenBao host; see
+# roles/host_secrets. The first deploy makes the shared secret; the S3 key
+# must be there already.
+- name: Read the cluster's shared secret
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ vm.name }}"
+    host_secrets_missing_hint: "Copy roles/spark_master/env.example there, or leave it out and the deploy makes the secret."
+    host_secrets_spec: "{{ spark_master_secrets_spec }}"
+
+- name: Note the cluster's shared secret
+  ansible.builtin.set_fact:
+    spark_auth_secret: "{{ dotenv_values.SPARK_AUTH_SECRET | default('') }}"
+    spark_s3_access_key: "{{ dotenv_values.S3_ACCESS_KEY_ID | default('') }}"
+    spark_s3_secret_key: "{{ dotenv_values.S3_SECRET_ACCESS_KEY | default('') }}"
+  no_log: true
+
+# Letters and digits keep it safe in any file it's written to.
+- name: Check the cluster's shared secret
+  ansible.builtin.assert:
+    that:
+      - spark_auth_secret is match('^[A-Za-z0-9]{32,}$')
+    fail_msg: >-
+      SPARK_AUTH_SECRET in {{ host_secrets_where }} must be at least 32
+      letters and digits. roles/spark_master/env.example shows how to
+      generate it.
+    quiet: true
+  no_log: true

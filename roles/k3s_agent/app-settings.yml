@@ -1,0 +1,34 @@
+# How k3s_agent hosts take application settings: per-host keys of k3s's
+# config.yaml for an agent (its command-line flags without the dashes),
+# kept in app-settings/<network>/<host>.yaml beside the network files
+# (docs/plans/completed/APP-SETTINGS.md). Read by
+# plugins/filter/network_config.py.
+#
+# As for k3s_server: roles/k3s_common's template declares
+# nixlab.k3s.settings and writes them, with the keys it works out itself,
+# to the config.yaml k3s starts with. Flags k3s takes as lists can't be set
+# this way.
+
+option: nixlab.k3s.settings
+depth: 1
+docs: https://docs.k3s.io/cli/agent
+
+no_catalogue: k3s's keys are its command-line flags, which only its own --help lists; there's no file to build a catalogue from.
+
+reserved:
+  - {path: [token]}
+  - {path: [token-file]}
+  - {path: [server]}
+  - {path: [config]}
+  - {path: [node-ip]}
+  - {path: [node-external-ip]}
+  - {path: [node-name]}
+  - {path: [bind-address]}
+  - {path: [flannel-iface]}
+  - {path: [data-dir]}
+  - {path: [node-taint]}
+  - {path: [node-label]}
+  - {path: [kubelet-arg]}
+  - {path: [private-registry]}
+
+not_secret: []

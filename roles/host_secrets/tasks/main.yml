@@ -333,6 +333,21 @@
           changed), as a new version; bao kv rollback brings the old one back.
       when: host_secrets_source == 'pushed'
 
+# Keys marked hand: in the spec are never made: someone copies them from
+# another network's store (docs/plans/HOST-SECRETS-SHARING.md, story 3).
+# The deploy doesn't read that store itself.
+- name: Require the secrets put in by hand
+  ansible.builtin.assert:
+    that:
+      - host_secrets_hand | length == 0
+    fail_msg: >-
+      {{ host_secrets_name }} needs these put in by hand at {{ host_secrets_where }}, before
+      anything changes: {% for m in host_secrets_hand %}{{ m.key }} ({{ m.hint }}){{ '; ' if not loop.last else '.' }}{% endfor %}
+    quiet: true
+  vars:
+    host_secrets_hand: "{{ host_secrets_spec | host_secrets_hand_missing(dotenv_values | default({})) }}"
+  when: host_secrets_spec | length > 0
+
 - name: Report the secrets made
   ansible.builtin.debug:
     msg: >-

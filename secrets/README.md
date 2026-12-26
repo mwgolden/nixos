@@ -34,6 +34,12 @@ Everything here except this README is gitignored. Each file holds `KEY=value` li
 | garage | `<host>.env`: the S3 access key | [roles/garage/env.example](../roles/garage/env.example) |
 | ldap | `<host>.env`: the admin password and JWT secret | [roles/ldap/env.example](../roles/ldap/env.example) |
 | nats | `<host>.env`: the client login | [roles/nats/env.example](../roles/nats/env.example) |
+| jupyter | `<host>.env`: the hub's local login; `<host>-users.env`: `local_users`' passwords. Both made by the deploy | [roles/jupyter/env.example](../roles/jupyter/env.example) |
+| k3s_server | `<host>.env`: the cluster's join tokens, on its first server; made by the first deploy | [roles/k3s_server/env.example](../roles/k3s_server/env.example) |
+| spark_master | `<host>.env`: the cluster's shared authentication secret; made by the first deploy | [roles/spark_master/env.example](../roles/spark_master/env.example) |
+| spark_driver | `<host>.env`: its Spark Connect token; made by the first deploy | [roles/spark_driver/env.example](../roles/spark_driver/env.example) |
+| rabbitmq | `<host>.env`: the Erlang cookie, the management login and an application user; `<host>-users.env`: a password per user of `settings.users`; both made by the first deploy, and read by the nodes that join it | [roles/rabbitmq/env.example](../roles/rabbitmq/env.example) |
+| kafka | `<host>.env`: the `admin` super user's password and an application user; `<host>-users.env`: a password per user of `settings.users`; both made by the first deploy | [roles/kafka/env.example](../roles/kafka/env.example) |
 | monitoring | `<host>.env`: Grafana's admin password and secret key | [roles/monitoring/env.example](../roles/monitoring/env.example) |
 | workstation | `<host>.env`, optional: the user's password hash, and secret environment variables (`WORKSTATION_ENV_<NAME>`) | [roles/workstation/env.example](../roles/workstation/env.example) |
 
@@ -85,6 +91,24 @@ The deploy reaches OpenBao with the network's deploy token (`<openbao>-deploy-to
 What stays a file, on purpose: `<openbao>-init.json` (it unlocks OpenBao, so it can't live in it), `<proxy>-ca.crt`, the `-pki-` certificates and `vpn/` (written by deploys, handed to your own machines), and `proxmox/.env`.
 
 Destroying the openbao host deletes every secret in it: any host whose `.env` file you deleted after the import then has no secrets anywhere. Destroying a host leaves its `<network>/<host>` secret, as it leaves the file. Moving a host to another network, or renaming a network, means its secrets are looked up in the new network's store, as with files; see [MOVING-HOSTS.md](../docs/MOVING-HOSTS.md#secrets-are-found-by-name).
+
+## Secrets per declared entry
+
+Hosts that declare users in their settings keep one password per user in a second set, `<host>-users` (`secrets/<network>/<host>-users.env`, or `<network>/<host>-users` in OpenBao), made random by the first deploy that declares the user and kept after: postgres's users (filled by hand), and those of later types ([docs/plans/HOST-SECRETS-SHARING.md](../docs/plans/HOST-SECRETS-SHARING.md), story 2). A removed user's password stays there until you delete it.
+
+## Secrets another host reads
+
+Some hosts' deploys read another host's secrets, on the same network, because their network file ties them together ([docs/plans/HOST-SECRETS-SHARING.md](../docs/plans/HOST-SECRETS-SHARING.md)):
+
+| Host | Reads | Why |
+|---|---|---|
+| gitea_runner | its gitea's `GITEA_ADMIN_USER` and `GITEA_ADMIN_PASSWORD` | to get a registration token |
+| k3s_agent | its cluster's first server's `K3S_AGENT_TOKEN` | to join the cluster |
+| spark_worker, spark_driver | its master's `SPARK_AUTH_SECRET` | every JVM of a cluster authenticates with it |
+
+Nothing is made for the reader, so the host it reads must be deployed first; deploys put it first anyway. A secret changed on the host that's read only reaches the readers on their next deploy, and the host's deploy names them when it sees the change.
+
+Secrets are never read across networks. A host that uses a service on another network gets its own copy of the credential, in its own network's store: its deploy stops before anything changes, naming the key to add (such as `CONN_SHARED_KAFKA_PASSWORD`) and where its value is on the other network (`bao kv get shared/kafka`), and goes on once it's there. Copy it again by hand when the other network's changes.
 
 ## On the home core
 

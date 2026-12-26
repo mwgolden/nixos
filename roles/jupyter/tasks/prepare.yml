@@ -1,0 +1,85 @@
+# Checks the jupyter host's secrets and settings before anything changes.
+# Runs on localhost from roles/host_deploy. Facts it sets land on the VM's
+# inventory entry, where configure.yml and verify.yml use them.
+
+# Worked out here, in this role: include_role's vars are evaluated in
+# host_secrets' own, where role_path is host_secrets'.
+- name: Note the secrets this host needs
+  ansible.builtin.set_fact:
+    jupyter_secrets_spec: >-
+      {{ (lookup('ansible.builtin.file', role_path ~ '/secrets.yaml') | from_yaml)
+         | combine(jupyter_net_connections.hand_spec) }}
+
+# From secrets/<network>/<host>.env, or the network's OpenBao host; see
+# roles/host_secrets. The first deploy makes the login.
+- name: Read the local login
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ vm.name }}"
+    host_secrets_missing_hint: "Copy roles/jupyter/env.example there, or leave it out and the deploy makes the login."
+    # The login, and the credentials for connections to other networks,
+    # which are put in by hand (docs/plans/HOST-SECRETS-SHARING.md, story 3).
+    host_secrets_spec: "{{ jupyter_secrets_spec }}"
+
+- name: Note the local login
+  ansible.builtin.set_fact:
+    jupyter_user: "{{ dotenv_values.JUPYTER_USER | default('') }}"
+    jupyter_password: "{{ dotenv_values.JUPYTER_PASSWORD | default('') }}"
+    jupyter_own_secrets: "{{ dotenv_values }}"
+  no_log: true
+
+- name: Check the local login
+  ansible.builtin.assert:
+    that:
+      - jupyter_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+      - jupyter_user not in ['root', 'admin', 'nobody', 'jupyterhub']
+      - jupyter_password | length >= 12
+      - jupyter_password != 'change-me-to-a-long-random-value'
+    fail_msg: >-
+      In {{ host_secrets_where }}, JUPYTER_USER must be a user name
+      (lowercase letters, digits, '-' and '_', not one the VM already has:
+      root, admin) and JUPYTER_PASSWORD at least 12 characters. roles/jupyter/env.example shows how to generate one.
+    quiet: true
+  no_log: true
+
+# local_users' passwords: one each at <host>-users, made the first time a
+# user is declared and kept (docs/plans/HOST-SECRETS-SHARING.md, story 2).
+- name: Read the other local users' passwords
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ vm.name }}-users"
+    host_secrets_spec: "{{ jupyter_settings.local_users | host_secrets_entries_spec('JUPYTER_USER', length=24) }}"
+  when: jupyter_settings.local_users | length > 0
+
+- name: Note the other local users' passwords
+  ansible.builtin.set_fact:
+    jupyter_user_passwords: "{{ dotenv_values | host_secrets_entries(jupyter_settings.local_users, 'JUPYTER_USER') }}"
+  when: jupyter_settings.local_users | length > 0
+  no_log: true
+
+# Kernels' connections. A login on this network is read from the target's
+# own secrets; one on another network was put in this host's by hand.
+- name: Start the connections' credentials
+  ansible.builtin.set_fact:
+    jupyter_connection_creds: {}
+
+- name: Read the logins of connections on this network
+  ansible.builtin.include_tasks: conn-secrets.yml
+  loop: "{{ jupyter_net_connections.connections | selectattr('same_network') | selectattr('login.kind', 'equalto', 'secrets') | list }}"
+  loop_control:
+    loop_var: conn
+    label: "{{ conn.name }}"
+
+- name: Note the logins of connections on other networks
+  ansible.builtin.set_fact:
+    jupyter_connection_creds: >-
+      {{ jupyter_connection_creds | combine({conn.name: {
+           'user': conn.user or jupyter_own_secrets[conn.hand.user] | default(''),
+           'password': jupyter_own_secrets[conn.hand.password] | default('')}}) }}
+  loop: "{{ jupyter_net_connections.connections | selectattr('hand') | list }}"
+  loop_control:
+    loop_var: conn
+    label: "{{ conn.name }}"
+  no_log: true

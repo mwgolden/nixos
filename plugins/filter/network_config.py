@@ -19,7 +19,8 @@ import re
 NETWORK_TYPES = ("home", "isolated", "transit")
 # The one host of a transit network (docs/plans/completed/TRANSIT-GATEWAY.md).
 TRANSIT_GATEWAY = "transit_gateway"
-HOST_TYPES = ("webserver", "postgres", "gitea", "garage", "router", "proxy", "ldap", "nats", "openbao", "monitoring", "workstation", "gitea_runner", "transit_gateway")
+HOST_TYPES = ("webserver", "postgres", "gitea", "garage", "router", "proxy", "ldap", "nats", "openbao", "monitoring", "workstation", "gitea_runner", "transit_gateway",
+              "k3s_server", "k3s_agent", "jupyter", "spark_master", "spark_worker", "spark_driver", "rabbitmq", "kafka")
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 # Hosts on a home network are named under this, directly: <name>.home.arpa
 # (and <alias>.home.arpa), so the home router's DNS needs only one record
@@ -173,7 +174,8 @@ _SCHEMAS = {}
 
 
 # Host types whose data lives on a second disk, which they must have.
-DATA_DISK_TYPES = ("postgres", "gitea", "garage", "nats", "openbao", "monitoring")
+DATA_DISK_TYPES = ("postgres", "gitea", "garage", "nats", "openbao", "monitoring", "k3s_server", "k3s_agent",
+                   "jupyter", "spark_worker", "rabbitmq", "kafka")
 
 
 def settings_schema(kind):
@@ -254,7 +256,7 @@ def app_settings_catalogues(kind):
     roles/<kind>/app-settings-keys.<release>.json; {} when it has none."""
     if kind not in _APP_CATALOGUES:
         found = {}
-        if isinstance(kind, str) and re.match(r"^[a-z_]+$", kind) and (ROLES_DIR / kind).is_dir():
+        if isinstance(kind, str) and re.match(r"^[a-z][a-z0-9_]*$", kind) and (ROLES_DIR / kind).is_dir():
             for path in (ROLES_DIR / kind).iterdir():
                 match = APP_CATALOGUE_RE.match(path.name)
                 if match:
@@ -285,7 +287,7 @@ def app_settings_spec(kind):
     own release's catalogue (app_settings_catalogue)."""
     if kind not in _APP_SPECS:
         spec = None
-        if isinstance(kind, str) and re.match(r"^[a-z_]+$", kind):
+        if isinstance(kind, str) and re.match(r"^[a-z][a-z0-9_]*$", kind):
             path = ROLES_DIR / kind / "app-settings.yml"
             if path.is_file():
                 import yaml
@@ -445,6 +447,16 @@ def _app_type_of(value):
     return "string"
 
 
+def _app_reserved_matches(reserved, path):
+    """Whether a reserved entry covers a setting's path: the same keys at
+    the start, or, with match:, a regular expression the dotted path
+    matches (for flat keys such as Spark's spark.*.port; path is then only
+    the label the web UI shows)."""
+    if reserved.get("match"):
+        return re.search(reserved["match"], ".".join(str(p) for p in path)) is not None
+    return list(path[:len(reserved["path"])]) == reserved["path"]
+
+
 def app_settings_problems(spec, values, where, kind, catalogue=None):
     """(errors, warnings) in one host's application settings, against its
     type's spec, and catalogue (default: the spec's, the newest)."""
@@ -458,7 +470,14 @@ def app_settings_problems(spec, values, where, kind, catalogue=None):
     reported = set()
     for path, value in leaves:
         shown = _app_path(path, depth)
-        reserved = next((r for r in spec["reserved"] if list(path[:len(r["path"])]) == r["path"]), None)
+        reserved = next((r for r in spec["reserved"] if _app_reserved_matches(r, path)), None)
+        if reserved is not None and reserved.get("match"):
+            # A pattern (spark.*.port): each key it matches is its own.
+            use = reserved.get("use")
+            errors.append(f"{where}: {shown} is set by the {kind} role" +
+                          (f"; use {use} in the host's entry in its network file instead." if use
+                           else ", and can't be changed here."))
+            continue
         if reserved is not None:
             key = tuple(reserved["path"])
             if key in reported and len(reserved["path"]) < len(path):
@@ -500,9 +519,17 @@ def _app_flat_catalogue_warnings(catalogue, leaves, where, kind):
     import difflib
     keys = catalogue.get("keys", {})
     app = catalogue.get("application", kind)
+    # Keys with a $name segment (RabbitMQ's listeners.tcp.$name) stand for
+    # any one segment there.
+    patterns = [(re.compile("^" + r"\.".join("[^.]+" if part.startswith("$") else re.escape(part)
+                                             for part in k.split(".")) + "$"), k) for k in keys if "$" in k]
     out = []
     for path, value in leaves:
         key = path[0]
+        if key not in keys:
+            pattern = next((k for r, k in patterns if r.match(key)), None)
+            if pattern is not None:
+                key = pattern
         if key not in keys:
             near = difflib.get_close_matches(key, list(keys), n=1, cutoff=0.7)
             out.append(f"{where}: {key} isn't a setting {app} {catalogue.get('version', '')} knows, so it may "
@@ -638,7 +665,8 @@ def _known_ports(host, hosts):
     """TCP ports a host is known to listen on, from its network file: SSH,
     its type's *_port settings (or their defaults; public_* ports are what
     links show, not what it listens on), its proxy: and expose: entries,
-    and 443 and 80 for a gitea on a home network that serves HTTPS itself.
+    443 and 80 for a gitea on a home network that serves HTTPS itself, and
+    443 and 80 for a proxy, and 80 for a webserver.
     Only for warnings: a role may listen where nothing records it."""
     ports = {22}
     settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
@@ -648,12 +676,35 @@ def _known_ports(host, hosts):
             value = _int(settings.get(key, spec.get("default")))
             if value is not None:
                 ports.add(value)
+        # A list of ports, as k3s's node_ports.
+        if key.endswith("_ports") and isinstance(settings.get(key), list):
+            ports |= {p for p in map(_int, settings[key]) if p is not None}
+        # One level down, as k3s's ingress.http_node_port.
+        if isinstance(spec.get("properties"), dict):
+            given = settings.get(key) if isinstance(settings.get(key), dict) else {}
+            for sub, sub_spec in spec["properties"].items():
+                if sub == "port" or sub.endswith("_port"):
+                    value = _int(given.get(sub, sub_spec.get("default")))
+                    if value is not None:
+                        ports.add(value)
     for key in ("proxy", "expose"):
         for entry in host.get(key) or []:
             if isinstance(entry, dict) and _int(entry.get("port")) is not None:
                 ports.add(_int(entry.get("port")))
     if host.get("type") == "gitea" and settings.get("https") is not False:
         ports |= {443, 80}
+    # A proxy serves its routes on 443, and redirects 80 to it.
+    if host.get("type") == "proxy":
+        ports |= {443, 80}
+    # A webserver's nginx is on 80, with no setting for it.
+    if host.get("type") == "webserver":
+        ports.add(80)
+    # A Spark host's ranges, a worker's from its master's settings.
+    if host.get("type") in SPARK_DEFAULTS:
+        master = next((h for h in hosts if isinstance(h, dict) and h.get("name") == settings.get("cluster")), None)
+        for _, first, last in spark_port_ranges(host, master):
+            if first is not None and last is not None:
+                ports |= set(range(first, last + 1))
     return ports
 
 
@@ -1835,6 +1886,906 @@ class _Checker:
                                   + (f"There are {len(giteas)} ({', '.join(giteas)}); name one in settings.gitea."
                                      if giteas else "There is none."))
 
+    def check_clusters(self, net, hosts):
+        """Clusters (CLUSTER_RULES, docs/plans/NEW-ROLES-DEVELOPMENT.md F1):
+        each join: and cluster: names a first node on this network, of a
+        type it may join or attach to, and each cluster's nodes follow
+        its rules."""
+        by_name = {h.get("name"): h for h in hosts}
+        firsts = {}  # first node's name -> [nodes that name it]
+        for host in hosts:
+            kind = host.get("type")
+            peer_of, member_of = _cluster_roles(kind)
+            if not peer_of and not member_of:
+                continue
+            where = f"host {host.get('name')} (network {net['name']})"
+            settings = _cluster_settings(host)
+            if member_of:
+                target = self.cluster_target(net, where, "cluster", settings.get("cluster"), member_of, by_name)
+                if settings.get("cluster") is None:
+                    self.error(where, f"settings.cluster must name the first node of the cluster it attaches to: "
+                                      f"a host of type {' or '.join(member_of)} on this network.")
+            elif settings.get("join") is not None:
+                target = self.cluster_target(net, where, "join", settings.get("join"), peer_of, by_name)
+            else:
+                firsts.setdefault(host.get("name"), [])
+                continue
+            if target is not None:
+                firsts.setdefault(target.get("name"), []).append(host)
+        for name, nodes in firsts.items():
+            first = by_name[name]
+            self.check_cluster(net, first, nodes)
+
+    def cluster_target(self, net, where, key, value, kinds, by_name):
+        """The first node a join: or cluster: names, or None after an error."""
+        if not isinstance(value, str) or not value:
+            if value is not None:
+                self.error(where, f"settings.{key} must be a host's name, not {value!r}.")
+            return None
+        if "." in value:
+            self.error(where, f"settings.{key} is '{value}': a cluster is on one network, so name a host of "
+                              f"network {net['name']} by its bare name. Hosts on other networks are reached as "
+                              "services, not joined.")
+            return None
+        target = by_name.get(value)
+        if target is None:
+            self.error(where, f"settings.{key} is '{value}', which isn't a host on network {net['name']}.")
+            return None
+        if target.get("type") not in kinds:
+            self.error(where, f"settings.{key} is '{value}', a {target.get('type')} host; it must name a host of "
+                              f"type {' or '.join(kinds)}.")
+            return None
+        if _cluster_settings(target).get("join") is not None:
+            self.error(where, f"settings.{key} is '{value}', which itself joins "
+                              f"{_cluster_settings(target).get('join')}. Name the cluster's first node instead.")
+            return None
+        return target
+
+    def check_k3s(self, net, hosts):
+        """k3s clusters (docs/plans/K3S.md): pod and service ranges that
+        clash with nothing the project routes, a server or agent to run
+        pods, and enough memory. Runs once every network's subnets are
+        known (self.cidrs)."""
+        servers = [h for h in hosts if h.get("type") == "k3s_server" and "join" not in _cluster_settings(h)]
+        for first in servers:
+            where = f"host {first.get('name')} (network {net['name']})"
+            settings = _cluster_settings(first)
+            ranges = []
+            for key in ("cluster_cidr", "service_cidr"):
+                value = settings.get(key, K3S_DEFAULTS[key])
+                cidr = _net(value)
+                if cidr is None:
+                    self.error(where, f"settings.{key} must be a subnet like {K3S_DEFAULTS[key]} (host bits zero), "
+                                      f"not '{value}'.")
+                    continue
+                for other, other_where in self.cidrs:
+                    if cidr.overlaps(other):
+                        self.error(where, f"settings.{key} {cidr} overlaps {other} of {other_where}. Pods and "
+                                          "services use their own addresses, which mustn't clash with anything "
+                                          "the cluster's nodes reach.")
+                for other_key, other in ranges:
+                    if cidr.overlaps(other):
+                        self.error(where, f"settings.{key} {cidr} overlaps settings.{other_key} {other}.")
+                ranges.append((key, cidr))
+            agents = [h for h in hosts if h.get("type") == "k3s_agent"
+                      and _cluster_settings(h).get("cluster") == first.get("name")]
+            members = [h for h in hosts if h.get("type") == "k3s_server"
+                       and _cluster_settings(h).get("join") == first.get("name")]
+            if not agents and all(_cluster_settings(s).get("workloads", True) is False for s in [first] + members):
+                self.error(where, "every server has workloads: false and the cluster has no agents, so nothing "
+                                  "can run its pods. Add a k3s_agent, or let a server run them.")
+            ingress = settings.get("ingress") if isinstance(settings.get("ingress"), dict) else {}
+            node_ports = [_int(ingress.get(k, d)) for k, d in (("http_node_port", 30080), ("https_node_port", 30443))]
+            if ingress.get("enabled") and node_ports[0] == node_ports[1]:
+                self.error(where, "settings.ingress.http_node_port and https_node_port must differ.")
+            services = settings.get("node_ports") or []
+            seen = set(node_ports) if ingress.get("enabled") else set()
+            for port in services if isinstance(services, list) else []:
+                port = _int(port)
+                if port is None or not 30000 <= port <= 32767:
+                    self.error(where, f"settings.node_ports: {port} isn't a NodePort (30000 to 32767).")
+                elif port in seen:
+                    self.error(where, f"settings.node_ports: {port} is listed twice, or is the ingress's.")
+                seen.add(port)
+            # Pods reach out as the node they run on, which can be any node
+            # (docs/plans/K3S.md, decision 8): a reach: on one node only
+            # works for the pods that happen to be there.
+            def reaches(h):
+                return {(str(e.get("host")), _int(e.get("port")), e.get("proto", "tcp"))
+                        for e in h.get("reach") or [] if isinstance(e, dict)}
+            nodes = [first] + members + agents
+            wanted = set().union(*(reaches(h) for h in nodes))
+            short = [h.get("name") for h in nodes if reaches(h) != wanted]
+            if wanted and short:
+                lacking = sorted(f"{host}:{port}" for host, port, _ in wanted)
+                self.warn(where, f"its cluster's nodes have different reach: entries ({', '.join(short)} lack some of "
+                                 f"{', '.join(lacking)}). Pods reach out as whichever node they run on, so give every "
+                                 "node the same reach: entries.")
+            api_port = _int(settings.get("api_port", K3S_DEFAULTS["api_port"]))
+            for entry in first.get("expose") or []:
+                if isinstance(entry, dict) and _int(entry.get("port")) == api_port and not entry.get("from"):
+                    self.warn(where, f"port {api_port}, the Kubernetes API, is forwarded without from:, so "
+                                     "anything that reaches the router can try it. Limit it to the machines "
+                                     "that run kubectl.")
+        for host in hosts:
+            if host.get("type") in ("k3s_server", "k3s_agent"):
+                memory = _int(host.get("memory_mb"))
+                if memory is not None and 0 < memory < 2048:
+                    self.warn(f"host {host.get('name')} (network {net['name']})",
+                              f"memory_mb is {memory}; a k3s node needs at least 2048 to run its own pods "
+                              "and some of yours.")
+
+    def check_spark(self, net, hosts):
+        """Spark clusters (docs/plans/SPARK.md): ports that don't overlap
+        on a host, a worker's memory, a worker for each cluster, and a
+        share of the cores for each driver when there are several. The
+        cluster model (check_clusters) has checked cluster:, zones and
+        releases."""
+        values = self.app_settings_files.get(net["name"]) or {}
+        by_name = {h.get("name"): h for h in hosts}
+        for host in hosts:
+            kind = host.get("type")
+            if kind not in SPARK_DEFAULTS:
+                continue
+            where = f"host {host.get('name')} (network {net['name']})"
+            master = by_name.get(_cluster_settings(host).get("cluster")) if kind == "spark_worker" else None
+            ranges = spark_port_ranges(host, master)
+
+            def label(what):
+                # A worker's executors use its master's ports.
+                if what == "max_executors":
+                    return f"its executors' ports (the master's executor_port, max_executors here)"
+                if what == "shuffle_service.port":
+                    return "the shuffle service's port (its master's shuffle_service.port)"
+                return f"settings.{what}"
+            for i, (what, first, last) in enumerate(ranges):
+                if first is None or last > 65535:
+                    self.error(where, f"{label(what)}: its ports run past 65535.")
+                    continue
+                for other, o_first, o_last in ranges[:i]:
+                    if o_first is not None and first <= o_last and o_first <= last:
+                        span = lambda a, b: str(a) if a == b else f"{a}-{b}"
+                        self.error(where, f"{label(what)} ({span(first, last)}) overlaps {label(other)} "
+                                          f"({span(o_first, o_last)}). Spark tries the ports after each one for "
+                                          "more executors or applications, so their ranges mustn't meet.")
+            settings = _cluster_settings(host)
+            if kind == "spark_driver" and isinstance(settings.get("connect"), dict):
+                self.check_spark_connect(net, where, host, by_name.get(settings.get("cluster")), hosts)
+            elif kind == "spark_driver" and host.get("expose"):
+                # Executors connect back to a classic driver on many ports:
+                # only a Connect server, on one port, is for outside clients.
+                self.error(where, "expose: forwards a port of a classic Spark driver, but its applications' executors "
+                                  "connect back to it on many ports, which a client outside the network can't take. "
+                                  "Give it settings.connect, a Spark Connect server, and expose that port instead.")
+            if kind == "spark_worker" and "memory" in settings:
+                memory = str(settings["memory"])
+                if not SPARK_MEMORY_RE.match(memory):
+                    self.error(where, f"settings.memory must be a size like 28g or 512m, not '{memory}'.")
+                else:
+                    mb = int(memory[:-1]) * (1024 if memory[-1] in "gG" else 1)
+                    vm_mb = _int(host.get("memory_mb"))
+                    if vm_mb and mb >= vm_mb:
+                        self.warn(where, f"settings.memory is {memory}, but the VM has {vm_mb} MB. Leave some "
+                                         "for the system and the worker itself, or the executors are killed.")
+            if kind != "spark_master" or settings.get("join") is not None:
+                continue
+            if "s3" in settings:
+                self.check_spark_s3(where, settings["s3"])
+                self.check_spark_s3_reach(net, host, hosts)
+            name = host.get("name")
+            members = [h for h in hosts if _cluster_settings(h).get("cluster") == name]
+            workers = [h for h in members if h.get("type") == "spark_worker"]
+            drivers = [h for h in members if h.get("type") == "spark_driver"]
+            if not workers:
+                self.warn(where, "its Spark cluster has no worker, so its applications get no executors. Add a "
+                                 f"spark_worker with cluster: {name}.")
+            # Under standalone the first application takes every core and the
+            # others wait, unless the cores are shared out.
+            own = values.get(name) or {}
+            driving = drivers + ([host] if isinstance(settings.get("driver"), dict) else [])
+            capped = [h for h in driving if "spark.cores.max" in (values.get(h.get("name")) or {})]
+            # A Spark Connect server is an application that never ends, beside
+            # the host's own: two drivers on one host.
+            count = len(driving) + sum(1 for h in drivers if isinstance(_cluster_settings(h).get("connect"), dict))
+            if count > 1 and "spark.deploy.defaultCores" not in own and len(capped) < len(driving):
+                names = ", ".join(sorted(h.get("name") for h in driving if h not in capped))
+                self.warn(where, f"its Spark cluster has {count} drivers (a Spark Connect server counts as one, "
+                                 "and never ends), and the first application to "
+                                 "start takes every core while the others wait. Set spark.deploy.defaultCores in "
+                                 f"{name}'s application settings, or spark.cores.max in each driver's ({names}).")
+
+    def check_rabbitmq(self, net, hosts):
+        """rabbitmq hosts (docs/plans/RABBITMQ.md, 1.1): an AMQP listener,
+        ports that differ, and warnings for plain AMQP or the management UI
+        reachable from outside the network."""
+        own = self.hosts_by_network.get(net["name"], [])
+        pki = _resolve_security(net["name"], net["security"],
+                                next((h.get("name") for h in own if h.get("type") == "openbao"), None))["pki"]["provider"]
+        for host in hosts:
+            if host.get("type") != "rabbitmq":
+                continue
+            where = f"host {host.get('name')} (network {net['name']})"
+            plugins = rabbitmq_plugins(host, lambda name: next((h for h in own if h.get("name") == name), None))
+            ports = rabbitmq_ports(host, pki, plugins)
+            listeners = [p for what, p in ports if what in ("port", "tls_port")]
+            if not listeners:
+                self.error(where, "settings.port is 0 and there's no TLS listener (tls_port needs the network's "
+                                  "OpenBao PKI, and isn't 0), so the node would take no AMQP clients.")
+            seen = {}
+            for what, port in ports:
+                if port is None or not 1 <= port <= 65535:
+                    self.error(where, f"settings.{what} must be a port from 1 to 65535.")
+                    continue
+                if port in seen:
+                    fixed = ("epmd", "distribution")
+                    first, second = (seen[port], what) if what in fixed else (what, seen[port])
+                    label = lambda w: f"Erlang's {w} port, which the role keeps" if w in fixed else f"settings.{w}"
+                    self.error(where, f"{label(first)} is {port}, the same as {label(second)}.")
+                seen.setdefault(port, what)
+            self.check_rabbitmq_plugins(where, host, plugins)
+            plain = dict(ports).get("port")
+            management = dict(ports).get("management.port")
+            # Every listener that isn't TLS, with what it speaks.
+            cleartext = {p: "plain AMQP" if what == "port" else f"{what.split('.')[0]} without TLS"
+                         for what, p in ports if what == "port" or (what.endswith(".port") and
+                                                                     what.split(".")[0] in RABBITMQ_PLUGINS)}
+            for entry in host.get("expose") or []:
+                if not isinstance(entry, dict):
+                    continue
+                port = _int(entry.get("port"))
+                if port in cleartext:
+                    tls_key = "tls_port" if port == plain else \
+                        next(w for w, p in ports if p == port).replace(".port", ".tls_port")
+                    self.warn(where, f"port {port}, {cleartext[port]}, is forwarded out of the network: passwords "
+                                     f"cross the wire in clear. Forward {tls_key} instead" +
+                                     ("." if pki == "openbao" else ", which needs the network's OpenBao PKI."))
+                if management and port == management and not entry.get("from"):
+                    self.warn(where, f"port {management}, the management UI, is forwarded without from:, so "
+                                     "anything that reaches the router can try its logins. Limit it, or use a "
+                                     "proxy: route.")
+            self.check_rabbitmq_users(where, host.get("settings") if isinstance(host.get("settings"), dict) else {})
+            self.check_rabbitmq_ldap(where, host.get("settings") if isinstance(host.get("settings"), dict) else {})
+            # From another network, through a transit gateway or upstream.
+            hid = host_id(net["name"], host.get("name"))
+            for other_net, others in self.hosts_by_network.items():
+                for other in others:
+                    for entry in other.get("reach") or []:
+                        if isinstance(entry, dict) and entry.get("host") == hid and plain \
+                                and _int(entry.get("port")) == plain:
+                            self.warn(where, f"{other_net}.{other.get('name')} reaches port {plain}, plain AMQP, from "
+                                             "another network: its passwords cross in clear. Have it use tls_port.")
+
+    def check_rabbitmq_plugins(self, where, host, plugins):
+        """plugins: (docs/plans/RABBITMQ.md, 3.2): names from the allowed
+        list, once each; check_cluster keeps them to the first node. A
+        plugin's own block, set for a plugin the cluster doesn't run, does
+        nothing."""
+        settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+        given = settings.get("plugins", [])
+        if not isinstance(given, list):
+            self.error(where, "settings.plugins must be a list of plugin names.")
+            given = []
+        seen = set()
+        for name in given:
+            if name not in RABBITMQ_PLUGINS:
+                self.error(where, f"settings.plugins: {name!r} isn't one the role runs: "
+                                  f"{', '.join(RABBITMQ_PLUGINS)}.")
+            elif name in seen:
+                self.error(where, f"settings.plugins lists {name} twice.")
+            seen.add(name)
+        # RabbitMQ would run these itself, on every interface, with nothing
+        # opening or expecting their ports.
+        for web, needs in (("web_mqtt", "mqtt"), ("web_stomp", "stomp")):
+            if web in seen and needs not in seen:
+                self.error(where, f"settings.plugins lists {web} but not {needs}, which it runs on: add {needs}.")
+        for name, spec in RABBITMQ_PLUGINS.items():
+            block = settings.get(name)
+            if block is None:
+                continue
+            if not isinstance(block, dict) or any(k not in ("port", "tls_port") for k in block) \
+                    or "port" not in spec:
+                self.error(where, f"settings.{name} takes only port and tls_port." if "port" in spec else
+                                  f"settings.{name}: the {name} plugin has no listeners to set.")
+                continue
+            if name not in plugins:
+                self.warn(where, f"settings.{name} is set, but its cluster's plugins don't list {name}, "
+                                 "so it does nothing.")
+            elif not any(rabbitmq_plugin_ports(host, name).values()):
+                self.error(where, f"settings.{name} turns off both its listeners; take {name} out of plugins instead.")
+
+    def check_rabbitmq_ldap(self, where, settings):
+        """auth: and ldap: (docs/plans/RABBITMQ.md, 3.3). check_services
+        checks ldap.host offers ldap; check_cluster keeps both to the first
+        node."""
+        auth = settings.get("auth", "internal")
+        if auth not in ("internal", "ldap"):
+            self.error(where, f"settings.auth must be internal or ldap, not {auth!r}.")
+            return
+        ldap = settings.get("ldap")
+        if ldap is None:
+            if auth == "ldap":
+                self.error(where, "auth is ldap, so settings.ldap.host must name a host that offers ldap.")
+            return
+        if not isinstance(ldap, dict):
+            self.error(where, "settings.ldap must be a mapping: {host, group, vhost, management_group}.")
+            return
+        for key in ldap:
+            if key not in ("host",) + tuple(RABBITMQ_LDAP_DEFAULTS):
+                self.error(where, f"settings.ldap has {key!r}; it takes host, {', '.join(RABBITMQ_LDAP_DEFAULTS)}.")
+        if auth != "ldap":
+            self.warn(where, "settings.ldap is set, but auth isn't ldap, so it does nothing.")
+            return
+        if not ldap.get("host"):
+            self.error(where, "auth is ldap, so settings.ldap.host must name a host that offers ldap.")
+        elif "." in str(ldap.get("host")):
+            self.warn(where, f"settings.ldap.host {ldap.get('host')} is on another network: LDAP logins are "
+                             "plain, so users' passwords cross the transit gateway or the upstream in clear.")
+        for key in ("group", "management_group"):
+            value = ldap.get(key, RABBITMQ_LDAP_DEFAULTS[key])
+            if (value or key == "group") and not (isinstance(value, str) and RABBITMQ_LDAP_GROUP_RE.match(value)):
+                self.error(where, f"settings.ldap.{key} must be a group's name: letters, digits, '.', '_' and '-'.")
+        vhosts = settings.get("vhosts") if isinstance(settings.get("vhosts"), list) else []
+        vhost = ldap.get("vhost", "/")
+        if vhost != "/" and vhost not in vhosts:
+            self.error(where, f"settings.ldap.vhost {vhost!r} isn't / or one of settings.vhosts.")
+
+    def check_rabbitmq_users(self, where, settings):
+        """vhosts: and users: (docs/plans/RABBITMQ.md, 3.1). Only the first
+        node sets them; check_cluster refuses them on the others."""
+        vhosts = settings.get("vhosts", [])
+        if not isinstance(vhosts, list):
+            self.error(where, "settings.vhosts must be a list of vhost names.")
+            vhosts = []
+        known = {"/"}
+        for vhost in vhosts:
+            if vhost == "/":
+                self.error(where, "settings.vhosts lists /, which every node has already; leave it out.")
+            elif not (isinstance(vhost, str) and RABBITMQ_VHOST_RE.match(vhost)):
+                self.error(where, f"settings.vhosts: {vhost!r} must be 1 to 64 letters, digits, '_', '.' and '-', "
+                                  "starting with a letter or digit.")
+            elif vhost in known:
+                self.error(where, f"settings.vhosts lists {vhost} twice.")
+            known.add(vhost)
+        users = settings.get("users", [])
+        if not isinstance(users, list):
+            self.error(where, "settings.users must be a list of {name, vhost, configure, write, read, tags}.")
+            return
+        names, keys = set(), {}
+        for i, user in enumerate(users):
+            at = f"settings.users[{i}]"
+            if not isinstance(user, dict):
+                self.error(where, f"{at} must be a mapping: {{name, vhost, configure, write, read, tags}}.")
+                continue
+            for key in user:
+                if key not in RABBITMQ_USER_KEYS:
+                    self.error(where, f"{at} has {key!r}; a user takes {', '.join(RABBITMQ_USER_KEYS)}.")
+            name = user.get("name")
+            if not (isinstance(name, str) and RABBITMQ_NAME_RE.match(name)):
+                self.error(where, f"{at}.name must be 1 to 64 letters, digits, '_' and '-', not {name!r}.")
+                continue
+            at = f"settings.users {name}"
+            if name == "guest":
+                self.error(where, f"{at}: guest is RabbitMQ's own default user, which the role removes; "
+                                  "use another name.")
+            if name in names:
+                self.error(where, f"settings.users lists {name} twice.")
+            names.add(name)
+            key = _rabbitmq_secret_key(name)
+            if key in keys and keys[key] != name:
+                self.error(where, f"settings.users {keys[key]} and {name} would share the password "
+                                  f"{key}; rename one.")
+            keys.setdefault(key, name)
+            vhost = user.get("vhost", "/")
+            if vhost not in known:
+                self.error(where, f"{at}: vhost {vhost!r} isn't / or one of settings.vhosts.")
+            for perm in ("configure", "write", "read"):
+                value = user.get(perm, ".*")
+                if not isinstance(value, str):
+                    self.error(where, f"{at}.{perm} must be a regular expression, as text ('' for none).")
+                    continue
+                try:
+                    re.compile(value)
+                except re.error as e:
+                    self.error(where, f"{at}.{perm} {value!r} isn't a regular expression: {e}.")
+            tags = user.get("tags", [])
+            if not isinstance(tags, list) or any(t not in RABBITMQ_USER_TAGS for t in tags):
+                self.error(where, f"{at}.tags must be a list of {', '.join(RABBITMQ_USER_TAGS)}.")
+            elif "administrator" in tags:
+                self.warn(where, f"{at} is an administrator: it can change every user, vhost and permission, "
+                                 "which the next deploy then puts back. The role's admin login is there already.")
+
+    def check_kafka(self, net, hosts):
+        """kafka hosts (docs/plans/KAFKA.md, 1.1): roles, node_id, heap,
+        ports that differ, and forwards of only the EXTERNAL listener, which
+        is the one that advertises the router's address."""
+        own = self.hosts_by_network.get(net["name"], [])
+        pki = _resolve_security(net["name"], net["security"],
+                                next((h.get("name") for h in own if h.get("type") == "openbao"), None))["pki"]["provider"]
+        for host in hosts:
+            if host.get("type") != "kafka":
+                continue
+            where = f"host {host.get('name')} (network {net['name']})"
+            settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+            roles = settings.get("roles", KAFKA_DEFAULTS["roles"])
+            if not isinstance(roles, list) or not roles or any(r not in KAFKA_ROLES for r in roles) \
+                    or len(set(roles)) != len(roles):
+                self.error(where, "settings.roles must list broker, controller or both, each once.")
+            elif ("controller" not in roles or "broker" not in roles) and not settings.get("join") \
+                    and not any(_cluster_settings(o).get("join") == host.get("name") for o in hosts
+                                if o.get("type") == "kafka"):
+                # A node alone is its own cluster: it needs both.
+                missing = "controller" if "controller" not in roles else "broker"
+                self.error(where, f"settings.roles has no {missing}, and a node alone must be both: its cluster "
+                                  f"would have no {missing}.")
+            if settings.get("join") and "node_id" not in settings:
+                self.error(where, "settings.node_id is needed on a node that joins a cluster: each node's ID is its "
+                                  "own, and Kafka keeps it in the node's logs.")
+            node_id = settings.get("node_id", KAFKA_DEFAULTS["node_id"])
+            if isinstance(node_id, bool) or not isinstance(node_id, int) or not 0 <= node_id <= KAFKA_MAX_NODE_ID:
+                self.error(where, f"settings.node_id must be a whole number from 0 to {KAFKA_MAX_NODE_ID}.")
+            heap = settings.get("heap", KAFKA_DEFAULTS["heap"])
+            if not isinstance(heap, str) or not KAFKA_HEAP_RE.match(heap):
+                self.error(where, f"settings.heap must be a size such as 512m or 1g, not {heap!r}.")
+            if not settings.get("join"):
+                self.check_kafka_users(where, settings, sum(
+                    1 for o in hosts if o.get("type") == "kafka"
+                    and (o is host or _cluster_settings(o).get("join") == host.get("name"))
+                    and "broker" in (_cluster_settings(o).get("roles") or KAFKA_DEFAULTS["roles"])))
+            exposed = kafka_exposed(host)
+            ports = kafka_ports(host, exposed)
+            seen = {}
+            for what, port in ports:
+                if port is None or not 1 <= port <= 65535:
+                    self.error(where, f"settings.{what} must be a port from 1 to 65535.")
+                    continue
+                if port in seen:
+                    self.error(where, f"settings.{what} is {port}, the same as settings.{seen[port]}.")
+                seen.setdefault(port, what)
+            named = dict(kafka_ports(host, True))
+            for entry in host.get("expose") or []:
+                if not isinstance(entry, dict):
+                    continue
+                port = _int(entry.get("port"))
+                other = next((w for w in ("port", "internal_port", "controller_port") if named.get(w) == port), None)
+                if other:
+                    self.error(where, f"expose entry {entry.get('name') or port} forwards settings.{other} ({port}), "
+                                      "but Kafka hands clients the addresses its listeners advertise, and only "
+                                      f"external_port ({named['external_port']}) advertises the router's. "
+                                      "Forward external_port instead.")
+                elif port == named["external_port"] and not entry.get("from"):
+                    self.warn(where, f"external_port {port} is forwarded without from:, so anything that reaches the "
+                                     "router can try its logins. Limit it to the addresses that need it.")
+            if pki != "openbao":
+                hid = host_id(net["name"], host.get("name"))
+                reached = exposed or any(isinstance(e, dict) and e.get("host") == hid
+                                         for others in self.hosts_by_network.values() for o in others
+                                         for e in (o.get("reach") or []))
+                if reached:
+                    self.warn(where, "the network has no OpenBao PKI, so its listeners are SASL_PLAINTEXT, and it's "
+                                     "reached from outside the network: SCRAM keeps passwords off the wire, but "
+                                     "messages cross it in clear.")
+        # Clusters (phase 2): node IDs differ, and there's a broker and a
+        # controller. Joins naming the wrong host are check_clusters'.
+        clusters = {}
+        for host in hosts:
+            if host.get("type") == "kafka":
+                clusters.setdefault(_cluster_settings(host).get("join") or host.get("name"), []).append(host)
+        for first, nodes in clusters.items():
+            if len(nodes) < 2:
+                continue
+            ids = {}
+            for node in nodes:
+                node_id = _cluster_settings(node).get("node_id", KAFKA_DEFAULTS["node_id"])
+                if node_id in ids:
+                    self.error(f"host {node.get('name')} (network {net['name']})",
+                               f"settings.node_id {node_id} is also {ids[node_id]}'s, in the same cluster.")
+                ids.setdefault(node_id, node.get("name"))
+            # A client is sent to every broker's advertised address: from
+            # outside, all of them or none (2.4).
+            brokers = [n for n in nodes if "broker" in (_cluster_settings(n).get("roles") or KAFKA_DEFAULTS["roles"])]
+            exposed = [n.get("name") for n in brokers if kafka_exposed(n)]
+            if exposed and len(exposed) != len(brokers):
+                missing = ", ".join(n.get("name") for n in brokers if n.get("name") not in exposed)
+                self.error(f"host {first} (network {net['name']})",
+                           f"its Kafka cluster's brokers {', '.join(exposed)} have an expose: of external_port, but "
+                           f"{missing} don't. A client outside the network is sent to every broker, and can't reach "
+                           "those: expose each broker's external_port on its own wan_port, or none.")
+            if pki != "openbao":
+                self.warn(f"host {first} (network {net['name']})",
+                          "the network has no OpenBao PKI, so its Kafka cluster's nodes log in to each other's "
+                          "CONTROLLER listener with the admin's password in clear (PLAIN, as SCRAM can't work "
+                          "before the quorum has its metadata). Only the cluster's nodes reach that port.")
+            for role in KAFKA_ROLES:
+                if not any(role in (_cluster_settings(n).get("roles") or KAFKA_DEFAULTS["roles"]) for n in nodes):
+                    self.error(f"host {first} (network {net['name']})",
+                               f"its Kafka cluster has no {role}: give one of its nodes roles with {role}.")
+
+    def check_kafka_topics(self, where, settings, brokers):
+        """A first node's topics (docs/plans/KAFKA.md, 3.2): names, counts,
+        replicas no more than the cluster's brokers, config keys."""
+        topics = settings.get("topics")
+        if topics is None:
+            return
+        if not isinstance(topics, list):
+            self.error(where, "settings.topics must be a list.")
+            return
+        seen = set()
+        for i, topic in enumerate(topics):
+            at = f"settings.topics[{i}]"
+            if not isinstance(topic, dict):
+                self.error(where, f"{at} must be a mapping with name, partitions, replication_factor and config.")
+                continue
+            unknown = sorted(set(topic) - KAFKA_TOPIC_KEYS)
+            if unknown:
+                self.error(where, f"{at} has {', '.join(unknown)}; it takes {', '.join(sorted(KAFKA_TOPIC_KEYS))}.")
+            name = topic.get("name")
+            if not isinstance(name, str) or not KAFKA_TOPIC_RE.match(name) or name in (".", ".."):
+                self.error(where, f"{at}.name must be 1 to 249 letters, digits, '.', '_' and '-'.")
+            elif name.startswith("__") or name == "nixlab-verify":
+                self.error(where, f"{at}.name {name} is Kafka's own or the deploy's; pick another.")
+            elif name in seen:
+                self.error(where, f"settings.topics names {name} twice.")
+            seen.add(name)
+            for key in ("partitions", "replication_factor"):
+                value = topic.get(key)
+                if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+                    self.error(where, f"{at}.{key} must be a whole number, at least 1.")
+            rf = topic.get("replication_factor")
+            if isinstance(rf, int) and not isinstance(rf, bool) and brokers and rf > brokers:
+                self.error(where, f"{at}.replication_factor is {rf}, more than the cluster's {brokers} broker(s): "
+                                  "Kafka can't place the replicas.")
+            config = topic.get("config")
+            if config is not None and not isinstance(config, dict):
+                self.error(where, f"{at}.config must be a mapping of topic configs, such as retention.ms.")
+            for key, value in (config or {}).items() if isinstance(config, dict) else ():
+                if not KAFKA_TOPIC_CONFIG_RE.match(str(key)):
+                    self.error(where, f"{at}.config: {key!r} isn't a topic config's name.")
+                elif isinstance(value, (dict, list)) or value is None:
+                    self.error(where, f"{at}.config.{key} must be a value, not {type(value).__name__}.")
+                elif isinstance(value, str) and re.search(r"\$\{[A-Za-z0-9_]+:", value):
+                    self.error(where, f"{at}.config.{key}: Kafka's config providers would read a file into a "
+                                      "value written ${provider:...}; write the value.")
+
+    def check_kafka_users(self, where, settings, brokers=0):
+        """A first node's users and ACLs (docs/plans/KAFKA.md, 3.1)."""
+        users = settings.get("users")
+        if users is not None and not isinstance(users, list):
+            self.error(where, "settings.users must be a list of user names.")
+            users = []
+        seen, keys = set(), {}
+        for user in users or []:
+            if not isinstance(user, str) or not KAFKA_NAME_RE.match(user):
+                self.error(where, f"settings.users: {user!r} must be 1 to 64 letters, digits, '_' and '-'.")
+                continue
+            if user in ("admin", "app"):
+                self.error(where, f"settings.users can't name {user}: "
+                                  + ("it is the cluster's super user, from its secrets." if user == "admin" else
+                                     "in acls it means the app user (KAFKA_USER in the secrets), whatever its name."))
+            if user in seen:
+                self.error(where, f"settings.users names {user} twice.")
+            seen.add(user)
+            key = "KAFKA_USER_" + _secret_slug(user) + "_PASSWORD"
+            if key in keys and keys[key] != user:
+                self.error(where, f"settings.users {keys[key]} and {user} would share the secret {key}; rename one.")
+            keys.setdefault(key, user)
+        self.check_kafka_topics(where, settings, brokers)
+        acls = settings.get("acls")
+        if acls is not None and not isinstance(acls, list):
+            self.error(where, "settings.acls must be a list.")
+            return
+        for i, acl in enumerate(acls or []):
+            at = f"settings.acls[{i}]"
+            if not isinstance(acl, dict):
+                self.error(where, f"{at} must be a mapping with user, resource, name and operations.")
+                continue
+            unknown = sorted(set(acl) - KAFKA_ACL_KEYS)
+            if unknown:
+                self.error(where, f"{at} has {', '.join(unknown)}; it takes {', '.join(sorted(KAFKA_ACL_KEYS))}.")
+            if acl.get("user") not in seen and acl.get("user") != "app":
+                self.error(where, f"{at}.user is {acl.get('user')!r}, which isn't one of settings.users "
+                                  "(or app, for the app user).")
+            resource = acl.get("resource")
+            if resource not in KAFKA_ACL_RESOURCES:
+                self.error(where, f"{at}.resource must be one of {', '.join(KAFKA_ACL_RESOURCES)}.")
+                continue
+            if resource == "cluster":
+                if acl.get("name") is not None or acl.get("pattern") is not None:
+                    self.error(where, f"{at}: the cluster resource has no name or pattern.")
+            elif not isinstance(acl.get("name"), str) or not acl.get("name"):
+                self.error(where, f"{at}.name must name the {resource.replace('_', ' ')}, or start it with "
+                                  "pattern: prefixed ('*' for every one).")
+            if acl.get("pattern", "literal") not in ("literal", "prefixed"):
+                self.error(where, f"{at}.pattern must be literal or prefixed.")
+            ops = acl.get("operations")
+            if not isinstance(ops, list) or not ops:
+                self.error(where, f"{at}.operations must list one or more of {', '.join(KAFKA_ACL_RESOURCES[resource])}.")
+                continue
+            bad = [o for o in ops if o not in KAFKA_ACL_RESOURCES[resource]]
+            if bad:
+                self.error(where, f"{at}.operations: {', '.join(map(str, bad))} can't be used on a {resource} "
+                                  f"(it takes {', '.join(KAFKA_ACL_RESOURCES[resource])}).")
+
+    def check_spark_s3(self, where, s3):
+        """A master's s3: (docs/plans/SPARK.md, 3.1): a host that offers s3
+        (check_services checks that), or an endpoint; and a bucket."""
+        if not isinstance(s3, dict):
+            self.error(where, "settings.s3 must be a mapping: {host, bucket} or {endpoint, bucket}.")
+            return
+        if ("host" in s3) == ("endpoint" in s3):
+            self.error(where, "settings.s3 needs one of host (a host that offers s3, such as a garage) or endpoint "
+                              "(an S3 URL), not both or neither.")
+        if "endpoint" in s3 and not (isinstance(s3["endpoint"], str) and SPARK_S3_ENDPOINT_RE.match(s3["endpoint"])):
+            self.error(where, f"settings.s3.endpoint must be an http:// or https:// URL with no path, not "
+                              f"{s3['endpoint']!r}.")
+        bucket = s3.get("bucket")
+        if not (isinstance(bucket, str) and SPARK_S3_BUCKET_RE.match(bucket)):
+            self.error(where, f"settings.s3.bucket must be a bucket name (3 to 63 lowercase letters, digits, '.' "
+                              f"and '-'), not {bucket!r}.")
+
+    def check_spark_s3_reach(self, net, master, hosts):
+        """Every host of the cluster reads and writes S3, not only the
+        master: with s3.host on another network, each needs a reach: entry
+        for it (the master's own use is checked like any service's)."""
+        s3 = master["settings"]["s3"]
+        ref = s3.get("host") if isinstance(s3, dict) else None
+        if not isinstance(ref, str) or "." not in ref:
+            return
+        network, _, name = ref.rpartition(".")
+        target = next((h for h in self.hosts_by_network.get(network, []) if h.get("name") == name), None)
+        offer = type_offers((target or {}).get("type")).get("s3")
+        if target is None or offer is None or network == net["name"]:
+            return
+        port = _int(_setting(target, offer["port"])) if offer.get("port") else None
+        for node in hosts:
+            if node is master or _cluster_settings(node).get("cluster") != master.get("name"):
+                continue
+            if not any(isinstance(e, dict) and e.get("host") == ref and _int(e.get("port")) == port
+                       for e in node.get("reach") or []):
+                self.warn(f"host {node.get('name')} (network {net['name']})",
+                          f"its Spark cluster's storage is {ref} (its master {master.get('name')}'s settings.s3), "
+                          f"and its executors read and write there too. Add {{host: {ref}, port: {port}}} to its "
+                          "reach:, as on the master.")
+
+    def check_spark_connect(self, net, where, host, master, hosts):
+        """A driver host's Spark Connect server (docs/plans/SPARK.md, 2.1):
+        a version that ships it, and TLS for a token."""
+        version = str(_cluster_settings(master or {}).get("version", SPARK_DEFAULTS["spark_master"]["version"]))
+        if master is not None and version not in SPARK_CONNECT_VERSIONS:
+            self.error(where, f"settings.connect needs Spark {' or '.join(SPARK_CONNECT_VERSIONS)}, but its cluster "
+                              f"runs {version} (its master {master.get('name')}'s settings.version): Spark {version}'s "
+                              "package has no Connect server.")
+        auth = _cluster_settings(host)["connect"].get("auth")
+        own = self.hosts_by_network.get(net["name"], [])
+        pki = _resolve_security(net["name"], net["security"],
+                                next((h.get("name") for h in own if h.get("type") == "openbao"), None))["pki"]
+        if auth == "token" and pki["provider"] != "openbao":
+            self.error(where, "settings.connect.auth is token, but PySpark only sends a token over TLS, and network "
+                              f"{net['name']} has no OpenBao PKI to give this host a certificate. Use auth: none, "
+                              "and limit who reaches the port, or give the network a PKI.")
+        port = _int(_cluster_settings(host)["connect"].get("port", SPARK_CONNECT_DEFAULT_PORT))
+        for entry in host.get("expose") or []:
+            if isinstance(entry, dict) and _int(entry.get("port")) == port and not entry.get("from"):
+                self.warn(where, f"port {port}, its Spark Connect server, is forwarded without from:, so anything "
+                                 "that reaches the router can try it" +
+                                 (", and with connect.auth none, run jobs on the cluster" if spark_connect_auth(
+                                     host, pki["provider"]) == "none" else "") +
+                                 ". Limit it to the machines that use it.")
+        # A Connect driver in the DMZ still drives the cluster on the LAN:
+        # it reaches the master and each worker's executors through its
+        # router, which needs a reach: entry for each port.
+        if master is None or host.get("zone", "lan") == master.get("zone", "lan"):
+            return
+        # The master's port, and its UI's, where the deploy's check asks for
+        # alive workers.
+        needed = [(master.get("name"), _int(_cluster_settings(master).get(key, SPARK_DEFAULTS["spark_master"][key])))
+                  for key in ("port", "ui_port")]
+        for worker in hosts:
+            if worker.get("type") == "spark_worker" and _cluster_settings(worker).get("cluster") == master.get("name"):
+                for what, first, last in spark_port_ranges(worker, master):
+                    if what == "max_executors":
+                        needed += [(worker.get("name"), p) for p in range(first, last + 1)]
+        have = {(e.get("host"), _int(e.get("port"))) for e in host.get("reach") or []
+                if isinstance(e, dict) and e.get("proto", "tcp") == "tcp"}
+        missing = [(h, p) for h, p in needed if (h, p) not in have]
+        if missing:
+            listed = ", ".join(f"{{host: {h}, port: {p}}}" for h, p in missing)
+            self.warn(where, f"its Spark Connect server is in zone {host.get('zone', 'lan')}, and its cluster's master "
+                             f"{master.get('name')} in {master.get('zone', 'lan')}: it reaches the master and each "
+                             "worker's executors through the router, so its jobs hang without a reach: entry for "
+                             f"each, and its deploy asks the master's UI for workers. Add to its reach: {listed}.")
+
+    def check_jupyter(self, net, hosts):
+        """jupyter hosts (docs/plans/JUPYTER.md): kernels with unique names
+        and package lists, and the hub reached only through the proxy."""
+        for host in hosts:
+            if host.get("type") != "jupyter":
+                continue
+            where = f"host {host.get('name')} (network {net['name']})"
+            settings = _cluster_settings(host)
+            kernels = settings.get("kernels", JUPYTER_DEFAULT_KERNELS)
+            for kernel in kernels if isinstance(kernels, list) else []:
+                if isinstance(kernel, dict) and isinstance(kernel.get("spark"), dict) \
+                        and "pyspark" in (kernel.get("packages") or []):
+                    self.warn(where, f"kernel {kernel.get('name')} lists pyspark, but its spark: gives it PySpark's "
+                                     "Connect client at its cluster's version; the pin's pyspark is another version. "
+                                     "Remove it from packages.")
+            if not isinstance(kernels, list) or not kernels:
+                self.error(where, "settings.kernels must be a list of kernels, each with a name and packages.")
+                kernels = []
+            names = set()
+            for i, kernel in enumerate(kernels):
+                label = f"settings.kernels[{i}]"
+                if not isinstance(kernel, dict):
+                    self.error(where, f"{label} must be a mapping with name and packages.")
+                    continue
+                name = kernel.get("name")
+                if not isinstance(name, str) or not JUPYTER_KERNEL_RE.match(name):
+                    self.error(where, f"{label}.name must be lowercase letters, digits, '-' and '_', starting with "
+                                      f"a letter or digit, not {name!r}.")
+                elif name in JUPYTER_RESERVED_KERNELS:
+                    self.error(where, f"{label}.name {name} is Jupyter's own name for the Python it runs on, "
+                                      "which would be used instead; pick another, such as data.")
+                elif name in names:
+                    self.error(where, f"{label}.name {name} is used by another kernel.")
+                else:
+                    names.add(name)
+                packages = kernel.get("packages")
+                if not isinstance(packages, list):
+                    self.error(where, f"{label}.packages must be a list of python3Packages names (it may be empty).")
+                    continue
+                for package in packages:
+                    if not isinstance(package, str) or not JUPYTER_PACKAGE_RE.match(package):
+                        self.error(where, f"{label}.packages: {package!r} isn't a python3Packages name.")
+                if "pyspark" in packages:
+                    self.warn(where, f"{label}.packages has pyspark: the pin's is newer than its Spark, so a kernel "
+                                     "gets Spark's own through spark: (docs/plans/JUPYTER.md, phase 2).")
+            ldap = settings.get("ldap") if isinstance(settings.get("ldap"), dict) else {}
+            if settings.get("auth") == "ldap" and not ldap.get("host"):
+                self.error(where, "auth is ldap, so settings.ldap.host must name a host that offers ldap.")
+            elif settings.get("auth") == "ldap" and "." in str(ldap.get("host")):
+                self.warn(where, f"settings.ldap.host {ldap.get('host')} is on another network: LDAP logins are "
+                                 "plain, so users' passwords cross the transit gateway or the upstream in clear.")
+            local_users = settings.get("local_users") or []
+            if not isinstance(local_users, list):
+                self.error(where, "settings.local_users must be a list of user names.")
+                local_users = []
+            keys = {}
+            for user in local_users:
+                if not isinstance(user, str) or not re.match(r"^[a-z_][a-z0-9_-]{0,31}$", user) \
+                        or user in ("root", "admin", "nobody", "jupyterhub"):
+                    self.error(where, f"settings.local_users: {user!r} must be a user name (lowercase letters, digits, "
+                                      "'-' and '_') the VM doesn't already have (root, admin).")
+                    continue
+                key = re.sub(r"[^A-Z0-9]", "_", user.upper())
+                if key in keys:
+                    self.error(where, f"settings.local_users: {keys[key]} and {user} would share a password.")
+                keys[key] = user
+            limits = settings.get("limits") if isinstance(settings.get("limits"), dict) else {}
+            if limits.get("memory") and not re.match(r"^[1-9][0-9]*[KMGT]$", str(limits["memory"])):
+                self.error(where, f"settings.limits.memory must be a size such as 4G, not {limits['memory']!r}.")
+            if limits.get("idle") and not re.match(r"^[1-9][0-9]*[smhd]$", str(limits["idle"])):
+                self.error(where, f"settings.limits.idle must be a time such as 1h or 30m, not {limits['idle']!r}.")
+            if ldap.get("group") and not re.match(r"^[A-Za-z0-9_.-]+$", str(ldap.get("group"))):
+                self.error(where, "settings.ldap.group must be a group's name: letters, digits, '.', '_' and '-'.")
+            port = _int(settings.get("port", JUPYTER_DEFAULT_PORT))
+            for entry in host.get("expose") or []:
+                if isinstance(entry, dict) and _int(entry.get("port")) == port:
+                    self.error(where, f"expose: port {port} is the hub's plain HTTP, which carries passwords. "
+                                      "Reach it from outside with an external proxy: route instead.")
+            if not host.get("proxy"):
+                self.warn(where, "it has no proxy: route, and its hub only takes connections from the network's "
+                                 "proxy, so nothing can reach it.")
+
+    def check_services(self, net, hosts):
+        """Each service a host uses (SERVICE_USES) names a host that offers
+        it (offers.yml): checked by service, never by the target's type."""
+        for host in hosts:
+            uses = SERVICE_USES.get(host.get("type"))
+            if not uses:
+                continue
+            where = f"host {host.get('name')} (network {net['name']})"
+            for use in uses(host):
+                ref = use["ref"]
+                if not isinstance(ref, str) or not ref:
+                    self.error(where, f"settings.{use['setting']} must name a host, not {ref!r}.")
+                    continue
+                network, _, name = ref.rpartition(".") if "." in ref else (net["name"], "", ref)
+                target = next((h for h in self.hosts_by_network.get(network, []) if h.get("name") == name), None)
+                find = lambda n, network=network: next(
+                    (h for h in self.hosts_by_network.get(network, []) if h.get("name") == n), None)
+                if target is None:
+                    self.error(where, f"settings.{use['setting']} is '{ref}', which isn't a host"
+                                      f"{' on network ' + network if network else ''}.")
+                elif use["service"] is None and _only_service(target.get("type")) is None:
+                    offered = ", ".join(sorted(type_offers(target.get("type")))) or "nothing"
+                    self.error(where, f"settings.{use['setting']} is '{ref}', which offers {offered}: name the service.")
+                elif use["service"] is not None and not offering(target.get("type"), use["service"]):
+                    offered = ", ".join(sorted(type_offers(target.get("type")))) or "nothing"
+                    self.error(where, f"settings.{use['setting']} is '{ref}', which doesn't offer {use['service']} "
+                                      f"(it offers {offered}).")
+                elif use["service"] is not None and not host_offers(target, use["service"], find):
+                    offer = type_offers(target.get("type"))[use["service"]]
+                    if offer.get("when_set"):
+                        self.error(where, f"settings.{use['setting']} is '{ref}', which doesn't offer {use['service']} "
+                                          f"without settings.{offer['when_set']}. Give it one, or name a host that has it.")
+                    else:
+                        listed = offer["when_listed"]
+                        whose = " (its cluster's first node's)" if listed.get("from") == "cluster" else ""
+                        self.error(where, f"settings.{use['setting']} is '{ref}', which doesn't offer {use['service']} "
+                                          f"unless settings.{listed['setting']}{whose} lists {listed['has']}. Add it, "
+                                          "or name a host that has it.")
+                else:
+                    service = use["service"] or _only_service(target.get("type"))
+                    login = (type_offers(target.get("type")).get(service) or {}).get("login")
+                    users = login.get("users") if isinstance(login, dict) and login.get("secrets") == "own" else None
+                    if users and use.get("user"):
+                        owner = target
+                        if login.get("from") == "cluster":
+                            first = _cluster_first_name(target)
+                            owner = (find(first) if first and first != target.get("name") else None) or target
+                        if use["user"] not in _declared_names(owner, users["setting"]):
+                            self.error(where, f"settings.{use['setting']}: user '{use['user']}' isn't one of "
+                                              f"{owner.get('name')}'s settings.{users['setting']}. Declare it there, "
+                                              "or leave user out to log in as its app user.")
+                    if use["service"] == "spark-connect":
+                        self.check_spark_client(net, where, host, use, target, network)
+                    if isinstance(login, dict) and login.get("secrets") == "users" and not use.get("user"):
+                        self.error(where, f"settings.{use['setting']}: {service} on '{ref}' logs in as one of its "
+                                          "declared users: name it with user.")
+                    if host.get("type") == "jupyter" and ".connections[" in use["setting"] \
+                            and service not in JUPYTER_CONNECTION_SERVICES:
+                        self.error(where, f"settings.{use['setting']}: kernels have no helper for {service} yet; they "
+                                          f"connect to {', '.join(JUPYTER_CONNECTION_SERVICES)}.")
+
+    def check_spark_client(self, net, where, host, use, driver, network):
+        """A Spark Connect client the project builds (a Jupyter kernel's
+        spark:): PySpark must match its cluster, and the template's release
+        decides both its Python and the cluster's (docs/plans/SPARK.md,
+        decision 10)."""
+        release = self.host_release(net["name"], host)
+        master = next((h for h in self.hosts_by_network.get(network, [])
+                       if h.get("name") == _cluster_settings(driver).get("cluster")), None)
+        theirs = self.host_release(network, master or driver)
+        if release and theirs and release != theirs:
+            self.error(where, f"settings.{use['setting']} is a Spark cluster on release {theirs}, but this host's "
+                              f"template is release {release}. Its PySpark and Python must be the cluster's: "
+                              "move them to one release.")
+
+    def check_cluster(self, net, first, nodes):
+        """One cluster's rules: zone, release, cluster-wide settings, quorum."""
+        rule = CLUSTER_RULES.get(first.get("type"), {})
+        first_where = f"host {first.get('name')} (network {net['name']})"
+        first_zone = first.get("zone", "lan")
+        first_release = self.host_release(net["name"], first)
+        for node in nodes:
+            where = f"host {node.get('name')} (network {net['name']})"
+            same_zone = rule.get("same_zone", True)
+            if (same_zone(node) if callable(same_zone) else same_zone) and node.get("zone", "lan") != first_zone:
+                self.error(where, f"it is in zone {node.get('zone', 'lan')}, but its cluster's first node, "
+                                  f"{first.get('name')}, is in {first_zone}. A cluster's nodes reach each other "
+                                  "on many ports, so they share a zone.")
+            release = self.host_release(net["name"], node)
+            if rule.get("same_release", True) and release and first_release and release != first_release:
+                self.error(where, f"its template is release {release}, but its cluster's first node, "
+                                  f"{first.get('name')}, is on {first_release}. A cluster's nodes run one "
+                                  "release; move them together.")
+            for key in rule.get("cluster_wide", ()):
+                if key in _cluster_settings(node):
+                    self.error(where, f"settings.{key} is set for the whole cluster on its first node, "
+                                      f"{first.get('name')}; remove it here.")
+        voters_of = rule.get("voters")
+        if voters_of is None:
+            return
+        voters = voters_of([first] + list(nodes))
+        count = len(voters)
+        if count == 2:
+            message = (f"its cluster has two voting nodes ({', '.join(v.get('name') for v in voters)}). A quorum "
+                       "needs a majority, so it stops when either is down; use one, or three or more.")
+            (self.error if rule.get("two_voters", "warn") == "error" else self.warn)(first_where, message)
+        elif count > 2 and count % 2 == 0:
+            self.warn(first_where, f"its cluster has {count} voting nodes. A quorum of {count} tolerates no more "
+                                   f"failures than {count - 1}; an odd number is the usual choice.")
+
     def check_secrets_mount(self, net, openbao):
         """The network's name is also the KV mount its openbao host keeps
         the network's secrets in (network_secrets_store), so it must be a
@@ -2184,6 +3135,9 @@ class _Checker:
                                f"{APP_SETTINGS_DIR}/{network}/{name}.yaml instead, and remove it here.")
 
     def run(self, network_files, app_settings=None):
+        # Each host's application settings, {network: {host: values}}, for
+        # checks that look at them (check_spark).
+        self.app_settings_files = (app_settings or {}).get("files") or {}
         self.pending_wan = []
         self.pending_vpn_ports = []
         self.pending_reach = []
@@ -2222,6 +3176,7 @@ class _Checker:
             elif openbaos:
                 self.check_secrets_mount(net, openbaos[0])
             self.check_gitea_runners(net, hosts)
+            self.check_clusters(net, hosts)
             routes =self.routes.get(net["name"], {})
             if routes and not proxies:
                 self.error(net["where"], f"hosts here have proxy: routes ({', '.join(sorted(routes))}) "
@@ -2245,6 +3200,13 @@ class _Checker:
         for net, config in parsed:
             if net["type"] == "transit":
                 self.check_transit(net, config)
+        for net, config in parsed:
+            self.check_k3s(net, self.hosts_by_network.get(net["name"], []))
+            self.check_jupyter(net, self.hosts_by_network.get(net["name"], []))
+            self.check_spark(net, self.hosts_by_network.get(net["name"], []))
+            self.check_rabbitmq(net, self.hosts_by_network.get(net["name"], []))
+            self.check_kafka(net, self.hosts_by_network.get(net["name"], []))
+            self.check_services(net, self.hosts_by_network.get(net["name"], []))
         for net, where, label, target in self.pending_reach:
             hosts = {h.get("name"): h for h in self.hosts_by_network.get(net["name"], [])}
             other = hosts.get(target)
@@ -2699,6 +3661,26 @@ def network_config_capacity_warnings(network_configs, vms, node_memory_bytes, te
     return []
 
 
+def _serves_tls(host, port, hosts):
+    """Whether a host serves a port over TLS itself, with its certificate:
+    a RabbitMQ node's management UI, or its web_mqtt's or web_stomp's TLS
+    listener, where its network has an OpenBao PKI. hosts: the inventory's
+    hosts, for a joining node's cluster's plugins."""
+    if host.get("type") == "rabbitmq":
+        provider = host["network"]["security"]["pki"]["provider"]
+        settings = host.get("settings") or {}
+        tls_on = _int(settings.get("tls_port", RABBITMQ_DEFAULTS["tls_port"])) != 0
+        if provider == "openbao" and tls_on and dict(rabbitmq_ports(host, provider)).get("management.port") == port:
+            return True
+        # The web plugins' TLS listeners, wherever their plugin's on.
+        find = lambda name: next((h for h in hosts.values()
+                                  if h["network"]["name"] == host["network"]["name"] and h["name"] == name), None)
+        tls = {p for what, p in rabbitmq_ports(host, provider, rabbitmq_plugins(host, find))
+               if what in ("web_mqtt.tls_port", "web_stomp.tls_port")}
+        return provider == "openbao" and port in tls
+    return False
+
+
 def network_config_inventory(network_configs):
     """Turns valid network files into what the deploy playbooks use.
 
@@ -2915,7 +3897,12 @@ def network_config_inventory(network_configs):
         for dst in dict.fromkeys(r["dst_host"] for r in net["upstream_rules"]):
             h = by_name[dst.partition(".")[2]]
             net["upstream_dns_records"].append({
-                "names": [f"{n}.{HOME_SUFFIX}" for n in [h["name"]] + list(h.get("aliases") or [])],
+                "names": [f"{n}.{HOME_SUFFIX}" for n in [h["name"]] + list(h.get("aliases") or [])]
+                         # A reached proxy's routes: a reach to the upstream is
+                         # masqueraded to the router's WAN address, on the
+                         # upstream's own subnet, so internal routes take it too.
+                         + (_route_names(networks.get(net["upstream"]), external_only=False)
+                            if h.get("type") == "proxy" else []),
                 "ip": str(h["ip"])})
         for r in net["upstream_rules"]:
             entry = reached_from.setdefault(r["dst_host"], {}).setdefault(
@@ -2999,6 +3986,13 @@ def network_config_inventory(network_configs):
                 "deploy_blocked": [],
             }
     inventory = {"networks": networks, "hosts": hosts}
+    # A route whose backend serves its port over TLS itself: the proxy
+    # connects with https://, checking the backend's certificate by name.
+    for net in networks.values():
+        for r in net.get("proxy_routes") or []:
+            backend = hosts.get(host_id(net["name"], r["host"]))
+            r["backend_tls"] = bool(backend) and _serves_tls(backend, r["port"], hosts)
+            r["backend_name"] = (backend.get("dns_name") or (backend.get("names") or [""])[0]) if backend else ""
     for e in host_relations(inventory):
         if e["source"] != "uses":
             continue
@@ -3025,6 +4019,13 @@ def _nics(net, is_router, is_tgw):
         return [{"interface": "net1", "bridge": net["bridge"],
                  "trunks": [a["vlan"] for a in net["attachments"]]}]
     return []
+
+
+def _route_names(net, external_only):
+    """The full names of a network's proxy routes, for another network's
+    router to answer when its hosts reach that proxy
+    (docs/plans/NEW-ROLES-DEVELOPMENT.md, F7)."""
+    return [r["fqdn"] for r in (net or {}).get("proxy_routes") or [] if r["external"] or not external_only]
 
 
 def _transit_inventory(network_configs, networks):
@@ -3094,8 +4095,13 @@ def _transit_inventory(network_configs, networks):
                     "dst_host": dst_name, "dst_ip": str(dst["ip"]), "dst_zone": _zone(dst),
                     "proto": proto, "port": port})
                 if not any(r["ip"] == str(dst["ip"]) for r in net["transit_dns_records"]):
-                    net["transit_dns_records"].append({"names": [f"{dst_name}.{dst_net['domain']}"],
-                                                       "ip": str(dst["ip"])})
+                    # A reached proxy's routes too, the external ones: transit
+                    # isn't NATed, and internal routes take only the proxy's
+                    # own network (proxy_internal_sources).
+                    net["transit_dns_records"].append({
+                        "names": [f"{dst_name}.{dst_net['domain']}"]
+                                 + (_route_names(dst_net, external_only=True) if dst.get("type") == "proxy" else []),
+                        "ip": str(dst["ip"])})
 
 
 def _vpn(vpn, net, wan_ip):
@@ -3393,11 +4399,12 @@ def _candidate(inventory, ip, bridge, delay, timeout):
 # Host types whose deploys read secrets (roles/host_secrets, from their
 # prepare.yml), so they use their network's secrets store. openbao makes
 # its own; gitea_runner reads its gitea's, which its runner edge covers.
-SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "workstation")
+SECRET_TYPES = ("garage", "gitea", "ldap", "monitoring", "nats", "postgres", "workstation", "k3s_server", "jupyter",
+                "spark_master", "spark_driver", "rabbitmq", "kafka")
 # Edges in host_relations whose target must be up before the host that
 # uses it is deployed. The rest (a proxy's backends, monitoring targets)
 # only describe traffic: either side can be deployed first.
-ORDERING_SOURCES = ("uses", "router", "secrets", "pki", "runner")
+ORDERING_SOURCES = ("uses", "router", "secrets", "pki", "runner", "cluster", "rolling", "service")
 DEFAULT_GITEA_HTTP_PORT = 3000
 
 
@@ -3507,6 +4514,746 @@ def _use_opening(src, dst, use):
                 f"redeploy {router}.{tail}")
 
 
+# ---- Clusters (docs/plans/NEW-ROLES-DEVELOPMENT.md, F1) ----
+# A cluster is named by its first node. Hosts of a peer type join it with
+# settings.join; hosts of a member type attach to it with settings.cluster.
+# Both name a host on the same network by its bare name: a cluster never
+# spans networks. CLUSTER_RULES has one entry per type that can be a first
+# node, each a dict with:
+#   peers         types that join with join: (default: the first node's own)
+#   members       types that attach with cluster:
+#   cluster_wide  settings only the first node may set; the rest follow it
+#   same_zone     every node in the first node's zone (default True), or a
+#                 function(node) saying whether that node must be
+#   same_release  every node on the first node's template release (default True)
+#   voters        a function(nodes as host dicts, first first) returning the
+#                 nodes that vote in the cluster's quorum, or None for none
+#   two_voters    "error" or "warn" for exactly two voters (default "warn");
+#                 other even counts only warn
+#   why           a few words for an edge to the first node, such as "joins
+#                 its k3s cluster"
+#   port          (setting, default) on the first node that the edge names,
+#                 or None
+#   member_uses   {member type: (member types, why)}: members that use the
+#                 cluster's other members, such as a Spark driver its
+#                 workers; edges that don't order deploys
+#   rolling       whose deploys go one at a time, each after the one before
+#                 it, so a deploy never restarts two at once: "peers" (the
+#                 first node and those that join it), "all" (members too),
+#                 or None (docs/plans/NEW-ROLES-DEVELOPMENT.md, F4)
+# A type adds itself here with its role; nothing else names cluster types.
+CLUSTER_RULES = {}
+
+# jupyter (docs/plans/JUPYTER.md): with auth: ldap, it logs users in
+# against a host that offers ldap.
+def _jupyter_uses(host):
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    ldap = settings.get("ldap") if isinstance(settings.get("ldap"), dict) else {}
+    uses = []
+    if settings.get("auth") == "ldap" and ldap.get("host"):
+        uses.append({"ref": ldap["host"], "service": "ldap", "setting": "ldap.host", "why": "logs its users in"})
+    kernels = settings.get("kernels") if isinstance(settings.get("kernels"), list) else []
+    for i, kernel in enumerate(kernels):
+        spark = kernel.get("spark") if isinstance(kernel, dict) and isinstance(kernel.get("spark"), dict) else {}
+        if spark.get("connect"):
+            uses.append({"ref": spark["connect"], "service": "spark-connect", "setting": f"kernels[{i}].spark.connect",
+                         "why": f"kernel {kernel.get('name')} runs Spark on it"})
+        for j, conn in enumerate((kernel.get("connections") or []) if isinstance(kernel, dict) else []):
+            if isinstance(conn, dict) and conn.get("host"):
+                uses.append({"ref": conn["host"], "service": conn.get("service") or None, "user": conn.get("user"),
+                             "setting": f"kernels[{i}].connections[{j}]",
+                             "why": f"kernel {kernel.get('name')} connects to it"})
+    return uses
+
+
+# The services Jupyter's nixlab module has a helper for (a kernel's
+# connections:). RabbitMQ's and Kafka's come with their plans.
+JUPYTER_CONNECTION_SERVICES = ("postgresql", "nats", "s3", "amqp", "kafka")
+
+
+JUPYTER_DEFAULT_PORT = 8000
+JUPYTER_DEFAULT_KERNELS = [{"name": "data", "display_name": "Python 3",
+                            "packages": ["numpy", "pandas", "matplotlib", "requests"]}]
+# Names jupyter_client gives its own Python, whatever a kernel by that name is.
+JUPYTER_RESERVED_KERNELS = ("python", "python3")
+JUPYTER_KERNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+JUPYTER_PACKAGE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
+
+# k3s (docs/plans/K3S.md): agents attach to the first server; more servers
+# join it (phase 2), and every server votes in etcd.
+K3S_DEFAULTS = {"cluster_cidr": "10.42.0.0/16", "service_cidr": "10.43.0.0/16", "api_port": 6443}
+CLUSTER_RULES["k3s_server"] = {
+    "members": ("k3s_agent",),
+    "cluster_wide": ("cluster_cidr", "service_cidr", "cluster_init", "ingress", "node_ports", "registry"),
+    "voters": lambda nodes: [n for n in nodes if n.get("type") == "k3s_server"],
+    "two_voters": "error",
+    "why": "its k3s cluster's API",
+    "port": ("api_port", K3S_DEFAULTS["api_port"]),
+    # Servers vote in etcd: restarting two at once can lose its quorum.
+    "rolling": "peers",
+}
+
+# RabbitMQ (docs/plans/RABBITMQ.md). Plain AMQP on port, AMQPS on tls_port
+# where the network has an OpenBao PKI; 0 turns either off. Erlang's port
+# mapper and distribution are fixed, and only for a cluster's own nodes.
+RABBITMQ_DEFAULTS = {"port": 5672, "tls_port": 5671, "management": {"enabled": True, "port": 15672},
+                     "prometheus": {"enabled": True, "port": 15692}}
+RABBITMQ_EPMD_PORT = 4369
+RABBITMQ_DIST_PORT = 25672
+# Declared users and vhosts (docs/plans/RABBITMQ.md, 3.1), on the first
+# node. Names as the deploy's own users are; / always exists. A user's
+# password is RABBITMQ_USER_<NAME>_PASSWORD at <first node>-users.
+RABBITMQ_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+RABBITMQ_VHOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+RABBITMQ_USER_TAGS = ("management", "policymaker", "monitoring", "administrator")
+RABBITMQ_USER_KEYS = ("name", "vhost", "configure", "write", "read", "tags")
+# LDAP logins (3.3): against a host that offers ldap, binding as the user;
+# a group lets its members use one vhost, another the management UI.
+RABBITMQ_LDAP_DEFAULTS = {"group": "rabbitmq", "vhost": "/", "management_group": ""}
+RABBITMQ_LDAP_GROUP_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def _rabbitmq_uses(host):
+    """With auth: ldap, a first node logs users in against settings.ldap.host;
+    the nodes that join it follow."""
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    ldap = settings.get("ldap") if isinstance(settings.get("ldap"), dict) else {}
+    if settings.get("auth") == "ldap" and ldap.get("host") and not settings.get("join"):
+        return [{"ref": ldap["host"], "service": "ldap", "setting": "ldap.host", "why": "logs its users in"}]
+    return []
+
+
+def rabbitmq_users(settings):
+    """A node's declared users, each with its defaults: [{name, vhost,
+    configure, write, read, tags}]. Entries that aren't mappings are left
+    out (validation names them)."""
+    users = (settings or {}).get("users")
+    out = []
+    for user in users if isinstance(users, list) else []:
+        if isinstance(user, dict):
+            out.append({"name": user.get("name"), "vhost": user.get("vhost", "/"),
+                        "configure": user.get("configure", ".*"), "write": user.get("write", ".*"),
+                        "read": user.get("read", ".*"), "tags": list(user.get("tags") or [])})
+    return out
+
+
+def _rabbitmq_secret_key(name):
+    """RABBITMQ_USER_<NAME>_PASSWORD, as host_secrets_key makes it."""
+    return "_".join(("RABBITMQ_USER", re.sub(r"[^A-Z0-9]", "_", str(name).upper()), "PASSWORD"))
+
+
+# A cluster's nodes join its first node with join: (phase 2). They vote in
+# quorum queues and streams, so two nodes are warned about; every node
+# reaches every other on epmd and distribution, so they share a zone.
+CLUSTER_RULES["rabbitmq"] = {
+    "cluster_wide": ("plugins", "users", "vhosts", "auth", "ldap"),
+    "voters": lambda nodes: list(nodes),
+    "two_voters": "warn",
+    "why": "joins its RabbitMQ cluster",
+    "port": None,
+    # Quorum queues need most of their members: restarting two nodes of
+    # three at once stops them (decision 5).
+    "rolling": "peers",
+}
+
+
+# Plugins a cluster may turn on (docs/plans/RABBITMQ.md, 3.2), on its first
+# node: each one's RabbitMQ plugin, its listeners' defaults (plain, and TLS
+# where the network has an OpenBao PKI; 0 turns either off), and the
+# management UI's own plugin for it.
+RABBITMQ_PLUGINS = {
+    "mqtt": {"plugin": "rabbitmq_mqtt", "port": 1883, "tls_port": 8883},
+    "stomp": {"plugin": "rabbitmq_stomp", "port": 61613, "tls_port": 61614},
+    "stream": {"plugin": "rabbitmq_stream", "port": 5552, "tls_port": 5551,
+               "management": "rabbitmq_stream_management"},
+    "web_mqtt": {"plugin": "rabbitmq_web_mqtt", "port": 15675, "tls_port": 15676},
+    "web_stomp": {"plugin": "rabbitmq_web_stomp", "port": 15674, "tls_port": 15673},
+    "shovel": {"plugin": "rabbitmq_shovel", "management": "rabbitmq_shovel_management"},
+    "federation": {"plugin": "rabbitmq_federation", "management": "rabbitmq_federation_management"},
+}
+
+
+def rabbitmq_plugins(host, find):
+    """The plugins a RabbitMQ node runs: its cluster's, from the first
+    node's settings.plugins. find(name) returns a host of its network by
+    name, or None. Names it doesn't know are left out (validation names
+    them)."""
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    first = find(settings["join"]) if isinstance(settings.get("join"), str) else host
+    first_settings = (first or {}).get("settings") if isinstance((first or {}).get("settings"), dict) else {}
+    plugins = first_settings.get("plugins")
+    return [p for p in plugins if p in RABBITMQ_PLUGINS] if isinstance(plugins, list) else []
+
+
+def rabbitmq_plugin_ports(host, name):
+    """A plugin's {port, tls_port} on a node: the plugin's defaults, then
+    the node's settings.<plugin>."""
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    given = settings.get(name) if isinstance(settings.get(name), dict) else {}
+    spec = RABBITMQ_PLUGINS[name]
+    return {k: _int(given.get(k, spec[k])) for k in ("port", "tls_port") if k in spec}
+
+
+def rabbitmq_ports(host, pki_provider, plugins=()):
+    """A RabbitMQ node's listening ports, as [(what, port)]: the ones that
+    are on (TLS only with an OpenBao PKI), its plugins' (mqtt.port,
+    mqtt.tls_port and so on), then epmd's and distribution's."""
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    ports = []
+    for key in ("port", "tls_port"):
+        value = _int(settings.get(key, RABBITMQ_DEFAULTS[key]))
+        if value and (key == "port" or pki_provider == "openbao"):
+            ports.append((key, value))
+    for key in ("management", "prometheus"):
+        block = dict(RABBITMQ_DEFAULTS[key], **(settings.get(key) if isinstance(settings.get(key), dict) else {}))
+        if block.get("enabled") is not False:
+            ports.append((f"{key}.port", _int(block.get("port"))))
+    for name in plugins or ():
+        for key, value in rabbitmq_plugin_ports(host, name).items():
+            if value and (key == "port" or pki_provider == "openbao"):
+                ports.append((f"{name}.{key}", value))
+    return ports + [("epmd", RABBITMQ_EPMD_PORT), ("distribution", RABBITMQ_DIST_PORT)]
+
+
+# Kafka (docs/plans/KAFKA.md), in KRaft mode: each node a broker, a
+# controller or both. CLIENT on port (SASL_SSL with an OpenBao PKI, else
+# SASL_PLAINTEXT), EXTERNAL on external_port only with an expose: of it
+# (advertising the router's address), INTERNAL between brokers and
+# CONTROLLER for the quorum.
+KAFKA_ROLES = ("broker", "controller")
+KAFKA_DEFAULTS = {"roles": ["broker", "controller"], "node_id": 1, "port": 9092, "external_port": 9095,
+                  "internal_port": 9091, "controller_port": 9093, "heap": "1g",
+                  # Metrics (3.3): the Prometheus JMX exporter's Java agent.
+                  "prometheus": {"enabled": True, "port": 9404}}
+KAFKA_PORT_KEYS = ("port", "external_port", "internal_port", "controller_port")
+# Kafka's node.id is an int; this keeps it well inside.
+KAFKA_MAX_NODE_ID = 2147483647
+KAFKA_HEAP_RE = re.compile(r"^[1-9][0-9]*[mMgG]$")
+# A cluster's nodes join its first node with join: (phase 2); its
+# controllers vote in the metadata quorum (static voters, decision 2).
+CLUSTER_RULES["kafka"] = {
+    "cluster_wide": ("users", "acls", "topics"),
+    "voters": lambda nodes: [n for n in nodes
+                             if "controller" in ((_cluster_settings(n).get("roles")) or KAFKA_DEFAULTS["roles"])],
+    "two_voters": "warn",
+    "why": "joins its Kafka cluster",
+    "port": ("controller_port", KAFKA_DEFAULTS["controller_port"]),
+    # Restarting brokers at once takes partitions offline, and most of the
+    # controllers the quorum (decision 7).
+    "rolling": "peers",
+}
+
+
+# Declared users and ACLs (docs/plans/KAFKA.md, 3.1), on the first node.
+# A user's password is KAFKA_USER_<NAME>_PASSWORD at <first node>-users.
+# Each resource's operations, as Kafka allows them (snake case here; the
+# role gives kafka-acls their CamelCase).
+KAFKA_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+KAFKA_ACL_RESOURCES = {
+    "topic": ("read", "write", "create", "delete", "alter", "describe", "describe_configs", "alter_configs", "all"),
+    "group": ("read", "describe", "delete", "all"),
+    "transactional_id": ("describe", "write", "all"),
+    "cluster": ("create", "cluster_action", "describe_configs", "alter_configs", "idempotent_write", "alter",
+                "describe", "all"),
+}
+KAFKA_ACL_KEYS = {"user", "resource", "name", "pattern", "operations"}
+# Declared topics (3.2): Kafka's own name rule; names starting __ are its
+# internal topics, and nixlab-verify is the deploy's.
+KAFKA_TOPIC_RE = re.compile(r"^[A-Za-z0-9._-]{1,249}$")
+KAFKA_TOPIC_KEYS = {"name", "partitions", "replication_factor", "config"}
+KAFKA_TOPIC_CONFIG_RE = re.compile(r"^[a-z][a-z0-9.]*$")
+
+
+def kafka_topics_declared(settings, brokers):
+    """A first node's topics, with their defaults: [{name, partitions (1),
+    replication_factor (the smaller of 3 and the brokers), config}]."""
+    topics = (settings or {}).get("topics")
+    out = []
+    for t in topics if isinstance(topics, list) else []:
+        if isinstance(t, dict):
+            out.append({"name": t.get("name"), "partitions": t.get("partitions", 1),
+                        "replication_factor": t.get("replication_factor", min(3, brokers)),
+                        "config": {str(k): v for k, v in (t.get("config") or {}).items()}
+                        if isinstance(t.get("config"), dict) else {}})
+    return out
+
+
+def kafka_users(settings):
+    """A first node's declared users' names, those that are text."""
+    users = (settings or {}).get("users")
+    return [u for u in users if isinstance(u, str)] if isinstance(users, list) else []
+
+
+def kafka_acls(settings):
+    """A first node's ACLs, with their defaults: [{user, resource, name,
+    pattern, operations}]. Entries that aren't mappings are left out
+    (validation names them)."""
+    acls = (settings or {}).get("acls")
+    out = []
+    for acl in acls if isinstance(acls, list) else []:
+        if isinstance(acl, dict):
+            out.append({"user": acl.get("user"), "resource": acl.get("resource"),
+                        "name": "kafka-cluster" if acl.get("resource") == "cluster" else acl.get("name"),
+                        "pattern": acl.get("pattern", "literal"), "operations": list(acl.get("operations") or [])})
+    return out
+
+
+def kafka_exposed(host):
+    """Whether a kafka host has an expose: of its external_port: only then
+    does it run the EXTERNAL listener."""
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    external = _int(settings.get("external_port", KAFKA_DEFAULTS["external_port"]))
+    return any(isinstance(e, dict) and _int(e.get("port")) == external for e in host.get("expose") or [])
+
+
+def kafka_ports(host, exposed=None):
+    """A Kafka node's listening ports, as [(setting, port)]: its client,
+    internal and controller listeners, external_port when it's exposed
+    (exposed None: work it out), and the metrics' port when they're on."""
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    exposed = kafka_exposed(host) if exposed is None else exposed
+    ports = [(key, _int(settings.get(key, KAFKA_DEFAULTS[key]))) for key in KAFKA_PORT_KEYS
+             if key != "external_port" or exposed]
+    prometheus = kafka_prometheus(host)
+    return ports + ([("prometheus.port", prometheus["port"])] if prometheus["enabled"] else [])
+
+
+def kafka_prometheus(host):
+    """A Kafka node's {enabled, port} for its metrics (3.3)."""
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    given = settings.get("prometheus") if isinstance(settings.get("prometheus"), dict) else {}
+    block = dict(KAFKA_DEFAULTS["prometheus"], **given)
+    return {"enabled": block.get("enabled") is not False, "port": _int(block.get("port"))}
+
+
+def kafka_cluster_id(network, first):
+    """A Kafka cluster's ID (docs/plans/KAFKA.md, decision 3): a name-based
+    UUID of <network>.<first node>, as Kafka writes one (URL-safe base64 of
+    its 16 bytes, no padding). Stable without a store, the same on every
+    node. Kafka's own never start with '-', which its tools would read as a
+    flag, so such a name is hashed again with a counter."""
+    import base64
+    import uuid
+    for attempt in range(100):
+        name = f"{network}.{first}" + (f"#{attempt}" if attempt else "")
+        text = base64.urlsafe_b64encode(uuid.uuid5(uuid.NAMESPACE_DNS, name).bytes).decode().rstrip("=")
+        if not text.startswith("-"):
+            return text
+    raise ValueError(f"no Kafka cluster ID for {network}.{first}")
+
+
+# Spark (docs/plans/SPARK.md): workers and drivers attach to a master,
+# which sets what the whole cluster runs. Every port is fixed: Spark tries
+# port, port+1 and so on, so a range is opened for each port several
+# executors or applications share.
+SPARK_VERSIONS = ("4.0", "3.5")
+SPARK_DRIVER_DEFAULTS = {"driver_port": 7100, "block_manager_port": 7200, "ui_port": 4040, "max_apps": 4}
+# Executors take their ports from their driver's configuration, not their
+# worker's, so the executors' ports and the shuffle service are the whole
+# cluster's, on the master; each worker says how many executors it runs at
+# once, and so how many of those ports it opens.
+SPARK_DEFAULTS = {
+    "spark_master": {"manager": "standalone", "version": "4.0", "port": 7077, "ui_port": 8080,
+                     "executor_port": 7079, "shuffle_service": {"enabled": False, "port": 7337}},
+    "spark_worker": {"port": 7078, "ui_port": 8081, "max_executors": 4},
+    "spark_driver": dict(SPARK_DRIVER_DEFAULTS),
+}
+SPARK_MEMORY_RE = re.compile(r"^[1-9][0-9]*[mMgG]$")
+# Spark Connect (phase 2), on a driver host: one gRPC port for clients the
+# project doesn't manage. Only Spark 4.0's package ships its server.
+SPARK_CONNECT_DEFAULT_PORT = 15002
+# S3 (phase 3): a bucket name as S3 takes it.
+SPARK_S3_BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+SPARK_S3_ENDPOINT_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$")
+SPARK_CONNECT_VERSIONS = ("4.0",)
+
+
+def spark_connect_auth(host, pki_provider):
+    """A driver host's Connect authentication: its connect.auth, or by
+    default token (with TLS in front of the server) where the network has
+    an OpenBao PKI to give it a certificate, and none elsewhere. "" when it
+    has no connect:."""
+    connect = _cluster_settings(host).get("connect")
+    if not isinstance(connect, dict):
+        return ""
+    return connect.get("auth") or ("token" if pki_provider == "openbao" else "none")
+
+
+def _spark_same_zone(node):
+    # A Connect driver (phase 2) is reached over one port and nothing
+    # connects back to it, so it may sit in the DMZ; the rest talk to each
+    # other both ways on many ports.
+    return not (node.get("type") == "spark_driver" and isinstance(_cluster_settings(node).get("connect"), dict))
+
+
+CLUSTER_RULES["spark_master"] = {
+    "members": ("spark_worker", "spark_driver"),
+    "cluster_wide": ("manager", "version", "s3", "executor_port", "shuffle_service"),
+    "same_zone": _spark_same_zone,
+    "why": "its Spark cluster's master",
+    # A driver's executors run on the workers, and it fetches their blocks.
+    "member_uses": {"spark_driver": (("spark_worker",), "runs its executors there")},
+    "port": ("port", SPARK_DEFAULTS["spark_master"]["port"]),
+}
+
+
+def spark_port_ranges(host, master=None):
+    """The ports a Spark host listens on, as [(what, first, last)]: one
+    port each, or a range for the ports executors or applications share
+    (max_executors, max_apps). A master's driver: block adds a driver's.
+    A worker's executors' ports are its master's settings: master is the
+    master's host entry (no master, the defaults)."""
+    kind = host.get("type")
+    settings = _cluster_settings(host)
+    defaults = SPARK_DEFAULTS.get(kind, {})
+
+    def get(values, key, fallback):
+        value = _int(values.get(key, fallback.get(key)))
+        return value if value is not None else fallback.get(key)
+
+    def driver_ranges(values, prefix):
+        size = get(values, "max_apps", SPARK_DRIVER_DEFAULTS) or 1
+        return [(f"{prefix}{key}", get(values, key, SPARK_DRIVER_DEFAULTS),
+                 get(values, key, SPARK_DRIVER_DEFAULTS) + size - 1)
+                for key in ("driver_port", "block_manager_port", "ui_port")]
+
+    if kind == "spark_driver":
+        ranges = driver_ranges(settings, "")
+        if isinstance(settings.get("connect"), dict):
+            port = get(settings["connect"], "port", {"port": SPARK_CONNECT_DEFAULT_PORT})
+            ranges.append(("connect.port", port, port))
+        return ranges
+    ranges = [(key, get(settings, key, defaults), get(settings, key, defaults)) for key in ("port", "ui_port")]
+    if kind == "spark_master" and isinstance(settings.get("driver"), dict):
+        ranges += driver_ranges(settings["driver"], "driver.")
+    if kind == "spark_worker":
+        cluster = _cluster_settings(master or {})
+        master_defaults = SPARK_DEFAULTS["spark_master"]
+        first = get(cluster, "executor_port", master_defaults)
+        ranges.append(("max_executors", first, first + (get(settings, "max_executors", defaults) or 1) - 1))
+        shuffle = cluster.get("shuffle_service") if isinstance(cluster.get("shuffle_service"), dict) else {}
+        if shuffle.get("enabled"):
+            port = _int(shuffle.get("port", master_defaults["shuffle_service"]["port"]))
+            ranges.append(("shuffle_service.port", port, port))
+    return ranges
+
+
+def _cluster_settings(host):
+    return host.get("settings") if isinstance(host.get("settings"), dict) else {}
+
+
+def _cluster_roles(kind):
+    """How a host type takes part in clusters: (first-node types it may
+    join as a peer, first-node types it may attach to as a member)."""
+    peer_of = [first for first, rule in CLUSTER_RULES.items() if kind in rule.get("peers", (first,))]
+    member_of = [first for first, rule in CLUSTER_RULES.items() if kind in rule.get("members", ())]
+    return peer_of, member_of
+
+
+def _cluster_first_name(host):
+    """The name of the first node a host names (join: or cluster:), the
+    host's own name when it is a first node, or None when it is in no
+    cluster. No checks: validation has made sure the names are right."""
+    kind = host.get("type")
+    peer_of, member_of = _cluster_roles(kind)
+    settings = _cluster_settings(host)
+    if member_of:
+        return settings.get("cluster")
+    if peer_of:
+        return settings.get("join") or host.get("name")
+    return None
+
+
+def host_cluster(inventory, hid):
+    """The cluster a host is in, or None: {first, peers, members, nodes,
+    addresses}. first is the first node's host ID; peers the hosts that
+    join it, in file order; members those that attach to it; nodes all of
+    them, first node first; addresses each node's address, in that order."""
+    hosts = inventory["hosts"]
+    h = hosts.get(hid)
+    if h is None:
+        return None
+    first_name = _cluster_first_name(h)
+    if not first_name:
+        return None
+    first = host_id(h["network"]["name"], first_name)
+    if first not in hosts:
+        return None
+    peers, members = [], []
+    for oid, o in hosts.items():
+        if oid == first or o["network"]["name"] != h["network"]["name"] or _cluster_first_name(o) != first_name:
+            continue
+        (members if _cluster_roles(o["type"])[1] else peers).append(oid)
+    nodes = [first] + peers + members
+    return {"first": first, "peers": peers, "members": members, "nodes": nodes,
+            "addresses": [hosts[n]["ip"] for n in nodes]}
+
+
+# ---- Service contracts (docs/plans/NEW-ROLES-DEVELOPMENT.md, F8) ----
+# What a type offers hosts outside its own cluster is in
+# roles/<type>/offers.yml, and other roles learn about a host only through
+# service_endpoint: never from its role's settings names, defaults or
+# secret keys. Each service:
+#   port    the setting holding its port; the default is the schema's
+#   tls     none; pki: served with the network's certificate when it has
+#           a PKI from OpenBao; pki_on_home: the same, on a home network only
+#           (an isolated network's proxy serves it instead)
+#   tls_port  with tls pki, the setting holding the TLS port, when TLS is
+#           on another port than port's: clients use it where the network
+#           has an OpenBao PKI (and it isn't 0), else port without TLS
+#   login   none; hand (made by hand, never read from the store); or
+#           {secrets: own, user: KEY or {value: text}, password: KEY}, its
+#           own secrets; or {secrets: users, password: "{USER}_PASSWORD"},
+#           a declared user's password at <host>-users. With secrets: own,
+#           from: cluster reads its cluster's first node's secrets, and
+#           users: {setting, password: "..._{USER}_..."} lets a client name
+#           one of that node's declared users (the setting's entries'
+#           names) instead, whose password is at <first node>-users
+#   extras  {name: {setting, or, from}}: values a client needs; or:
+#           domain_dn falls back to the network's domain as dc=...
+#           components; from: cluster reads the setting from the host's
+#           cluster's first node (a Spark driver's version is its master's)
+#   when_set  a setting the host must have for the service to be on (a
+#           Spark driver offers spark-connect only with connect:)
+#   when_listed  {setting, has, from}: the service is on only when the
+#           list setting has that entry; from: cluster reads it from the
+#           first node (a RabbitMQ cluster's plugins)
+#   plain_when  {setting, is}: when the host's setting has that value, the
+#           service is plain (tls none, login none) whatever tls and login
+#           say (a Spark Connect server with auth: none). unset: pki: the
+#           setting unset is plain unless the network has an OpenBao PKI
+#   outside  the setting holding the port a consumer on the network's
+#           upstream uses instead, when the host has an expose: of it: the
+#           router's address and the forward's wan_port (a Kafka broker's
+#           EXTERNAL listener, which advertises them)
+#   default  true on the one service a consumer gets by naming only the
+#           host, for a type that offers several (a RabbitMQ host's amqp)
+#   Settings may be dotted (connect.port).
+_OFFERS = {}
+
+
+def type_offers(kind):
+    """roles/<kind>/offers.yml's services, or {} when the type offers none."""
+    if kind not in _OFFERS:
+        path = ROLES_DIR / str(kind) / "offers.yml"
+        offers = {}
+        if re.match(r"^[a-z][a-z0-9_]*$", str(kind)) and path.is_file():
+            import yaml
+            offers = (yaml.safe_load(path.read_text()) or {}).get("services") or {}
+        _OFFERS[kind] = offers
+    return _OFFERS[kind]
+
+
+def offering(kind, service):
+    """Whether hosts of a type offer a service."""
+    return service in type_offers(kind)
+
+
+def host_offers(host, service, find=None):
+    """Whether one host offers a service: its type does, the setting the
+    offer's when_set names is set (a Spark driver's connect), and the list
+    its when_listed names has the entry (a RabbitMQ cluster's plugins).
+    find(name) returns a host of its network by name, for its cluster's
+    first node; without it, the host's own settings are read."""
+    offer = type_offers(host.get("type")).get(service)
+    if offer is None:
+        return False
+    needed = offer.get("when_set")
+    if needed and (host.get("settings") or {}).get(needed) is None:
+        return False
+    listed = offer.get("when_listed")
+    if listed:
+        source = host
+        if listed.get("from") == "cluster" and find is not None:
+            first = _cluster_first_name(host)
+            source = (find(first) if first and first != host.get("name") else None) or host
+        values = _setting(source, listed["setting"])
+        return isinstance(values, list) and listed["has"] in values
+    return True
+
+
+def _secret_slug(name):
+    """A name as a secret key's part: upper case, anything but letters and
+    digits as '_' (host_secrets_key's rule)."""
+    return re.sub(r"[^A-Z0-9]", "_", str(name).upper())
+
+
+def _declared_names(host, setting):
+    """The names of a host's declared entries in a list setting: strings,
+    or mappings' name."""
+    values = _setting(host, setting)
+    return [v.get("name") if isinstance(v, dict) else v for v in values] if isinstance(values, list) else []
+
+
+def _only_service(kind):
+    """The service a consumer gets by naming only the host: the one its type
+    offers, or the one marked default: true among several; else None."""
+    offers = type_offers(kind)
+    if len(offers) == 1:
+        return next(iter(offers))
+    marked = [name for name, offer in offers.items() if offer.get("default")]
+    return marked[0] if len(marked) == 1 else None
+
+
+def _setting(host, name):
+    """A host's setting, or its schema's default. name may be dotted
+    (connect.port) for a setting inside another."""
+    value = host.get("settings") or {}
+    props = (settings_schema(host.get("type")) or {}).get("properties", {})
+    default = None
+    for part in str(name).split("."):
+        prop = props.get(part) or {}
+        props, default = prop.get("properties") or {}, prop.get("default")
+        value = value.get(part) if isinstance(value, dict) else None
+    return default if value is None else value
+
+
+def service_endpoint(inventory, target, service, consumer=None, user=None):
+    """How a host reaches another host's service, from the target's
+    offers.yml and the network files only: {host, name, address, port,
+    tls, ca_file, same_network, login, extras}. target is a host ID;
+    consumer, the consuming host's ID (for whether it's on the same
+    network); user, the declared user a consumer asks for, for a login
+    by user. login is {kind: none|hand|secrets, path, user_key, user,
+    password_key}; with kind secrets and another network, the consumer
+    can't read it (docs/plans/HOST-SECRETS-SHARING.md): same_network says
+    which. Raises ValueError when the host doesn't offer the service."""
+    hosts = inventory["hosts"]
+    h = hosts[target]
+    service = service or _only_service(h["type"])
+    offer = type_offers(h["type"]).get(service)
+    if offer is None:
+        raise ValueError(f"{target}, a {h['type']} host, doesn't offer {service}.")
+    port = _int(_setting(h, offer["port"])) if offer.get("port") else None
+    pki = h["network"]["security"]["pki"]
+    cluster = host_cluster(inventory, target)
+    first = hosts[cluster["first"]] if cluster else h
+    plain = offer.get("plain_when")
+    if plain:
+        value = _setting(h, plain["setting"])
+        if value is None and plain.get("unset") == "pki":
+            value = None if pki["provider"] == "openbao" else plain["is"]
+        plain = value == plain["is"]
+    serves_https = not plain and pki["provider"] == "openbao" and (
+        offer.get("tls") == "pki" or (offer.get("tls") == "pki_on_home" and h["network"]["type"] == "home"))
+    if offer.get("tls_port"):
+        tls_port = _int(_setting(h, offer["tls_port"]))
+        if serves_https and tls_port:
+            port = tls_port
+        else:
+            serves_https = False
+    tls = "pki" if serves_https else "none"
+    # The proxy routes to the service, for a consumer that wants its HTTPS name.
+    routes = [{"fqdn": r["fqdn"], "external": r["external"]} for r in h["network"].get("proxy_routes") or []
+              if r["host"] == h["name"] and r["port"] == port]
+    login_spec = "none" if plain else (offer.get("login") or "none")
+    if login_spec in ("none", "hand"):
+        login = {"kind": login_spec}
+    elif login_spec.get("secrets") == "own" and user and login_spec.get("users"):
+        owner = first if login_spec.get("from") == "cluster" else h
+        login = {"kind": "secrets", "path": f"{owner['name']}-users", "user_key": "", "user": user,
+                 "password_key": login_spec["users"]["password"].replace("{USER}", _secret_slug(user))}
+    elif login_spec.get("secrets") == "own":
+        owner = first if login_spec.get("from") == "cluster" else h
+        u = login_spec.get("user")
+        login = {"kind": "secrets", "path": owner["name"], "user_key": u if isinstance(u, str) else "",
+                 "user": u["value"] if isinstance(u, dict) else "", "password_key": login_spec["password"]}
+    else:
+        if not user:
+            raise ValueError(f"{service} on {target} logs in as a declared user: name one.")
+        login = {"kind": "secrets", "path": f"{h['name']}-users", "user_key": "", "user": user,
+                 "password_key": login_spec["password"].replace("{USER}", str(user).upper())}
+    extras = {}
+    for name, spec in (offer.get("extras") or {}).items():
+        source = first if spec.get("from") == "cluster" else h
+        value = _setting(source, spec["setting"])
+        if not value and spec.get("or") == "domain_dn":
+            value = ",".join(f"dc={part}" for part in h["network"]["domain"].split("."))
+        extras[name] = value
+    consumer_net = hosts[consumer]["network"]["name"] if consumer in hosts else None
+    name, address = h.get("dns_name") or (h.get("names") or [h["ip"]])[0], h["ip"]
+    via = "network"
+    # A consumer on the upstream network reaches the host only through its
+    # router's forward, where the offer has a listener for that.
+    if offer.get("outside") and consumer_net and consumer_net == h["network"].get("upstream"):
+        outside = _int(_setting(h, offer["outside"]))
+        forward = next((e for e in h.get("expose") or [] if _int(e.get("port")) == outside), None)
+        if forward and h["network"].get("router_wan_ip"):
+            name = address = h["network"]["router_wan_ip"]
+            port, via = _int(forward.get("wan_port", outside)), "expose"
+    return {"host": target, "service": service,
+            "name": name, "address": address, "via": via,
+            "port": port, "tls": tls, "routes": routes, "pki": pki["provider"],
+            "same_network": consumer_net == h["network"]["name"],
+            "login": login, "extras": extras}
+
+
+# What a host uses of other hosts' services, by type: a function of the
+# host entry returning [{ref, service, setting, why}], ref a host name on
+# its network or <network>.<host>. A consuming type adds itself here with
+# its role; host_relations and validation do the rest.
+def _k3s_uses(host):
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    registry = settings.get("registry") if isinstance(settings.get("registry"), dict) else {}
+    if registry.get("host") and not settings.get("join"):
+        return [{"ref": registry["host"], "service": "oci-registry", "setting": "registry.host",
+                 "why": "its cluster pulls images from it"}]
+    return []
+
+
+# A Spark master's s3: (docs/plans/SPARK.md, decision 8): the cluster
+# reads and writes there, so the master, its workers and drivers use it;
+# the edge is the master's, which the others follow.
+def _spark_master_uses(host):
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    s3 = settings.get("s3") if isinstance(settings.get("s3"), dict) else {}
+    if s3.get("host"):
+        return [{"ref": s3["host"], "service": "s3", "setting": "s3.host", "why": "its Spark cluster's storage"}]
+    return []
+
+
+SERVICE_USES = {"jupyter": _jupyter_uses, "k3s_server": _k3s_uses, "spark_master": _spark_master_uses,
+                "rabbitmq": _rabbitmq_uses}
+
+
+def _service_target(network, ref, hosts_by_id):
+    """The host ID a service reference names, or None."""
+    hid = ref if "." in str(ref) else host_id(network, ref)
+    return hid if hid in hosts_by_id else None
+
+
+def service_target(inventory, consumer, ref):
+    """The host ID a consumer's reference names: a bare name on its own
+    network, or <network>.<host>. For roles, with service_endpoint."""
+    return _service_target(inventory["hosts"][consumer]["network"]["name"], ref, inventory["hosts"])
+
+
+# host_relations sources whose host reads its target's secrets in its
+# deploy (docs/plans/HOST-SECRETS-SHARING.md, story 1): a gitea_runner its
+# gitea's admin login, a cluster's nodes their first node's.
+SECRET_READING_SOURCES = ("runner", "cluster", "service")
+
+
+def host_secrets_readers(inventory, hid, relations=None):
+    """The host IDs whose deploys read hid's secrets: the hosts to redeploy
+    when hid's secrets change, sorted. A cluster's first node is read by
+    its other nodes, a gitea by its runners."""
+    relations = host_relations(inventory) if relations is None else relations
+    return sorted({e["from"] for e in relations if e["to"] == hid and e["source"] in SECRET_READING_SOURCES})
+
+
+def cluster_addresses(inventory, hid, kinds=None, without_self=False):
+    """The addresses of the nodes of a host's cluster, optionally only
+    those of the given types and without the host's own: for firewall
+    rules that let in the cluster and nothing else (F2)."""
+    cluster = host_cluster(inventory, hid)
+    if cluster is None:
+        return []
+    hosts = inventory["hosts"]
+    return [hosts[n]["ip"] for n in cluster["nodes"]
+            if (kinds is None or hosts[n]["type"] in kinds) and not (without_self and n == hid)]
+
+
 def host_relations(inventory):
     """Every relationship between hosts that the network files declare,
     name or imply (docs/plans/completed/HOST-DEPENDENCIES.md, section 2), as edges:
@@ -3516,7 +5263,10 @@ def host_relations(inventory):
               or the connection is made by the deploy (OpenBao)
       proto   tcp or udp
       source  where the edge comes from: router, secrets, pki, runner,
-              proxy or monitoring
+              cluster (a join: or cluster: to its first node), rolling (a
+              cluster's node to the one deployed before it, CLUSTER_RULES'
+              rolling), service (a use of another host's service,
+              SERVICE_USES), proxy or monitoring
       why     a few words for diagrams and messages
       where   the setting it comes from, for messages
       order   whether to has to be up before from is deployed
@@ -3575,6 +5325,42 @@ def host_relations(inventory):
                 if route and hosts[gitea]["network"]["proxy_id"]:
                     add(hid, hosts[gitea]["network"]["proxy_id"], "runner", "jobs clone through it",
                         f"{file}: host {h['name']}, its gitea's proxy route", port=443)
+        cluster = host_cluster(inventory, hid)
+        if cluster and cluster["first"] != hid:
+            first = hosts[cluster["first"]]
+            rule = CLUSTER_RULES.get(first["type"], {})
+            joins = hid in cluster["peers"]
+            port = None
+            if rule.get("port"):
+                setting, default = rule["port"]
+                port = _int((first.get("settings") or {}).get(setting, default))
+            add(hid, cluster["first"], "cluster", rule.get("why") or ("joins its cluster" if joins else
+                                                                       "attaches to its cluster"),
+                f"{file}: host {h['name']}, settings.{'join' if joins else 'cluster'}", port=port)
+            rolling = rule.get("rolling")
+            chain = ([cluster["first"]] + cluster["peers"] + (cluster["members"] if rolling == "all" else [])
+                     if rolling in ("peers", "all") else [])
+            if hid in chain:
+                before = chain[chain.index(hid) - 1]
+                add(hid, before, "rolling", f"restarts after {hosts[before]['name']}",
+                    f"{file}: host {h['name']}, its cluster's nodes go one at a time")
+            # Members that use other members, without waiting for them.
+            kinds, why = (rule.get("member_uses") or {}).get(h["type"], ((), ""))
+            for other in cluster["members"]:
+                if hosts[other]["type"] in kinds:
+                    add(hid, other, "cluster", why, f"{file}: host {h['name']}, settings.cluster", order=False)
+        for use in (SERVICE_USES.get(h["type"]) or (lambda _h: []))(h):
+            target = _service_target(net["name"], use["ref"], hosts)
+            if target and offering(hosts[target]["type"], use["service"] or _only_service(hosts[target]["type"])):
+                endpoint = service_endpoint(inventory, target, use["service"], hid, use.get("user"))
+                add(hid, target, "service", use["why"], f"{file}: host {h['name']}, settings.{use['setting']}",
+                    port=endpoint["port"])
+                # Reached through a route under the proxy's own CA: the
+                # consumer's deploy copies that CA, so the proxy goes first.
+                proxy_id = hosts[target]["network"].get("proxy_id")
+                if endpoint["routes"] and endpoint["pki"] != "openbao" and proxy_id:
+                    add(hid, proxy_id, "service", f"trusts its CA for {hosts[target]['name']}",
+                        f"{file}: host {h['name']}, settings.{use['setting']}", port=443)
         if h["type"] == "monitoring":
             for job in (h.get("settings") or {}).get("scrape") or []:
                 if not isinstance(job, dict):
@@ -4606,6 +6392,13 @@ class FilterModule:
             "network_config_deploy_batches": network_config_deploy_batches,
             "deploy_parallel_error": deploy_parallel_error,
             "host_relations": host_relations,
+            "host_cluster": host_cluster,
+            "cluster_addresses": cluster_addresses,
+            "host_secrets_readers": host_secrets_readers,
+            "service_endpoint": service_endpoint,
+            "service_target": service_target,
+            "type_offers": type_offers,
+            "kafka_cluster_id": kafka_cluster_id,
             "host_relations_suggested": host_relations_suggested,
             "network_secrets_store": network_secrets_store,
             "network_security": network_security,

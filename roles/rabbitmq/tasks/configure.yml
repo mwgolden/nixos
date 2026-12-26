@@ -1,0 +1,425 @@
+# Installs and switches to the RabbitMQ host's NixOS configuration, then
+# applies its users and checks it. Runs on the VM with become: true, from
+# roles/host_deploy.
+
+- name: Install the shared NixOS configuration
+  ansible.builtin.include_role:
+    name: nixos_base
+  vars:
+    nixos_base_hostname: "{{ vm.name }}"
+    nixos_base_data_disk_serial: rabbitmq-data
+
+- name: Require a certificate for TLS
+  ansible.builtin.assert:
+    that:
+      - nixos_base_tls_cert | default(false) | bool
+    fail_msg: >-
+      The network has an OpenBao PKI, so RabbitMQ serves AMQPS and the management
+      UI over TLS with {{ vm.name }}'s certificate, but the host has none (see the
+      certificate steps above). Deploy again once the network's OpenBao answers,
+      or set tls_port: 0.
+    quiet: true
+  when: rabbitmq.tls
+
+- name: Create the folder for RabbitMQ's files
+  ansible.builtin.file:
+    path: "{{ rabbitmq_cookie_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Look for the cookie from an earlier deploy
+  ansible.builtin.stat:
+    path: "{{ rabbitmq_cookie_file }}"
+  register: rabbitmq_cookie_before
+
+# Before the switch: the server copies it into its data folder as it
+# starts, and root's copy lets rabbitmqctl in.
+- name: Install the Erlang cookie
+  ansible.builtin.copy:
+    dest: "{{ item }}"
+    content: "{{ rabbitmq_cookie }}"
+    owner: root
+    group: root
+    mode: "0400"
+  loop:
+    - "{{ rabbitmq_cookie_file }}"
+    - /root/.erlang.cookie
+  register: rabbitmq_cookie_installed
+  no_log: true
+
+# Users with salted hashes, never passwords (docs/plans/RABBITMQ.md,
+# decision 4). RabbitMQ loads it at boot; the deploy imports it below.
+- name: Install the definitions
+  ansible.builtin.copy:
+    dest: "{{ rabbitmq_definitions_file }}"
+    content: >-
+      {{ ([{'name': rabbitmq_admin_user, 'password': rabbitmq_admin_password, 'tags': ['administrator']},
+           {'name': rabbitmq_user, 'password': rabbitmq_password, 'tags': []}]
+          + rabbitmq.users | rabbitmq_declared(rabbitmq_user_passwords)) | rabbitmq_definitions(rabbitmq.vhosts) }}
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Install the RabbitMQ configuration
+  ansible.builtin.template:
+    src: rabbitmq.nix.j2
+    dest: /etc/nixos/rabbitmq.nix
+    mode: "0644"
+
+- name: Install the ports only the cluster's nodes may use
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: source-firewall
+  vars:
+    nixos_base_source_firewall: "{{ rabbitmq.firewall }}"
+
+- name: Install the RabbitMQ host's NixOS configuration
+  ansible.builtin.copy:
+    src: configuration.nix
+    dest: /etc/nixos/configuration.nix
+    mode: "0644"
+
+- name: Switch to the configuration and move to the RabbitMQ host's address
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop the node.
+    nixos_base_app_settings_health: "{{ rabbitmq.health.split('://')[0] }}://{{ rabbitmq.health.split('://')[1] }}"
+
+# A new cookie doesn't change the unit, so the switch leaves the node on the
+# old one; RabbitMQ reads it as it starts.
+- name: Restart RabbitMQ for a new cookie
+  ansible.builtin.systemd:
+    name: rabbitmq
+    state: restarted
+  when: rabbitmq_cookie_installed.changed and rabbitmq_cookie_before.stat.exists
+
+- name: Check the data disk is mounted
+  ansible.builtin.command:
+    cmd: findmnt --source {{ data_disk_device }} --target /var/lib/rabbitmq
+  changed_when: false
+
+- name: Wait for the node to be running
+  ansible.builtin.command:
+    cmd: rabbitmq-diagnostics -q check_running
+  environment: "{{ rabbitmq_cli_env }}"
+  register: rabbitmq_running
+  changed_when: false
+  failed_when: false
+  retries: 24
+  delay: 5
+  until: rabbitmq_running.rc == 0
+
+- name: Require the node to be running
+  ansible.builtin.assert:
+    that:
+      - rabbitmq_running.rc == 0
+    fail_msg: >-
+      RabbitMQ on {{ vm.name }} isn't running after 2 minutes
+      ({{ rabbitmq_running.stderr | default('') | trim }}). See journalctl -u rabbitmq on the VM.
+    quiet: true
+
+# The cluster's nodes, as the file gives them: the ones running must all be
+# the file's, and include this node and its first node. Nodes deployed later
+# join as they start. A node with another cluster's data doesn't join, and
+# the deploy never resets it.
+- name: Read the cluster's status
+  ansible.builtin.command:
+    cmd: rabbitmqctl -q cluster_status --formatter json
+  environment: "{{ rabbitmq_cli_env }}"
+  register: rabbitmq_cluster
+  changed_when: false
+  retries: 12
+  delay: 5
+  until: >-
+    rabbitmq_cluster.rc == 0 and (rabbitmq.first
+    or rabbitmq.cluster_nodes[0] in (rabbitmq_cluster.stdout | from_json).running_nodes)
+  failed_when: false
+
+- name: Require this node in the file's cluster
+  vars:
+    rabbitmq_running_nodes: "{{ (rabbitmq_cluster.stdout | default('{}') | from_json).running_nodes | default([]) }}"
+  ansible.builtin.assert:
+    that:
+      - rabbitmq.node_name in rabbitmq_running_nodes
+      - rabbitmq_running_nodes | difference(rabbitmq.cluster_nodes) | length == 0
+      - rabbitmq.first or rabbitmq.cluster_nodes[0] in rabbitmq_running_nodes
+    fail_msg: >-
+      {{ vm.name }}'s cluster runs {{ rabbitmq_running_nodes | join(', ') or 'nothing it could read' }};
+      the network file's is {{ rabbitmq.cluster_nodes | join(', ') }}.
+      {% if not rabbitmq.first %}A node with data from before it joined (another cluster, or alone)
+      keeps it, and the deploy never resets it: if that data can go, run
+      sudo rabbitmqctl stop_app; sudo rabbitmqctl reset; sudo rabbitmqctl join_cluster {{ rabbitmq.cluster_nodes[0] }};
+      sudo rabbitmqctl start_app on {{ vm.name }}, then deploy again.{% else %}A node the file
+      doesn't list is one removed without destroy-host, or another cluster's.{% endif %}
+    quiet: true
+
+# After a release move, a node runs the new version, but the features it
+# brings stay off until every node has them (decision 6): RabbitMQ never
+# turns them on itself. Once all the file's nodes run, on one version, the
+# deploy enables the stable ones that are off, and says which. Moves go one
+# node at a time, so it's the last node's deploy that does it.
+- name: Note whether the cluster's nodes all run one version
+  vars:
+    rabbitmq_status: "{{ rabbitmq_cluster.stdout | default('{}') | from_json }}"
+    rabbitmq_versions: >-
+      {{ rabbitmq_status.versions | default({}) | dict2items
+         | map(attribute='value') | map(attribute='rabbitmq_version', default='') | unique | list }}
+  ansible.builtin.set_fact:
+    rabbitmq_one_version: >-
+      {{ (rabbitmq_status.running_nodes | default([]) | sort) == (rabbitmq.cluster_nodes | sort)
+         and rabbitmq_versions | length == 1 and rabbitmq_versions[0] | length > 0 }}
+
+- name: List the feature flags
+  ansible.builtin.command:
+    cmd: rabbitmqctl -q list_feature_flags name state stability --formatter json
+  environment: "{{ rabbitmq_cli_env }}"
+  register: rabbitmq_flags
+  changed_when: false
+  when: rabbitmq_one_version | bool
+
+- name: Enable the stable feature flags that are off
+  vars:
+    rabbitmq_flags_off: >-
+      {{ rabbitmq_flags.stdout | from_json | selectattr('stability', 'equalto', 'stable')
+         | selectattr('state', 'equalto', 'disabled') | map(attribute='name') | list }}
+  when:
+    - rabbitmq_one_version | bool
+    - rabbitmq_flags_off | length > 0
+  block:
+    - name: Enable them
+      ansible.builtin.command:
+        cmd: rabbitmqctl -q enable_feature_flag all
+      environment: "{{ rabbitmq_cli_env }}"
+      changed_when: true
+
+    - name: Say which feature flags were enabled
+      ansible.builtin.debug:
+        msg: >-
+          {{ vm.name }}'s cluster runs one RabbitMQ version on every node, so these feature
+          flags are on now: {{ rabbitmq_flags_off | join(', ') }}. A feature flag can't be
+          turned off again.
+
+# Users, vhosts and permissions as the definitions say: importing adds and
+# updates, then the role removes the users it doesn't list, which it owns
+# (decision 4). guest goes this way.
+- name: Import the definitions
+  ansible.builtin.command:
+    cmd: rabbitmqctl -q import_definitions {{ rabbitmq_definitions_file }}
+  environment: "{{ rabbitmq_cli_env }}"
+  changed_when: false
+
+- name: List the node's users
+  ansible.builtin.command:
+    cmd: rabbitmqctl -q list_users --formatter json
+  environment: "{{ rabbitmq_cli_env }}"
+  register: rabbitmq_users
+  changed_when: false
+
+- name: Note the users the network file doesn't give it
+  ansible.builtin.set_fact:
+    rabbitmq_users_extra: >-
+      {{ rabbitmq_users.stdout | from_json | map(attribute='user') | list
+         | difference([rabbitmq_admin_user, rabbitmq_user] + rabbitmq.users | map(attribute='name') | list) }}
+
+- name: Remove the users the network file doesn't give it
+  ansible.builtin.command:
+    argv: [rabbitmqctl, -q, delete_user, "{{ item }}"]
+  environment: "{{ rabbitmq_cli_env }}"
+  loop: "{{ rabbitmq_users_extra }}"
+  changed_when: true
+
+- name: Say which users were removed
+  ansible.builtin.debug:
+    msg: >-
+      Removed {{ rabbitmq_users_extra | join(', ') }} from {{ vm.name }}'s cluster: the network
+      file doesn't list {{ 'it' if rabbitmq_users_extra | length == 1 else 'them' }}. A user made
+      in the management UI goes this way; add it to settings.users to keep it.
+  when: rabbitmq_users_extra | length > 0
+
+# Vhosts it doesn't list go too, as users do (decision 4), but only empty
+# ones: a vhost's queues and their messages go with it. One with queues
+# stops the deploy, naming them, unless -e rabbitmq_drop_vhosts=true.
+- name: List the node's vhosts
+  ansible.builtin.command:
+    cmd: rabbitmqctl -q list_vhosts name --formatter json
+  environment: "{{ rabbitmq_cli_env }}"
+  register: rabbitmq_vhosts_now
+  changed_when: false
+
+- name: Note the vhosts the network file doesn't give it
+  ansible.builtin.set_fact:
+    rabbitmq_vhosts_extra: >-
+      {{ rabbitmq_vhosts_now.stdout | from_json | map(attribute='name') | list
+         | difference(['/'] + rabbitmq.vhosts) }}
+
+- name: List their queues
+  ansible.builtin.command:
+    argv: [rabbitmqctl, -q, list_queues, -p, "{{ item }}", name, --formatter, json]
+  environment: "{{ rabbitmq_cli_env }}"
+  loop: "{{ rabbitmq_vhosts_extra }}"
+  register: rabbitmq_vhosts_queues
+  changed_when: false
+
+- name: Refuse to remove a vhost with queues
+  vars:
+    rabbitmq_vhosts_full: "{{ rabbitmq_vhosts_queues.results | default([]) | rabbitmq_with_queues }}"
+  ansible.builtin.assert:
+    that:
+      - rabbitmq_vhosts_full | length == 0 or (rabbitmq_drop_vhosts | default(false) | bool)
+    fail_msg: >-
+      {{ vm.name }}'s cluster has vhosts the network file doesn't list, with queues in them:
+      {{ rabbitmq_vhosts_full | join(', ') }}. Removing a vhost deletes its queues and
+      their messages. Add {{ 'it' if rabbitmq_vhosts_full | length == 1 else 'them' }} to
+      settings.vhosts to keep {{ 'it' if rabbitmq_vhosts_full | length == 1 else 'them' }},
+      or run again with -e rabbitmq_drop_vhosts=true to delete them.
+    quiet: true
+
+- name: Remove the vhosts the network file doesn't give it
+  ansible.builtin.command:
+    argv: [rabbitmqctl, -q, delete_vhost, "{{ item }}"]
+  environment: "{{ rabbitmq_cli_env }}"
+  loop: "{{ rabbitmq_vhosts_extra }}"
+  changed_when: true
+
+- name: Say which vhosts were removed
+  ansible.builtin.debug:
+    msg: >-
+      Removed the vhost{{ 's' if rabbitmq_vhosts_extra | length > 1 else '' }}
+      {{ rabbitmq_vhosts_extra | join(', ') }} from {{ vm.name }}'s cluster: the network file
+      doesn't list {{ 'them' if rabbitmq_vhosts_extra | length > 1 else 'it' }}.
+  when: rabbitmq_vhosts_extra | length > 0
+
+- name: Check the node's listeners
+  ansible.builtin.command:
+    cmd: rabbitmq-diagnostics -q check_port_connectivity
+  environment: "{{ rabbitmq_cli_env }}"
+  changed_when: false
+
+# The cluster's plugins (docs/plans/RABBITMQ.md, 3.2): each one running,
+# and each of its listeners among the node's.
+- name: Check the cluster's plugins run here
+  when: rabbitmq.rabbit_plugins | length > 0
+  block:
+    # Plugins start after the node does: give them a minute.
+    - name: List the node's plugins
+      ansible.builtin.command:
+        cmd: rabbitmq-plugins -q list --formatter json
+      environment: "{{ rabbitmq_cli_env }}"
+      register: rabbitmq_plugins_now
+      changed_when: false
+      retries: 12
+      delay: 5
+      until: >-
+        rabbitmq_plugins_now.rc == 0 and
+        rabbitmq.rabbit_plugins | difference((rabbitmq_plugins_now.stdout | from_json).plugins
+          | selectattr('running', 'equalto', true) | map(attribute='name') | list) | length == 0
+      failed_when: rabbitmq_plugins_now.rc != 0
+
+    - name: List the node's listeners
+      ansible.builtin.command:
+        cmd: rabbitmq-diagnostics -q listeners --formatter json
+      environment: "{{ rabbitmq_cli_env }}"
+      register: rabbitmq_listeners_now
+      changed_when: false
+
+    - name: Require each plugin running and listening
+      vars:
+        rabbitmq_plugins_json: "{{ rabbitmq_plugins_now.stdout | from_json }}"
+        rabbitmq_plugins_running: >-
+          {{ (rabbitmq_plugins_json.plugins if rabbitmq_plugins_json is mapping else rabbitmq_plugins_json)
+             | selectattr('running', 'equalto', true) | map(attribute='name') | list }}
+        rabbitmq_listeners_json: "{{ rabbitmq_listeners_now.stdout | from_json }}"
+        rabbitmq_listening: >-
+          {{ (rabbitmq_listeners_json.listeners if rabbitmq_listeners_json is mapping else rabbitmq_listeners_json)
+             | map(attribute='port') | map('int') | list }}
+        rabbitmq_plugin_ports: >-
+          {{ ((rabbitmq.plugins | map(attribute='port') | list) + (rabbitmq.plugins | map(attribute='tls_port') | list))
+             | reject('equalto', 0) | list }}
+      ansible.builtin.assert:
+        that:
+          - rabbitmq.rabbit_plugins | difference(rabbitmq_plugins_running) | length == 0
+          - rabbitmq_plugin_ports | difference(rabbitmq_listening) | length == 0
+        fail_msg: >-
+          On {{ vm.name }}, of its cluster's plugins these aren't running:
+          {{ rabbitmq.rabbit_plugins | difference(rabbitmq_plugins_running) | join(', ') or 'none' }};
+          and these ports have no listener: {{ rabbitmq_plugin_ports | difference(rabbitmq_listening) | join(', ') or 'none' }}.
+          See journalctl -u rabbitmq on the VM.
+        quiet: true
+
+- name: Check the application user's password
+  ansible.builtin.command:
+    argv: [rabbitmqctl, -q, authenticate_user, "{{ rabbitmq_user }}", "{{ rabbitmq_password }}"]
+  environment: "{{ rabbitmq_cli_env }}"
+  changed_when: false
+  no_log: true
+
+- name: Check the declared users' passwords
+  ansible.builtin.command:
+    argv: [rabbitmqctl, -q, authenticate_user, "{{ item.name }}", "{{ rabbitmq_user_passwords[item.name] }}"]
+  environment: "{{ rabbitmq_cli_env }}"
+  loop: "{{ rabbitmq.users }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: false
+  no_log: true
+
+# Through the management API as the admin: a queue, a message into it, and
+# the same message back.
+- name: Publish a message and get it back
+  when: rabbitmq.management.enabled
+  vars:
+    rabbitmq_api: "{{ 'https' if rabbitmq.tls else 'http' }}://{{ rabbitmq.address }}:{{ rabbitmq.management.port }}/api"
+  block:
+    - name: Declare the check's queue
+      ansible.builtin.uri:
+        url: "{{ rabbitmq_api }}/queues/%2F/nixlab-verify"
+        method: PUT
+        body_format: json
+        body: {durable: false, auto_delete: false}
+        url_username: "{{ rabbitmq_admin_user }}"
+        url_password: "{{ rabbitmq_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        status_code: [201, 204]
+      no_log: true
+
+    - name: Publish to it
+      ansible.builtin.uri:
+        url: "{{ rabbitmq_api }}/exchanges/%2F/amq.default/publish"
+        method: POST
+        body_format: json
+        body: {properties: {}, routing_key: nixlab-verify, payload: "nixlab {{ vm.name }}", payload_encoding: string}
+        url_username: "{{ rabbitmq_admin_user }}"
+        url_password: "{{ rabbitmq_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+      register: rabbitmq_published
+      no_log: true
+
+    - name: Get it back
+      ansible.builtin.uri:
+        url: "{{ rabbitmq_api }}/queues/%2F/nixlab-verify/get"
+        method: POST
+        body_format: json
+        body: {count: 1, ackmode: ack_requeue_false, encoding: auto}
+        url_username: "{{ rabbitmq_admin_user }}"
+        url_password: "{{ rabbitmq_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+      register: rabbitmq_got
+      no_log: true
+
+    - name: Require the message to come back
+      ansible.builtin.assert:
+        that:
+          - rabbitmq_published.json.routed | default(false)
+          - (rabbitmq_got.json | default([]) | map(attribute='payload') | list) == ['nixlab ' ~ vm.name]
+        fail_msg: "A message published to nixlab-verify on {{ vm.name }} didn't come back."
+        quiet: true

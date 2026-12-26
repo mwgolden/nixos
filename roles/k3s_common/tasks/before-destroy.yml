@@ -1,0 +1,56 @@
+# Takes a k3s node out of its cluster before destroy-host deletes its VM
+# (docs/plans/K3S.md, story 2.3; docs/plans/NEW-ROLES-DEVELOPMENT.md, F5):
+# drains it, so its pods are rescheduled elsewhere, then deletes it from
+# Kubernetes. For a server, k3s removes its etcd member as the node is
+# deleted. Runs on localhost, from roles/k3s_server's and
+# roles/k3s_agent's before-destroy.yml, with kubectl run on the cluster's
+# first server, which destroy-host adds to the inventory.
+
+- name: Note the cluster's first server
+  ansible.builtin.set_fact:
+    k3s_destroy_first: "{{ (nixlab | host_cluster(vm.id)).first }}"
+
+# Only with -e force=true: destroy-host refuses it otherwise.
+- name: Say the cluster goes with its first server
+  ansible.builtin.debug:
+    msg: "{{ vm.name }} is its cluster's first server, so the cluster goes with it; nothing is drained."
+  when: k3s_destroy_first == vm.id
+
+- name: Drain {{ vm.name }} and remove it from its cluster
+  when: k3s_destroy_first != vm.id
+  block:
+    - name: Look for the node
+      ansible.builtin.command:
+        cmd: k3s kubectl get node {{ vm.name }} -o name
+      register: k3s_destroy_node
+      changed_when: false
+      failed_when: false
+      delegate_to: "{{ k3s_destroy_first }}"
+      become: true
+
+    - name: Drain the node
+      ansible.builtin.command:
+        cmd: >-
+          k3s kubectl drain {{ vm.name }} --ignore-daemonsets --delete-emptydir-data
+          --timeout=300s
+      changed_when: true
+      delegate_to: "{{ k3s_destroy_first }}"
+      become: true
+      when: k3s_destroy_node.rc == 0
+
+    # Its finalizer, for a server, removes the etcd member first.
+    - name: Delete the node
+      ansible.builtin.command:
+        cmd: k3s kubectl delete node {{ vm.name }} --timeout=300s
+      changed_when: true
+      delegate_to: "{{ k3s_destroy_first }}"
+      become: true
+      when: k3s_destroy_node.rc == 0
+
+    - name: Say what happened
+      ansible.builtin.debug:
+        msg: >-
+          {{ ('Drained ' ~ vm.name ~ ' and removed it from ' ~ (k3s_destroy_first | regex_replace('^[^.]+\.', ''))
+              ~ "'s cluster" ~ (', etcd member included.' if vm.type == 'k3s_server' else '.'))
+             if k3s_destroy_node.rc == 0 else
+             (vm.name ~ " isn't a node of its cluster any more; nothing to drain.") }}

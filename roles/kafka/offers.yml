@@ -1,0 +1,24 @@
+# What a kafka host offers other hosts (docs/plans/NEW-ROLES-DEVELOPMENT.md,
+# F8; docs/plans/KAFKA.md, 3.4). Other roles learn about it only from this
+# file, through the service_endpoint filter.
+#
+# Any broker of a cluster can be named as the bootstrap server; a client
+# then reaches every broker at the address it advertises. On the network
+# and from networks that reach it, that is CLIENT (port); from the
+# network's upstream, through the router, EXTERNAL (external_port), when
+# the brokers have an expose: of it. SASL with SCRAM-SHA-512, over TLS
+# with the network's certificate where it has an OpenBao PKI. A client logs
+# in as the app user (KAFKA_USER), or as one of the first node's
+# settings.users, named with user, whose password is at
+# <first node>-users.
+services:
+  kafka:
+    port: port
+    outside: external_port
+    tls: pki
+    login:
+      secrets: own
+      from: cluster
+      user: KAFKA_USER
+      password: KAFKA_PASSWORD
+      users: {setting: users, password: "KAFKA_USER_{USER}_PASSWORD"}

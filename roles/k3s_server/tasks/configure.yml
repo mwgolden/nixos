@@ -1,0 +1,189 @@
+# Installs and switches to the k3s server's NixOS configuration, then waits
+# for it to be ready. Runs on the VM with become: true, from
+# roles/host_deploy.
+
+- name: Install the shared NixOS configuration
+  ansible.builtin.include_role:
+    name: nixos_base
+  vars:
+    nixos_base_hostname: "{{ vm.name }}"
+    nixos_base_data_disk_serial: k3s_server-data
+
+- name: Create the folder for the join tokens
+  ansible.builtin.file:
+    path: "{{ k3s_token_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Look for join tokens from an earlier deploy
+  ansible.builtin.stat:
+    path: "{{ k3s_token_file }}"
+  register: k3s_server_tokens_before
+
+# Before the switch, so k3s finds them on its first start. A cluster keeps
+# the tokens it was made with: changing them later doesn't change the
+# cluster's (see README.md).
+- name: Install the join tokens
+  ansible.builtin.copy:
+    dest: "{{ item.dest }}"
+    content: "{{ item.value }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  loop:
+    - {dest: "{{ k3s_token_file }}", value: "{{ k3s_token }}"}
+    - {dest: "{{ k3s_agent_token_file }}", value: "{{ k3s_agent_token }}"}
+  loop_control:
+    label: "{{ item.dest }}"
+  register: k3s_server_tokens
+  no_log: true
+
+# Agents and joining servers read the tokens in their own deploys.
+- name: Say which nodes to redeploy for new tokens
+  ansible.builtin.include_role:
+    name: host_secrets
+    tasks_from: readers
+  vars:
+    host_secrets_readers_changed: "{{ k3s_server_tokens.changed and k3s_server_tokens_before.stat.exists }}"
+
+- name: Install the k3s configuration
+  ansible.builtin.template:
+    src: "{{ k3s_common_template }}"
+    dest: /etc/nixos/k3s.nix
+    mode: "0644"
+
+- name: Install the registries k3s pulls from
+  ansible.builtin.include_role:
+    name: k3s_common
+    tasks_from: registry
+
+- name: Install the ports only the cluster's nodes may use
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: source-firewall
+  vars:
+    nixos_base_source_firewall: "{{ k3s.firewall }}"
+
+- name: Install the k3s server's NixOS configuration
+  ansible.builtin.copy:
+    src: configuration.nix
+    dest: /etc/nixos/configuration.nix
+    mode: "0644"
+
+- name: Switch to the configuration and move to the k3s server's address
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop the API answering.
+    nixos_base_app_settings_health: "tcp://127.0.0.1:{{ k3s.api_port }}"
+
+- name: Restart k3s for a change of registries
+  ansible.builtin.include_role:
+    name: k3s_common
+    tasks_from: registry-restart
+
+- name: Check the data disk is mounted
+  ansible.builtin.command:
+    cmd: findmnt --source {{ data_disk_device }} --target /var/lib/rancher
+  changed_when: false
+
+# The first start pulls the cluster's own images, which takes a while.
+- name: Wait for the node to be ready
+  ansible.builtin.command:
+    cmd: >-
+      k3s kubectl get node {{ vm.name }}
+      -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
+  register: k3s_server_ready
+  changed_when: false
+  failed_when: false
+  retries: 60
+  delay: 5
+  until: k3s_server_ready.stdout == 'True'
+
+- name: Require the node to be ready
+  ansible.builtin.assert:
+    that:
+      - k3s_server_ready.stdout == 'True'
+    fail_msg: >-
+      {{ vm.name }} isn't Ready after 5 minutes ({{ k3s_server_ready.stdout or k3s_server_ready.stderr }}).
+      See journalctl -u k3s on the VM.
+    quiet: true
+
+# With etcd, the members are the network file's servers: this one, and
+# those deployed before it (servers deploy one at a time, first server
+# first). A member the file doesn't list is a server removed without
+# destroy-host, or another cluster's.
+- name: Wait for this server to be an etcd member
+  ansible.builtin.command:
+    cmd: k3s kubectl get nodes -l node-role.kubernetes.io/etcd=true -o jsonpath='{.items[*].metadata.name}'
+  register: k3s_server_members
+  changed_when: false
+  failed_when: false
+  retries: 24
+  delay: 5
+  until: vm.name in k3s_server_members.stdout.split()
+  when: k3s.etcd
+
+- name: Require the etcd members to be the file's servers
+  ansible.builtin.assert:
+    that:
+      - vm.name in k3s_server_members.stdout.split()
+      - k3s_server_members.stdout.split() | difference(k3s.servers) | length == 0
+    fail_msg: >-
+      etcd's members are {{ k3s_server_members.stdout.split() | join(', ') or 'unknown' }}
+      ({{ k3s_server_members.stderr | default('') }}); the network file's servers are
+      {{ k3s.servers | join(', ') }}, and {{ vm.name }} must be one of the members.
+    quiet: true
+  when: k3s.etcd
+
+# CoreDNS, the local volumes' provisioner and metrics-server ship with k3s.
+- name: Wait for the cluster's own services
+  ansible.builtin.command:
+    cmd: k3s kubectl -n kube-system rollout status deployment/{{ item }} --timeout=300s
+  loop: [coredns, local-path-provisioner, metrics-server]
+  changed_when: false
+  when: k3s.first
+
+# Volumes: k3s's local-path provisioner, the default StorageClass, keeps
+# them in /var/lib/rancher/k3s/storage on each node's data disk
+# (docs/plans/K3S.md, story 4.3).
+- name: Check local-path is the default StorageClass
+  ansible.builtin.command:
+    cmd: >-
+      k3s kubectl get storageclass local-path
+      -o jsonpath='{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}'
+  register: k3s_server_storage
+  changed_when: false
+  failed_when: k3s_server_storage.stdout != 'true'
+  when: k3s.first
+
+# The ingress: Traefik's service on the cluster's fixed NodePorts
+# (docs/plans/K3S.md, story 3.1). k3s deploys it from its chart, which
+# takes a while on a first start.
+- name: Wait for Traefik on its NodePorts
+  ansible.builtin.command:
+    cmd: k3s kubectl -n kube-system get service traefik -o jsonpath='{.spec.ports[*].nodePort}'
+  register: k3s_server_traefik
+  changed_when: false
+  failed_when: false
+  retries: 60
+  delay: 5
+  until: >-
+    (k3s.ingress.http_node_port | string) in k3s_server_traefik.stdout.split()
+    and (k3s.ingress.https_node_port | string) in k3s_server_traefik.stdout.split()
+  when: k3s.first and k3s.ingress.enabled
+
+- name: Require Traefik on its NodePorts
+  ansible.builtin.assert:
+    that:
+      - (k3s.ingress.http_node_port | string) in k3s_server_traefik.stdout.split()
+      - (k3s.ingress.https_node_port | string) in k3s_server_traefik.stdout.split()
+    fail_msg: >-
+      Traefik's service isn't on NodePorts {{ k3s.ingress.http_node_port }} and
+      {{ k3s.ingress.https_node_port }} after 5 minutes ({{ k3s_server_traefik.stdout or k3s_server_traefik.stderr }}).
+      See kubectl -n kube-system get helmchart,helmchartconfig,pods on {{ vm.name }}.
+    quiet: true
+  when: k3s.first and k3s.ingress.enabled

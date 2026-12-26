@@ -111,9 +111,35 @@
   ansible.builtin.meta: end_host
   when: nixos_base_build_only | bool
 
+# A cluster's node may only restart when its cluster can do without it,
+# such as etcd keeping its quorum (docs/plans/NEW-ROLES-DEVELOPMENT.md,
+# F4). A type with such a rule has roles/<type>/tasks/safe-to-restart.yml,
+# which waits until it's safe and fails, naming why, when it doesn't get
+# there. Deploys already go one node at a time (the rolling edges in
+# host_relations). -e force=true skips the wait.
+- name: Wait until {{ vm.name | default(inventory_hostname) }} may restart
+  ansible.builtin.include_role:
+    name: "{{ vm.type }}"
+    tasks_from: safe-to-restart
+  when:
+    - not ansible_check_mode
+    - not (force | default(false) | bool)
+    - vm.type is defined
+    - (role_path ~ '/../' ~ vm.type ~ '/tasks/safe-to-restart.yml') is file
+
+# With new application settings and a health check, a service that won't
+# start fails the switch itself (rc 4, a unit that didn't start, for a
+# Type=notify service such as k3s). That is for the health check below to
+# judge: it rolls back, as for a service that starts and then fails.
 - name: Switch to NixOS configuration
   ansible.builtin.command:
     argv: "{{ ['nixos-rebuild', 'switch'] + nixos_base_nixpkgs_args }}"
+  register: nixos_base_switch
+  failed_when: nixos_base_switch.rc != 0 and not nixos_base_switch_judged_by_health | bool
+  vars:
+    nixos_base_switch_judged_by_health: >-
+      {{ not ansible_check_mode and nixos_base_app_settings_health | length > 0
+         and (nixos_base_app_settings_change | default({})).changed | default(false) }}
   when:
     - connect.ip == final.ip
     - nixos_base_switch_result | length == 0
@@ -160,6 +186,9 @@
 # it recorded, so a move never rolls back twice.
 - name: Check the service with its new application settings
   ansible.builtin.include_tasks: app-settings-health.yml
+  vars:
+    nixos_base_switch_failed: "{{ (nixos_base_switch.rc | default(0)) != 0 }}"
+    nixos_base_switch_error: "{{ (nixos_base_switch.stderr_lines | default([])) | select('search', '[Ff]ailed') | list | unique | join(' ') }}"
   when:
     - connect.ip == final.ip
     - nixos_base_switch_result | length == 0
@@ -240,6 +269,29 @@
   retries: 60
   delay: 5
   when: connect.ip != final.ip
+
+# A switch writes the host's name to /etc/hostname, but the kernel's, the
+# one programs see (uname -n, the transient host name), is set only at
+# boot: without this, a new clone keeps the template's "nixos" until it
+# reboots (docs/plans/NEW-ROLES-DEVELOPMENT.md, F9). Services the switch
+# already started keep the name they read; those that name themselves
+# after the host (k3s) are given the network file's name instead.
+- name: Use the configured host name now
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      want=$(tr -d '[:space:]' < "$NIXLAB_HOSTNAME_FILE")
+      have=$(tr -d '[:space:]' < "$NIXLAB_KERNEL_HOSTNAME")
+      if [ -n "$want" ] && [ "$have" != "$want" ]; then
+        printf '%s' "$want" > "$NIXLAB_KERNEL_HOSTNAME"
+        echo "changed from $have to $want"
+      fi
+  environment:
+    NIXLAB_HOSTNAME_FILE: /etc/hostname
+    NIXLAB_KERNEL_HOSTNAME: /proc/sys/kernel/hostname
+  register: nixos_base_running_hostname
+  changed_when: "'changed' in nixos_base_running_hostname.stdout"
+  when: not ansible_check_mode
 
 # Placement looks for the address here first next time, even if this VM's
 # entry has moved to another network file by then. The DNS name is for

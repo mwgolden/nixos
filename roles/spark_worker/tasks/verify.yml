@@ -1,0 +1,10 @@
+# Says where the worker's cluster is. Runs on localhost from
+# roles/host_deploy. configure.yml already saw its master list it as alive.
+
+- name: Show where the worker's cluster is
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }} runs executors for {{ spark.first_name }}'s Spark cluster
+      ({{ spark.master_url }}), with its work folder on the data disk at
+      {{ spark.work_dir }}. Its UI is http://{{ final.ip }}:{{ spark.ui_port }}{{
+      ', reached through the master: ' ~ spark.reverse_proxy_url if spark.reverse_proxy_url else '' }}.

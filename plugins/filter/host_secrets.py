@@ -14,6 +14,8 @@ Nothing here returns a value: differences are reported by key name only,
 so they can go into messages.
 """
 
+import re
+
 
 def host_secrets_diff(file_values, store_values):
     """Names of the keys whose values differ between the file and OpenBao,
@@ -69,6 +71,10 @@ def host_secrets_generate(spec, existing, host="", network=""):
         if key in (existing or {}):
             continue
         rule = rule or {}
+        if "hand" in rule:
+            # Put in by hand, never made: host_secrets_hand_missing says
+            # which are still missing (docs/plans/HOST-SECRETS-SHARING.md, story 3).
+            continue
         if "default" in rule:
             values[key] = str(rule["default"]).replace("{host}", host).replace("{network}", network)
             made.append({"key": key, "how": "default"})
@@ -79,7 +85,7 @@ def host_secrets_generate(spec, existing, host="", network=""):
                 random_source.choice(alphabet) for _ in range(length))
             made.append({"key": key, "how": "generated"})
         else:
-            raise ValueError(f"secrets.yaml: {key} needs default: or generate: password or hex")
+            raise ValueError(f"secrets.yaml: {key} needs default:, generate: password or hex, or hand:")
     return {"values": values, "made": made}
 
 
@@ -99,9 +105,47 @@ def host_secrets_appended(existing, values, kind=""):
     return head + host_secrets_lines(values)
 
 
+def host_secrets_key(prefix, name, suffix="PASSWORD"):
+    """The secret key for one declared entry (docs/plans/HOST-SECRETS-SHARING.md,
+    story 2): <PREFIX>_<NAME>_<SUFFIX>, the name upper-cased with anything
+    but letters and digits as '_'."""
+    return "_".join(part for part in (prefix, re.sub(r"[^A-Z0-9]", "_", str(name).upper()), suffix) if part)
+
+
+def host_secrets_entries_spec(names, prefix, suffix="PASSWORD", length=32):
+    """A host_secrets spec making one random password per declared entry,
+    for a role to pass as host_secrets_spec with host_secrets_name
+    <host>-users. Raises ValueError when two names give the same key."""
+    spec, seen = {}, {}
+    for name in names or []:
+        key = host_secrets_key(prefix, name, suffix)
+        if key in seen:
+            raise ValueError(f"{seen[key]} and {name} would share the secret {key}; rename one.")
+        seen[key] = name
+        spec[key] = {"generate": "password", "length": int(length)}
+    return spec
+
+
+def host_secrets_hand_missing(spec, values):
+    """The keys of a spec marked hand: that values doesn't have, with where
+    their value comes from: [{key, hint}]."""
+    return [{"key": key, "hint": rule["hand"]} for key, rule in (spec or {}).items()
+            if isinstance(rule, dict) and "hand" in rule and not (values or {}).get(key)]
+
+
+def host_secrets_entries(values, names, prefix, suffix="PASSWORD"):
+    """Each declared entry's secret from a set read with host_secrets:
+    {name: value}, "" for one that's missing."""
+    return {name: (values or {}).get(host_secrets_key(prefix, name, suffix), "") for name in names or []}
+
+
 class FilterModule:
     def filters(self):
         return {
+            "host_secrets_key": host_secrets_key,
+            "host_secrets_entries_spec": host_secrets_entries_spec,
+            "host_secrets_entries": host_secrets_entries,
+            "host_secrets_hand_missing": host_secrets_hand_missing,
             "host_secrets_diff": host_secrets_diff,
             "host_secrets_decide": host_secrets_decide,
             "host_secrets_generate": host_secrets_generate,

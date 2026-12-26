@@ -1,0 +1,21 @@
+# Checks the listeners answer from outside the VM and says how to reach
+# the node. Runs on localhost from roles/host_deploy. On an isolated
+# network only the router can reach the VM, so the check runs there.
+# configure.yml already published a message and got it back.
+
+- name: Check the listeners answer
+  ansible.builtin.wait_for:
+    host: "{{ final.ip }}"
+    port: "{{ item }}"
+    timeout: 60
+  loop: "{{ rabbitmq.open_ports }}"
+  delegate_to: "{{ final.via_router or 'localhost' }}"
+
+- name: Show how to reach RabbitMQ
+  ansible.builtin.debug:
+    msg: >-
+      RabbitMQ is up on {{ vm.name }} as {{ rabbitmq.node_name }}:
+      {{ ('amqp://' ~ final.ip ~ ':' ~ rabbitmq.port) if rabbitmq.port else '' }}
+      {{ ('amqps://' ~ (vm.dns_name | default(final.ip)) ~ ':' ~ rabbitmq.tls_port) if rabbitmq.tls else '' }},
+      the management UI at {{ 'https' if rabbitmq.tls else 'http' }}://{{ final.ip }}:{{ rabbitmq.management.port }}
+      (the admin login is RABBITMQ_ADMIN_USER in its secrets).

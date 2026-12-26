@@ -1,0 +1,55 @@
+# How k3s_server hosts take application settings: per-host keys of k3s's
+# config.yaml (its command-line flags without the dashes), kept in
+# app-settings/<network>/<host>.yaml beside the network files
+# (docs/plans/completed/APP-SETTINGS.md). Read by
+# plugins/filter/network_config.py.
+#
+# The NixOS module has no settings option, so roles/k3s_common's template
+# declares nixlab.k3s.settings and writes them, with the keys it works out
+# itself, to the config.yaml k3s starts with. Values are text, numbers or
+# true/false: flags k3s takes as lists (kube-apiserver-arg, kubelet-arg)
+# can't be set this way.
+
+option: nixlab.k3s.settings
+depth: 1
+docs: https://docs.k3s.io/cli/server
+
+no_catalogue: k3s's keys are its command-line flags, which only its own --help lists; there's no file to build a catalogue from.
+
+reserved:
+  - {path: [https-listen-port], use: settings.api_port}
+  - {path: [cluster-cidr], use: settings.cluster_cidr}
+  - {path: [service-cidr], use: settings.service_cidr}
+  - {path: [node-taint], use: settings.workloads}
+  - {path: [token]}
+  - {path: [token-file]}
+  - {path: [agent-token]}
+  - {path: [agent-token-file]}
+  - {path: [server]}
+  - {path: [cluster-init]}
+  - {path: [cluster-reset]}
+  - {path: [config]}
+  - {path: [node-ip]}
+  - {path: [node-external-ip]}
+  - {path: [node-name]}
+  - {path: [advertise-address]}
+  - {path: [advertise-port]}
+  - {path: [bind-address]}
+  - {path: [tls-san]}
+  - {path: [cluster-dns]}
+  - {path: [cluster-domain]}
+  - {path: [flannel-backend]}
+  - {path: [flannel-iface]}
+  - {path: [disable]}
+  - {path: [disable-agent]}
+  - {path: [data-dir]}
+  - {path: [write-kubeconfig]}
+  - {path: [write-kubeconfig-mode]}
+  - {path: [datastore-endpoint]}
+  - {path: [etcd-expose-metrics]}
+  - {path: [node-label]}
+  - {path: [kubelet-arg]}
+  - {path: [private-registry]}
+  - {path: [embedded-registry]}
+
+not_secret: []

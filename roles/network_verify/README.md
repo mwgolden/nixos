@@ -25,6 +25,7 @@ On each VM, over SSH (through the router on an isolated network):
 | Transit gateway | On a network attached to one ([networks/README.md](../../networks/README.md#transit-networks)): each TCP `reach:` entry across it answers or refuses; SSH on each host those entries name, and their ports that only other hosts' entries allow, are dropped, so the rules are shown to be per host. On the gateway, its `ip rule`s and each route table match the files. On every isolated network's router, the `transit:` and `transit in:` forward rules and the routes out of `ens21` match the files, including none left from an old attachment; each difference names the host to redeploy. |
 | Listening services | Nothing listens on a non-loopback TCP port except 22 and the host type's own ports, from `roles/<type>/tasks/ports.yml` |
 | Proxy routes | On a proxy, each route answers over HTTPS. A 502 or 504 means its backend isn't answering. |
+| Host name | The running host name (`uname -n`) is the host's. A different one, such as the template's `nixos` on a VM last switched before deploys set it, is only a warning: redeploying or rebooting the VM fixes it. |
 | TLS certificate | On a network with `security.pki` from an OpenBao, the VM has a certificate for its names that hasn't expired. One that expires within 30 days, or comes from an older intermediate, is only a warning, with the command that renews it. |
 
 From this machine:

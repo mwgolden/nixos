@@ -1,0 +1,30 @@
+# Checks the listeners answer from outside the VM and says how to reach
+# the node. Runs on localhost from roles/host_deploy. On an isolated
+# network only the router can reach the VM, so the check runs there.
+# configure.yml already checked the quorum, produced and consumed a message
+# as the app user, and had a client without a login refused.
+
+# A broker opens CLIENT and EXTERNAL once its cluster has a quorum; until
+# most of a new cluster's controllers are up (configure.yml says so), only
+# a controller's own port is checked, from the cluster's next node.
+- name: Check the listeners answer
+  ansible.builtin.wait_for:
+    host: "{{ final.ip }}"
+    port: "{{ item }}"
+    timeout: 60
+  loop: "{{ kafka.open_ports if kafka_quorum_possible | default(true) | bool else [] }}"
+  delegate_to: "{{ final.via_router or 'localhost' }}"
+
+- name: Say the listeners wait for the quorum
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }}'s cluster has no quorum yet, so its broker's listeners open with the
+      deploy of the node that completes it.
+  when: not (kafka_quorum_possible | default(true) | bool)
+
+- name: Show how to reach Kafka
+  ansible.builtin.debug:
+    msg: >-
+      Kafka is up on {{ vm.name }}, node {{ kafka.node_id }} ({{ kafka.roles | join(' and ') }}):
+      {% for l in kafka.listeners if l.name in ('CLIENT', 'EXTERNAL') %}{{ l.name }} {{ l.advertised }}{{ ', ' if not loop.last else '' }}{% endfor %},
+      {{ kafka.protocol }} with SCRAM-SHA-512 (KAFKA_USER and KAFKA_PASSWORD in its secrets).

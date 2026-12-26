@@ -1,0 +1,29 @@
+# The transit gateway of the test-transit example (README.md here): test and
+# test2 attached, each routed to the other.
+network:
+  name: test-tgw
+  type: transit
+  bridge: vmbr21
+  cidr: 10.254.0.0/24
+  upstream: home
+
+  attachments:
+    - network: test
+      vlan: 201
+      link: 10.254.0.0/30
+      route_table: both
+    - network: test2
+      vlan: 202
+      link: 10.254.0.4/30
+      route_table: both
+
+  route_tables:
+    - name: both
+      propagations: [test, test2]
+
+hosts:
+  - name: test-tgw
+    type: transit_gateway
+    vm_id: 920
+    # Must be free on the home LAN: the gateway's management address.
+    ip: 192.168.1.92

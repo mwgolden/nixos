@@ -1,0 +1,33 @@
+# Checks the Spark driver host before anything changes. Runs on localhost
+# from roles/host_deploy. Facts it sets land on the VM's inventory entry,
+# where configure.yml and verify.yml use them.
+
+# Its own: the Spark Connect token, made on its first deploy whether or not
+# connect is on, so turning it on later needs nothing by hand.
+- name: Read the host's Connect token
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ vm.name }}"
+    host_secrets_missing_hint: "Copy roles/spark_driver/env.example there, or leave it out and the deploy makes the token."
+
+- name: Note the host's Connect token
+  ansible.builtin.set_fact:
+    spark_connect_token: "{{ dotenv_values.SPARK_CONNECT_TOKEN | default('') }}"
+  no_log: true
+
+- name: Check the host's Connect token
+  ansible.builtin.assert:
+    that:
+      - spark_connect_token is match('^[A-Za-z0-9]{32,}$')
+    fail_msg: >-
+      SPARK_CONNECT_TOKEN in {{ host_secrets_where }} must be at least 32
+      letters and digits. roles/spark_driver/env.example shows how to
+      generate it.
+    quiet: true
+  no_log: true
+
+- name: Read the cluster's secret
+  ansible.builtin.include_role:
+    name: spark_common
+    tasks_from: read-secret

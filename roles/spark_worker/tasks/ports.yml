@@ -1,0 +1,8 @@
+# Ports a Spark worker may listen on, besides SSH (22). Used by
+# roles/network_verify to find unexpected services: its own, its UI's, its
+# executors' (the cluster's executor_port on, max_executors of them) and
+# the shuffle service's when the cluster runs it.
+
+- name: Note the ports a Spark worker listens on
+  ansible.builtin.set_fact:
+    verify_expected_ports: "{{ spark.listen_ports }}"

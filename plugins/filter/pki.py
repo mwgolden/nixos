@@ -48,7 +48,8 @@ def tls_cert_names(vm):
     """The names a host's TLS certificate is for: {common_name, dns, ip}.
     DNS: its full names (on a home network <name>.home.arpa and each
     alias, elsewhere <name>.<domain>), and for a proxy every route's name. IP: its
-    address, a router's upstream address too, and 127.0.0.1 for an openbao
+    address, a router's upstream address too (and an exposed Kafka broker's
+    router's), and 127.0.0.1 for an openbao
     host (its own deploy talks to it there). Bare host names aren't
     included: they aren't under the network's domain, so the intermediate
     can't sign them."""
@@ -57,6 +58,11 @@ def tls_cert_names(vm):
     if vm["type"] == "proxy":
         dns += [r["fqdn"] for r in net.get("proxy_routes", [])]
     ips = [vm["ip"], vm["attach"]["ip"]] + ([LOOPBACK] if vm["type"] == "openbao" else [])
+    # A Kafka broker's EXTERNAL listener advertises the router's address,
+    # which clients outside the network check the certificate against
+    # (docs/plans/KAFKA.md); validation lets a kafka host forward no other port.
+    if vm["type"] == "kafka" and vm.get("expose") and net.get("router_wan_ip"):
+        ips.append(net["router_wan_ip"])
     dns, ips = list(dict.fromkeys(dns)), list(dict.fromkeys(ips))
     return {"common_name": dns[0], "dns": dns, "ip": ips}
 

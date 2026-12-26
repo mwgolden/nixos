@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/spark_worker",
+  "title": "settings: of a spark_worker host",
+  "description": "A Spark worker: runs executors for its cluster's applications, with shuffle and spill on its data disk. Defaults are in roles/spark_worker/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "cluster": {
+      "type": "string",
+      "description": "The cluster's master: a spark_master host on this network, by its name.",
+      "x-host-ref": "spark_master"
+    },
+    "cores": {
+      "type": "integer",
+      "description": "Cores the worker offers its executors. Not set: all the VM's cores.",
+      "minimum": 1,
+      "maximum": 256
+    },
+    "memory": {
+      "type": "string",
+      "description": "Memory the worker offers its executors, like 28g or 512m. Not set: the VM's memory less 1 GB."
+    },
+    "port": {
+      "type": "integer",
+      "description": "Port the worker takes the master's instructions on. Opened to the master and the cluster's drivers only.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 7078,
+      "x-advanced": true
+    },
+    "ui_port": {
+      "type": "integer",
+      "description": "The worker's web UI.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 8081,
+      "x-advanced": true
+    },
+    "max_executors": {
+      "type": "integer",
+      "description": "How many executors may run here at once: each takes one of the cluster's executor ports (its master's executor_port on), so this many are opened.",
+      "minimum": 1,
+      "maximum": 64,
+      "default": 4,
+      "x-advanced": true
+    }
+  },
+  "additionalProperties": false
+}

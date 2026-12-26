@@ -1,0 +1,166 @@
+# Starts the local user's server through the hub's API, checks it's ready
+# with its home on the data disk and that each kernel's Python runs, then
+# stops it. Runs on the VM, from configure.yml, with the token only the
+# deploy's checks use.
+
+- name: Read the token for the hub's API
+  ansible.builtin.slurp:
+    src: "{{ jupyter_verify_token_file }}"
+  register: jupyter_token
+  no_log: true
+
+- name: Check the user's server
+  vars:
+    jupyter_api: "http://127.0.0.1:{{ jupyter_settings.port }}/hub/api"
+    jupyter_auth: "token {{ jupyter_token.content | b64decode | trim }}"
+  block:
+    # 201 started, 202 starting, 400 already running. JupyterHub 5.4 can
+    # also answer 500 for a spawn slower than its slow_spawn_timeout (10 s),
+    # though the spawn goes on: the wait below says whether it worked.
+    - name: Start {{ jupyter_user }}'s server
+      ansible.builtin.uri:
+        url: "{{ jupyter_api }}/users/{{ jupyter_user }}/server"
+        method: POST
+        headers: {Authorization: "{{ jupyter_auth }}"}
+        status_code: [201, 202, 400, 500]
+      no_log: true
+
+    - name: Wait for the server to be ready
+      ansible.builtin.uri:
+        url: "{{ jupyter_api }}/users/{{ jupyter_user }}"
+        headers: {Authorization: "{{ jupyter_auth }}"}
+        return_content: true
+      register: jupyter_user_state
+      retries: 40
+      delay: 3
+      until: (jupyter_user_state.json.servers[''] | default({})).ready | default(false)
+      no_log: true
+
+    - name: Check the home is on the data disk
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          home=/var/lib/private/$USER_NAME
+          [ -d "$home" ] || { echo "$home doesn't exist" >&2; exit 1; }
+          on=$(findmnt --noheadings --output SOURCE --target "$home")
+          [ "$on" = "$(readlink -f "$DISK")" ] || { echo "$home is on $on, not the data disk" >&2; exit 1; }
+      environment:
+        USER_NAME: "{{ jupyter_user }}"
+        DISK: "{{ data_disk_device }}"
+      changed_when: false
+
+    # limits: systemd holds the server to them.
+    - name: Check the server's limits
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          unit="jupyter-$USER_NAME-singleuser"
+          memory=$(systemctl show "$unit" -p MemoryMax --value)
+          quota=$(systemctl show "$unit" -p CPUQuotaPerSecUSec --value)
+          echo "memory $memory, cpu $quota"
+          if [ -n "$WANT_MEMORY" ] && [ "$memory" = infinity ]; then echo "no memory limit" >&2; exit 1; fi
+          if [ "$WANT_CPUS" != 0 ] && [ "$quota" = infinity ]; then echo "no CPU limit" >&2; exit 1; fi
+      environment:
+        USER_NAME: "{{ jupyter_user }}"
+        WANT_MEMORY: "{{ jupyter_limits.memory }}"
+        WANT_CPUS: "{{ '0' if (jupyter_limits.cpus | float) == 0 else jupyter_limits.cpus }}"
+      changed_when: false
+      when: (jupyter_limits.memory | length > 0) or (jupyter_limits.cpus | float) > 0
+
+    # Each kernel the hub gives every server.
+    - name: Run each kernel's Python
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          # The kernels the hub gives every server: JUPYTER_PATH in the hub's
+          # own configuration (the spawner passes it in an environment file).
+          config=$(systemctl show jupyterhub -p ExecStart | grep -o '/nix/store/[^ ;]*jupyterhub_config.py' | head -n 1)
+          path=$(sed -n "s/^ *'JUPYTER_PATH': '\(.*\)'.*/\1/p" "$config" | head -n 1)
+          [ -n "$path" ] || { echo "no JUPYTER_PATH in $config" >&2; exit 1; }
+          for name in $KERNELS; do
+            python=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["argv"][0])' \
+                     "$path/kernels/$name/kernel.json")
+            out=$("$python" -c 'import ipykernel; print(1 + 1)')
+            [ "$out" = 2 ] || { echo "kernel $name answered '$out'" >&2; exit 1; }
+            echo "kernel $name: ok"
+          done
+      environment:
+        USER_NAME: "{{ jupyter_user }}"
+        KERNELS: "{{ jupyter_settings.kernels | map(attribute='name') | join(' ') }}"
+      register: jupyter_kernels_run
+      changed_when: false
+
+    # A Spark kernel's count on its cluster, as a notebook runs it: the
+    # kernel's Python and environment (no value has a space), with the
+    # token from its login file.
+    # The cluster is another host, so a failure is reported, not fatal.
+    - name: Run a count in each Spark kernel
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          config=$(systemctl show jupyterhub -p ExecStart | grep -o '/nix/store/[^ ;]*jupyterhub_config.py' | head -n 1)
+          path=$(sed -n "s/^ *'JUPYTER_PATH': '\(.*\)'.*/\1/p" "$config" | head -n 1)
+          spec="$path/kernels/$KERNEL/kernel.json"
+          python=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["argv"][0])' "$spec")
+          token=""
+          if [ -n "$LOGIN" ] && [ -f "$LOGIN" ]; then
+            token=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("password", ""))' "$LOGIN")
+          fi
+          env $(python3 -c 'import json,sys; print(" ".join(k + "=" + v for k, v in json.load(open(sys.argv[1]))["env"].items()))' "$spec") \
+            ${token:+SPARK_CONNECT_AUTHENTICATE_TOKEN="$token"} \
+            timeout 180 "$python" -c 'from pyspark.sql import SparkSession; s = SparkSession.builder.getOrCreate(); print("nixlab-count", s.range(1000).count(), s.version)'
+      environment:
+        KERNEL: "{{ item.key }}"
+        LOGIN: "{{ (jupyter_connections_dir ~ '/' ~ (item.value.connection | lower) ~ '.json') if item.value.token else '' }}"
+      loop: "{{ (jupyter_net_connections.kernel_spark | default({})) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      register: jupyter_spark_counts
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Report Spark kernels whose cluster didn't answer
+      ansible.builtin.debug:
+        msg: >-
+          Kernel {{ item.item.key }}'s Spark ({{ item.item.value.remote }}) didn't answer
+          (rc {{ item.rc }}): {{ (item.stderr | default('')).splitlines()[-3:] | join(' / ') }}.
+          Check its Connect server is up, and that this host reaches it.
+      loop: "{{ jupyter_spark_counts.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+      when: "'nixlab-count 1000' not in item.stdout | default('')"
+
+    - name: Show the Spark kernels' counts
+      ansible.builtin.debug:
+        msg: "Kernel {{ item.item.key }}: {{ item.stdout_lines | select('match', '^nixlab-count') | join('') }}"
+      loop: "{{ jupyter_spark_counts.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+      when: "'nixlab-count 1000' in item.stdout | default('')"
+
+  rescue:
+    # The API's answers are hidden (they carry the token); the server's own
+    # journal says why it didn't start.
+    - name: Read why the server didn't start
+      ansible.builtin.command:
+        cmd: journalctl -u jupyter-{{ jupyter_user }}-singleuser --no-pager -n 15 -o cat
+      register: jupyter_server_journal
+      changed_when: false
+      failed_when: false
+
+    - name: Report the server that didn't start
+      ansible.builtin.fail:
+        msg: >-
+          {{ jupyter_user }}'s server didn't start, or a kernel didn't run
+          ({{ ansible_failed_task.name | default('') }}). Its journal:
+          {{ jupyter_server_journal.stdout_lines | join(' / ') }}
+
+  always:
+    - name: Stop {{ jupyter_user }}'s server
+      ansible.builtin.uri:
+        url: "{{ jupyter_api }}/users/{{ jupyter_user }}/server"
+        method: DELETE
+        headers: {Authorization: "{{ jupyter_auth }}"}
+        status_code: [202, 204, 400]
+      no_log: true

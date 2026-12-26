@@ -137,10 +137,12 @@
       loop:
         - {src: modules/common.nix, dest: common.nix}
         - {src: modules/network.nix.j2, dest: network.nix}
+        - {src: modules/pyspark-client.nix, dest: pyspark-client.nix}
         - {src: roles/nixos_base/templates/app-settings.nix.j2, dest: app-settings.nix}
         - {src: roles/nixos_base/templates/pki-trust.nix.j2, dest: pki-trust.nix}
         - {src: roles/nixos_base/templates/ssh-trust.nix.j2, dest: ssh-trust.nix}
         - {src: roles/nixos_base/templates/openbao-client.nix.j2, dest: openbao-client.nix}
+        - {src: roles/nixos_base/templates/source-firewall.nix.j2, dest: source-firewall.nix}
       loop_control:
         label: "{{ item.dest }}"
       vars:
@@ -150,9 +152,15 @@
         host_gateway: "{{ final.gateway }}"
         host_nameserver: "{{ final.nameserver }}"
 
+    # A family of roles (k3s_server and k3s_agent) shares the Nix in
+    # roles/<family>_common/templates (docs/plans/NEW-ROLES-DEVELOPMENT.md, F3).
     - name: Find the {{ vm.type }} role's Nix files
       ansible.builtin.find:
-        paths: "{{ eval_code }}/roles/{{ vm.type }}/templates"
+        paths: >-
+          {{ [eval_code ~ '/roles/' ~ vm.type ~ '/templates']
+             + ([eval_code ~ '/roles/' ~ (vm.type.split('_') | first) ~ '_common/templates']
+                if (eval_code ~ '/roles/' ~ (vm.type.split('_') | first) ~ '_common/templates') is directory
+                else []) }}
         patterns: "*.nix.j2"
       register: eval_role_templates
 

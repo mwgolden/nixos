@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/kafka",
+  "title": "settings: of a kafka host",
+  "description": "An Apache Kafka node in KRaft mode, a broker, a controller or both, with its logs on a data disk. Clients log in with SASL/SCRAM, over TLS where the network has an OpenBao PKI. Defaults are in roles/kafka/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "join": {
+      "type": "string",
+      "description": "The cluster's first node, a kafka host on this network, for a node that joins its cluster. Empty for the first node, or a single one.",
+      "x-host-ref": "kafka"
+    },
+    "roles": {
+      "type": "array",
+      "description": "What the node is: a broker (holds partitions, serves clients), a controller (keeps the cluster's metadata), or both. A node alone must be both.",
+      "items": {
+        "type": "string",
+        "enum": [
+          "broker",
+          "controller"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "default": [
+        "broker",
+        "controller"
+      ],
+      "x-advanced": true
+    },
+    "node_id": {
+      "type": "integer",
+      "description": "The node's ID, unique in its cluster, and needed on a node that joins one. It must never change: Kafka keeps it in the node's logs.",
+      "minimum": 0,
+      "default": 1
+    },
+    "port": {
+      "type": "integer",
+      "description": "The CLIENT listener, for the network and reach: entries: SASL_SSL with the network's PKI, SASL_PLAINTEXT without.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 9092
+    },
+    "external_port": {
+      "type": "integer",
+      "description": "The EXTERNAL listener, run only when an expose: forwards this port: it advertises the router's address, so clients outside the network can follow it.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 9095
+    },
+    "internal_port": {
+      "type": "integer",
+      "description": "The INTERNAL listener, between a cluster's brokers.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 9091,
+      "x-advanced": true
+    },
+    "controller_port": {
+      "type": "integer",
+      "description": "The CONTROLLER listener, for the cluster's metadata quorum.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 9093,
+      "x-advanced": true
+    },
+    "heap": {
+      "type": "string",
+      "description": "The JVM's heap (-Xms and -Xmx), such as 512m or 2g.",
+      "pattern": "^[1-9][0-9]*[mMgG]$",
+      "default": "1g"
+    },
+    "users": {
+      "type": "array",
+      "description": "The cluster's users besides admin and the app user, on its first node: each gets a password at <first node>-users, made on the first deploy. Users not listed are removed.",
+      "items": {
+        "type": "string"
+      },
+      "x-advanced": true
+    },
+    "acls": {
+      "type": "array",
+      "description": "What the declared users may do, on the first node. Once set, the app user's allow-everything goes, and ACLs not listed are removed.",
+      "x-advanced": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "One of users."
+          },
+          "resource": {
+            "type": "string",
+            "enum": [
+              "topic",
+              "group",
+              "transactional_id",
+              "cluster"
+            ],
+            "description": "What the ACL is on."
+          },
+          "name": {
+            "type": "string",
+            "description": "The topic, group or transactional ID; '*' for every one. Not for cluster."
+          },
+          "pattern": {
+            "type": "string",
+            "enum": [
+              "literal",
+              "prefixed"
+            ],
+            "default": "literal",
+            "description": "literal: that name; prefixed: every name starting with it."
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "read, write, describe, create, delete, alter, describe_configs, alter_configs, idempotent_write, cluster_action or all, as the resource allows."
+          }
+        },
+        "required": [
+          "user",
+          "resource",
+          "operations"
+        ]
+      }
+    },
+    "topics": {
+      "type": "array",
+      "description": "Topics the deploy makes, on the first node: it creates what's missing, raises partitions (never lowers them) and sets their configs. It never deletes a topic; one Kafka has that isn't here is warned about.",
+      "x-advanced": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The topic's name."
+          },
+          "partitions": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 1,
+            "description": "How many partitions. Raising it moves keys to other partitions; it can't be lowered."
+          },
+          "replication_factor": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many replicas of each partition; the smaller of 3 and the cluster's brokers by default. Not changed on an existing topic."
+          },
+          "config": {
+            "type": "object",
+            "description": "Topic configs, such as retention.ms or cleanup.policy."
+          }
+        }
+      }
+    },
+    "prometheus": {
+      "type": "object",
+      "description": "Metrics for a monitoring host's scrape job: the Prometheus JMX exporter, on the node's address.",
+      "x-advanced": true,
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Run the exporter.",
+          "default": true
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Where Prometheus scrapes it.",
+          "default": 9404
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

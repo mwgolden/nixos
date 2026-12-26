@@ -1,0 +1,11 @@
+# Says where the k3s agent's cluster is. Runs on localhost from
+# roles/host_deploy. configure.yml already saw the node join and be ready;
+# its only port, the kubelet's, takes connections from the cluster's
+# servers alone, so there's nothing more to try from here.
+
+- name: Show where the agent's cluster is
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }} runs pods for {{ k3s.first_name }}'s cluster
+      ({{ k3s.server_url }}). On {{ k3s.first_name }},
+      sudo k3s kubectl get nodes lists it.

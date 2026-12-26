@@ -70,6 +70,21 @@ export const TYPE_ICONS: Record<string, Icon> = {
   webserver: brand(nginx),
   // A screen on a stand.
   workstation: g("M2 3h12v8H2z M6 14h4 M8 11v3"),
+  // An open notebook: JupyterHub.
+  jupyter: g("M2 3.5c2-1 4-1 6 .5 2-1.5 4-1.5 6-.5v9c-2-1-4-1-6 .5-2-1.5-4-1.5-6-.5z M8 4v9"),
+  // A ship's wheel, as Kubernetes is drawn: a server's hub is filled in,
+  // an agent's is open.
+  k3s_server: g("M8 3.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z M8 1.5v4.5 M8 10v4.5 M1.5 8H6 M10 8h4.5 M3.4 3.4l3.2 3.2 M9.4 9.4l3.2 3.2 M12.6 3.4 9.4 6.6 M6.6 9.4l-3.2 3.2 M7 8h2 M8 7v2"),
+  k3s_agent: g("M8 3.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z M8 1.5v5 M8 9.5v5 M1.5 8h5 M9.5 8h5 M3.4 3.4l3.5 3.5 M9.1 9.1l3.5 3.5 M12.6 3.4 9.1 6.9 M6.9 9.1l-3.5 3.5"),
+  // A spark: the master's centre is filled in, a worker's open, and a
+  // driver's spark has an arrow out of it.
+  spark_master: g("M8 1.5v4 M8 10.5v4 M1.5 8h4 M10.5 8h4 M3.4 3.4l2.4 2.4 M10.2 10.2l2.4 2.4 M12.6 3.4l-2.4 2.4 M5.8 10.2l-2.4 2.4 M7 7h2v2H7z"),
+  spark_worker: g("M8 1.5v4 M8 10.5v4 M1.5 8h4 M10.5 8h4 M3.4 3.4l2.4 2.4 M10.2 10.2l2.4 2.4 M12.6 3.4l-2.4 2.4 M5.8 10.2l-2.4 2.4"),
+  spark_driver: g("M6 2.5v3 M6 8.5v3 M1.5 7h3 M7.5 7h3 M3 4l1.8 1.8 M3 10l1.8-1.8 M9 4 7.2 5.8 M9.5 11.5h5 M12.5 9.5l2 2-2 2"),
+  // A rabbit's head, as RabbitMQ is drawn: two tall ears over a block.
+  rabbitmq: g("M3 14V7.5h10V14z M4.5 7.5V2h2v5.5 M9.5 7.5V2h2v5.5 M10 11h1"),
+  // A log: stacked records, the newest one being appended.
+  kafka: g("M2.5 3h11 M2.5 6.5h11 M2.5 10h7 M11.5 10h2 M2.5 13.5h4"),
   // A hub with spokes: routes between attached networks.
   transit_gateway: g("M8 6.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5z M8 2v4.25 M8 9.75V14 M2.5 4.5l4 2.5 M13.5 4.5l-4 2.5 M2.5 11.5l4-2.5 M13.5 11.5l-4-2.5"),
 };

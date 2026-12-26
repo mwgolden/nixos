@@ -1,0 +1,83 @@
+# Installs and switches to the Spark worker's NixOS configuration, then
+# waits for its master to list it. Runs on the VM with become: true, from
+# roles/host_deploy.
+
+- name: Install the shared NixOS configuration
+  ansible.builtin.include_role:
+    name: nixos_base
+  vars:
+    nixos_base_hostname: "{{ vm.name }}"
+    nixos_base_data_disk_serial: spark_worker-data
+
+# Before the switch, so the worker finds it on its first start.
+- name: Install the cluster's secret
+  ansible.builtin.include_role:
+    name: spark_common
+    tasks_from: install-secret
+
+- name: Install the Spark configuration
+  ansible.builtin.template:
+    src: "{{ spark_common_template }}"
+    dest: /etc/nixos/spark.nix
+    mode: "0644"
+
+- name: Install the ports only the cluster's hosts may use
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: source-firewall
+  vars:
+    nixos_base_source_firewall: "{{ spark.firewall }}"
+
+- name: Install the Spark worker's NixOS configuration
+  ansible.builtin.copy:
+    src: configuration.nix
+    dest: /etc/nixos/configuration.nix
+    mode: "0644"
+
+- name: Switch to the configuration and move to the Spark worker's address
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop the worker.
+    nixos_base_app_settings_health: "http://127.0.0.1:{{ spark.ui_port }}/json/"
+
+# A new secret doesn't change the unit, so the switch leaves the worker on
+# the old one.
+- name: Restart the worker for a new secret
+  ansible.builtin.systemd:
+    name: spark-worker
+    state: restarted
+  when: spark_auth_installed.changed and spark_auth_existed
+
+- name: Check the data disk is mounted
+  ansible.builtin.command:
+    cmd: findmnt --source {{ data_disk_device }} --target {{ spark.work_dir }}
+  changed_when: false
+
+# The master's UI is open to the network. A worker with the wrong secret,
+# or that can't reach the master, never shows up there.
+- name: Wait for {{ spark.first_name }} to list the worker as alive
+  ansible.builtin.uri:
+    url: "http://{{ spark.master_address }}:{{ spark.master_ui_port }}/json/"
+    return_content: true
+  register: spark_worker_master
+  failed_when: false
+  retries: 24
+  delay: 5
+  until: >-
+    (spark_worker_master.json | default({})).workers | default([])
+    | selectattr('host', 'equalto', spark.node_ip) | selectattr('state', 'equalto', 'ALIVE') | list | length > 0
+
+- name: Require the worker to be alive on its master
+  ansible.builtin.assert:
+    that:
+      - >-
+        (spark_worker_master.json | default({})).workers | default([])
+        | selectattr('host', 'equalto', spark.node_ip) | selectattr('state', 'equalto', 'ALIVE') | list | length > 0
+    fail_msg: >-
+      {{ spark.first_name }} doesn't list {{ vm.name }} ({{ spark.node_ip }}) as an ALIVE
+      worker after 2 minutes. See journalctl -u spark-worker and /var/log/spark on
+      the VM; a worker with another secret than its master's is refused. Check
+      {{ spark.first_name }} is up.
+    quiet: true

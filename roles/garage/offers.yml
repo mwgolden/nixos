@@ -1,0 +1,10 @@
+# What a garage host offers other hosts (docs/plans/NEW-ROLES-DEVELOPMENT.md,
+# F8). Other roles learn about it only from this file, through the
+# service_endpoint filter. Clients use the access key its deploy made.
+services:
+  s3:
+    port: s3_port
+    tls: none
+    login: {secrets: own, user: GARAGE_ACCESS_KEY_ID, password: GARAGE_SECRET_ACCESS_KEY}
+    extras:
+      region: {setting: s3_region}

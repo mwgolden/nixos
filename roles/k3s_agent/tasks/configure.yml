@@ -1,0 +1,93 @@
+# Installs and switches to the k3s agent's NixOS configuration, then waits
+# for it to join its cluster. Runs on the VM with become: true, from
+# roles/host_deploy.
+
+- name: Install the shared NixOS configuration
+  ansible.builtin.include_role:
+    name: nixos_base
+  vars:
+    nixos_base_hostname: "{{ vm.name }}"
+    nixos_base_data_disk_serial: k3s_agent-data
+
+- name: Create the folder for the agent token
+  ansible.builtin.file:
+    path: "{{ k3s_agent_token_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# Before the switch, so k3s finds it on its first start.
+- name: Install the agent token
+  ansible.builtin.copy:
+    dest: "{{ k3s_agent_token_file }}"
+    content: "{{ k3s_agent_token }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Install the k3s configuration
+  ansible.builtin.template:
+    src: "{{ k3s_common_template }}"
+    dest: /etc/nixos/k3s.nix
+    mode: "0644"
+
+- name: Install the registries k3s pulls from
+  ansible.builtin.include_role:
+    name: k3s_common
+    tasks_from: registry
+
+- name: Install the ports only the cluster's nodes may use
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: source-firewall
+  vars:
+    nixos_base_source_firewall: "{{ k3s.firewall }}"
+
+- name: Install the k3s agent's NixOS configuration
+  ansible.builtin.copy:
+    src: configuration.nix
+    dest: /etc/nixos/configuration.nix
+    mode: "0644"
+
+- name: Switch to the configuration and move to the k3s agent's address
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop the kubelet answering.
+    nixos_base_app_settings_health: "tcp://127.0.0.1:10250"
+
+- name: Restart k3s for a change of registries
+  ansible.builtin.include_role:
+    name: k3s_common
+    tasks_from: registry-restart
+
+- name: Check the data disk is mounted
+  ansible.builtin.command:
+    cmd: findmnt --source {{ data_disk_device }} --target /var/lib/rancher
+  changed_when: false
+
+# With the node's own credentials, which k3s writes once it has joined.
+- name: Wait for the node to join and be ready
+  ansible.builtin.command:
+    cmd: >-
+      k3s kubectl --kubeconfig {{ k3s_agent_kubeconfig }} get node {{ vm.name }}
+      -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
+  register: k3s_agent_ready
+  changed_when: false
+  failed_when: false
+  retries: 60
+  delay: 5
+  until: k3s_agent_ready.stdout == 'True'
+
+- name: Require the node to be ready
+  ansible.builtin.assert:
+    that:
+      - k3s_agent_ready.stdout == 'True'
+    fail_msg: >-
+      {{ vm.name }} hasn't joined {{ k3s.first_name }}'s cluster, or isn't Ready,
+      after 5 minutes ({{ k3s_agent_ready.stdout or k3s_agent_ready.stderr }}).
+      See journalctl -u k3s on the VM, and check {{ k3s.first_name }} is up.
+    quiet: true

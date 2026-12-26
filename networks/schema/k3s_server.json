@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/k3s_server",
+  "title": "settings: of a k3s_server host",
+  "description": "A k3s Kubernetes server: the control plane, and pods too unless workloads is false. The first server of a cluster sets its cluster-wide settings. Defaults are in roles/k3s_server/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "join": {
+      "type": "string",
+      "description": "The cluster's first server, a k3s_server host on this network, for a server that joins its cluster. Empty for the first server itself.",
+      "x-host-ref": "k3s_server",
+      "x-advanced": true
+    },
+    "api_port": {
+      "type": "integer",
+      "description": "Port the Kubernetes API listens on. kubectl and the cluster's agents connect to it.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 6443,
+      "x-advanced": true
+    },
+    "cluster_cidr": {
+      "type": "string",
+      "description": "The pods' addresses, for the whole cluster. It mustn't overlap any network's subnets.",
+      "default": "10.42.0.0/16",
+      "x-advanced": true
+    },
+    "service_cidr": {
+      "type": "string",
+      "description": "The services' addresses, for the whole cluster. It mustn't overlap any network's subnets or cluster_cidr.",
+      "default": "10.43.0.0/16",
+      "x-advanced": true
+    },
+    "workloads": {
+      "type": "boolean",
+      "description": "Whether this server runs pods. false keeps it to the control plane, so the cluster needs an agent.",
+      "default": true
+    },
+    "cluster_init": {
+      "type": "boolean",
+      "description": "Use etcd for the cluster's datastore even with one server. It's turned on anyway once a second server joins, migrating from SQLite; set it on the first server only.",
+      "default": false,
+      "x-advanced": true
+    },
+    "ingress": {
+      "type": "object",
+      "description": "Traefik, k3s's ingress, on fixed NodePorts, for the whole cluster: route it through the network's proxy with a proxy: entry to http_node_port. Off unless enabled.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Run Traefik.",
+          "default": false
+        },
+        "http_node_port": {
+          "type": "integer",
+          "description": "The NodePort Traefik takes HTTP on, on every node that runs pods.",
+          "minimum": 30000,
+          "maximum": 32767,
+          "default": 30080
+        },
+        "https_node_port": {
+          "type": "integer",
+          "description": "The NodePort Traefik takes HTTPS on.",
+          "minimum": 30000,
+          "maximum": 32767,
+          "default": 30443
+        }
+      },
+      "additionalProperties": false
+    },
+    "node_ports": {
+      "type": "array",
+      "description": "NodePort services' ports, for the whole cluster, opened on every node that runs pods: from 30000 to 32767. For a service reached without the ingress.",
+      "items": {
+        "type": "integer",
+        "minimum": 30000,
+        "maximum": 32767
+      },
+      "default": [],
+      "x-advanced": true
+    },
+    "registry": {
+      "type": "object",
+      "description": "A container registry the whole cluster pulls from: a host that offers oci-registry (a gitea, by its name or <network>.<host>). private: images need a login, put in by hand.",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "A host that offers oci-registry: its name on this network, or <network>.<host>.",
+          "x-host-ref": "gitea"
+        },
+        "private": {
+          "type": "boolean",
+          "description": "Pulls need a login: a token you make in the registry and put in the first server's secrets.",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

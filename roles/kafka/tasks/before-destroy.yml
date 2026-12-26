@@ -1,0 +1,142 @@
+# Takes a Kafka broker out of its cluster before destroy-host deletes its VM
+# (docs/plans/KAFKA.md, story 2.5; docs/plans/NEW-ROLES-DEVELOPMENT.md, F5):
+# moves every partition it has a replica of to the remaining brokers,
+# waits for that to finish, stops it and unregisters it. Controllers are
+# refused: the quorum's voters are fixed (decision 2). Runs on localhost,
+# with the commands run on the cluster's first node, which destroy-host
+# adds to the inventory. A failure here stops destroy-host before anything
+# is deleted, unless -e force=true.
+
+- name: Note the node's cluster
+  ansible.builtin.set_fact:
+    kafka_destroy_cluster: "{{ nixlab | host_cluster(vm.id) or {'first': vm.id, 'nodes': [vm.id]} }}"
+    kafka_destroy_remaining: "{{ kafka.broker_ids | difference([kafka.node_id]) }}"
+
+- name: Say a node alone goes without being taken out
+  ansible.builtin.debug:
+    msg: "{{ vm.name }} is a cluster of its own; nothing is taken out of it."
+  when: kafka_destroy_cluster.nodes | length == 1
+
+- name: Take {{ vm.name }} out of its cluster
+  when: kafka_destroy_cluster.nodes | length > 1
+  vars:
+    kafka_destroy_first: "{{ kafka_destroy_cluster.first }}"
+    # A broker that stays, for the admin commands.
+    kafka_destroy_bootstrap: >-
+      {{ kafka_destroy_remaining | map('extract', kafka.brokers_by_id) | join(',') }}
+  block:
+    - name: Refuse to remove a controller
+      ansible.builtin.assert:
+        that:
+          - "'controller' not in kafka.roles"
+        fail_msg: >-
+          {{ vm.name }} is one of its cluster's controllers, and the quorum's voters can't change
+          on a running cluster (docs/plans/KAFKA.md, decision 2; roles/kafka/README.md, "Changing
+          the controllers"). Run again with -e force=true to delete it anyway: the quorum then
+          has one voter fewer for good.
+        quiet: true
+      when: not (force | default(false) | bool)
+
+    - name: Refuse to leave no broker
+      ansible.builtin.assert:
+        that:
+          - kafka_destroy_remaining | length > 0
+        fail_msg: "{{ vm.name }} is its cluster's last broker; its partitions have nowhere to go."
+        quiet: true
+      when: "'broker' in kafka.roles and not (force | default(false) | bool)"
+
+    - name: Describe the cluster's topics
+      ansible.builtin.command:
+        argv: [kafka-topics.sh, --bootstrap-server, "{{ kafka_destroy_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+               --describe]
+      register: kafka_destroy_topics
+      changed_when: false
+      delegate_to: "{{ kafka_destroy_first }}"
+      become: true
+      when: "'broker' in kafka.roles"
+
+    - name: Refuse to leave a topic more replicas than brokers
+      vars:
+        kafka_destroy_too_big: >-
+          {{ kafka_destroy_topics.stdout | kafka_topics | dict2items
+             | selectattr('value', 'gt', kafka_destroy_remaining | length) | map(attribute='key') | list }}
+      ansible.builtin.assert:
+        that:
+          - kafka_destroy_too_big | length == 0
+        fail_msg: >-
+          Removing {{ vm.name }} leaves {{ kafka_destroy_remaining | length }} brokers, fewer than these
+          topics' replicas: {{ kafka_destroy_too_big | join(', ') }}. Add a broker, or lower their
+          replication factor, first; or run again with -e force=true.
+        quiet: true
+      when: "'broker' in kafka.roles and not (force | default(false) | bool)"
+
+    - name: Plan the partitions' moves
+      ansible.builtin.set_fact:
+        kafka_destroy_plan: "{{ kafka_destroy_topics.stdout | kafka_reassignment(kafka.node_id, kafka_destroy_remaining) }}"
+      when: "'broker' in kafka.roles"
+
+    - name: Move {{ vm.name }}'s partitions to the remaining brokers
+      when: "'broker' in kafka.roles and kafka_destroy_plan.partitions | length > 0"
+      block:
+        - name: Write the reassignment
+          ansible.builtin.copy:
+            dest: /run/nixlab-kafka-reassignment.json
+            content: "{{ kafka_destroy_plan | to_json }}"
+            mode: "0600"
+          delegate_to: "{{ kafka_destroy_first }}"
+          become: true
+
+        - name: Start the reassignment
+          ansible.builtin.command:
+            argv: [kafka-reassign-partitions.sh, --bootstrap-server, "{{ kafka_destroy_bootstrap }}",
+                   --command-config, "{{ kafka_admin_config }}",
+                   --reassignment-json-file, /run/nixlab-kafka-reassignment.json, --execute]
+          delegate_to: "{{ kafka_destroy_first }}"
+          become: true
+
+        # Each partition's new replica copies its log, then joins the in-sync
+        # replicas; only then is the old one dropped.
+        - name: Wait for the partitions to move
+          ansible.builtin.command:
+            argv: [kafka-reassign-partitions.sh, --bootstrap-server, "{{ kafka_destroy_bootstrap }}",
+                   --command-config, "{{ kafka_admin_config }}",
+                   --reassignment-json-file, /run/nixlab-kafka-reassignment.json, --verify]
+          register: kafka_destroy_verify
+          changed_when: false
+          retries: 120
+          delay: 10
+          until: kafka_destroy_verify.rc == 0 and 'in progress' not in kafka_destroy_verify.stdout
+          delegate_to: "{{ kafka_destroy_first }}"
+          become: true
+
+    # A broker is unregistered once it's stopped. A VM that's off, or
+    # doesn't answer, is stopped already.
+    - name: Stop Kafka on {{ vm.name }}
+      ansible.builtin.command:
+        cmd: systemctl stop apache-kafka
+      register: kafka_destroy_stop
+      changed_when: kafka_destroy_stop.rc == 0
+      failed_when: false
+      ignore_unreachable: true
+      delegate_to: "{{ vm.id }}"
+      become: true
+
+    - name: Unregister {{ vm.name }}
+      ansible.builtin.command:
+        argv: [kafka-cluster.sh, unregister, --bootstrap-server, "{{ kafka_destroy_bootstrap }}",
+               --command-config, "{{ kafka_admin_config }}", --id, "{{ kafka.node_id }}"]
+      register: kafka_destroy_unregister
+      changed_when: true
+      retries: 6
+      delay: 10
+      until: kafka_destroy_unregister.rc == 0
+      delegate_to: "{{ kafka_destroy_first }}"
+      become: true
+      when: "'broker' in kafka.roles"
+
+    - name: Say what happened
+      ansible.builtin.debug:
+        msg: >-
+          {{ ('Moved ' ~ (kafka_destroy_plan.partitions | length) ~ ' partition(s) off ' ~ vm.name
+              ~ ' to the remaining brokers (' ~ kafka_destroy_remaining | join(', ') ~ '), stopped it and unregistered it.')
+             if 'broker' in kafka.roles else ('Stopped ' ~ vm.name ~ '.') }}

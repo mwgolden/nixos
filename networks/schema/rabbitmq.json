@@ -1,0 +1,295 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/rabbitmq",
+  "title": "settings: of a rabbitmq host",
+  "description": "A RabbitMQ message broker, with its metadata, quorum queues and streams on a data disk. Defaults are in roles/rabbitmq/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "join": {
+      "type": "string",
+      "description": "The cluster's first node, a rabbitmq host on this network, for a node that joins its cluster. Empty for the first node, or a single one.",
+      "x-host-ref": "rabbitmq"
+    },
+    "vhosts": {
+      "type": "array",
+      "description": "Virtual hosts to make, besides /, on the first node only: the cluster's. The deploy removes a vhost not listed when it's empty, and stops when it has queues, naming them.",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+      },
+      "uniqueItems": true,
+      "default": []
+    },
+    "users": {
+      "type": "array",
+      "description": "More logins, on the first node only: the cluster's. Each one's password is made on the first deploy, as RABBITMQ_USER_<NAME>_PASSWORD in <first node>-users. The app login stays. The deploy removes users it doesn't list, including ones made in the management UI.",
+      "default": [],
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The login.",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "vhost": {
+            "type": "string",
+            "description": "Its vhost: / or one of vhosts.",
+            "default": "/"
+          },
+          "configure": {
+            "type": "string",
+            "description": "A regular expression for the queues and exchanges it may declare and delete; '' for none.",
+            "default": ".*"
+          },
+          "write": {
+            "type": "string",
+            "description": "A regular expression for those it may publish to or bind; '' for none.",
+            "default": ".*"
+          },
+          "read": {
+            "type": "string",
+            "description": "A regular expression for those it may consume from; '' for none.",
+            "default": ".*"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Management UI access: management, policymaker, monitoring or administrator. None for an application.",
+            "items": {
+              "enum": [
+                "management",
+                "policymaker",
+                "monitoring",
+                "administrator"
+              ]
+            },
+            "default": []
+          }
+        }
+      }
+    },
+    "plugins": {
+      "type": "array",
+      "description": "Plugins to run, on the first node only: the whole cluster's. Each one with listeners opens them (see its own setting), plain and TLS where the network has an OpenBao PKI.",
+      "items": {
+        "enum": [
+          "mqtt",
+          "stomp",
+          "stream",
+          "web_mqtt",
+          "web_stomp",
+          "shovel",
+          "federation"
+        ]
+      },
+      "uniqueItems": true,
+      "default": []
+    },
+    "auth": {
+      "type": "string",
+      "enum": [
+        "internal",
+        "ldap"
+      ],
+      "default": "internal",
+      "description": "Who may log in, on the first node only: the role's own users (internal), or those too plus an LDAP host's users (ldap)."
+    },
+    "ldap": {
+      "type": "object",
+      "description": "With auth: ldap, the host whose users log in, and the groups that let them.",
+      "additionalProperties": false,
+      "required": [
+        "host"
+      ],
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "A host that offers ldap, such as an ldap host.",
+          "x-host-ref": "ldap"
+        },
+        "group": {
+          "type": "string",
+          "description": "Its members may log in, with every permission on vhost.",
+          "default": "rabbitmq"
+        },
+        "vhost": {
+          "type": "string",
+          "description": "The vhost the group's members use: / or one of vhosts.",
+          "default": "/"
+        },
+        "management_group": {
+          "type": "string",
+          "description": "Its members also get the management UI (the management tag). Empty for none.",
+          "default": ""
+        }
+      }
+    },
+    "port": {
+      "type": "integer",
+      "description": "Plain AMQP. 0 turns it off, leaving only tls_port.",
+      "minimum": 0,
+      "maximum": 65535,
+      "default": 5672
+    },
+    "tls_port": {
+      "type": "integer",
+      "description": "AMQPS, with the host's certificate from the network's OpenBao PKI; only where the network has one. 0 turns it off.",
+      "minimum": 0,
+      "maximum": 65535,
+      "default": 5671,
+      "x-advanced": true
+    },
+    "management": {
+      "type": "object",
+      "description": "The management UI and HTTP API, for a proxy: route or the network.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Run the management plugin.",
+          "default": true
+        },
+        "port": {
+          "type": "integer",
+          "description": "The management UI's port.",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 15672
+        }
+      }
+    },
+    "prometheus": {
+      "type": "object",
+      "description": "Metrics for a monitoring host's scrape job.",
+      "x-advanced": true,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Run the Prometheus plugin.",
+          "default": true
+        },
+        "port": {
+          "type": "integer",
+          "description": "Where Prometheus scrapes it.",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 15692
+        }
+      }
+    },
+    "mqtt": {
+      "type": "object",
+      "description": "MQTT's listeners on this node, when plugins lists mqtt.",
+      "x-advanced": true,
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "MQTT without TLS. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 1883
+        },
+        "tls_port": {
+          "type": "integer",
+          "description": "MQTT over TLS, with the host's certificate; only where the network has an OpenBao PKI. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 8883
+        }
+      }
+    },
+    "stomp": {
+      "type": "object",
+      "description": "STOMP's listeners on this node, when plugins lists stomp.",
+      "x-advanced": true,
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "STOMP without TLS. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 61613
+        },
+        "tls_port": {
+          "type": "integer",
+          "description": "STOMP over TLS, with the host's certificate; only where the network has an OpenBao PKI. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 61614
+        }
+      }
+    },
+    "stream": {
+      "type": "object",
+      "description": "RabbitMQ Streams' binary protocol's listeners on this node, when plugins lists stream.",
+      "x-advanced": true,
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "RabbitMQ Streams' binary protocol without TLS. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 5552
+        },
+        "tls_port": {
+          "type": "integer",
+          "description": "RabbitMQ Streams' binary protocol over TLS, with the host's certificate; only where the network has an OpenBao PKI. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 5551
+        }
+      }
+    },
+    "web_mqtt": {
+      "type": "object",
+      "description": "MQTT over WebSockets's listeners on this node, when plugins lists web_mqtt.",
+      "x-advanced": true,
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "MQTT over WebSockets without TLS. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 15675
+        },
+        "tls_port": {
+          "type": "integer",
+          "description": "MQTT over WebSockets over TLS, with the host's certificate; only where the network has an OpenBao PKI. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 15676
+        }
+      }
+    },
+    "web_stomp": {
+      "type": "object",
+      "description": "STOMP over WebSockets's listeners on this node, when plugins lists web_stomp.",
+      "x-advanced": true,
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "STOMP over WebSockets without TLS. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 15674
+        },
+        "tls_port": {
+          "type": "integer",
+          "description": "STOMP over WebSockets over TLS, with the host's certificate; only where the network has an OpenBao PKI. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 15673
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -429,7 +429,7 @@ class Rollback(unittest.TestCase):
         fake.chmod(0o755)
         self.path = f"{bin_dir}:" + __import__("os").environ["PATH"]
 
-    def health(self, url):
+    def health(self, url, **extra):
         vm = {"id": "home.gitea", "name": "gitea", "network": {"name": "home"}}
         change = {"changed": True, "lines": ["~ [ui] A: 1 -> 2"]}
         tasks = [{"ansible.builtin.include_role": {"name": "nixos_base", "tasks_from": "app-settings-health"}}]
@@ -438,8 +438,25 @@ class Rollback(unittest.TestCase):
                                           "nixos_base_app_settings_change": change,
                                           "nixos_base_app_settings_health": url,
                                           "nixos_base_app_settings_health_retries": 1,
-                                          "nixos_base_app_settings_health_delay": 0},
+                                          "nixos_base_app_settings_health_delay": 0, **extra},
                         env={"PATH": self.path})
+
+    def test_failed_switch_rolls_back(self):
+        """A service that won't start fails the switch itself (k3s): rolled back
+        as for a failed check, even while something answers the check."""
+        import http.server
+        import threading
+        server = http.server.HTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        result = self.health(f"http://127.0.0.1:{server.server_address[1]}/", nixos_base_switch_failed=True,
+                             nixos_base_switch_error="k3s.service failed")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.dir / "rebuild.log").read_text(), "switch --rollback\n")
+        self.assertEqual(json.loads((self.etc / "app-settings.json").read_text()), {"ui": {"A": 1}})
+        out = " ".join(result.stdout.split())
+        self.assertIn("home.gitea failed to start its services", out)
+        self.assertIn("and the service is healthy again", out)
 
     def test_failing_check_rolls_back(self):
         import socket
@@ -542,7 +559,7 @@ class Endpoints(UiTestCase if UiTestCase else unittest.TestCase):
 
     def test_schema_describes_gitea(self):
         spec = self.client.get("/api/schema").json()["app_settings"]
-        self.assertEqual(sorted(spec), ["garage", "gitea", "ldap", "monitoring", "nats", "postgres"])
+        self.assertEqual(sorted(spec), ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "kafka", "ldap", "monitoring", "nats", "postgres", "rabbitmq", "spark_driver", "spark_master", "spark_worker"])
         self.assertEqual(spec["gitea"]["option"], "services.gitea.settings")
         self.assertIn("migrations", spec["gitea"]["catalogue"]["keys"])
 
@@ -660,9 +677,38 @@ class MoreTypes(unittest.TestCase):
         _, warnings = self.problems(kind, values)
         self.assertTrue(any(fragment in w for w in warnings), f"no warning containing {fragment!r} in {warnings}")
 
+    def test_kafka(self):
+        self.assertOk("kafka", {"log.retention.hours": 72, "num.partitions": 3, "auto.create.topics.enable": True,
+                                "default.replication.factor": 1, "log.cleanup.policy": "compact"})
+        self.assertError("kafka", {"listeners": "PLAINTEXT://:9092"}, "use settings.port")
+        self.assertError("kafka", {"advertised.listeners": "CLIENT://x:9092"}, "use settings.port")
+        self.assertError("kafka", {"node.id": 2}, "use settings.node_id")
+        self.assertError("kafka", {"listener.name.client.ssl.client.auth": "required"}, "can't be changed here")
+        self.assertError("kafka", {"sasl.enabled.mechanisms": "PLAIN"}, "can't be changed here")
+        self.assertError("kafka", {"super.users": "User:x"}, "can't be changed here")
+        self.assertError("kafka", {"allow.everyone.if.no.acl.found": True}, "can't be changed here")
+        self.assertError("kafka", {"controller.quorum.voters": "1@x:9093"}, "can't be changed here")
+        self.assertError("kafka", {"config.providers": "env"}, "can't be changed here")
+        self.assertError("kafka", {"log.dirs": "/tmp"}, "can't be changed here")
+        self.assertError("kafka", {"log.retention.hours": "${file:/run/credentials/apache-kafka.service/secrets.properties:admin_password}"},
+                         "config providers")
+        self.assertWarning("kafka", {"log.retention.hour": 72}, "Did you mean log.retention.hours?")
+
+    def test_rabbitmq(self):
+        self.assertOk("rabbitmq", {"vm_memory_high_watermark.relative": 0.6, "disk_free_limit.absolute": "2GB",
+                                   "default_queue_type": "quorum", "log.console.level": "info"})
+        self.assertError("rabbitmq", {"listeners.tcp.default": 5673}, "use settings.port")
+        self.assertError("rabbitmq", {"management.tcp.port": 15673}, "use settings.management")
+        self.assertError("rabbitmq", {"default_user": "x"}, "can't be changed here")
+        self.assertError("rabbitmq", {"ssl_options.verify": "verify_peer"}, "can't be changed here")
+        self.assertError("rabbitmq", {"cluster_formation.peer_discovery_backend": "classic_config"}, "can't be changed")
+        self.assertWarning("rabbitmq", {"vm_memory_high_watermark.relativ": 0.6}, "Did you mean vm_memory_high_watermark.relative?")
+        # A $name segment in the catalogue stands for any one segment.
+        self.assertOk("rabbitmq", {"deprecated_features.permit.transient_nonexcl_queues": True})
+
     def test_every_type_with_a_spec(self):
         kinds = sorted(k for k in nc.HOST_TYPES if nc.app_settings_spec(k))
-        self.assertEqual(kinds, ["garage", "gitea", "ldap", "monitoring", "nats", "postgres"])
+        self.assertEqual(kinds, ["garage", "gitea", "jupyter", "k3s_agent", "k3s_server", "kafka", "ldap", "monitoring", "nats", "postgres", "rabbitmq", "spark_driver", "spark_master", "spark_worker"])
         for k in ("router", "openbao"):
             self.assertIsNone(nc.app_settings_spec(k))
 
@@ -709,6 +755,18 @@ class MoreTypes(unittest.TestCase):
         self.assertError("garage", {"admin": {"api_bind_addr": "0.0.0.0:3903"}}, "admin is set by the garage role")
 
     def test_nats(self):
+        self.assertOk("k3s_server", {"etcd-snapshot-retention": 10, "secrets-encryption": True})
+        self.assertError("k3s_server", {"https-listen-port": 7443}, "use settings.api_port")
+        self.assertError("k3s_server", {"cluster-cidr": "10.50.0.0/16"}, "use settings.cluster_cidr")
+        self.assertError("k3s_server", {"tls-san": "x"}, "tls-san")
+        self.assertError("k3s_agent", {"server": "https://x:6443"}, "server")
+        self.assertOk("k3s_agent", {"protect-kernel-defaults": True})
+        self.assertOk("jupyter", {"Spawner": {"default_url": "/lab", "http_timeout": 60},
+                                  "JupyterHub": {"shutdown_on_logout": True}})
+        self.assertError("jupyter", {"JupyterHub": {"port": 9000}}, "use settings.port")
+        self.assertError("jupyter", {"Authenticator": {"admin_users": "x"}}, "use settings.admins")
+        self.assertError("jupyter", {"PAMAuthenticator": {"service": "x"}}, "can't be changed here")
+        self.assertError("jupyter", {"JupyterHub": {"cookie_secret": "abc"}}, "looks like a secret")
         self.assertOk("nats", {"max_payload": 2097152, "write_deadline": "10s"})
         self.assertError("nats", {"jetstream": {"max_file_store": 1}}, "use settings.jetstream")
         self.assertError("nats", {"port": 4223}, "use settings.port")

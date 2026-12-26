@@ -1,0 +1,11 @@
+# What a gitea host offers other hosts (docs/plans/NEW-ROLES-DEVELOPMENT.md,
+# F8). Other roles learn about it only from this file, through the
+# service_endpoint filter. Its container registry is served by Gitea's web
+# server: through a proxy route when it has one (service_endpoint's
+# routes), with its own certificate on a home network with an OpenBao PKI,
+# else plain HTTP. Pulling private images needs a token made by hand.
+services:
+  oci-registry:
+    port: http_port
+    tls: pki_on_home
+    login: hand

@@ -1,0 +1,45 @@
+# How spark_master hosts take application settings: per-host keys of
+# spark-defaults.conf (flat `key value`), kept in
+# app-settings/<network>/<host>.yaml beside the network files
+# (docs/plans/completed/APP-SETTINGS.md). Read by
+# plugins/filter/network_config.py.
+#
+# The NixOS module has no settings option, so roles/spark_common's
+# template declares nixlab.spark.settings and writes them, with the keys
+# the role works out itself, to the spark-defaults.conf in the master's
+# confDir. On a master they reach the master daemon, and the applications
+# run from its driver: block. spark.deploy.defaultCores shares a cluster's
+# cores out between several applications.
+#
+# The Spark roles share this list of reserved keys: keep it the same in
+# roles/spark_worker and roles/spark_driver (tests/test_spark.py checks).
+
+option: nixlab.spark.settings
+depth: 1
+docs: https://spark.apache.org/docs/latest/configuration.html
+
+no_catalogue: Spark's keys come from many modules (core, SQL, the deploy, Hadoop's spark.hadoop.*), and no file or command lists them all.
+
+reserved:
+  - {path: [spark.master]}
+  - {path: [spark.driver.host]}
+  - {path: [spark.driver.bindAddress]}
+  - {path: [spark.port.maxRetries]}
+  - {path: [spark.local.dir]}
+  - {path: [spark.pyspark.python]}
+  - {path: [spark.pyspark.driver.python]}
+  - {path: ["spark.*.port"], match: '^spark\..*\.port$'}
+  - {path: ["spark.ui.reverseProxy*"], match: '^spark\.ui\.reverseProxy'}
+  - {path: ["spark.master.rest.*"], match: '^spark\.master\.rest\.'}
+  - {path: ["spark.authenticate*"], match: '^spark\.authenticate'}
+  - {path: ["spark.network.crypto.*"], match: '^spark\.network\.crypto\.'}
+  - {path: ["spark.io.encryption.*"], match: '^spark\.io\.encryption\.'}
+  - {path: ["spark.ssl.*"], match: '^spark\.ssl\.'}
+  - {path: ["spark.shuffle.service.*"], match: '^spark\.shuffle\.service\.', use: settings.shuffle_service}
+  - {path: ["spark.connect.grpc.*"], match: '^spark\.connect\.grpc\.'}
+  # The S3A connector, from the master's settings.s3, and its jars.
+  - {path: [spark.driver.extraClassPath]}
+  - {path: [spark.executor.extraClassPath]}
+  - {path: ["spark.hadoop.fs.s3a.endpoint*"], match: '^spark\.hadoop\.fs\.s3a\.(endpoint|endpoint\.region|path\.style\.access|connection\.ssl\.enabled|aws\.credentials\.provider)$', use: settings.s3}
+
+not_secret: []

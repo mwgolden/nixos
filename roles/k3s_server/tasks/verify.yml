@@ -1,0 +1,21 @@
+# Checks the Kubernetes API answers from outside the VM and says how to
+# reach it. Runs on localhost from roles/host_deploy. On an isolated
+# network only the router can reach the VM, so the check runs there.
+
+- name: Check the API answers
+  ansible.builtin.wait_for:
+    host: "{{ final.ip }}"
+    port: "{{ k3s.api_port }}"
+    timeout: 60
+  delegate_to: "{{ final.via_router or 'localhost' }}"
+
+- name: Show where the cluster is
+  ansible.builtin.debug:
+    msg: >-
+      k3s is up on {{ vm.name }}, its API at https://{{ final.ip }}:{{ k3s.api_port }}.
+      On the VM, sudo k3s kubectl get nodes. The admin kubeconfig is
+      /etc/rancher/k3s/k3s.yaml there, readable only by root.
+      {% set forward = vm.expose | selectattr('port', 'equalto', k3s.api_port) | first | default(none) -%}
+      {% if final.via_router and forward -%}
+      From home: https://{{ vm.network.router_wan_ip }}:{{ forward.wan_port }}.
+      {%- endif %}

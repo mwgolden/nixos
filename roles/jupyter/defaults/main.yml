@@ -1,0 +1,70 @@
+# Defaults for jupyter hosts (docs/plans/JUPYTER.md). Set any of
+# jupyter_settings_defaults under the host's settings: in its network file.
+
+jupyter_settings_defaults:
+  # Port the hub listens on, for the network's proxy only.
+  port: 8000
+  # Who can log in: local (the local user), or ldap (an ldap host's users,
+  # and the local user).
+  auth: local
+  ldap:
+    host: ""
+    group: ""
+  # More hub admins, besides the local user.
+  admins: []
+  # More users with passwords of their own (made in <host>-users).
+  local_users: []
+  # Per user: memory (4G), cpus (2), and idle (1h) before a server stops.
+  # Empty or 0: no limit.
+  limits:
+    memory: ""
+    cpus: 0
+    idle: ""
+  # The kernels every user gets, built from the pin's python3Packages.
+  kernels:
+    - name: data
+      display_name: Python 3
+      packages: [numpy, pandas, matplotlib, requests]
+
+jupyter_settings: "{{ jupyter_settings_defaults | combine(vm.settings) }}"
+jupyter_ldap_settings: "{{ jupyter_settings_defaults.ldap | combine(jupyter_settings.ldap | default({})) }}"
+jupyter_limits: "{{ jupyter_settings_defaults.limits | combine(jupyter_settings.limits | default({})) }}"
+# idle in seconds, 0 for never.
+jupyter_idle_seconds: >-
+  {{ 0 if not jupyter_limits.idle else
+     (jupyter_limits.idle[:-1] | int) * {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}[jupyter_limits.idle[-1]] }}
+
+# With auth: ldap, the ldap host's address, port and base DN, from its
+# contract (offers.yml, service_endpoint): never from its role.
+jupyter_ldap: >-
+  {{ (nixlab | service_endpoint(nixlab | service_target(vm.id, jupyter_ldap_settings.host), 'ldap', vm.id))
+     if jupyter_settings.auth == 'ldap' else {} }}
+
+data_disk_device: "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_jupyter-data"
+
+# Everyone who logs in with PAM: the local user and local_users.
+jupyter_local_users: "{{ ([jupyter_user | default('')] + jupyter_settings.local_users) | select | unique | list }}"
+
+# Kernels' connections to other hosts' services: each one's address, port
+# and extras from the target's contract, and where its login comes from
+# (plugins/filter/jupyter.py).
+jupyter_net_connections: "{{ nixlab | jupyter_connections(vm.id) }}"
+# Their credentials on the VM, root-only, loaded into each user's server.
+jupyter_connections_dir: /etc/nixlab/jupyter/connections
+
+# Hub admins: the local user and admins.
+jupyter_admins: "{{ ([jupyter_user | default('')] + jupyter_settings.admins) | select | unique | list }}"
+
+# Root-only files on the VM, outside the Nix store: a SHA-256 of the local
+# user's password, so a deploy sets it only when it changed, and the token
+# the deploy's checks use with the hub's API.
+jupyter_password_sum_file: /etc/nixlab/jupyter/password.sha256
+jupyter_verify_token_file: /etc/nixlab/jupyter/verify-token
+
+# The hub's port takes connections from the network's proxy only.
+jupyter_proxy_ip: >-
+  {{ nixlab.hosts[vm.network.proxy_id].ip if vm.network.proxy_id | default('') else '' }}
+
+# Services stopped while a template move takes its snapshot
+# (playbooks/tasks/move-snapshot.yml). Read from this file by the move.
+jupyter_move_quiesce: [jupyterhub]

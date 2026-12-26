@@ -55,6 +55,8 @@ Plain HTTP is redirected to HTTPS. Where the certificates come from depends on t
 
 The internal authority's certificate is named `nixlab <network> <proxy>`. If the proxy VM is destroyed and created again, it makes a new authority, which has to be trusted again.
 
+To its backends the proxy speaks plain HTTP, except where a backend serves the route's port over TLS with its own certificate, as a RabbitMQ host's management UI does where the network has an OpenBao PKI. Then it connects with HTTPS and checks the certificate by the backend's name against the VM's trusted roots, which hold the network's.
+
 ## Who can reach it
 
 Routes are internal by default. On an isolated network, the router's DNS server points each route's name at the proxy, so VMs on that network and VPN clients can use them. Caddy turns away connections to an internal route from anywhere else.

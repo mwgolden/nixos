@@ -67,7 +67,7 @@ class Lists(unittest.TestCase):
 
     def test_destroy_host_knows_the_types_with_secrets(self):
         text = (ROOT / "playbooks" / "destroy-host.yaml").read_text()
-        listed = set(re.findall(r"'([a-z_]+)'", re.search(r"selectattr\('type', 'in', \[([^\]]*)\]\)", text).group(1)))
+        listed = set(re.findall(r"'([a-z0-9_]+)'", re.search(r"selectattr\('type', 'in', \[([^\]]*)\]\)", text).group(1)))
         self.assertEqual(listed, {k for k in TYPES if (ROLES / k / "env.example").is_file()})
 
     def test_secrets_page_names_the_types_with_secrets(self):

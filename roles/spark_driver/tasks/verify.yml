@@ -1,0 +1,28 @@
+# Says how to run applications. Runs on localhost from roles/host_deploy.
+# configure.yml already ran a job on the cluster from here.
+
+- name: Show how to run applications
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }} runs Spark applications on {{ spark.first_name }}'s cluster
+      ({{ spark.master_url }}), up to {{ spark.driver.max_apps }} at once: as the spark
+      user, or a member of the spark group, pyspark or spark-submit <script>.
+      Each application's UI is on port {{ spark.driver.ui_port }} on, while it runs.
+
+# From outside the VM: on an isolated network only the router can reach it.
+- name: Check the Connect port answers
+  ansible.builtin.wait_for:
+    host: "{{ final.ip }}"
+    port: "{{ spark.connect.port }}"
+    timeout: 60
+  delegate_to: "{{ final.via_router or 'localhost' }}"
+  when: spark.connect | length > 0
+
+- name: Show how to reach Spark Connect
+  ansible.builtin.debug:
+    msg: >-
+      Spark Connect is at {{ spark.connect.url }}{{ ';token=<SPARK_CONNECT_TOKEN>' if spark.connect.tls else '' }},
+      for PySpark {{ spark.version }} clients (pyspark-client=={{ spark.version }}.*, the cluster's
+      exact version).{{ ' Clients trust the network root CA: GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=<the root>.' if spark.connect.tls else
+      ' It has no login: anyone who reaches the port can run jobs.' }}
+  when: spark.connect | length > 0

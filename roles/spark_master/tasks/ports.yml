@@ -1,0 +1,8 @@
+# Ports a Spark master may listen on, besides SSH (22). Used by
+# roles/network_verify to find unexpected services: workers' and
+# applications', its UI's, and with a driver: block its applications'.
+# Its REST submission server (6066) is off.
+
+- name: Note the ports a Spark master listens on
+  ansible.builtin.set_fact:
+    verify_expected_ports: "{{ spark.listen_ports }}"

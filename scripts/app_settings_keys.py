@@ -15,6 +15,12 @@ Formats:
                out and "#" comments, reads the same way.
   pg-describe  postgres --describe-config: one parameter a line, tab
                separated, its type fourth. A flat catalogue (depth 1).
+  cuttlefish   RabbitMQ's priv/schema/*.schema files, one after another:
+               each {mapping, "key", ...} is a rabbitmq.conf key, with
+               $name for a segment of the user's choosing. Flat (depth 1).
+  kafka-configdef  the HTML kafka.server.KafkaConfig prints: each broker
+               config's <a id="brokerconfigs_<key>"> and its Type row.
+               Flat (depth 1).
 """
 
 import json
@@ -70,8 +76,45 @@ def parse_pg_describe(text):
     return keys
 
 
-FORMATS = {"ini-example": parse_ini_example, "pg-describe": parse_pg_describe}
-DEPTH = {"pg-describe": 1}
+def parse_cuttlefish(text):
+    """{key: type} from cuttlefish schemas: each mapping's key, "bool" for
+    {enum, [true, false]}, "num" for integers and bytes, else "string"."""
+    keys = {}
+    blocks = re.split(r"\{mapping,\s*", text)[1:]
+    for block in blocks:
+        match = re.match(r'"([^"]+)"', block)
+        if not match:
+            continue
+        key = match.group(1)
+        datatype = re.search(r"\{datatype,\s*(.+?)\}\s*[,\]]", block, re.S)
+        kind = "string"
+        if datatype:
+            dt = datatype.group(1)
+            if re.search(r"enum,\s*\[\s*true,\s*false\s*\]", dt) or re.search(r"enum,\s*\[\s*false,\s*true\s*\]", dt):
+                kind = "bool"
+            elif re.match(r"^(integer|bytesize|\[integer)", dt.strip()):
+                kind = "num"
+        keys[key] = kind if keys.get(key) in (None, kind) else "string"
+    return keys
+
+
+def parse_kafka_configdef(text):
+    """{key: type} from Kafka's broker config documentation: "bool" for
+    boolean, "num" for int, long, short and double, else "string"."""
+    kinds = {"boolean": "bool", "int": "num", "long": "num", "short": "num", "double": "num"}
+    keys = {}
+    for block in text.split("<li>")[1:]:
+        name = re.search(r'id="brokerconfigs_([^"]+)"', block)
+        if not name:
+            continue
+        kind = re.search(r"<th>Type:</th><td>([^<]*)</td>", block)
+        keys[name.group(1)] = kinds.get(kind.group(1).strip() if kind else "", "string")
+    return keys
+
+
+FORMATS = {"ini-example": parse_ini_example, "pg-describe": parse_pg_describe, "cuttlefish": parse_cuttlefish,
+           "kafka-configdef": parse_kafka_configdef}
+DEPTH = {"pg-describe": 1, "cuttlefish": 1, "kafka-configdef": 1}
 
 
 def main(argv):

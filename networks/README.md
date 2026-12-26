@@ -47,7 +47,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | Setting | Required | Meaning |
 |---|---|---|
 | `name` | yes | VM name in Proxmox, and the host name. Unique within this network; other networks may use the same name. Across networks a host is identified as `<network>.<host>`, such as `lab.router`, which is also its name in the Ansible inventory. |
-| `type` | yes | Which kind of VM: `webserver`, `postgres`, `gitea`, `garage`, `router`, `proxy`, `ldap`, `nats`, `openbao`, `monitoring`, `workstation`, `gitea_runner` or `transit_gateway` (only on a `transit` network, and its only host). |
+| `type` | yes | Which kind of VM: `webserver`, `postgres`, `gitea`, `garage`, `router`, `proxy`, `ldap`, `nats`, `openbao`, `monitoring`, `workstation`, `gitea_runner`, `k3s_server`, `k3s_agent`, `jupyter`, `spark_master`, `spark_worker`, `spark_driver`, `rabbitmq`, `kafka` or `transit_gateway` (only on a `transit` network, and its only host). |
 | `vm_id` | yes | Proxmox VM ID. Unique across all networks, and not a template's or a scratch ID (`template_build_vm_id` and `template_check_vm_id` in the settings, 998 and 999). An existing VM with this ID must have this name. |
 | `template` | no | The [NixOS template](#templates) a new VM is cloned from, and the release it should run. Defaults to its network's `template`, else `default` in `site/templates.yaml`. |
 | `skip_release_check` | no | `true` lets a move to another template skip a NixOS release (26.05 to 27.05). See [Templates](#templates). Defaults to `false`. |
@@ -63,7 +63,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `aliases` | no | More names for a host on a home network, each `<alias>.home.arpa`, such as `[git]` for a gitea host. A home host is `<name>.home.arpa` in any case. Each name goes in its TLS and SSH host certificates; add a DNS record for each on your home router, which the deploy lists. Names and aliases are unique across home networks, and can't be a network's name (whose domain is `<network>.home.arpa`) or `nixlab` (the web UI's). A new or changed name needs the network's OpenBao deployed first, which signs home's intermediate for exactly these names. Only on home networks. |
 | `cores` | no | CPU cores, 1 to 64 and no more than the Proxmox node has. Not set: the VM keeps what it has; a new VM gets its template's (`cores` in `site/templates.yaml`, else the settings', 2). |
 | `memory_mb` | no | Memory in MB, 512 to 262144. Not set: the VM keeps what it has; a new VM gets its template's (`memory_mb` in `site/templates.yaml`, else the settings', 4096). |
-| `data_disk` | postgres, gitea, garage, nats, openbao, monitoring; optional for gitea_runner | `size_gb` and `storage`. It can grow but never shrink. |
+| `data_disk` | postgres, gitea, garage, nats, openbao, monitoring, k3s_server, k3s_agent, jupyter, spark_worker, rabbitmq, kafka; optional for gitea_runner | `size_gb` and `storage`. It can grow but never shrink. |
 | `expose` | no, isolated networks only | Ports forwarded to this host from its router's WAN address. Each entry has `port` (on the host), and optionally `wan_port` (on the router, defaults to `port`), `proto` (`tcp` or `udp`, defaults to `tcp`), `name` (needed when a host has more than one) and `from`, the only sources that may use it: host IDs on the upstream (`home.ws`), addresses and subnets. Without `from`, anyone that reaches the router's WAN address may. Redeploy the router after changing these. See [Limiting a port forward](#limiting-a-port-forward). |
 | `proxy` | no | Web services on this host for the network's `proxy` host to serve over HTTPS. Each entry has `name`, one DNS label, served as `<name>.<domain>`, and `port`, the port on this host. `external: true` also publishes it through the router's TCP 443 and 80 (isolated networks only; off by default). Needs a host of type `proxy` on the same network. See [roles/proxy](../roles/proxy/README.md). |
 | `settings` | no | Settings for this host type. The defaults are in the host type's role, and [schema/](schema/) lists each type's settings with their types. The application's own configuration, such as gitea's `app.ini`, goes in its [application settings](#application-settings) instead. |
@@ -190,7 +190,7 @@ hosts:
 
 - The router accepts exactly that: from the host's address, to the upstream host's address and port, out of its WAN card. Everything else to private networks is still dropped. These **upstream rules** come before the drops.
 - The router masquerades the connection, so the upstream host sees it from the router's `wan_ip`, not the host's address. Postgres on a reached host lets that address in.
-- The router's DNS server also answers for each reached host's full names (`gitea.home.arpa`, and `git.home.arpa` for an alias), and no other upstream names.
+- The router's DNS server also answers for each reached host's full names (`gitea.home.arpa`, and `git.home.arpa` for an alias), and no other upstream names. When the reached host is the upstream's proxy, it also answers for that proxy's route names, so its services can be used by name.
 - The router holds the upstream host's address. When it changes, redeploy the routers that reach it: deploying the reached host lists them.
 
 Validation refuses a host on another network (isolated networks don't reach each other, except across a [transit gateway](#transit-networks)), an unknown host, a router, an `openbao` host (an isolated network gets what it needs from OpenBao at deploy time), `reach:` on a router, and a host ID on a home network, whose hosts reach each other already. It warns when the port isn't one the host is known to listen on (SSH, its type's port settings, its `proxy:` and `expose:` entries, and 443 and 80 for a gitea serving HTTPS), and when the router's `blocked_networks` doesn't cover the address, so the entry changes nothing.
@@ -291,7 +291,7 @@ A table holds its propagated routes and its static routes. A static route replac
 
 - Validation accepts it only when the tables route both ways: lab's table to `shared.postgres`, and shared's table back to `web`. Otherwise the error names the table and what it's missing, or the blackhole in the way.
 - Both routers get a rule for it: out of `ens21` on lab's, in from `ens21` on shared's. Nothing is NATed, so `shared.postgres` sees `web`'s own address, and its `allowed_networks` lets that `/32` in by default.
-- lab's router answers DNS for `postgres.shared.home.arpa`.
+- lab's router answers DNS for `postgres.shared.home.arpa`. When the reached host is shared's proxy, it also answers for the proxy's external route names: internal routes take only their own network, so they're left out ([docs/plans/NEW-ROLES-DEVELOPMENT.md](../docs/plans/NEW-ROLES-DEVELOPMENT.md), F7).
 - Change one, and redeploy both routers: a deploy names them.
 - Routers, `openbao` hosts and the gateway can't be targets.
 
@@ -339,7 +339,69 @@ Declare each one with `uses:`, or add it to `uses_ignore` when it isn't real:
 
 `uses_ignore: all` ignores everything detected for the host, for one whose settings are mostly addresses that don't matter. An entry for a pair with nothing left to find is reported, so it can be removed. A host can't both use and ignore the same host.
 
-Other settings already say what some hosts use, so these need no `uses:` entries. Every host uses its router, and the network's OpenBao for secrets and certificates. A `gitea_runner` uses its gitea and the proxy its jobs clone through. A proxy uses each route's host, and monitoring uses its scrape targets. Together with `uses:`, these are the network's relationships (`host_relations`). Deploys follow them: within a network, a host waits for the hosts it depends on. The diagrams draw `uses:` edges and list them under Dependencies. `destroy-host` lists the hosts that use the one it deletes.
+Other settings already say what some hosts use, so these need no `uses:` entries. Every host uses its router, and the network's OpenBao for secrets and certificates. A `gitea_runner` uses its gitea and the proxy its jobs clone through. A host that joins a cluster (`settings.join`) or attaches to one (`settings.cluster`) uses the cluster's first node, which is deployed before it. A cluster is always on one network ([docs/plans/NEW-ROLES-DEVELOPMENT.md](../docs/plans/NEW-ROLES-DEVELOPMENT.md), F1). A proxy uses each route's host, and monitoring uses its scrape targets. Together with `uses:`, these are the network's relationships (`host_relations`). Deploys follow them: within a network, a host waits for the hosts it depends on. The diagrams draw `uses:` edges and list them under Dependencies. `destroy-host` lists the hosts that use the one it deletes.
+
+## Clusters
+
+Some types run as a cluster of hosts ([docs/plans/NEW-ROLES-DEVELOPMENT.md](../docs/plans/NEW-ROLES-DEVELOPMENT.md), F1). A cluster is named by its **first node**. Hosts of the same type join it with `settings.join`, and hosts of a member type attach to it with `settings.cluster`, both naming the first node by its bare name:
+
+```yaml
+# networks/lab.yaml
+  - name: k3s-1                 # the first node: a k3s cluster
+    type: k3s_server
+    vm_id: 130
+    ip: 10.1.0.30
+    data_disk: {size_gb: 100, storage: local-lvm}
+  - name: k3s-a1                # attaches to it
+    type: k3s_agent
+    vm_id: 131
+    ip: 10.1.0.31
+    data_disk: {size_gb: 200, storage: local-lvm}
+    settings:
+      cluster: k3s-1
+```
+
+| Type | First node | Joins (`join:`) | Attaches (`cluster:`) |
+|---|---|---|---|
+| k3s | `k3s_server` | `k3s_server` | `k3s_agent` |
+| Spark | `spark_master` | | `spark_worker`, `spark_driver` |
+
+A Spark cluster's first node is its master; workers and driver hosts attach to it:
+
+```yaml
+# networks/lab.yaml
+  - name: spark                 # the master: sets the cluster's version and ports
+    type: spark_master
+    vm_id: 140
+    ip: 10.1.0.40
+    settings:
+      version: "4.0"
+    proxy:
+      - {name: spark, port: 8080}   # the master's UI; worker and application UIs through it
+  - name: spark-w1              # runs executors
+    type: spark_worker
+    vm_id: 141
+    ip: 10.1.0.41
+    data_disk: {size_gb: 200, storage: local-lvm}
+    settings: {cluster: spark, cores: 8, memory: 28g}
+  - name: batch                 # runs pyspark and spark-submit, 8 applications at once
+    type: spark_driver
+    vm_id: 142
+    ip: 10.1.0.42
+    settings: {cluster: spark, max_apps: 8}
+```
+
+With more than one driver (a `driver:` block on the master counts), give each a share of the cores, or the first application takes them all: `spark.deploy.defaultCores` in the master's [application settings](#application-settings), or `spark.cores.max` in each driver's. See [roles/spark_master](../roles/spark_master/README.md).
+
+Every cluster's nodes:
+
+- are on one network: `join:` and `cluster:` name a host there, never `<network>.<host>`. Hosts on other networks use a cluster's services through `reach:` like any other host;
+- name the first node itself, not a host that joins it;
+- share the first node's zone and template release (a Spark driver with Spark Connect may sit in the DMZ instead);
+- take cluster-wide settings from the first node alone (for k3s, `cluster_cidr` and `service_cidr`; for Spark, `manager` and `version`);
+- are deployed after the first node (each has an edge to it), and, where their type says so, one at a time (k3s servers), and read its secrets where their type needs them ([secrets/README.md](../secrets/README.md#secrets-another-host-reads)).
+
+A cluster whose members vote in a quorum warns about an even number of voters; for k3s, two servers are refused, since either failing stops both.
 
 ## Application settings
 
@@ -450,6 +512,7 @@ Checked in the files, by [plugins/filter/network_config.py](../plugins/filter/ne
 - VM IDs, addresses (including routers' `wan_ip`) and bridges are unique across all networks. No host has a template's VM ID or VM name, or a scratch ID.
 - `template:` on a network or a host names a template in `site/templates.yaml`. Templates don't share a VM ID or name, or sit on a scratch ID (checked with the settings).
 - Subnets don't overlap.
+- [Clusters](#clusters): `join:` and `cluster:` name a first node of the right type on the same network; every node shares its zone and release; cluster-wide settings are only on the first node; k3s's pod and service ranges overlap no network's subnets, nor each other, and something in the cluster runs pods.
 - [Application settings](#application-settings): each file's network and host exist and its type takes them; the file's shape; no key the role sets, no secret-looking key, no value that reads a secret.
 - No `settings:` that moved to application settings (gitea's `migrations_*`).
 - A [transit network](#transit-networks): exactly one host, a `transit_gateway` (and that type nowhere else); its attachments are isolated networks, each attached once, to one gateway at most, with a unique VLAN from 2 to 4094 and a `/30` link inside `cidr` that overlaps no other; each names an existing table, and propagates only a DMZ it has; propagations name attachments; static routes stay inside an attached network's subnets and give either `attachment` or `blackhole: true`; no table has two routes to one prefix. A `reach:` or `uses:` across it is accepted only when the tables route both ways, and never to a router, an `openbao` host or the gateway.
@@ -464,6 +527,7 @@ Reported as warnings, which don't stop a deploy:
 - A relationship detected but not declared, and a `uses_ignore` entry with nothing left to ignore ([Dependencies](#dependencies)).
 - Application settings keys their application's catalogue doesn't know, or of the wrong kind.
 - A template in `site/templates.yaml` that no host uses.
+- A cluster with an even number of voting nodes; a k3s API forwarded without `from:`; a k3s node with less than 2048 MB of memory.
 - A transit network's route table that no attachment is associated with.
 - In the web UI's checks, before a save: each host whose template the change moves.
 

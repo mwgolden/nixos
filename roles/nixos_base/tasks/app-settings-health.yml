@@ -9,7 +9,9 @@
 # the VM does too; the next deploy puts it back once the value is fixed.
 #
 # Included by switch.yml, on the VM with become: true, after the switch.
-# Needs nixos_base_app_settings_change from app-settings.yml.
+# Needs nixos_base_app_settings_change from app-settings.yml. With
+# nixos_base_switch_failed, the switch itself failed (a unit that didn't
+# start): that is a failed check, and it rolls back without waiting.
 
 - name: Check the service, rolling back if it fails
   vars:
@@ -19,6 +21,11 @@
     nixos_base_app_settings_tcp_wait: >-
       {{ (nixos_base_app_settings_health_retries | int + 1) * (nixos_base_app_settings_health_delay | int) + 1 }}
   block:
+    - name: Note the switch failed with the new settings
+      ansible.builtin.fail:
+        msg: "The switch failed with the new application settings: {{ nixos_base_switch_error | default('') }}"
+      when: nixos_base_switch_failed | default(false) | bool
+
     - name: Wait for the service to pass its health check
       ansible.builtin.uri:
         url: "{{ nixos_base_app_settings_health }}"
@@ -94,7 +101,8 @@
     - name: Report the rollback
       ansible.builtin.fail:
         msg: >-
-          {{ vm.id | default(inventory_hostname) }} didn't pass its health check
+          {{ vm.id | default(inventory_hostname) }} {{ 'failed to start its services'
+          if nixos_base_switch_failed | default(false) | bool else "didn't pass its health check" }}
           ({{ nixos_base_app_settings_health }}) with these application settings:
           {{ nixos_base_app_settings_change.lines | join('; ') }}.
           Rolled back to the previous NixOS generation, with the settings it had{{

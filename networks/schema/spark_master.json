@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/host-settings/spark_master",
+  "title": "settings: of a spark_master host",
+  "description": "A Spark cluster's master: hands out the workers' executors to applications. It sets what the whole cluster runs; workers and drivers attach to it with cluster:. Defaults are in roles/spark_master/defaults/main.yml.",
+  "type": "object",
+  "properties": {
+    "manager": {
+      "type": "string",
+      "description": "Who hands out executors, for the whole cluster. Only Spark's own standalone manager for now.",
+      "enum": [
+        "standalone"
+      ],
+      "default": "standalone",
+      "x-advanced": true
+    },
+    "version": {
+      "type": "string",
+      "description": "The Spark version the whole cluster runs, from the template's nixpkgs. Workers and drivers follow it.",
+      "enum": [
+        "4.0",
+        "3.5"
+      ],
+      "default": "4.0"
+    },
+    "port": {
+      "type": "integer",
+      "description": "Port the master takes workers and applications on. Opened to the cluster's workers and drivers only.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 7077,
+      "x-advanced": true
+    },
+    "ui_port": {
+      "type": "integer",
+      "description": "The master's web UI. A proxy: route to it makes the UI's links to workers and applications go through the master.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 8080
+    },
+    "executor_port": {
+      "type": "integer",
+      "description": "The first port executors listen on for blocks, for the whole cluster: each executor at once on a worker takes the next one, up to the worker's max_executors. Opened to the cluster's hosts only.",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 7079,
+      "x-advanced": true
+    },
+    "shuffle_service": {
+      "type": "object",
+      "description": "Spark's external shuffle service on every worker, which keeps shuffle files served after an executor ends (for dynamic allocation), for the whole cluster. Off unless enabled.",
+      "x-advanced": true,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Run the shuffle service on the workers, and have applications use it.",
+          "default": false
+        },
+        "port": {
+          "type": "integer",
+          "description": "Port the shuffle service listens on. Opened to the cluster's hosts only.",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 7337
+        }
+      }
+    },
+    "s3": {
+      "type": "object",
+      "description": "S3 storage for the whole cluster, through Hadoop's S3A (s3a://<bucket>/...). host: a host that offers s3, such as a garage (a bare name, or <network>.<host>), or endpoint: any S3 URL. The access key is put in this host's secrets by hand (S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY); workers and drivers read it.",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "A host that offers s3, by its name, or <network>.<host> on another network. Its endpoint, port and TLS come from its contract."
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "Instead of host: an S3 endpoint URL, such as https://s3.example.com."
+        },
+        "bucket": {
+          "type": "string",
+          "description": "The bucket the cluster uses; s3a://<bucket>/ in jobs. Make it, and allow the key on it, by hand."
+        },
+        "region": {
+          "type": "string",
+          "description": "The S3 region. Not set: the host's own (a garage's s3_region), else us-east-1."
+        },
+        "path_style": {
+          "type": "boolean",
+          "description": "Path-style requests (endpoint/bucket/key), as Garage and most self-hosted S3 servers need.",
+          "default": true
+        }
+      }
+    },
+    "driver": {
+      "type": "object",
+      "description": "Run applications on the master itself too, as a driver host does: pyspark and spark-submit, with these ports. Leave it out for a master that only manages.",
+      "properties": {
+        "driver_port": {
+          "type": "integer",
+          "description": "The first port drivers listen on for their executors; each application at once takes the next one. Opened to the cluster's workers only.",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 7100,
+          "x-advanced": true
+        },
+        "block_manager_port": {
+          "type": "integer",
+          "description": "The first port drivers' block managers listen on, one per application at once. Opened to the cluster's workers only.",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 7200,
+          "x-advanced": true
+        },
+        "ui_port": {
+          "type": "integer",
+          "description": "The first application's web UI; each application at once takes the next port.",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 4040,
+          "x-advanced": true
+        },
+        "max_apps": {
+          "type": "integer",
+          "description": "How many applications may run here at once. Each takes one port of each range, so this many are opened.",
+          "minimum": 1,
+          "maximum": 64,
+          "default": 4
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

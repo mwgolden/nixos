@@ -1,0 +1,584 @@
+# Installs and switches to the Kafka host's NixOS configuration, then sets
+# up its users and ACLs and checks it, on the VM. Runs with become: true,
+# from roles/host_deploy.
+
+- name: Install the shared NixOS configuration
+  ansible.builtin.include_role:
+    name: nixos_base
+  vars:
+    nixos_base_hostname: "{{ vm.name }}"
+    nixos_base_data_disk_serial: kafka-data
+
+- name: Require a certificate for TLS
+  ansible.builtin.assert:
+    that:
+      - nixos_base_tls_cert | default(false) | bool
+    fail_msg: >-
+      The network has an OpenBao PKI, so Kafka's listeners are SASL_SSL with
+      {{ vm.name }}'s certificate, but the host has none (see the certificate
+      steps above). Deploy again once the network's OpenBao answers.
+    quiet: true
+  when: kafka.tls
+
+- name: Create the folder for Kafka's files
+  ansible.builtin.file:
+    path: "{{ kafka_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Look for the secrets from an earlier deploy
+  ansible.builtin.stat:
+    path: "{{ kafka_secrets_file }}"
+  register: kafka_secrets_before
+
+# Loaded by systemd as a credential: the server reads admin_password through
+# its file config provider, and the first start's format all three.
+- name: Install the server's secrets
+  ansible.builtin.copy:
+    dest: "{{ kafka_secrets_file }}"
+    content: |
+      admin_password={{ kafka_admin_password }}
+      app_user={{ kafka_user }}
+      app_password={{ kafka_password }}
+    owner: root
+    group: root
+    mode: "0600"
+  register: kafka_secrets_installed
+  no_log: true
+
+- name: Install the client configurations
+  ansible.builtin.copy:
+    dest: "{{ item.path }}"
+    content: |
+      security.protocol={{ kafka.protocol }}
+      sasl.mechanism={{ item.mechanism | default('SCRAM-SHA-512') }}
+      sasl.jaas.config=org.apache.kafka.common.security.{{ 'plain.PlainLoginModule' if item.mechanism | default('') == 'PLAIN' else 'scram.ScramLoginModule' }} required username="{{ item.user }}" password="{{ item.password }}";
+      {% if kafka.tls %}
+      ssl.truststore.type=PEM
+      ssl.truststore.location=/etc/nixos/nixlab-root.crt
+      {% endif %}
+    owner: root
+    group: root
+    mode: "0600"
+  loop:
+    - {path: "{{ kafka_admin_config }}", user: admin, password: "{{ kafka_admin_password }}"}
+    - {path: "{{ kafka_app_config }}", user: "{{ kafka_user }}", password: "{{ kafka_password }}"}
+    # For --bootstrap-controller: CONTROLLER takes PLAIN (kafka.nix).
+    - {path: "{{ kafka_controller_config }}", user: admin, password: "{{ kafka_admin_password }}", mechanism: PLAIN}
+  loop_control:
+    label: "{{ item.path }}"
+  no_log: true
+
+# Static voters (decision 2): a running cluster's controllers can't change
+# by configuration alone, as each node's quorum state names them. Before
+# anything changes, compare the voters this node runs with now against the
+# file's, unless -e force=true (the README's reformat steps).
+- name: Look for the voters this node runs with
+  ansible.builtin.shell:
+    cmd: >-
+      f=$(systemctl cat apache-kafka 2>/dev/null | grep -o '/nix/store/[^ ]*server.properties' | head -1);
+      [ -n "$f" ] && [ -f /var/lib/kafka/logs/meta.properties ] && sed -n 's/^controller.quorum.voters *= *//p' "$f" || true
+  register: kafka_voters_before
+  changed_when: false
+
+- name: Refuse to change a running cluster's controllers
+  ansible.builtin.assert:
+    that:
+      - kafka_voters_before.stdout | trim == '' or kafka_voters_before.stdout | trim == kafka.voters | join(',')
+    fail_msg: >-
+      {{ vm.name }} runs with the controllers {{ kafka_voters_before.stdout | trim }}, and the network file
+      now gives {{ kafka.voters | join(',') }}. Kafka's static voters can't change on a running cluster: its
+      controllers keep the old set in their quorum state, and a node told another one may form a second
+      quorum. roles/kafka/README.md ("Changing the controllers") has the steps; run again with
+      -e force=true once the controllers' metadata is to be reformatted.
+    quiet: true
+  when: not (force | default(false) | bool)
+
+# One client configuration per declared user (3.1), for the deploy's check
+# of their logins; users the file doesn't list lose theirs.
+- name: Create the folder for the users' client configurations
+  ansible.builtin.file:
+    path: "{{ kafka_users_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the users' client configurations
+  ansible.builtin.copy:
+    dest: "{{ kafka_users_dir }}/{{ item.key }}.properties"
+    content: |
+      security.protocol={{ kafka.protocol }}
+      sasl.mechanism=SCRAM-SHA-512
+      sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="{{ item.key }}" password="{{ item.value }}";
+      {% if kafka.tls %}
+      ssl.truststore.type=PEM
+      ssl.truststore.location=/etc/nixos/nixlab-root.crt
+      {% endif %}
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ kafka_user_passwords | default({}) | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  no_log: true
+
+- name: Find users' client configurations the file doesn't give
+  ansible.builtin.find:
+    paths: "{{ kafka_users_dir }}"
+    patterns: "*.properties"
+  register: kafka_users_files
+
+- name: Remove them
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ kafka_users_files.files | map(attribute='path') | map('basename') | map('regex_replace', '\\.properties$', '')
+       | reject('in', kafka.users) | map('regex_replace', '^', kafka_users_dir ~ '/') | map('regex_replace', '$', '.properties')
+       | list }}
+
+- name: Install the Kafka configuration
+  ansible.builtin.template:
+    src: kafka.nix.j2
+    dest: /etc/nixos/kafka.nix
+    mode: "0644"
+
+- name: Install the ports only the cluster's nodes may use
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: source-firewall
+  vars:
+    nixos_base_source_firewall: "{{ kafka.firewall }}"
+
+- name: Install the Kafka host's NixOS configuration
+  ansible.builtin.copy:
+    src: configuration.nix
+    dest: /etc/nixos/configuration.nix
+    mode: "0644"
+
+- name: Switch to the configuration
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: switch
+  vars:
+    # Rolls back a deploy whose application settings stop the broker: Kafka
+    # checks its configuration before it opens a listener.
+    nixos_base_app_settings_health: "{{ kafka.health.split('://')[0] }}://{{ kafka.health.split('://')[1] }}"
+
+# New secrets don't change the unit, so the switch leaves the server on the
+# old admin password.
+- name: Restart Kafka for its new secrets
+  ansible.builtin.systemd_service:
+    name: apache-kafka
+    state: restarted
+  when: kafka_secrets_installed.changed and kafka_secrets_before.stat.exists
+
+# A cluster's quorum needs most of its controllers (static voters,
+# decision 2), and its brokers wait for it. In a new cluster the first
+# nodes' deploys come before the others exist, so the checks that need a
+# quorum wait until most controllers answer, and the message check until
+# every broker the file lists has registered; a node too early says so,
+# and a later node's deploy runs them.
+- name: Wait for this node's controller
+  ansible.builtin.wait_for:
+    host: "{{ kafka.address }}"
+    port: "{{ kafka_settings.controller_port }}"
+    timeout: 120
+  when: "'controller' in kafka.roles"
+
+- name: Count the cluster's controllers that answer
+  ansible.builtin.shell:
+    cmd: >-
+      n=0; for a in {{ kafka.voter_addresses | join(' ') }}; do
+      timeout 5 bash -c "exec 3<>/dev/tcp/${a%:*}/${a#*:}" 2>/dev/null && n=$((n+1)); done; echo $n
+    executable: /run/current-system/sw/bin/bash
+  register: kafka_controllers_up
+  changed_when: false
+
+- name: Note whether the quorum can form
+  ansible.builtin.set_fact:
+    kafka_quorum_possible: "{{ kafka_controllers_up.stdout | int * 2 > kafka.voter_addresses | length }}"
+
+- name: Say the quorum waits for more controllers
+  ansible.builtin.debug:
+    msg: >-
+      {{ kafka_controllers_up.stdout | int }} of the cluster's {{ kafka.voter_addresses | length }}
+      controllers answer, and its quorum needs more than half: the checks that need it run with
+      the next node's deploy. A node added to a running cluster needs the others deployed
+      too, so their firewalls let it in: deploy-network does both.
+  when: not kafka_quorum_possible
+
+- name: Check the cluster
+  when: kafka_quorum_possible
+  block:
+    - name: Wait for the broker to take the admin's logins
+      ansible.builtin.command:
+        argv: [kafka-broker-api-versions.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}"]
+      register: kafka_admin_login
+      until: kafka_admin_login.rc == 0
+      retries: 24
+      delay: 5
+      changed_when: false
+      failed_when: false
+      when: "'broker' in kafka.roles"
+
+    - name: Require the admin's login
+      ansible.builtin.assert:
+        that:
+          - kafka_admin_login.rc == 0
+        fail_msg: >-
+          Kafka on {{ vm.name }} didn't take the admin's login at {{ kafka_bootstrap }} in two minutes
+          (journalctl -u apache-kafka on the VM). If KAFKA_ADMIN_PASSWORD was changed in the
+          secrets after the first deploy, the cluster still has the old one: Kafka keeps its
+          SCRAM credentials in its metadata.
+        quiet: true
+      when: "'broker' in kafka.roles"
+
+    # The app user's SCRAM credentials were made by the first start's format;
+    # a password changed in the secrets since is set here.
+    - name: Check the app user's login
+      ansible.builtin.command:
+        argv: [kafka-broker-api-versions.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_app_config }}"]
+      register: kafka_app_login
+      changed_when: false
+      failed_when: false
+      when: "'broker' in kafka.roles"
+
+    - name: Set the app user's password
+      ansible.builtin.command:
+        argv: [kafka-configs.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+               --alter, --entity-type, users, --entity-name, "{{ kafka_user }}",
+               --add-config, "SCRAM-SHA-512=[iterations=8192,password={{ kafka_password }}]"]
+      when: "'broker' in kafka.roles and kafka_app_login.rc != 0"
+      no_log: true
+
+    # Users and ACLs go through a broker (CLIENT).
+    - name: Apply the cluster's users and ACLs
+      when: "'broker' in kafka.roles"
+      block:
+        # Declared users (3.1): SCRAM credentials for each, set where its login
+        # fails (a new user, or a new password), and every other user but
+        # admin and the app user removed. The role owns them, as it owns
+        # RabbitMQ's.
+        - name: Check the declared users' logins
+          ansible.builtin.command:
+            argv: [kafka-broker-api-versions.sh, --bootstrap-server, "{{ kafka_bootstrap }}",
+                   --command-config, "{{ kafka_users_dir }}/{{ item }}.properties"]
+          loop: "{{ kafka.users }}"
+          register: kafka_users_login
+          changed_when: false
+          failed_when: false
+
+        - name: Set the declared users' passwords
+          ansible.builtin.command:
+            argv: [kafka-configs.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+                   --alter, --entity-type, users, --entity-name, "{{ item.item }}",
+                   --add-config, "SCRAM-SHA-512=[iterations=8192,password={{ kafka_user_passwords[item.item] }}]"]
+          loop: "{{ kafka_users_login.results | rejectattr('rc', 'equalto', 0) | list }}"
+          loop_control:
+            label: "{{ item.item }}"
+          no_log: true
+
+        - name: List the cluster's SCRAM users
+          ansible.builtin.command:
+            argv: [kafka-configs.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+                   --describe, --entity-type, users]
+          register: kafka_scram_users
+          changed_when: false
+
+        - name: Note the users the network file doesn't give it
+          ansible.builtin.set_fact:
+            kafka_users_extra: >-
+              {{ kafka_scram_users.stdout | regex_findall("user-principal '([^']+)'") | unique
+                 | difference(kafka.users + ['admin', kafka_user]) }}
+
+        - name: Remove the users the network file doesn't give it
+          ansible.builtin.command:
+            argv: [kafka-configs.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+                   --alter, --entity-type, users, --entity-name, "{{ item }}", --delete-config, SCRAM-SHA-512]
+          loop: "{{ kafka_users_extra }}"
+
+        - name: Say which users were removed
+          ansible.builtin.debug:
+            msg: >-
+              Removed {{ kafka_users_extra | join(', ') }} from {{ vm.name }}'s cluster: the network file
+              doesn't list {{ 'it' if kafka_users_extra | length == 1 else 'them' }}. Add a user to
+              settings.users to keep it.
+          when: kafka_users_extra | length > 0
+
+        # ACLs: the file's, and the app user's (everything until acls is set,
+        # then only the deploy's own check). Any other ACL goes.
+        - name: List the cluster's ACLs
+          ansible.builtin.command:
+            argv: [kafka-acls.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}", --list]
+          register: kafka_acls_now
+          changed_when: false
+
+        - name: Work out the ACLs to add and remove
+          ansible.builtin.set_fact:
+            kafka_acl_changes: >-
+              {{ kafka_acls_now.stdout | kafka_acls_listed
+                 | kafka_acl_changes(kafka.acls | kafka_acls_wanted(kafka_user, kafka.acls_set)) }}
+
+        - name: Add the ACLs the network file gives
+          ansible.builtin.command:
+            argv: "{{ ['kafka-acls.sh', '--bootstrap-server', kafka_bootstrap, '--command-config', kafka_admin_config] + (item | kafka_acl_argv('add')) }}"
+          loop: "{{ kafka_acl_changes.add }}"
+          loop_control:
+            label: "{{ item.principal }} {{ item.operation }} {{ item.resource }} {{ item.name }} {{ item.pattern }}"
+
+        - name: Remove the ACLs it doesn't
+          ansible.builtin.command:
+            argv: "{{ ['kafka-acls.sh', '--bootstrap-server', kafka_bootstrap, '--command-config', kafka_admin_config] + (item | kafka_acl_argv('remove')) }}"
+          loop: "{{ kafka_acl_changes.remove }}"
+          loop_control:
+            label: "{{ item.principal }} {{ item.operation }} {{ item.resource }} {{ item.name }} {{ item.pattern }}"
+
+        - name: Say which ACLs were removed
+          ansible.builtin.debug:
+            msg: >-
+              Removed these ACLs from {{ vm.name }}'s cluster, which the network file doesn't give:
+              {% for a in kafka_acl_changes.remove %}{{ a.principal }} {{ a.operation }} on {{ a.resource | lower }}
+              {{ a.name }}{{ ' (prefixed)' if a.pattern == 'PREFIXED' else '' }}{{ '; ' if not loop.last else '' }}{% endfor %}.
+          when: kafka_acl_changes.remove | length > 0
+
+    # Declared topics (3.2): made when missing, given more partitions, and
+    # their configs set. Never deleted, and never fewer partitions or
+    # other replicas: those, and topics the file doesn't list, are warned
+    # about.
+    - name: Apply the cluster's topics
+      when: "'broker' in kafka.roles"
+      block:
+        - name: Describe the topics
+          ansible.builtin.command:
+            argv: [kafka-topics.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+                   --describe]
+          register: kafka_topics_now
+          changed_when: false
+
+        - name: Plan the topics' changes
+          ansible.builtin.set_fact:
+            kafka_topic_changes: "{{ kafka_topics_now.stdout | kafka_topic_state | kafka_topic_plan(kafka.topics) }}"
+
+        - name: Create the topics the file adds
+          ansible.builtin.command:
+            argv: "{{ ['kafka-topics.sh', '--bootstrap-server', kafka_bootstrap, '--command-config', kafka_admin_config]
+                      + (item | kafka_topic_create_argv) }}"
+          loop: "{{ kafka_topic_changes.create }}"
+          loop_control:
+            label: "{{ item.name }}"
+
+        - name: Give topics their partitions
+          ansible.builtin.command:
+            argv: [kafka-topics.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+                   --alter, --topic, "{{ item.name }}", --partitions, "{{ item.partitions }}"]
+          loop: "{{ kafka_topic_changes.grow }}"
+          loop_control:
+            label: "{{ item.name }} to {{ item.partitions }}"
+
+        - name: Set the topics' configs
+          ansible.builtin.command:
+            argv: "{{ ['kafka-configs.sh', '--bootstrap-server', kafka_bootstrap, '--command-config', kafka_admin_config]
+                      + (item | kafka_topic_config_argv) }}"
+          loop: "{{ kafka_topic_changes.configure }}"
+          loop_control:
+            label: "{{ item.name }}: {{ item.config.keys() | join(', ') }}"
+
+        - name: Warn about topics the network file doesn't list
+          ansible.builtin.debug:
+            msg: >-
+              Warning (the deploy goes ahead): topic {{ item }} is in {{ vm.name }}'s cluster but not in the
+              network file. It is left alone: add it to settings.topics, or delete it with kafka-topics.sh --delete.
+          loop: "{{ kafka_topic_changes.extra }}"
+
+        - name: Warn about topics with more partitions than the file gives
+          ansible.builtin.debug:
+            msg: >-
+              Warning (the deploy goes ahead): topic {{ item.name }} has {{ item.have }} partitions and the file
+              gives {{ item.want }}. Kafka can't lower them, so it keeps its own.
+          loop: "{{ kafka_topic_changes.shrink }}"
+          loop_control:
+            label: "{{ item.name }}"
+
+        - name: Warn about topics with another replication factor
+          ansible.builtin.debug:
+            msg: >-
+              Warning (the deploy goes ahead): topic {{ item.name }} has {{ item.have }} replicas and the file gives
+              {{ item.want }}. The deploy doesn't change a replication factor (kafka-reassign-partitions does).
+          loop: "{{ kafka_topic_changes.replicas }}"
+          loop_control:
+            label: "{{ item.name }}"
+
+    - name: Check the controller quorum has a leader
+      ansible.builtin.command:
+        argv: [kafka-metadata-quorum.sh, --bootstrap-controller, "{{ kafka.voters[0].split('@')[1] }}",
+               --command-config, "{{ kafka_controller_config }}", describe, --status]
+      register: kafka_quorum
+      until: kafka_quorum.rc == 0 and kafka_quorum.stdout is search('LeaderId:[ \t]+[0-9]+')
+      retries: 12
+      delay: 5
+      changed_when: false
+
+    # Static voters (decision 2): the quorum has exactly the file's
+    # controllers.
+    - name: Note the quorum's voters
+      ansible.builtin.set_fact:
+        kafka_voter_ids: >-
+          {{ (kafka_quorum.stdout_lines | select('match', '^CurrentVoters:') | first | default(''))
+             | regex_findall('"id":\s*([0-9]+)') | map('int') | sort | list }}
+
+    - name: Check the quorum's voters are the file's controllers
+      ansible.builtin.assert:
+        that:
+          - kafka_voter_ids == (kafka.controller_ids | sort | list)
+        fail_msg: >-
+          The quorum's voters ({{ kafka_voter_ids | join(', ') }}) aren't the node IDs of the controllers in
+          the network file ({{ kafka.controller_ids | join(', ') }}). A running cluster's controllers can't
+          change without reformatting them (docs/plans/KAFKA.md, decision 2).
+        quiet: true
+
+    - name: List the brokers that have registered
+      ansible.builtin.command:
+        argv: [kafka-broker-api-versions.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}"]
+      register: kafka_registered
+      changed_when: false
+      when: "'broker' in kafka.roles"
+
+    - name: Note the registered brokers
+      ansible.builtin.set_fact:
+        kafka_registered_ids: "{{ kafka_registered.stdout | regex_findall('\\(id: ([0-9]+) ') | map('int') | unique | sort | list }}"
+      when: "'broker' in kafka.roles"
+
+    - name: Check the registered brokers are in the network file
+      ansible.builtin.assert:
+        that:
+          - kafka.node_id in kafka_registered_ids
+          - kafka_registered_ids | difference(kafka.broker_ids) | length == 0
+        fail_msg: >-
+          The cluster's registered brokers are {{ kafka_registered_ids | join(', ') }}; the network file's
+          are {{ kafka.broker_ids | join(', ') }}, this node {{ kafka.node_id }}. A broker that's no longer in the
+          file goes with destroy-host, which moves its partitions first.
+        quiet: true
+      when: "'broker' in kafka.roles"
+
+    - name: Say the message check waits for the other brokers
+      ansible.builtin.debug:
+        msg: >-
+          {{ kafka_registered_ids | length }} of the cluster's {{ kafka.broker_ids | length }} brokers have
+          registered; topics with its replication need them all, so the message check runs with the
+          last one's deploy.
+      when: "'broker' in kafka.roles and kafka_registered_ids | length < kafka.broker_ids | length"
+
+    # Each node consumes in its own group: a cluster's nodes may deploy at
+    # once, and in one group only one of them would get the partition.
+    # As the app user, with the tools' own client: a topic, a message out, the
+    # same message back. Kafka keeps the topic, with an hour's retention.
+    - name: Create the check's topic
+      ansible.builtin.command:
+        argv: [kafka-topics.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_app_config }}",
+               --create, --if-not-exists, --topic, nixlab-verify, --partitions, "1",
+               --replication-factor, "{{ [3, kafka.brokers] | min }}", --config, retention.ms=3600000]
+      changed_when: false
+      when: "'broker' in kafka.roles and kafka_registered_ids | length == kafka.broker_ids | length"
+
+    - name: Pick the check's message
+      ansible.builtin.set_fact:
+        kafka_check_message: "nixlab-verify {{ 2147483647 | random }} {{ 2147483647 | random }}"
+      when: "'broker' in kafka.roles and kafka_registered_ids | length == kafka.broker_ids | length"
+
+    - name: Produce the message as the app user
+      ansible.builtin.shell:
+        cmd: >-
+          echo "{{ kafka_check_message }}" |
+          kafka-console-producer.sh --bootstrap-server {{ kafka_bootstrap }} --producer.config {{ kafka_app_config }}
+          --topic nixlab-verify
+      changed_when: false
+      when: "'broker' in kafka.roles and kafka_registered_ids | length == kafka.broker_ids | length"
+
+    - name: Get the message back
+      ansible.builtin.command:
+        argv: [kafka-console-consumer.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --consumer.config, "{{ kafka_app_config }}",
+               --topic, nixlab-verify, --group, "nixlab-verify-{{ kafka.node_id }}", --from-beginning, --timeout-ms, "20000"]
+      register: kafka_consumed
+      changed_when: false
+      failed_when: kafka_check_message not in kafka_consumed.stdout
+      when: "'broker' in kafka.roles and kafka_registered_ids | length == kafka.broker_ids | length"
+
+    - name: Check a client without a login is refused
+      ansible.builtin.shell:
+        cmd: >-
+          printf 'security.protocol={{ 'SSL' if kafka.tls else 'PLAINTEXT' }}\n{{ 'ssl.truststore.type=PEM\\nssl.truststore.location=/etc/nixos/nixlab-root.crt\\n' if kafka.tls else '' }}' > /run/kafka-anonymous.properties;
+          timeout 60 kafka-broker-api-versions.sh --bootstrap-server {{ kafka_bootstrap }} --command-config /run/kafka-anonymous.properties;
+          rc=$?; rm -f /run/kafka-anonymous.properties; exit $rc
+      register: kafka_anonymous
+      changed_when: false
+      failed_when: kafka_anonymous.rc == 0
+      when: "'broker' in kafka.roles"
+
+# The JMX exporter starts with the JVM; Kafka's own metrics show once the
+# node is running.
+- name: Check the metrics answer
+  ansible.builtin.uri:
+    url: "http://{{ kafka.address }}:{{ kafka.prometheus.port }}/metrics"
+    return_content: true
+  register: kafka_metrics
+  until: kafka_metrics.status == 200 and 'kafka_server' in kafka_metrics.content
+  retries: 24
+  delay: 5
+  when: kafka.prometheus.enabled
+
+# A cluster's feature level stays at the old release's until it's raised
+# (decision 8): every node then needs the new release, and it can't be
+# lowered, so it is its own run, -e kafka_finalize_upgrade=true. Only
+# metadata.version is raised: kraft.version would move the quorum to
+# dynamic voters, which the role doesn't use. The controller refuses a
+# level a registered node doesn't support.
+- name: Read the cluster's metadata version
+  ansible.builtin.shell:
+    cmd: >-
+      kafka-features.sh --bootstrap-server {{ kafka_bootstrap }} --command-config {{ kafka_admin_config }} describe |
+      grep -P '^Feature: metadata\.version\t'
+  register: kafka_features
+  changed_when: false
+  failed_when: false
+  when: kafka_quorum_possible and 'broker' in kafka.roles
+
+- name: Note the metadata version, finalized and supported
+  ansible.builtin.set_fact:
+    kafka_metadata_finalized: "{{ kafka_features.stdout | regex_search('FinalizedVersionLevel: (\\S+)', '\\1') | first | default('') }}"
+    kafka_metadata_supported: "{{ kafka_features.stdout | regex_search('SupportedMaxVersion: (\\S+)', '\\1') | first | default('') }}"
+  when: kafka_quorum_possible and 'broker' in kafka.roles and kafka_features.rc == 0
+
+- name: Say the cluster can finalize its upgrade
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }}'s cluster runs metadata version {{ kafka_metadata_finalized }}, and this node supports
+      {{ kafka_metadata_supported }}. Once every node of the cluster runs this release, raise it with
+      -e kafka_finalize_upgrade=true; it can't be lowered again.
+  when:
+    - kafka_quorum_possible and 'broker' in kafka.roles and kafka_features.rc == 0
+    - kafka_metadata_finalized != kafka_metadata_supported
+    - not (kafka_finalize_upgrade | default(false) | bool)
+
+- name: Raise the cluster's metadata version
+  ansible.builtin.command:
+    argv: [kafka-features.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+           upgrade, --metadata, "{{ kafka_metadata_supported }}"]
+  register: kafka_finalized
+  when:
+    - kafka_quorum_possible and 'broker' in kafka.roles and kafka_features.rc == 0
+    - kafka_metadata_finalized != kafka_metadata_supported
+    - kafka_finalize_upgrade | default(false) | bool
+
+- name: Say what the finalization did
+  ansible.builtin.debug:
+    msg: >-
+      {{ ('Raised ' ~ vm.name ~ "'s cluster from metadata version " ~ kafka_metadata_finalized ~ ' to '
+          ~ kafka_metadata_supported ~ '.') if kafka_finalized is changed
+         else (vm.name ~ "'s cluster already runs metadata version " ~ kafka_metadata_finalized ~ ': nothing to raise.') }}
+  when:
+    - kafka_finalize_upgrade | default(false) | bool
+    - kafka_quorum_possible and 'broker' in kafka.roles and kafka_features.rc == 0
