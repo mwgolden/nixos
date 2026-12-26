@@ -2327,7 +2327,10 @@ class _Checker:
             if not isinstance(heap, str) or not KAFKA_HEAP_RE.match(heap):
                 self.error(where, f"settings.heap must be a size such as 512m or 1g, not {heap!r}.")
             if not settings.get("join"):
-                self.check_kafka_users(where, settings)
+                self.check_kafka_users(where, settings, sum(
+                    1 for o in hosts if o.get("type") == "kafka"
+                    and (o is host or _cluster_settings(o).get("join") == host.get("name"))
+                    and "broker" in (_cluster_settings(o).get("roles") or KAFKA_DEFAULTS["roles"])))
             exposed = kafka_exposed(host)
             ports = kafka_ports(host, exposed)
             seen = {}
@@ -2397,7 +2400,53 @@ class _Checker:
                     self.error(f"host {first} (network {net['name']})",
                                f"its Kafka cluster has no {role}: give one of its nodes roles with {role}.")
 
-    def check_kafka_users(self, where, settings):
+    def check_kafka_topics(self, where, settings, brokers):
+        """A first node's topics (docs/plans/KAFKA.md, 3.2): names, counts,
+        replicas no more than the cluster's brokers, config keys."""
+        topics = settings.get("topics")
+        if topics is None:
+            return
+        if not isinstance(topics, list):
+            self.error(where, "settings.topics must be a list.")
+            return
+        seen = set()
+        for i, topic in enumerate(topics):
+            at = f"settings.topics[{i}]"
+            if not isinstance(topic, dict):
+                self.error(where, f"{at} must be a mapping with name, partitions, replication_factor and config.")
+                continue
+            unknown = sorted(set(topic) - KAFKA_TOPIC_KEYS)
+            if unknown:
+                self.error(where, f"{at} has {', '.join(unknown)}; it takes {', '.join(sorted(KAFKA_TOPIC_KEYS))}.")
+            name = topic.get("name")
+            if not isinstance(name, str) or not KAFKA_TOPIC_RE.match(name) or name in (".", ".."):
+                self.error(where, f"{at}.name must be 1 to 249 letters, digits, '.', '_' and '-'.")
+            elif name.startswith("__") or name == "nixlab-verify":
+                self.error(where, f"{at}.name {name} is Kafka's own or the deploy's; pick another.")
+            elif name in seen:
+                self.error(where, f"settings.topics names {name} twice.")
+            seen.add(name)
+            for key in ("partitions", "replication_factor"):
+                value = topic.get(key)
+                if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+                    self.error(where, f"{at}.{key} must be a whole number, at least 1.")
+            rf = topic.get("replication_factor")
+            if isinstance(rf, int) and not isinstance(rf, bool) and brokers and rf > brokers:
+                self.error(where, f"{at}.replication_factor is {rf}, more than the cluster's {brokers} broker(s): "
+                                  "Kafka can't place the replicas.")
+            config = topic.get("config")
+            if config is not None and not isinstance(config, dict):
+                self.error(where, f"{at}.config must be a mapping of topic configs, such as retention.ms.")
+            for key, value in (config or {}).items() if isinstance(config, dict) else ():
+                if not KAFKA_TOPIC_CONFIG_RE.match(str(key)):
+                    self.error(where, f"{at}.config: {key!r} isn't a topic config's name.")
+                elif isinstance(value, (dict, list)) or value is None:
+                    self.error(where, f"{at}.config.{key} must be a value, not {type(value).__name__}.")
+                elif isinstance(value, str) and re.search(r"\$\{[A-Za-z0-9_]+:", value):
+                    self.error(where, f"{at}.config.{key}: Kafka's config providers would read a file into a "
+                                      "value written ${provider:...}; write the value.")
+
+    def check_kafka_users(self, where, settings, brokers=0):
         """A first node's users and ACLs (docs/plans/KAFKA.md, 3.1)."""
         users = settings.get("users")
         if users is not None and not isinstance(users, list):
@@ -2419,6 +2468,7 @@ class _Checker:
             if key in keys and keys[key] != user:
                 self.error(where, f"settings.users {keys[key]} and {user} would share the secret {key}; rename one.")
             keys.setdefault(key, user)
+        self.check_kafka_topics(where, settings, brokers)
         acls = settings.get("acls")
         if acls is not None and not isinstance(acls, list):
             self.error(where, "settings.acls must be a list.")
@@ -4680,7 +4730,7 @@ KAFKA_HEAP_RE = re.compile(r"^[1-9][0-9]*[mMgG]$")
 # A cluster's nodes join its first node with join: (phase 2); its
 # controllers vote in the metadata quorum (static voters, decision 2).
 CLUSTER_RULES["kafka"] = {
-    "cluster_wide": ("users", "acls"),
+    "cluster_wide": ("users", "acls", "topics"),
     "voters": lambda nodes: [n for n in nodes
                              if "controller" in ((_cluster_settings(n).get("roles")) or KAFKA_DEFAULTS["roles"])],
     "two_voters": "warn",
@@ -4705,6 +4755,25 @@ KAFKA_ACL_RESOURCES = {
                 "describe", "all"),
 }
 KAFKA_ACL_KEYS = {"user", "resource", "name", "pattern", "operations"}
+# Declared topics (3.2): Kafka's own name rule; names starting __ are its
+# internal topics, and nixlab-verify is the deploy's.
+KAFKA_TOPIC_RE = re.compile(r"^[A-Za-z0-9._-]{1,249}$")
+KAFKA_TOPIC_KEYS = {"name", "partitions", "replication_factor", "config"}
+KAFKA_TOPIC_CONFIG_RE = re.compile(r"^[a-z][a-z0-9.]*$")
+
+
+def kafka_topics_declared(settings, brokers):
+    """A first node's topics, with their defaults: [{name, partitions (1),
+    replication_factor (the smaller of 3 and the brokers), config}]."""
+    topics = (settings or {}).get("topics")
+    out = []
+    for t in topics if isinstance(topics, list) else []:
+        if isinstance(t, dict):
+            out.append({"name": t.get("name"), "partitions": t.get("partitions", 1),
+                        "replication_factor": t.get("replication_factor", min(3, brokers)),
+                        "config": {str(k): v for k, v in (t.get("config") or {}).items()}
+                        if isinstance(t.get("config"), dict) else {}})
+    return out
 
 
 def kafka_users(settings):

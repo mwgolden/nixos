@@ -345,6 +345,60 @@
               {{ a.name }}{{ ' (prefixed)' if a.pattern == 'PREFIXED' else '' }}{{ '; ' if not loop.last else '' }}{% endfor %}.
           when: kafka_acl_changes.remove | length > 0
 
+    # Declared topics (3.2): made when missing, given more partitions, and
+    # their configs set. Never deleted, and never fewer partitions or
+    # other replicas: those, and topics the file doesn't list, are warned
+    # about.
+    - name: Apply the cluster's topics
+      when: "'broker' in kafka.roles"
+      block:
+        - name: Describe the topics
+          ansible.builtin.command:
+            argv: [kafka-topics.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+                   --describe]
+          register: kafka_topics_now
+          changed_when: false
+
+        - name: Plan the topics' changes
+          ansible.builtin.set_fact:
+            kafka_topic_changes: "{{ kafka_topics_now.stdout | kafka_topic_state | kafka_topic_plan(kafka.topics) }}"
+
+        - name: Create the topics the file adds
+          ansible.builtin.command:
+            argv: "{{ ['kafka-topics.sh', '--bootstrap-server', kafka_bootstrap, '--command-config', kafka_admin_config]
+                      + (item | kafka_topic_create_argv) }}"
+          loop: "{{ kafka_topic_changes.create }}"
+          loop_control:
+            label: "{{ item.name }}"
+
+        - name: Give topics their partitions
+          ansible.builtin.command:
+            argv: [kafka-topics.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+                   --alter, --topic, "{{ item.name }}", --partitions, "{{ item.partitions }}"]
+          loop: "{{ kafka_topic_changes.grow }}"
+          loop_control:
+            label: "{{ item.name }} to {{ item.partitions }}"
+
+        - name: Set the topics' configs
+          ansible.builtin.command:
+            argv: "{{ ['kafka-configs.sh', '--bootstrap-server', kafka_bootstrap, '--command-config', kafka_admin_config]
+                      + (item | kafka_topic_config_argv) }}"
+          loop: "{{ kafka_topic_changes.configure }}"
+          loop_control:
+            label: "{{ item.name }}: {{ item.config.keys() | join(', ') }}"
+
+        - name: Warn about what the deploy leaves alone
+          ansible.builtin.debug:
+            msg: >-
+              {{ ['Warning (the deploy goes ahead):']
+                 + (kafka_topic_changes.extra | map('regex_replace', '^(.*)$',
+                     'Topic \\1 is in ' ~ vm.name ~ "'s cluster but not in the network file: it is left alone. Add it to settings.topics, or delete it with kafka-topics.sh --delete.") | list)
+                 + (kafka_topic_changes.shrink | map(attribute='name') | map('regex_replace', '^(.*)$',
+                     'Topic \\1 has more partitions than the file gives, and Kafka can\'t lower them: it keeps its own.') | list)
+                 + (kafka_topic_changes.replicas | map(attribute='name') | map('regex_replace', '^(.*)$',
+                     'Topic \\1 has another replication factor than the file gives; the deploy doesn\'t change it (kafka-reassign-partitions does).') | list) }}
+          when: (kafka_topic_changes.extra + kafka_topic_changes.shrink + kafka_topic_changes.replicas) | length > 0
+
     - name: Check the controller quorum has a leader
       ansible.builtin.command:
         argv: [kafka-metadata-quorum.sh, --bootstrap-controller, "{{ kafka.voters[0].split('@')[1] }}",

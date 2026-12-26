@@ -112,6 +112,22 @@ Besides `admin` and the app user, the first node can declare the cluster's users
 - **ACLs** take a `resource` (`topic`, `group`, `transactional_id` or `cluster`), a `name` (not for `cluster`; `*` for every one), a `pattern` (`literal`, the default, or `prefixed`) and `operations` (`read`, `write`, `describe`, `create`, `delete`, `alter`, `describe_configs`, `alter_configs`, `idempotent_write`, `cluster_action` or `all`, as the resource allows). They only allow.
 - **The app user.** Until `acls` is set, the app user may use every topic, group and transactional ID. Once it is, the app user keeps only what the deploy's own check needs (the `nixlab-verify` topic, the `nixlab-verify-` groups); give it more with `acls`, as `user: app` (which means the app user, whatever `KAFKA_USER` names; `users` can't declare an `app` of its own).
 
+## Topics
+
+The first node can declare the cluster's topics:
+
+```yaml
+    settings:
+      topics:
+        - {name: orders, partitions: 6, config: {retention.ms: 604800000}}
+        - {name: customers, replication_factor: 3, config: {cleanup.policy: compact}}
+```
+
+- **Defaults.** `partitions` is 1, and `replication_factor` the smaller of 3 and the cluster's brokers; validation refuses more replicas than brokers.
+- **Each deploy** creates the topics that are missing, raises a topic's partitions to the file's, and sets its `config` where it differs. A config taken out of the file stays as it was: set it to its default instead.
+- **What it doesn't do.** It never deletes a topic, lowers partitions (Kafka can't) or changes a replication factor (that's a reassignment). A topic in the cluster but not in the file, one with more partitions than the file says, or another replication factor, is listed in the deploy's warnings and left alone.
+- **Partitions and keys.** Raising partitions changes which partition a key goes to, so a keyed topic's ordering only holds within the new layout.
+
 ## Listeners and the addresses Kafka hands out
 
 A Kafka client connects to any broker, gets back the address every broker **advertises**, and then talks to each one there. An address that works inside the network doesn't work from home through a port forward, so each listener advertises what works for those who use it:

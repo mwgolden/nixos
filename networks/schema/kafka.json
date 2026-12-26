@@ -127,6 +127,39 @@
           "operations"
         ]
       }
+    },
+    "topics": {
+      "type": "array",
+      "description": "Topics the deploy makes, on the first node: it creates what's missing, raises partitions (never lowers them) and sets their configs. It never deletes a topic; one Kafka has that isn't here is warned about.",
+      "x-advanced": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The topic's name."
+          },
+          "partitions": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 1,
+            "description": "How many partitions. Raising it moves keys to other partitions; it can't be lowered."
+          },
+          "replication_factor": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many replicas of each partition; the smaller of 3 and the cluster's brokers by default. Not changed on an existing topic."
+          },
+          "config": {
+            "type": "object",
+            "description": "Topic configs, such as retention.ms or cleanup.policy."
+          }
+        }
+      }
     }
   },
   "additionalProperties": false

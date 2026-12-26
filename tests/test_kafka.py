@@ -489,6 +489,65 @@ Current ACLs for resource `ResourcePattern(resourceType=GROUP, name=shop-, patte
                           "--resource-pattern-type", "PREFIXED", "--force"])
 
 
+class Topics(Base):
+    """3.2: declared topics, on the first node."""
+
+    DESCRIBE = ("Topic: events\tTopicId: X\tPartitionCount: 3\tReplicationFactor: 1\tConfigs: cleanup.policy=compact,delete,retention.ms=1000\n"
+                "\tTopic: events\tPartition: 0\tLeader: 1\tReplicas: 1\tIsr: 1\n"
+                "Topic: handmade\tTopicId: Y\tPartitionCount: 1\tReplicationFactor: 1\tConfigs: \n"
+                "Topic: __consumer_offsets\tTopicId: Z\tPartitionCount: 50\tReplicationFactor: 1\tConfigs: segment.bytes=104857600\n"
+                "Topic: nixlab-verify\tTopicId: W\tPartitionCount: 1\tReplicationFactor: 1\tConfigs: retention.ms=3600000\n")
+
+    def test_defaults(self):
+        self.add(settings={"topics": [{"name": "events", "partitions": 6, "config": {"retention.ms": 86400000}}, {"name": "jobs"}]})
+        self.assertEqual(self.errors(), [])
+        n = kafka_filter.kafka_node(nc.network_config_inventory(self.configs), "lab.kafka-1")
+        self.assertEqual(n["topics"], [{"name": "events", "partitions": 6, "replication_factor": 1, "config": {"retention.ms": 86400000}},
+                                       {"name": "jobs", "partitions": 1, "replication_factor": 1, "config": {}}])
+
+    def test_rules(self):
+        for topic, text in (({"name": "a b"}, "name must be 1 to 249"), ({"name": "__x"}, "is Kafka's own or the deploy's"),
+                            ({"name": "nixlab-verify"}, "is Kafka's own or the deploy's"),
+                            ({"name": "t", "partitions": 0}, "partitions must be a whole number"),
+                            ({"name": "t", "replication_factor": 2}, "more than the cluster's 1 broker(s)"),
+                            ({"name": "t", "config": {"Retention": 1}}, "isn't a topic config's name"),
+                            ({"name": "t", "config": {"retention.ms": [1]}}, "must be a value"),
+                            ({"name": "t", "config": {"retention.ms": "${file:/x:y}"}}, "config providers"),
+                            ({"name": "t", "keys": 1}, "has keys")):
+            self.setUp()
+            self.add(settings={"topics": [topic]})
+            self.assertError(text)
+        self.setUp()
+        self.add(settings={"topics": [{"name": "t"}, {"name": "t"}]})
+        self.assertError("names t twice")
+
+    def test_plan(self):
+        state = kafka_filter.kafka_topic_state(self.DESCRIBE)
+        self.assertEqual(state["events"], {"partitions": 3, "replication_factor": 1,
+                                           "config": {"cleanup.policy": "compact,delete", "retention.ms": "1000"}})
+        plan = kafka_filter.kafka_topic_plan(state, [
+            {"name": "events", "partitions": 6, "replication_factor": 1, "config": {"cleanup.policy": "compact,delete", "retention.ms": 2000}},
+            {"name": "jobs", "partitions": 2, "replication_factor": 1, "config": {"compression.type": "zstd"}}])
+        self.assertEqual([t["name"] for t in plan["create"]], ["jobs"])
+        self.assertEqual(plan["grow"], [{"name": "events", "partitions": 6}])
+        self.assertEqual(plan["configure"], [{"name": "events", "config": {"retention.ms": 2000}}])
+        # Kafka's own and the deploy's aren't the file's to list.
+        self.assertEqual(plan["extra"], ["handmade"])
+        plan = kafka_filter.kafka_topic_plan(state, [{"name": "events", "partitions": 2, "replication_factor": 3, "config": {}},
+                                                      {"name": "handmade", "partitions": 1, "replication_factor": 1, "config": {}}])
+        self.assertEqual((plan["shrink"], plan["replicas"], plan["grow"], plan["extra"]),
+                         ([{"name": "events", "have": 3, "want": 2}], [{"name": "events", "have": 1, "want": 3}], [], []))
+
+    def test_argv(self):
+        self.assertEqual(kafka_filter.kafka_topic_create_argv({"name": "jobs", "partitions": 2, "replication_factor": 3,
+                                                               "config": {"cleanup.policy": "compact,delete", "x.y": True}}),
+                         ["--create", "--topic", "jobs", "--partitions", "2", "--replication-factor", "3",
+                          "--config", "cleanup.policy=compact,delete", "--config", "x.y=true"])
+        self.assertEqual(kafka_filter.kafka_topic_config_argv({"name": "jobs", "config": {"cleanup.policy": "compact,delete", "retention.ms": 5}}),
+                         ["--alter", "--entity-type", "topics", "--entity-name", "jobs", "--add-config",
+                          "cleanup.policy=[compact,delete],retention.ms=5"])
+
+
 class ClusterId(unittest.TestCase):
     def test_stable_and_kafkas_form(self):
         a = nc.kafka_cluster_id("lab", "kafka-1")

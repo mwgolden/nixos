@@ -61,6 +61,7 @@ def kafka_node(inventory, hid):
                          check that a majority answers
       users, acls, acls_set   the cluster's declared users and ACLs, from
                          its first node (3.1), and whether it sets acls
+      topics             the cluster's declared topics, with their defaults (3.2)
       brokers_by_id      {node ID: CLIENT's name:port} for each broker, for
                          admin commands that must reach one that stays
       heap               the JVM's heap
@@ -131,6 +132,7 @@ def kafka_node(inventory, hid):
         "users": nc.kafka_users(first.get("settings")),
         "acls": nc.kafka_acls(first.get("settings")),
         "acls_set": "acls" in (first.get("settings") or {}),
+        "topics": nc.kafka_topics_declared(first.get("settings"), brokers),
         "brokers_by_id": {int(node_settings(hosts[n])["node_id"]):
                           f"{hosts[n].get('dns_name') or (hosts[n].get('names') or [hosts[n]['ip']])[0]}:{int(node_settings(hosts[n])['port'])}"
                           for n in nodes if "broker" in node_settings(hosts[n])["roles"]},
@@ -181,6 +183,77 @@ def kafka_reassignment(describe, leaving, remaining):
         moves.append({"topic": topic, "partition": partition,
                       "replicas": [target if r == leaving else r for r in replicas]})
     return {"version": 1, "partitions": moves}
+
+
+_TOPIC_STATE_RE = re.compile(r"^Topic:\s*(\S+)\s+TopicId:.*PartitionCount:\s*(\d+)\s+ReplicationFactor:\s*(\d+)"
+                             r"\s+Configs:\s*(.*)$")
+
+
+def kafka_topic_state(describe):
+    """{topic: {partitions, replication_factor, config}} from
+    `kafka-topics.sh --describe`, config being the overrides it lists."""
+    state = {}
+    for line in str(describe).splitlines():
+        m = _TOPIC_STATE_RE.match(line.rstrip())
+        if m:
+            config = {}
+            for pair in re.split(r",(?=[a-z][a-z0-9.]*=)", m.group(4).strip()):
+                if "=" in pair:
+                    k, v = pair.split("=", 1)
+                    config[k.strip()] = v.strip()
+            state[m.group(1)] = {"partitions": int(m.group(2)), "replication_factor": int(m.group(3)), "config": config}
+    return state
+
+
+def _config_text(value):
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def kafka_topic_plan(state, declared):
+    """What the deploy does to the cluster's topics (docs/plans/KAFKA.md,
+    3.2), from kafka_topic_state and the file's topics: {create: [topic],
+    grow: [{name, partitions}], configure: [{name, config}] (the configs
+    that differ), shrink: [{name, have, want}] and replicas: [{name, have,
+    want}] (left alone, and warned about), extra: [names Kafka has that the
+    file doesn't, besides its own and the deploy's]}."""
+    plan = {"create": [], "grow": [], "configure": [], "shrink": [], "replicas": [], "extra": []}
+    names = set()
+    for t in declared or []:
+        names.add(t["name"])
+        have = state.get(t["name"])
+        if have is None:
+            plan["create"].append(t)
+            continue
+        if t["partitions"] > have["partitions"]:
+            plan["grow"].append({"name": t["name"], "partitions": t["partitions"]})
+        elif t["partitions"] < have["partitions"]:
+            plan["shrink"].append({"name": t["name"], "have": have["partitions"], "want": t["partitions"]})
+        if t["replication_factor"] != have["replication_factor"]:
+            plan["replicas"].append({"name": t["name"], "have": have["replication_factor"], "want": t["replication_factor"]})
+        differs = {k: v for k, v in t["config"].items() if have["config"].get(k) != _config_text(v)}
+        if differs:
+            plan["configure"].append({"name": t["name"], "config": differs})
+    plan["extra"] = sorted(n for n in state if n not in names and not n.startswith("__") and n != "nixlab-verify")
+    return plan
+
+
+def kafka_topic_create_argv(topic):
+    """kafka-topics.sh's arguments, after the bootstrap and command config,
+    to create a declared topic."""
+    argv = ["--create", "--topic", topic["name"], "--partitions", str(topic["partitions"]),
+            "--replication-factor", str(topic["replication_factor"])]
+    for k, v in topic["config"].items():
+        argv += ["--config", f"{k}={_config_text(v)}"]
+    return argv
+
+
+def kafka_topic_config_argv(change):
+    """kafka-configs.sh's arguments to set a topic's configs: a value with a
+    comma (cleanup.policy=compact,delete) goes in brackets, as the tool
+    reads commas between configs."""
+    pairs = [f"{k}=[{_config_text(v)}]" if "," in _config_text(v) else f"{k}={_config_text(v)}"
+             for k, v in change["config"].items()]
+    return ["--alter", "--entity-type", "topics", "--entity-name", change["name"], "--add-config", ",".join(pairs)]
 
 
 _ACL_RESOURCE_RE = re.compile(r"resourceType=(\w+), name=(.*), patternType=(\w+)\)`:")
@@ -260,4 +333,6 @@ class FilterModule:
     def filters(self):
         return {"kafka_node": kafka_node, "kafka_topics": kafka_topics, "kafka_reassignment": kafka_reassignment,
                 "kafka_acls_listed": kafka_acls_listed, "kafka_acls_wanted": kafka_acls_wanted,
-                "kafka_acl_changes": kafka_acl_changes, "kafka_acl_argv": kafka_acl_argv}
+                "kafka_acl_changes": kafka_acl_changes, "kafka_acl_argv": kafka_acl_argv,
+                "kafka_topic_state": kafka_topic_state, "kafka_topic_plan": kafka_topic_plan,
+                "kafka_topic_create_argv": kafka_topic_create_argv, "kafka_topic_config_argv": kafka_topic_config_argv}
