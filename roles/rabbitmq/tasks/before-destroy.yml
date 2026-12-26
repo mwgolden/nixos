@@ -109,5 +109,5 @@
       ansible.builtin.debug:
         msg: >-
           {{ ('Took ' ~ vm.name ~ ' out of its quorum queues and streams, and '
-              ~ rabbitmq_destroy_first_node ~ ' forgot it.') if rabbitmq_destroy_member | bool
+              ~ nixlab.hosts[rabbitmq_destroy_cluster.first].name ~ ' forgot it.') if rabbitmq_destroy_member | bool
              else (vm.name ~ " isn't a member of its cluster any more; nothing to take out.") }}

@@ -16,6 +16,17 @@ Settled while building:
   - **Rolling deploys** (2.2): the wait before a switch is on the nodes that have joined (`cluster_status`'s `disk_nodes`), not the file's, so a new cluster's first deploys don't wait for nodes that don't exist yet. Feature flags go on in `configure.yml` once `cluster_status` shows every file node running with one `rabbitmq_version`: on a move, that's the last node's deploy. This is the finalisation shape Kafka's feature level reuses.
   - **Removing nodes** (2.3): `forget_cluster_node` in 4.2 shrinks what's left itself, but the hook shrinks quorum queues and streams first, explicitly, so a failure there stops before the node is forgotten. It runs on the first node, so a node that's off can still go, and it needs the node stopped, so the hook stops it first if the VM answers.
 
+2.4, live on the test network (2026-12-25): test-router, test-vault (the network's PKI and secrets), and test-mq-1 to test-mq-3, test-mq-2 and test-mq-3 joining test-mq-1, each node's AMQPS forwarded to the workstation on its own router port. A publisher on the workstation sent numbered messages with publisher confirms to the quorum queue `r24`, moving to the next node when its connection closed. Checked:
+  - The first deploy formed the cluster: three disk nodes running 4.2.9, every feature flag on, Khepri the metadata store, the queue's three members voters.
+  - **Rolling deploys.** A new application setting on every node, then `deploy-network`: test-mq-1, test-mq-2 and test-mq-3 restarted in turn about two minutes apart, each after its wait, which passed without retrying. The publisher lost its node three times and kept publishing; the longest time without a confirmed publish was 1.1 s. A second run with another value: 17,990 confirmed, every one in the queue afterwards, and 2 more there that had been sent as a node shut down, never confirmed.
+  - **A node powered off.** test-mq-2 stopped hard from Proxmox: writes went on through test-mq-1. Deploying test-mq-3 then waited 5 minutes and stopped before switching, naming `rabbit@10.9.0.22`. Started again, test-mq-2 rejoined and caught up the queue's log.
+  - **Removing a node.** `destroy-host` on test-mq-3 refused (two nodes would be left); with `-e force=true` it shrank test-mq-3 out of the queue, stopped it, had test-mq-1 forget it, and deleted the VM. The queue went on with two members and the publisher didn't notice.
+  - **Adding it back.** `deploy-host` made a new test-mq-3, which joined as it started but wasn't in the queue's members; `rabbitmq-queues grow rabbit@10.9.0.23 all` made it a voter at the others' commit index. Documented in the role's README.
+  - A second `deploy-network` changed only what every deploy changes, and `verify-network` passed. The network was destroyed, bridge included, and its files, secrets, OpenBao files and backup deleted.
+
+  Found:
+  - `destroy-host` revokes a host's read token, and only its network's OpenBao deploy makes another, so a node put back with `deploy-host` alone has none until then. The README says to put a node back with `deploy-network`. A RabbitMQ node doesn't use that token (joining nodes get the first node's secrets through the deploy), so nothing broke; it's the platform's behaviour for every type.
+
 1.5, live on the test network (2026-12-25): test-router, test-vault (the network's PKI and secrets), test-proxy, and test-mq with 5671 forwarded to the workstation only and the management UI as an external route `rabbit`. Checked:
   - Every host deployed, test-mq's own checks passing (running, listeners, the app user's password, a message through the management API). A second run changed only what every deploy changes, and the network's checks passed.
   - From the workstation, `pika` over AMQPS through the router's forward, checking the certificate against the network's root CA: a message to a quorum queue and back. With the system's CAs alone it was refused.
@@ -27,7 +38,7 @@ Settled while building:
   - The proxy only spoke plain HTTP to its backends, and the management UI serves HTTPS where the network has a PKI, so the route gave 502. A route now knows when its backend serves the port with its own certificate (`backend_tls`, from `_serves_tls`), and Caddy connects with `https://`, checking the backend's name against the system's roots.
 
 - [x] Phase 1: one node
-- [ ] Phase 2: clusters
+- [x] Phase 2: clusters
 - [ ] Phase 3: users, vhosts and plugins
 
 ## 1. Target
@@ -135,7 +146,7 @@ Left open, because people tune them: `vm_memory_high_watermark.*`, `disk_free_li
 
 1. **One type, not a server/peer split.** Unlike Spark and k3s, every RabbitMQ node runs the same daemon on the same ports with the same settings. The only difference is whether it joins another. Recommended: **one `rabbitmq` type with `join:`**, the way garage's nodes are all one type.
 
-2. **How a cluster forms.** Recommended: **classic peer discovery (`cluster_formation.classic_config.nodes`) listing every node of the cluster**, with node names `rabbit@<name>.<domain>` (long names, resolved by the router's DNS, or `.home.arpa` on a home network). A node with data from another cluster refuses to join, and the deploy stops and says so. It never resets a node's data by itself. RabbitMQ 4.2's metadata store (Khepri or Mnesia, whichever 4.2.9 defaults to) is left at its default. Story 2.1 records which one it is.
+2. **How a cluster forms.** Recommended: **classic peer discovery (`cluster_formation.classic_config.nodes`) listing every node of the cluster**, with node names `rabbit@<name>.<domain>` (long names, resolved by the router's DNS, or `.home.arpa` on a home network). A node with data from another cluster refuses to join, and the deploy stops and says so. It never resets a node's data by itself. RabbitMQ 4.2's metadata store (Khepri or Mnesia, whichever 4.2.9 defaults to) is left at its default. Story 2.1 records which one it is: **Khepri** (found in 2.4: the `khepri_db` feature flag is on in a new 4.2.9 cluster, and `rabbit_khepri:is_enabled()` is true).
 
 3. **Secrets.** In `secrets.yaml`, made on the first deploy:
    - `RABBITMQ_ERLANG_COOKIE` (`generate: password`, 64): written to `/var/lib/rabbitmq/.erlang.cookie`, mode 0400, owned by `rabbitmq`, before the switch. Never in the store, so `unsafeCookie` stays unset.

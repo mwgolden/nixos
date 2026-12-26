@@ -2,7 +2,7 @@
 
 A NixOS VM running [RabbitMQ](https://www.rabbitmq.com/) 4: an AMQP message broker, with its metadata, quorum queues and streams on a data disk, the management UI, and Prometheus metrics.
 
-**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phase 1 was checked live. Single nodes and clusters deploy, one node at a time, with application settings, and `destroy-host` takes a node out of its cluster; declared users and plugins come with the plan's later stories.
+**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phases 1 and 2 were checked live. Single nodes and clusters deploy, one node at a time, with application settings, and `destroy-host` takes a node out of its cluster; declared users and plugins come with the plan's later stories.
 
 ```yaml
 hosts:
@@ -59,7 +59,7 @@ More nodes join a first node with `join:`, on the same network, zone and templat
 
 Every node lists the cluster's nodes for peer discovery (`classic_config`, by their `rabbit@<address>` names), so a blank node joins the others as it first starts. The joining nodes use the first node's cookie and users, read from its secrets; nothing is made for them, and the first node deploys first. epmd and distribution are open to the cluster's nodes alone, by source address. Each deploy checks the running nodes are the file's, this one and the first node among them.
 
-Quorum queues and streams need a majority, so validation warns about a cluster of two: one node, or three or more. A node that already has data (it ran alone, or in another cluster) keeps it and doesn't join; the deploy stops, says so, and never resets it.
+RabbitMQ 4.2 keeps the cluster's metadata (users, vhosts, queues' definitions) in Khepri, which is a Raft store as quorum queues are. Quorum queues, streams and Khepri all need a majority, so validation warns about a cluster of two: one node, or three or more. A node that already has data (it ran alone, or in another cluster) keeps it and doesn't join; the deploy stops, says so, and never resets it.
 
 ### Deploying a cluster
 
@@ -74,6 +74,18 @@ It refuses:
 - a removal that leaves two nodes, which can't lose either.
 
 `-e force=true` does either anyway. Destroying the first node takes nothing out of the cluster, and its file must then name a new first node.
+
+### Adding a node back
+
+A new node, or one put back after `destroy-host`, joins as it first starts. But RabbitMQ doesn't add it to the quorum queues and streams that already exist, so they keep the members they had. Deploy it with `deploy-network`, which deploys the network's OpenBao first and so makes the node's read token again; then, on any node, as root:
+
+```sh
+rabbitmq-queues grow rabbit@<its address> all     # each quorum queue gets a member on it
+rabbitmq-streams grow rabbit@<its address> all    # and each stream
+rabbitmq-queues quorum_status <queue>             # it's a voter, at the others' commit index
+```
+
+`even` instead of `all` only grows queues with an even number of members. `--vhost-pattern` and `--queue-pattern` limit them. Queues declared after it joined can have a member on it from the start, without this step.
 
 ### Moving to a new release
 
