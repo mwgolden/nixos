@@ -463,6 +463,95 @@ class Users(Base):
         self.assertIn("rabbitmq.users | map(attribute='name')", keep["ansible.builtin.set_fact"]["rabbitmq_users_extra"])
 
 
+class Plugins(Base):
+    """3.2: plugins, on the first node, each with its listeners."""
+
+    def node(self, hid="lab.mq-1"):
+        return Cluster.node(self, hid)
+
+    def test_ports_without_a_pki(self):
+        self.add(settings={"plugins": ["mqtt", "stream", "shovel"]})
+        self.assertEqual(self.errors(), [])
+        node = self.node()
+        self.assertEqual(node["plugins"], [{"name": "mqtt", "plugin": "rabbitmq_mqtt", "port": 1883, "tls_port": 0},
+                                           {"name": "stream", "plugin": "rabbitmq_stream", "port": 5552, "tls_port": 0},
+                                           {"name": "shovel", "plugin": "rabbitmq_shovel", "port": 0, "tls_port": 0}])
+        self.assertEqual(node["rabbit_plugins"], ["rabbitmq_mqtt", "rabbitmq_stream", "rabbitmq_shovel",
+                                                  "rabbitmq_stream_management", "rabbitmq_shovel_management"])
+        self.assertEqual(node["open_ports"], [5672, 15672, 15692, 1883, 5552])
+        self.assertIn(1883, node["listen_ports"])
+
+    def test_tls_with_a_pki(self):
+        self.pki()
+        self.add(settings={"plugins": ["mqtt", "web_mqtt"], "mqtt": {"port": 0}})
+        self.assertEqual(self.errors(), [])
+        self.assertEqual([(p["port"], p["tls_port"]) for p in self.node()["plugins"]], [(0, 8883), (15675, 15676)])
+
+    def test_the_cluster_runs_its_first_nodes(self):
+        self.add(settings={"plugins": ["stomp"]})
+        self.add(name="mq-2", vm_id=952, ip="10.1.0.52", settings={"join": "mq-1", "stomp": {"port": 61700}})
+        self.add(name="mq-3", vm_id=953, ip="10.1.0.53", settings={"join": "mq-1"})
+        self.assertEqual(self.errors(), [])
+        self.assertEqual(self.node("lab.mq-2")["plugins"][0]["port"], 61700)
+        self.assertEqual(self.node("lab.mq-3")["plugins"][0]["port"], 61613)
+
+    def test_only_on_the_first_node(self):
+        self.add()
+        self.add(name="mq-2", vm_id=952, ip="10.1.0.52", settings={"join": "mq-1", "plugins": ["mqtt"]})
+        self.assertError("plugins")
+
+    def test_names(self):
+        for plugins, text in ((["amqp1_0"], "settings.plugins: 'amqp1_0' isn't one the role runs"),
+                              (["mqtt", "mqtt"], "settings.plugins lists mqtt twice"),
+                              (["web_mqtt"], "lists web_mqtt but not mqtt"),
+                              (["stomp", "web_stomp"], None)):
+            self.setUp()
+            self.add(settings={"plugins": plugins})
+            if text:
+                self.assertError(text)
+            else:
+                self.assertEqual(self.errors(), [])
+
+    def test_blocks(self):
+        self.add(settings={"mqtt": {"port": 1884}})
+        self.assertWarning("settings.mqtt is set, but its cluster's plugins don't list mqtt")
+        self.setUp()
+        self.add(settings={"plugins": ["shovel"], "shovel": {"port": 1}})
+        self.assertError("settings.shovel: the shovel plugin has no listeners to set")
+        self.setUp()
+        self.add(settings={"plugins": ["mqtt"], "mqtt": {"port": 0, "tls_port": 0}})
+        self.assertError("settings.mqtt turns off both its listeners")
+        self.setUp()
+        self.add(settings={"plugins": ["mqtt"], "mqtt": {"port": 15672}})
+        self.assertError("15672")
+
+    def test_plain_mqtt_forwarded(self):
+        self.add(settings={"plugins": ["mqtt"]}, expose=[{"port": 1883, "from": ["192.168.1.114"]}])
+        self.assertWarning("port 1883, mqtt without TLS, is forwarded out of the network")
+        self.assertWarning("Forward mqtt.tls_port instead")
+
+    def test_template(self):
+        self.pki()
+        self.add(settings={"plugins": ["mqtt", "stream", "web_mqtt"], "web_mqtt": {"port": 0}})
+        text = Template.render(self)
+        self.assertIn('"rabbitmq_mqtt" "rabbitmq_stream" "rabbitmq_web_mqtt" "rabbitmq_stream_management" ];', text)
+        self.assertIn('"mqtt.listeners.tcp.default" = "10.1.0.50:1883";', text)
+        self.assertIn('"mqtt.listeners.ssl.default" = "10.1.0.50:8883";', text)
+        self.assertIn('"mqtt.allow_anonymous" = "false";', text)
+        self.assertIn('"stream.advertised_tls_host" = "mq-1.lab.home.arpa";', text)
+        self.assertIn('"web_mqtt.tcp.listener" = "none";', text)
+        self.assertIn('"web_mqtt.ssl.port" = "15676";', text)
+        self.assertIn('"web_mqtt.ssl.certfile" = "${credentials}/fullchain.pem";', text)
+        self.assertIn("allowedTCPPorts = [ 5672 5671 15672 15692 1883 8883 5552 5551 15676 ]", text)
+
+    def test_a_proxy_route_to_web_mqtt_over_tls(self):
+        self.pki()
+        self.add(settings={"plugins": ["mqtt", "web_mqtt"]}, proxy=[{"name": "ws", "port": 15676}])
+        inv = nc.network_config_inventory(self.configs)
+        route = next(r for r in inv["networks"]["lab"]["proxy_routes"] if r["name"] == "ws")
+        self.assertTrue(route["backend_tls"])
+
+
 class ProxyRoute(Base):
     """The management UI on HTTPS behind the network's proxy (found live in
     1.5): the route's backend is TLS, checked against the node's name."""

@@ -2,7 +2,7 @@
 
 A NixOS VM running [RabbitMQ](https://www.rabbitmq.com/) 4: an AMQP message broker, with its metadata, quorum queues and streams on a data disk, the management UI, and Prometheus metrics.
 
-**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phases 1 and 2 were checked live. Single nodes and clusters deploy, one node at a time, with application settings, and `destroy-host` takes a node out of its cluster; declared users and plugins come with the plan's later stories.
+**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phases 1 and 2 were checked live. Single nodes and clusters deploy, one node at a time, with application settings, declared users and vhosts, and plugins, and `destroy-host` takes a node out of its cluster; LDAP logins and the `amqp` contract come with the plan's later stories.
 
 ```yaml
 hosts:
@@ -32,6 +32,8 @@ hosts:
 | `join` | | The cluster's first node, for a node that joins it ([Clusters](#clusters)). |
 | `vhosts` | `[]` | Vhosts besides `/`, on the first node only ([Users and vhosts](#users-and-vhosts)). |
 | `users` | `[]` | More logins, on the first node only. |
+| `plugins` | `[]` | Plugins for the whole cluster, on the first node only ([Plugins](#plugins)). |
+| `mqtt`, `stomp`, `stream`, `web_mqtt`, `web_stomp` | see below | Each plugin's listeners on this node: `{port, tls_port}`. |
 
 Validation refuses a node with no AMQP listener and two of its ports that are the same (Erlang's 4369 and 25672 included). It warns when plain AMQP is forwarded out of the network or reached from another one, and when the management UI is forwarded without `from:`.
 
@@ -53,6 +55,32 @@ Each user has one vhost (`/` by default), and `configure`, `write` and `read`: r
 The first node's deploy makes each user's password, `RABBITMQ_USER_<NAME>_PASSWORD` in `<first node>-users` (its name upper-cased, anything but letters and digits as `_`). The other nodes read them. Take one out of OpenBao, or `secrets/<network>/<first node>-users.env`, as for any host's secret.
 
 The role owns the cluster's users and vhosts. A user the file doesn't list goes on the next deploy, which names it: one made by hand in the management UI too. An empty vhost the file doesn't list goes the same way. One with queues stops the deploy, which names it, since its queues and their messages would go with it: add it to `vhosts`, or deploy with `-e rabbitmq_drop_vhosts=true` to delete it.
+
+## Plugins
+
+`plugins:` on the first node turns plugins on for the whole cluster, each with its page in the management UI where there is one:
+
+| Plugin | Listeners (`port`, `tls_port`) | What it is |
+|---|---|---|
+| `mqtt` | 1883, 8883 | MQTT 3.1, 3.1.1 and 5, on the same users and vhosts. No anonymous clients. |
+| `stomp` | 61613, 61614 | STOMP 1.0 to 1.2. |
+| `stream` | 5552, 5551 | Streams' own binary protocol, much faster than AMQP for streams. |
+| `web_mqtt` | 15675, 15676 | MQTT over WebSockets, for browsers. Needs `mqtt`. |
+| `web_stomp` | 15674, 15673 | STOMP over WebSockets. Needs `stomp`. |
+| `shovel` | none | Moves messages from a queue to another broker or queue, set up in the UI or by policy. |
+| `federation` | none | Links exchanges and queues to other brokers'. |
+
+```yaml
+settings:
+  plugins: [mqtt, web_mqtt, stream]
+  mqtt: {port: 0}        # MQTT over TLS only, on 8883
+```
+
+A node's own `mqtt:`, `stomp:` and so on set its listeners, the plain one and the TLS one. TLS needs the network's OpenBao PKI and uses the host's certificate, as AMQPS does. `0` turns either listener off, but not both: take the plugin out instead. Every listener is on the node's address and open in its firewall, as AMQP is. Validation warns about a plain one forwarded out of the network. The web plugins serve their TLS listeners with the host's certificate, so a `proxy:` route to one connects over HTTPS.
+
+Stream clients are told to reconnect to a stream's members by name: each node advertises its DNS name (`<name>.<domain>`, or `<name>.home.arpa`), the name its certificate has.
+
+Each deploy checks every plugin is running and every listener is up.
 
 ## What runs
 
@@ -153,7 +181,7 @@ disk_free_limit.absolute: 2GB
 default_queue_type: quorum
 ```
 
-The keys the role sets are refused: every listener (`listeners.*`, the management's and Prometheus's: use the settings), `ssl_options.*`, `cluster_formation.*`, `cluster_name`, the default user's, `loopback_users`, the definitions, `auth_backends.*` and `auth_ldap.*`, and the log file. A key RabbitMQ won't start with is rolled back.
+The keys the role sets are refused: every listener (`listeners.*`, the plugins', the management's and Prometheus's: use the settings), the streams' advertised host, anonymous logins, `ssl_options.*`, `cluster_formation.*`, `cluster_name`, the default user's, `loopback_users`, the definitions, `auth_backends.*` and `auth_ldap.*`, and the log file. A key RabbitMQ won't start with is rolled back.
 
 ## Secrets
 

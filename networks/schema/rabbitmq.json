@@ -72,6 +72,23 @@
         }
       }
     },
+    "plugins": {
+      "type": "array",
+      "description": "Plugins to run, on the first node only: the whole cluster's. Each one with listeners opens them (see its own setting), plain and TLS where the network has an OpenBao PKI.",
+      "items": {
+        "enum": [
+          "mqtt",
+          "stomp",
+          "stream",
+          "web_mqtt",
+          "web_stomp",
+          "shovel",
+          "federation"
+        ]
+      },
+      "uniqueItems": true,
+      "default": []
+    },
     "port": {
       "type": "integer",
       "description": "Plain AMQP. 0 turns it off, leaving only tls_port.",
@@ -121,6 +138,116 @@
           "minimum": 1,
           "maximum": 65535,
           "default": 15692
+        }
+      }
+    },
+    "mqtt": {
+      "type": "object",
+      "description": "MQTT's listeners on this node, when plugins lists mqtt.",
+      "x-advanced": true,
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "MQTT without TLS. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 1883
+        },
+        "tls_port": {
+          "type": "integer",
+          "description": "MQTT over TLS, with the host's certificate; only where the network has an OpenBao PKI. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 8883
+        }
+      }
+    },
+    "stomp": {
+      "type": "object",
+      "description": "STOMP's listeners on this node, when plugins lists stomp.",
+      "x-advanced": true,
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "STOMP without TLS. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 61613
+        },
+        "tls_port": {
+          "type": "integer",
+          "description": "STOMP over TLS, with the host's certificate; only where the network has an OpenBao PKI. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 61614
+        }
+      }
+    },
+    "stream": {
+      "type": "object",
+      "description": "RabbitMQ Streams' binary protocol's listeners on this node, when plugins lists stream.",
+      "x-advanced": true,
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "RabbitMQ Streams' binary protocol without TLS. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 5552
+        },
+        "tls_port": {
+          "type": "integer",
+          "description": "RabbitMQ Streams' binary protocol over TLS, with the host's certificate; only where the network has an OpenBao PKI. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 5551
+        }
+      }
+    },
+    "web_mqtt": {
+      "type": "object",
+      "description": "MQTT over WebSockets's listeners on this node, when plugins lists web_mqtt.",
+      "x-advanced": true,
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "MQTT over WebSockets without TLS. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 15675
+        },
+        "tls_port": {
+          "type": "integer",
+          "description": "MQTT over WebSockets over TLS, with the host's certificate; only where the network has an OpenBao PKI. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 15676
+        }
+      }
+    },
+    "web_stomp": {
+      "type": "object",
+      "description": "STOMP over WebSockets's listeners on this node, when plugins lists web_stomp.",
+      "x-advanced": true,
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "description": "STOMP over WebSockets without TLS. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 15674
+        },
+        "tls_port": {
+          "type": "integer",
+          "description": "STOMP over WebSockets over TLS, with the host's certificate; only where the network has an OpenBao PKI. 0 turns it off.",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 15673
         }
       }
     }

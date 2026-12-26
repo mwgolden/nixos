@@ -39,7 +39,9 @@ in
       enable = {{ (rabbitmq.management.enabled and not rabbitmq.tls) | to_json }};
       port = {{ rabbitmq.management.port }};
     };
-    plugins = [ {% if rabbitmq.prometheus.enabled %}"rabbitmq_prometheus" {% endif %}{% if rabbitmq.management.enabled and rabbitmq.tls %}"rabbitmq_management" {% endif %}];
+    # The cluster's plugins (settings.plugins on its first node), with
+    # their management UI pages.
+    plugins = [ {% if rabbitmq.prometheus.enabled %}"rabbitmq_prometheus" {% endif %}{% if rabbitmq.management.enabled and rabbitmq.tls %}"rabbitmq_management" {% endif %}{% for plugin in rabbitmq.rabbit_plugins %}"{{ plugin }}" {% endfor %}];
     # The host's application settings, then the keys the role sets, which
     # validation keeps them from naming.
     configItems = lib.mapAttrs (_: text) config.nixlab.rabbitmq.settings // {
@@ -78,6 +80,40 @@ in
       "management.ssl.keyfile" = "${credentials}/key.pem";
 {% endif %}
 {% endif %}
+{% for p in rabbitmq.plugins if p.name in ('mqtt', 'stomp', 'stream') %}
+      # {{ p.name }}: on the node's address, plain and TLS as its settings say.
+{% if p.port %}
+      "{{ p.name }}.listeners.tcp.default" = "{{ rabbitmq.address }}:{{ p.port }}";
+{% else %}
+      "{{ p.name }}.listeners.tcp" = "none";
+{% endif %}
+{% if p.tls_port %}
+      "{{ p.name }}.listeners.ssl.default" = "{{ rabbitmq.address }}:{{ p.tls_port }}";
+{% endif %}
+{% if p.name == 'mqtt' %}
+      # Every client logs in: no anonymous MQTT.
+      "mqtt.allow_anonymous" = "false";
+{% elif p.name == 'stream' %}
+      # Where clients are sent for a stream's members.
+      "stream.advertised_host" = "{{ rabbitmq.advertised_host }}";
+      "stream.advertised_tls_host" = "{{ rabbitmq.advertised_host }}";
+{% endif %}
+{% endfor %}
+{% for p in rabbitmq.plugins if p.name in ('web_mqtt', 'web_stomp') %}
+      # {{ p.name }}: over WebSockets, with the host's certificate for TLS.
+{% if p.port %}
+      "{{ p.name }}.tcp.ip" = "{{ rabbitmq.address }}";
+      "{{ p.name }}.tcp.port" = "{{ p.port }}";
+{% else %}
+      "{{ p.name }}.tcp.listener" = "none";
+{% endif %}
+{% if p.tls_port %}
+      "{{ p.name }}.ssl.ip" = "{{ rabbitmq.address }}";
+      "{{ p.name }}.ssl.port" = "{{ p.tls_port }}";
+      "{{ p.name }}.ssl.certfile" = "${credentials}/fullchain.pem";
+      "{{ p.name }}.ssl.keyfile" = "${credentials}/key.pem";
+{% endif %}
+{% endfor %}
     };
   };
   config.systemd.services.rabbitmq = {
@@ -108,7 +144,8 @@ in
   # own cookie is written by the role.
   config.environment.variables = erlangEnvironment;
 
-  # AMQP, AMQPS, the management UI and Prometheus, for the network. epmd
+  # AMQP, AMQPS, the management UI, Prometheus and the plugins' listeners,
+  # for the network. epmd
   # ({{ rabbitmq.epmd_port }}) and distribution ({{ rabbitmq.dist_port }}) are for a cluster's own
   # nodes, and a single node has none.
   config.networking.firewall.allowedTCPPorts = [ {% for port in rabbitmq.open_ports %}{{ port }} {% endfor %}];

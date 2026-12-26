@@ -165,6 +165,11 @@ hosts:
     data_disk:
       size_gb: 10
       storage: local-lvm
+    # Every plugin, the web ones' plain listeners off, for the template's
+    # plugin keys.
+    settings:
+      plugins: [mqtt, stomp, stream, web_mqtt, web_stomp, shovel, federation]
+      web_mqtt: {port: 0}
   - name: spark-driver
     type: spark_driver
     vm_id: 9918

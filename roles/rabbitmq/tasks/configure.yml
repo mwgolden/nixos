@@ -299,6 +299,46 @@
   environment: "{{ rabbitmq_cli_env }}"
   changed_when: false
 
+# The cluster's plugins (docs/plans/RABBITMQ.md, 3.2): each one running,
+# and each of its listeners among the node's.
+- name: Check the cluster's plugins run here
+  when: rabbitmq.rabbit_plugins | length > 0
+  block:
+    - name: List the node's plugins
+      ansible.builtin.command:
+        cmd: rabbitmq-plugins -q list --formatter json
+      environment: "{{ rabbitmq_cli_env }}"
+      register: rabbitmq_plugins_now
+      changed_when: false
+
+    - name: List the node's listeners
+      ansible.builtin.command:
+        cmd: rabbitmq-diagnostics -q listeners --formatter json
+      environment: "{{ rabbitmq_cli_env }}"
+      register: rabbitmq_listeners_now
+      changed_when: false
+
+    - name: Require each plugin running and listening
+      vars:
+        rabbitmq_plugins_json: "{{ rabbitmq_plugins_now.stdout | from_json }}"
+        rabbitmq_running: >-
+          {{ (rabbitmq_plugins_json.plugins if rabbitmq_plugins_json is mapping else rabbitmq_plugins_json)
+             | selectattr('running', 'equalto', true) | map(attribute='name') | list }}
+        rabbitmq_listening: "{{ rabbitmq_listeners_now.stdout | from_json | map(attribute='port') | map('int') | list }}"
+        rabbitmq_plugin_ports: >-
+          {{ ((rabbitmq.plugins | map(attribute='port') | list) + (rabbitmq.plugins | map(attribute='tls_port') | list))
+             | reject('equalto', 0) | list }}
+      ansible.builtin.assert:
+        that:
+          - rabbitmq.rabbit_plugins | difference(rabbitmq_running) | length == 0
+          - rabbitmq_plugin_ports | difference(rabbitmq_listening) | length == 0
+        fail_msg: >-
+          On {{ vm.name }}, of its cluster's plugins these aren't running:
+          {{ rabbitmq.rabbit_plugins | difference(rabbitmq_running) | join(', ') or 'none' }};
+          and these ports have no listener: {{ rabbitmq_plugin_ports | difference(rabbitmq_listening) | join(', ') or 'none' }}.
+          See journalctl -u rabbitmq on the VM.
+        quiet: true
+
 - name: Check the application user's password
   ansible.builtin.command:
     argv: [rabbitmqctl, -q, authenticate_user, "{{ rabbitmq_user }}", "{{ rabbitmq_password }}"]

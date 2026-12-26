@@ -93,6 +93,12 @@ def rabbitmq_node(inventory, hid):
       firewall      nixos_base_source_firewall rules: epmd and
                     distribution, open to the cluster's other nodes only
       vhosts        the cluster's vhosts besides /, from its first node
+      plugins       the cluster's plugins (its first node's settings.plugins),
+                    each {name, plugin, port, tls_port} with this node's
+                    listeners, 0 when off
+      rabbit_plugins   the RabbitMQ plugins those need, with their
+                    management UI pages when the UI is on
+      advertised_host  the name stream clients are told to connect to
       users         the cluster's declared users, from its first node,
                     with their defaults ({name, vhost, configure, write,
                     read, tags}); their passwords are at
@@ -103,19 +109,32 @@ def rabbitmq_node(inventory, hid):
     if vm is None or vm["type"] != "rabbitmq":
         raise ValueError(f"{hid} isn't a rabbitmq host.")
     pki = vm["network"]["security"]["pki"]["provider"]
-    ports = dict(nc.rabbitmq_ports(vm, pki))
+    hosts = inventory["hosts"]
+    find = lambda name: hosts.get(nc.host_id(vm["network"]["name"], name))
+    plugin_names = nc.rabbitmq_plugins(vm, find)
+    ports = dict(nc.rabbitmq_ports(vm, pki, plugin_names))
     settings = vm.get("settings") or {}
 
     def block(key):
         return dict(nc.RABBITMQ_DEFAULTS[key], **(settings.get(key) or {}))
 
     management, prometheus = block("management"), block("prometheus")
-    open_ports = [ports[k] for k in ("port", "tls_port", "management.port", "prometheus.port") if k in ports]
+    open_ports = [port for what, port in ports.items() if what not in ("epmd", "distribution")]
+    management_on = management.get("enabled") is not False
+    # Each plugin's listeners on this node (0 when off), and the RabbitMQ
+    # plugins to run: its own, and its page in the management UI.
+    plugins = []
+    for name in plugin_names:
+        spec = nc.RABBITMQ_PLUGINS[name]
+        plugins.append({"name": name, "plugin": spec["plugin"],
+                        "port": ports.get(f"{name}.port", 0), "tls_port": ports.get(f"{name}.tls_port", 0)})
+    rabbit_plugins = [nc.RABBITMQ_PLUGINS[n]["plugin"] for n in plugin_names] + \
+        [nc.RABBITMQ_PLUGINS[n]["management"] for n in plugin_names
+         if management_on and "management" in nc.RABBITMQ_PLUGINS[n]]
     health = (f"http://{vm['ip']}:{prometheus['port']}/metrics" if prometheus.get("enabled") is not False
               else f"tcp://{vm['ip']}:{ports.get('port') or ports.get('tls_port')}")
     # Its cluster (phase 2): the first node and those that join it. A node
     # alone is a cluster of one.
-    hosts = inventory["hosts"]
     cluster = nc.host_cluster(inventory, hid)
     nodes = cluster["nodes"] if cluster else [hid]
     first = hosts[cluster["first"]] if cluster else vm
@@ -141,6 +160,12 @@ def rabbitmq_node(inventory, hid):
         "firewall": firewall,
         "vhosts": [v for v in (first.get("settings") or {}).get("vhosts") or [] if isinstance(v, str)],
         "users": nc.rabbitmq_users(first.get("settings")),
+        "plugins": plugins,
+        "rabbit_plugins": rabbit_plugins,
+        # Where stream clients are sent for a stream's members: the name
+        # its certificate has, else its address (the host's own name is
+        # loopback on the VM).
+        "advertised_host": vm.get("dns_name") or (vm.get("names") or [vm["ip"]])[0],
     }
 
 

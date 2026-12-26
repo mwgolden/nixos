@@ -20,8 +20,11 @@ reserved:
   - {path: ["listeners.*"], match: '^listeners\.', use: settings.port}
   - {path: ["management.tcp.*"], match: '^management\.(tcp|ssl)\.', use: settings.management}
   - {path: ["prometheus.tcp.*"], match: '^prometheus\.(tcp|ssl)\.', use: settings.prometheus}
-  - {path: ["mqtt.listeners.*"], match: '^(mqtt|stomp|stream)\.listeners\.'}
-  - {path: ["web_mqtt.*.port"], match: '^(web_mqtt|web_stomp)\..*(port|ip)$'}
+  - {path: ["mqtt.listeners.*"], match: '^(mqtt|stomp|stream)\.listeners(\.|$)', use: settings.mqtt}
+  - {path: ["web_mqtt.tcp.*"], match: '^(web_mqtt|web_stomp)\.(tcp|ssl)\.', use: settings.web_mqtt}
+  - {path: ["stream.advertised_*"], match: '^stream\.advertised_'}
+  - {path: [mqtt.allow_anonymous], match: '^(mqtt|stomp)\.(allow_anonymous|default_user|default_pass)$'}
+  - {path: ["anonymous_login_*"], match: '^anonymous_login_'}
   - {path: ["ssl_options.*"], match: '^ssl_options\.'}
   - {path: ["cluster_formation.*"], match: '^cluster_formation\.'}
   - {path: [cluster_name]}

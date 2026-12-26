@@ -2105,7 +2105,8 @@ class _Checker:
             if host.get("type") != "rabbitmq":
                 continue
             where = f"host {host.get('name')} (network {net['name']})"
-            ports = rabbitmq_ports(host, pki)
+            plugins = rabbitmq_plugins(host, lambda name: next((h for h in own if h.get("name") == name), None))
+            ports = rabbitmq_ports(host, pki, plugins)
             listeners = [p for what, p in ports if what in ("port", "tls_port")]
             if not listeners:
                 self.error(where, "settings.port is 0 and there's no TLS listener (tls_port needs the network's "
@@ -2121,15 +2122,22 @@ class _Checker:
                     label = lambda w: f"Erlang's {w} port, which the role keeps" if w in fixed else f"settings.{w}"
                     self.error(where, f"{label(first)} is {port}, the same as {label(second)}.")
                 seen.setdefault(port, what)
+            self.check_rabbitmq_plugins(where, host, plugins)
             plain = dict(ports).get("port")
             management = dict(ports).get("management.port")
+            # Every listener that isn't TLS, with what it speaks.
+            cleartext = {p: "plain AMQP" if what == "port" else f"{what.split('.')[0]} without TLS"
+                         for what, p in ports if what == "port" or (what.endswith(".port") and
+                                                                     what.split(".")[0] in RABBITMQ_PLUGINS)}
             for entry in host.get("expose") or []:
                 if not isinstance(entry, dict):
                     continue
                 port = _int(entry.get("port"))
-                if plain and port == plain:
-                    self.warn(where, f"port {plain}, plain AMQP, is forwarded out of the network: passwords cross "
-                                     "the wire in clear. Forward tls_port instead" +
+                if port in cleartext:
+                    tls_key = "tls_port" if port == plain else \
+                        next(w for w, p in ports if p == port).replace(".port", ".tls_port")
+                    self.warn(where, f"port {port}, {cleartext[port]}, is forwarded out of the network: passwords "
+                                     f"cross the wire in clear. Forward {tls_key} instead" +
                                      ("." if pki == "openbao" else ", which needs the network's OpenBao PKI."))
                 if management and port == management and not entry.get("from"):
                     self.warn(where, f"port {management}, the management UI, is forwarded without from:, so "
@@ -2145,6 +2153,44 @@ class _Checker:
                                 and _int(entry.get("port")) == plain:
                             self.warn(where, f"{other_net}.{other.get('name')} reaches port {plain}, plain AMQP, from "
                                              "another network: its passwords cross in clear. Have it use tls_port.")
+
+    def check_rabbitmq_plugins(self, where, host, plugins):
+        """plugins: (docs/plans/RABBITMQ.md, 3.2): names from the allowed
+        list, once each; check_cluster keeps them to the first node. A
+        plugin's own block, set for a plugin the cluster doesn't run, does
+        nothing."""
+        settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+        given = settings.get("plugins", [])
+        if not isinstance(given, list):
+            self.error(where, "settings.plugins must be a list of plugin names.")
+            given = []
+        seen = set()
+        for name in given:
+            if name not in RABBITMQ_PLUGINS:
+                self.error(where, f"settings.plugins: {name!r} isn't one the role runs: "
+                                  f"{', '.join(RABBITMQ_PLUGINS)}.")
+            elif name in seen:
+                self.error(where, f"settings.plugins lists {name} twice.")
+            seen.add(name)
+        # RabbitMQ would run these itself, on every interface, with nothing
+        # opening or expecting their ports.
+        for web, needs in (("web_mqtt", "mqtt"), ("web_stomp", "stomp")):
+            if web in seen and needs not in seen:
+                self.error(where, f"settings.plugins lists {web} but not {needs}, which it runs on: add {needs}.")
+        for name, spec in RABBITMQ_PLUGINS.items():
+            block = settings.get(name)
+            if block is None:
+                continue
+            if not isinstance(block, dict) or any(k not in ("port", "tls_port") for k in block) \
+                    or "port" not in spec:
+                self.error(where, f"settings.{name} takes only port and tls_port." if "port" in spec else
+                                  f"settings.{name}: the {name} plugin has no listeners to set.")
+                continue
+            if name not in plugins:
+                self.warn(where, f"settings.{name} is set, but its cluster's plugins don't list {name}, "
+                                 "so it does nothing.")
+            elif not any(rabbitmq_plugin_ports(host, name).values()):
+                self.error(where, f"settings.{name} turns off both its listeners; take {name} out of plugins instead.")
 
     def check_rabbitmq_users(self, where, settings):
         """vhosts: and users: (docs/plans/RABBITMQ.md, 3.1). Only the first
@@ -3347,14 +3393,23 @@ def network_config_capacity_warnings(network_configs, vms, node_memory_bytes, te
     return []
 
 
-def _serves_tls(host, port):
+def _serves_tls(host, port, hosts):
     """Whether a host serves a port over TLS itself, with its certificate:
-    a RabbitMQ node's management UI where its network has an OpenBao PKI."""
+    a RabbitMQ node's management UI, or its web_mqtt's or web_stomp's TLS
+    listener, where its network has an OpenBao PKI. hosts: the inventory's
+    hosts, for a joining node's cluster's plugins."""
     if host.get("type") == "rabbitmq":
         provider = host["network"]["security"]["pki"]["provider"]
         settings = host.get("settings") or {}
         tls_on = _int(settings.get("tls_port", RABBITMQ_DEFAULTS["tls_port"])) != 0
-        return provider == "openbao" and tls_on and dict(rabbitmq_ports(host, provider)).get("management.port") == port
+        if provider == "openbao" and tls_on and dict(rabbitmq_ports(host, provider)).get("management.port") == port:
+            return True
+        # The web plugins' TLS listeners, wherever their plugin's on.
+        find = lambda name: next((h for h in hosts.values()
+                                  if h["network"]["name"] == host["network"]["name"] and h["name"] == name), None)
+        tls = {p for what, p in rabbitmq_ports(host, provider, rabbitmq_plugins(host, find))
+               if what in ("web_mqtt.tls_port", "web_stomp.tls_port")}
+        return provider == "openbao" and port in tls
     return False
 
 
@@ -3668,7 +3723,7 @@ def network_config_inventory(network_configs):
     for net in networks.values():
         for r in net.get("proxy_routes") or []:
             backend = hosts.get(host_id(net["name"], r["host"]))
-            r["backend_tls"] = bool(backend) and _serves_tls(backend, r["port"])
+            r["backend_tls"] = bool(backend) and _serves_tls(backend, r["port"], hosts)
             r["backend_name"] = (backend.get("dns_name") or (backend.get("names") or [""])[0]) if backend else ""
     for e in host_relations(inventory):
         if e["source"] != "uses":
@@ -4320,9 +4375,47 @@ CLUSTER_RULES["rabbitmq"] = {
 }
 
 
-def rabbitmq_ports(host, pki_provider):
+# Plugins a cluster may turn on (docs/plans/RABBITMQ.md, 3.2), on its first
+# node: each one's RabbitMQ plugin, its listeners' defaults (plain, and TLS
+# where the network has an OpenBao PKI; 0 turns either off), and the
+# management UI's own plugin for it.
+RABBITMQ_PLUGINS = {
+    "mqtt": {"plugin": "rabbitmq_mqtt", "port": 1883, "tls_port": 8883},
+    "stomp": {"plugin": "rabbitmq_stomp", "port": 61613, "tls_port": 61614},
+    "stream": {"plugin": "rabbitmq_stream", "port": 5552, "tls_port": 5551,
+               "management": "rabbitmq_stream_management"},
+    "web_mqtt": {"plugin": "rabbitmq_web_mqtt", "port": 15675, "tls_port": 15676},
+    "web_stomp": {"plugin": "rabbitmq_web_stomp", "port": 15674, "tls_port": 15673},
+    "shovel": {"plugin": "rabbitmq_shovel", "management": "rabbitmq_shovel_management"},
+    "federation": {"plugin": "rabbitmq_federation", "management": "rabbitmq_federation_management"},
+}
+
+
+def rabbitmq_plugins(host, find):
+    """The plugins a RabbitMQ node runs: its cluster's, from the first
+    node's settings.plugins. find(name) returns a host of its network by
+    name, or None. Names it doesn't know are left out (validation names
+    them)."""
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    first = find(settings["join"]) if isinstance(settings.get("join"), str) else host
+    first_settings = (first or {}).get("settings") if isinstance((first or {}).get("settings"), dict) else {}
+    plugins = first_settings.get("plugins")
+    return [p for p in plugins if p in RABBITMQ_PLUGINS] if isinstance(plugins, list) else []
+
+
+def rabbitmq_plugin_ports(host, name):
+    """A plugin's {port, tls_port} on a node: the plugin's defaults, then
+    the node's settings.<plugin>."""
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    given = settings.get(name) if isinstance(settings.get(name), dict) else {}
+    spec = RABBITMQ_PLUGINS[name]
+    return {k: _int(given.get(k, spec[k])) for k in ("port", "tls_port") if k in spec}
+
+
+def rabbitmq_ports(host, pki_provider, plugins=()):
     """A RabbitMQ node's listening ports, as [(what, port)]: the ones that
-    are on (TLS only with an OpenBao PKI), then epmd's and distribution's."""
+    are on (TLS only with an OpenBao PKI), its plugins' (mqtt.port,
+    mqtt.tls_port and so on), then epmd's and distribution's."""
     settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
     ports = []
     for key in ("port", "tls_port"):
@@ -4333,6 +4426,10 @@ def rabbitmq_ports(host, pki_provider):
         block = dict(RABBITMQ_DEFAULTS[key], **(settings.get(key) if isinstance(settings.get(key), dict) else {}))
         if block.get("enabled") is not False:
             ports.append((f"{key}.port", _int(block.get("port"))))
+    for name in plugins or ():
+        for key, value in rabbitmq_plugin_ports(host, name).items():
+            if value and (key == "port" or pki_provider == "openbao"):
+                ports.append((f"{name}.{key}", value))
     return ports + [("epmd", RABBITMQ_EPMD_PORT), ("distribution", RABBITMQ_DIST_PORT)]
 
 
