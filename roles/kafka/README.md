@@ -80,6 +80,10 @@ A cluster's nodes deploy one after another. Before each one restarts, the deploy
 
 To move a cluster to a new release, change every node's `template:` and move them one at a time (`move-template.yaml`), each waiting as above. The cluster keeps its old feature level (`metadata.version`) until every node runs the new release; each deploy says when it can be raised, which `-e kafka_finalize_upgrade=true` does. It can't be lowered, so the cluster can't go back after that.
 
+### Removing a broker
+
+`destroy-host` on a broker-only node takes it out first: every partition with a replica on it gets one on a remaining broker instead, the one with the fewest replicas that isn't already among the partition's (only those partitions move), and the deploy waits until each new replica is in sync. Then it stops the broker and unregisters it (`kafka-cluster.sh unregister`). It refuses when a topic has more replicas than the brokers left, and refuses a controller outright ([below](#changing-the-controllers)), unless `-e force=true`. Take the host out of the network file afterwards, and redeploy the router if it had an `expose:`.
+
 ### Changing the controllers
 
 With static voters, the controllers' quorum state names its members, and the cluster's metadata (its topics, users and ACLs) lives in that quorum. So the set of controllers can't change on a running cluster, and the deploy refuses a file whose controllers differ from those a node runs with. Adding or removing a broker-only node is fine. Add one with `deploy-network`, not `deploy-host`: the other nodes' firewalls let in only the cluster's nodes as they were at their own last deploy.

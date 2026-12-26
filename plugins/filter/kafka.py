@@ -8,6 +8,7 @@ inventory only.
 
 import importlib.util
 import pathlib
+import re
 
 _NC = []
 
@@ -58,6 +59,8 @@ def kafka_node(inventory, hid):
                          and brokers, as the file has them
       voter_addresses    each controller's address:port, for the deploy's
                          check that a majority answers
+      brokers_by_id      {node ID: CLIENT's name:port} for each broker, for
+                         admin commands that must reach one that stays
       heap               the JVM's heap
     It raises ValueError for a host that isn't a kafka host."""
     nc = _nc()
@@ -123,10 +126,58 @@ def kafka_node(inventory, hid):
         "broker_ids": sorted(int(node_settings(hosts[n])["node_id"]) for n in nodes
                              if "broker" in node_settings(hosts[n])["roles"]),
         "voter_addresses": [f"{hosts[n]['ip']}:{int(node_settings(hosts[n])['controller_port'])}" for n in controllers],
+        "brokers_by_id": {int(node_settings(hosts[n])["node_id"]):
+                          f"{hosts[n].get('dns_name') or (hosts[n].get('names') or [hosts[n]['ip']])[0]}:{int(node_settings(hosts[n])['port'])}"
+                          for n in nodes if "broker" in node_settings(hosts[n])["roles"]},
         "heap": str(settings["heap"]),
     }
 
 
+_PARTITION_RE = re.compile(r"Topic:\s*(\S+)\s+Partition:\s*(\d+)\s+Leader:\s*\S+\s+Replicas:\s*([\d,]+)")
+_TOPIC_RE = re.compile(r"^Topic:\s*(\S+)\s+TopicId:.*ReplicationFactor:\s*(\d+)")
+
+
+def kafka_topics(describe):
+    """{topic: replication factor} from `kafka-topics.sh --describe`."""
+    return {m.group(1): int(m.group(2)) for m in map(_TOPIC_RE.match, str(describe).splitlines()) if m}
+
+
+def kafka_reassignment(describe, leaving, remaining):
+    """The reassignment that takes broker `leaving` out of every partition
+    it has a replica of, from `kafka-topics.sh --describe`: each such
+    replica moves to the remaining broker with the fewest replicas so far
+    that isn't one of the partition's already (docs/plans/KAFKA.md, 2.5).
+    Only those partitions move, unlike --generate, which reshuffles every
+    partition of the topics it's given. Returns kafka-reassign-partitions'
+    JSON as a dict, with no partitions when there's nothing to move.
+    Raises ValueError when a partition has no broker left to move to."""
+    leaving = int(leaving)
+    remaining = [int(b) for b in remaining if int(b) != leaving]
+    partitions = []
+    for line in str(describe).splitlines():
+        m = _PARTITION_RE.search(line)
+        if m:
+            partitions.append((m.group(1), int(m.group(2)), [int(r) for r in m.group(3).split(",") if r]))
+    load = {b: 0 for b in remaining}
+    for _, _, replicas in partitions:
+        for r in replicas:
+            if r in load:
+                load[r] += 1
+    moves = []
+    for topic, partition, replicas in partitions:
+        if leaving not in replicas:
+            continue
+        free = [b for b in remaining if b not in replicas]
+        if not free:
+            raise ValueError(f"{topic} partition {partition} has {len(replicas)} replicas, and only "
+                             f"{len(remaining)} brokers would be left.")
+        target = min(free, key=lambda b: (load[b], b))
+        load[target] += 1
+        moves.append({"topic": topic, "partition": partition,
+                      "replicas": [target if r == leaving else r for r in replicas]})
+    return {"version": 1, "partitions": moves}
+
+
 class FilterModule:
     def filters(self):
-        return {"kafka_node": kafka_node}
+        return {"kafka_node": kafka_node, "kafka_topics": kafka_topics, "kafka_reassignment": kafka_reassignment}

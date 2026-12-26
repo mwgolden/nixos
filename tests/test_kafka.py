@@ -367,6 +367,38 @@ class Rolling(Base):
         self.assertIn("kafka_finalize_upgrade | default(false) | bool", raise_["when"])
 
 
+class Removal(unittest.TestCase):
+    """2.5: a broker's partitions move to the remaining brokers first."""
+
+    DESCRIBE = """Topic: events\tTopicId: abc\tPartitionCount: 3\tReplicationFactor: 3\tConfigs: min.insync.replicas=2
+\tTopic: events\tPartition: 0\tLeader: 1\tReplicas: 1,2,4\tIsr: 1,2,4\tElr: \tLastKnownElr: 
+\tTopic: events\tPartition: 1\tLeader: 2\tReplicas: 2,3,1\tIsr: 2,3,1\tElr: \tLastKnownElr: 
+\tTopic: events\tPartition: 2\tLeader: 4\tReplicas: 4,1,3\tIsr: 4,1,3\tElr: \tLastKnownElr: 
+Topic: one\tTopicId: def\tPartitionCount: 1\tReplicationFactor: 1\tConfigs: 
+\tTopic: one\tPartition: 0\tLeader: 4\tReplicas: 4\tIsr: 4\tElr: \tLastKnownElr: 
+"""
+
+    def test_topics(self):
+        self.assertEqual(kafka_filter.kafka_topics(self.DESCRIBE), {"events": 3, "one": 1})
+
+    def test_only_its_partitions_move(self):
+        plan = kafka_filter.kafka_reassignment(self.DESCRIBE, 4, [1, 2, 3, 4])
+        moves = {(p["topic"], p["partition"]): p["replicas"] for p in plan["partitions"]}
+        self.assertEqual(set(moves), {("events", 0), ("events", 2), ("one", 0)})
+        self.assertEqual(moves[("events", 0)], [1, 2, 3])
+        self.assertEqual(moves[("events", 2)][1:], [1, 3])
+        self.assertNotIn(4, sum(moves.values(), []))
+        for replicas in moves.values():
+            self.assertEqual(len(replicas), len(set(replicas)))
+
+    def test_nothing_to_move(self):
+        self.assertEqual(kafka_filter.kafka_reassignment(self.DESCRIBE, 5, [1, 2, 3, 4, 5])["partitions"], [])
+
+    def test_too_few_brokers_left(self):
+        with self.assertRaises(ValueError):
+            kafka_filter.kafka_reassignment(self.DESCRIBE, 4, [1, 2, 4])
+
+
 class ClusterId(unittest.TestCase):
     def test_stable_and_kafkas_form(self):
         a = nc.kafka_cluster_id("lab", "kafka-1")

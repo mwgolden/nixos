@@ -95,6 +95,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] Q2.2 separate roles: controller-only and broker-only nodes (what each opens and checks; a broker-only node maps CONTROLLER, found live), the refusal to change a running cluster's controllers without `-e force=true`, and the README's ways to change them. Live: the refusal, and a broker-only node joining the running cluster through `deploy-network`
   - [x] Q2.3 rolling deploys and upgrades: one node at a time (`rolling: peers`), each waiting for a whole, caught-up quorum and no under-replicated partitions, refusing to take a partition's last in-sync replica down; `-e kafka_finalize_upgrade=true` raises `metadata.version` only. Live: four nodes restarted in turn after their waits ([KAFKA.md](KAFKA.md#progress))
   - [x] Q2.4 external access for a cluster: every broker's `external_port` exposed, or none; each on its own `wan_port`. Live: a client from the workstation bootstrapped from one forward and reached the leaders of four partitions on four brokers
+  - [x] Q2.5 removing a broker: `before-destroy.yml` moves only the partitions with a replica on it (`kafka_reassignment`), waits for the move, stops and unregisters it; refuses a controller, and topics with more replicas than the brokers left, unless `-e force=true`. Live: a controller refused, a broker-only node removed with its partitions moved
 - [ ] Later: Spark on k3s (Spark phase 5), Spark on YARN (phase 4)
 
 ## 1. Where the plans overlap
