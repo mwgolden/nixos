@@ -133,7 +133,7 @@ auto.create.topics.enable: true
 
 They go to `services.apache-kafka.settings`. Validation checks them against the catalogue of Kafka's broker configs for the template's release (`app-settings-keys.<release>.json`, made by `scripts/app-settings-keys kafka`), and refuses what the role works out: `process.roles`, `node.id`, `log.dirs`, the listeners and everything under `listener.`, `inter.broker.*`, `controller.*`, `sasl.*`, `ssl.*`, `security.*`, the authorizer, `super.users`, `allow.everyone.if.no.acl.found`, `config.providers*` and `broker.rack`. A value written `${provider:...}` is refused too: Kafka's config providers would read a file, the secrets' included, into it. The replication defaults (`offsets.topic.replication.factor`, `transaction.state.log.*`, `default.replication.factor`, `min.insync.replicas`) and `auto.create.topics.enable` are the role's defaults, which a setting here replaces.
 
-Kafka checks its configuration before it opens a listener, so the deploy's health check (the `CLIENT` port on loopback) catches a value it refuses, and rolls back.
+Kafka checks its configuration before it opens a listener, so the deploy's health check (a controller's `CONTROLLER` port, a broker-only node's `CLIENT` port) catches a value it refuses, and rolls back.
 
 ## Files
 

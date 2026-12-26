@@ -5,18 +5,32 @@
   "description": "An Apache Kafka node in KRaft mode, a broker, a controller or both, with its logs on a data disk. Clients log in with SASL/SCRAM, over TLS where the network has an OpenBao PKI. Defaults are in roles/kafka/defaults/main.yml.",
   "type": "object",
   "properties": {
+    "join": {
+      "type": "string",
+      "description": "The cluster's first node, a kafka host on this network, for a node that joins its cluster. Empty for the first node, or a single one.",
+      "x-host-ref": "kafka"
+    },
     "roles": {
       "type": "array",
       "description": "What the node is: a broker (holds partitions, serves clients), a controller (keeps the cluster's metadata), or both. A node alone must be both.",
-      "items": {"type": "string", "enum": ["broker", "controller"]},
+      "items": {
+        "type": "string",
+        "enum": [
+          "broker",
+          "controller"
+        ]
+      },
       "minItems": 1,
       "uniqueItems": true,
-      "default": ["broker", "controller"],
+      "default": [
+        "broker",
+        "controller"
+      ],
       "x-advanced": true
     },
     "node_id": {
       "type": "integer",
-      "description": "The node's ID, unique in its cluster. It must never change: Kafka keeps it in the node's logs.",
+      "description": "The node's ID, unique in its cluster, and needed on a node that joins one. It must never change: Kafka keeps it in the node's logs.",
       "minimum": 0,
       "default": 1
     },

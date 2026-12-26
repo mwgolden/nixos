@@ -2310,12 +2310,16 @@ class _Checker:
             if not isinstance(roles, list) or not roles or any(r not in KAFKA_ROLES for r in roles) \
                     or len(set(roles)) != len(roles):
                 self.error(where, "settings.roles must list broker, controller or both, each once.")
-            elif "controller" not in roles or "broker" not in roles:
-                # One node is its own cluster: it needs both (phase 2 adds
-                # nodes that are one or the other).
+            elif ("controller" not in roles or "broker" not in roles) and not settings.get("join") \
+                    and not any(_cluster_settings(o).get("join") == host.get("name") for o in hosts
+                                if o.get("type") == "kafka"):
+                # A node alone is its own cluster: it needs both.
                 missing = "controller" if "controller" not in roles else "broker"
                 self.error(where, f"settings.roles has no {missing}, and a node alone must be both: its cluster "
                                   f"would have no {missing}.")
+            if settings.get("join") and "node_id" not in settings:
+                self.error(where, "settings.node_id is needed on a node that joins a cluster: each node's ID is its "
+                                  "own, and Kafka keeps it in the node's logs.")
             node_id = settings.get("node_id", KAFKA_DEFAULTS["node_id"])
             if isinstance(node_id, bool) or not isinstance(node_id, int) or not 0 <= node_id <= KAFKA_MAX_NODE_ID:
                 self.error(where, f"settings.node_id must be a whole number from 0 to {KAFKA_MAX_NODE_ID}.")
@@ -2355,6 +2359,31 @@ class _Checker:
                     self.warn(where, "the network has no OpenBao PKI, so its listeners are SASL_PLAINTEXT, and it's "
                                      "reached from outside the network: SCRAM keeps passwords off the wire, but "
                                      "messages cross it in clear.")
+        # Clusters (phase 2): node IDs differ, and there's a broker and a
+        # controller. Joins naming the wrong host are check_clusters'.
+        clusters = {}
+        for host in hosts:
+            if host.get("type") == "kafka":
+                clusters.setdefault(_cluster_settings(host).get("join") or host.get("name"), []).append(host)
+        for first, nodes in clusters.items():
+            if len(nodes) < 2:
+                continue
+            ids = {}
+            for node in nodes:
+                node_id = _cluster_settings(node).get("node_id", KAFKA_DEFAULTS["node_id"])
+                if node_id in ids:
+                    self.error(f"host {node.get('name')} (network {net['name']})",
+                               f"settings.node_id {node_id} is also {ids[node_id]}'s, in the same cluster.")
+                ids.setdefault(node_id, node.get("name"))
+            if pki != "openbao":
+                self.warn(f"host {first} (network {net['name']})",
+                          "the network has no OpenBao PKI, so its Kafka cluster's nodes log in to each other's "
+                          "CONTROLLER listener with the admin's password in clear (PLAIN, as SCRAM can't work "
+                          "before the quorum has its metadata). Only the cluster's nodes reach that port.")
+            for role in KAFKA_ROLES:
+                if not any(role in (_cluster_settings(n).get("roles") or KAFKA_DEFAULTS["roles"]) for n in nodes):
+                    self.error(f"host {first} (network {net['name']})",
+                               f"its Kafka cluster has no {role}: give one of its nodes roles with {role}.")
 
     def check_spark_s3(self, where, s3):
         """A master's s3: (docs/plans/SPARK.md, 3.1): a host that offers s3
@@ -4578,6 +4607,16 @@ KAFKA_PORT_KEYS = ("port", "external_port", "internal_port", "controller_port")
 # Kafka's node.id is an int; this keeps it well inside.
 KAFKA_MAX_NODE_ID = 2147483647
 KAFKA_HEAP_RE = re.compile(r"^[1-9][0-9]*[mMgG]$")
+# A cluster's nodes join its first node with join: (phase 2); its
+# controllers vote in the metadata quorum (static voters, decision 2).
+CLUSTER_RULES["kafka"] = {
+    "cluster_wide": (),
+    "voters": lambda nodes: [n for n in nodes
+                             if "controller" in ((_cluster_settings(n).get("roles")) or KAFKA_DEFAULTS["roles"])],
+    "two_voters": "warn",
+    "why": "joins its Kafka cluster",
+    "port": ("controller_port", KAFKA_DEFAULTS["controller_port"]),
+}
 
 
 def kafka_exposed(host):

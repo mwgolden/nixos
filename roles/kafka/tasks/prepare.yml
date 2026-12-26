@@ -3,13 +3,26 @@
 # inventory entry, where configure.yml and verify.yml use them.
 
 # From secrets/<network>/<host>.env, or the network's OpenBao host; see
-# roles/host_secrets. The first deploy makes them.
+# roles/host_secrets. The first deploy makes them. A node that joins a
+# cluster uses its first node's: one set of users for the whole cluster
+# (decision 4; docs/plans/HOST-SECRETS-SHARING.md, story 1).
 - name: Read Kafka's secrets
   ansible.builtin.include_role:
     name: host_secrets
   vars:
     host_secrets_name: "{{ vm.name }}"
     host_secrets_missing_hint: "Copy roles/kafka/env.example there, or leave it out and the deploy makes them."
+  when: kafka.first
+
+- name: Read the cluster's secrets from {{ kafka.first_name }}
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ kafka.first_name }}"
+    host_secrets_missing_hint: >-
+      A node that joins a Kafka cluster uses its first node's users. Deploy
+      {{ kafka.first_name }} first; its deploy makes them.
+  when: not kafka.first
 
 - name: Note Kafka's secrets
   ansible.builtin.set_fact:

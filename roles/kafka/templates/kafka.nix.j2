@@ -21,6 +21,10 @@ let
   scram = "org.apache.kafka.common.security.scram.ScramLoginModule required";
   # The admin user, for the listeners a node also connects to as a client.
   asAdmin = "${scram} username=\"admin\" password=\"${secret "admin_password"}\";";
+  # CONTROLLER logs in with PLAIN: SCRAM's credentials are in the cluster's
+  # metadata, which a new cluster's controllers have none of until they
+  # elect a leader, over this very listener. Its one user is admin.
+  controllerJaas = "org.apache.kafka.common.security.plain.PlainLoginModule required username=\"admin\" password=\"${secret "admin_password"}\" user_admin=\"${secret "admin_password"}\";";
 in
 {
   services.apache-kafka = {
@@ -39,17 +43,19 @@ in
       "inter.broker.listener.name" = "INTERNAL";
       "sasl.mechanism.inter.broker.protocol" = "SCRAM-SHA-512";
 {% endif %}
-      # {{ kafka.protocol }} everywhere: SCRAM logins, and TLS where the
+      # {{ kafka.protocol }} everywhere: SCRAM logins (PLAIN on CONTROLLER), and TLS where the
       # network has an OpenBao PKI (decision 6). Never unauthenticated.
       "listener.security.protocol.map" = [ {% for l in kafka.listeners %}"{{ l.name }}:{{ kafka.protocol }}" {% endfor %}];
       "controller.listener.names" = "CONTROLLER";
       "controller.quorum.voters" = [ {% for v in kafka.voters %}"{{ v }}" {% endfor %}];
       "sasl.enabled.mechanisms" = "SCRAM-SHA-512";
-      "sasl.mechanism.controller.protocol" = "SCRAM-SHA-512";
+      "sasl.mechanism.controller.protocol" = "PLAIN";
+      "listener.name.controller.sasl.enabled.mechanisms" = "PLAIN";
+      "listener.name.controller.plain.sasl.jaas.config" = controllerJaas;
       "config.providers" = "file";
       "config.providers.file.class" = "org.apache.kafka.common.config.provider.FileConfigProvider";
-{% for l in kafka.listeners %}
-      "listener.name.{{ l.name | lower }}.scram-sha-512.sasl.jaas.config" = {{ 'asAdmin' if l.name in ('INTERNAL', 'CONTROLLER') else '"${scram};"' }};
+{% for l in kafka.listeners if l.name != 'CONTROLLER' %}
+      "listener.name.{{ l.name | lower }}.scram-sha-512.sasl.jaas.config" = {{ 'asAdmin' if l.name == 'INTERNAL' else '"${scram};"' }};
 {% endfor %}
 {% if kafka.tls %}
       # The host's certificate from the network's PKI; other nodes' are
@@ -88,6 +94,12 @@ in
         "ca.pem:/etc/nixos/nixlab-root.crt"
 {% endif %}
       ];
+      # A broker that can't register with its quorum in a minute shuts down,
+      # as a new cluster's first nodes do until the others start; and a
+      # node that stops on a fault should come back. A bad configuration
+      # keeps failing, which the deploy's health check rolls back.
+      Restart = "always";
+      RestartSec = "10s";
       RuntimeDirectory = "apache-kafka";
       RuntimeDirectoryMode = "0700";
       # As root ("+"), before the server: the logs folder (made again once

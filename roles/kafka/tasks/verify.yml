@@ -4,13 +4,23 @@
 # configure.yml already checked the quorum, produced and consumed a message
 # as the app user, and had a client without a login refused.
 
+# A broker opens CLIENT and EXTERNAL once its cluster has a quorum; until
+# most of a new cluster's controllers are up (configure.yml says so), only
+# a controller's own port is checked, from the cluster's next node.
 - name: Check the listeners answer
   ansible.builtin.wait_for:
     host: "{{ final.ip }}"
     port: "{{ item }}"
     timeout: 60
-  loop: "{{ kafka.open_ports }}"
+  loop: "{{ kafka.open_ports if kafka_quorum_possible | default(true) | bool else [] }}"
   delegate_to: "{{ final.via_router or 'localhost' }}"
+
+- name: Say the listeners wait for the quorum
+  ansible.builtin.debug:
+    msg: >-
+      {{ vm.name }}'s cluster has no quorum yet, so its broker's listeners open with the
+      deploy of the node that completes it.
+  when: not (kafka_quorum_possible | default(true) | bool)
 
 - name: Show how to reach Kafka
   ansible.builtin.debug:

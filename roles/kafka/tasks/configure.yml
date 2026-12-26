@@ -53,8 +53,8 @@
     dest: "{{ item.path }}"
     content: |
       security.protocol={{ kafka.protocol }}
-      sasl.mechanism=SCRAM-SHA-512
-      sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="{{ item.user }}" password="{{ item.password }}";
+      sasl.mechanism={{ item.mechanism | default('SCRAM-SHA-512') }}
+      sasl.jaas.config=org.apache.kafka.common.security.{{ 'plain.PlainLoginModule' if item.mechanism | default('') == 'PLAIN' else 'scram.ScramLoginModule' }} required username="{{ item.user }}" password="{{ item.password }}";
       {% if kafka.tls %}
       ssl.truststore.type=PEM
       ssl.truststore.location=/etc/nixos/nixlab-root.crt
@@ -65,6 +65,8 @@
   loop:
     - {path: "{{ kafka_admin_config }}", user: admin, password: "{{ kafka_admin_password }}"}
     - {path: "{{ kafka_app_config }}", user: "{{ kafka_user }}", password: "{{ kafka_password }}"}
+    # For --bootstrap-controller: CONTROLLER takes PLAIN (kafka.nix).
+    - {path: "{{ kafka_controller_config }}", user: admin, password: "{{ kafka_admin_password }}", mechanism: PLAIN}
   loop_control:
     label: "{{ item.path }}"
   no_log: true
@@ -105,107 +107,196 @@
     state: restarted
   when: kafka_secrets_installed.changed and kafka_secrets_before.stat.exists
 
-- name: Wait for the broker to take the admin's logins
-  ansible.builtin.command:
-    argv: [kafka-broker-api-versions.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}"]
-  register: kafka_admin_login
-  until: kafka_admin_login.rc == 0
-  retries: 24
-  delay: 5
-  changed_when: false
-  failed_when: false
-  when: "'broker' in kafka.roles"
+# A cluster's quorum needs most of its controllers (static voters,
+# decision 2), and its brokers wait for it. In a new cluster the first
+# nodes' deploys come before the others exist, so the checks that need a
+# quorum wait until most controllers answer, and the message check until
+# every broker the file lists has registered; a node too early says so,
+# and a later node's deploy runs them.
+- name: Wait for this node's controller
+  ansible.builtin.wait_for:
+    host: "{{ kafka.address }}"
+    port: "{{ kafka_settings.controller_port }}"
+    timeout: 120
+  when: "'controller' in kafka.roles"
 
-- name: Require the admin's login
-  ansible.builtin.assert:
-    that:
-      - kafka_admin_login.rc == 0
-    fail_msg: >-
-      Kafka on {{ vm.name }} didn't take the admin's login at {{ kafka_bootstrap }} in two minutes
-      (journalctl -u apache-kafka on the VM). If KAFKA_ADMIN_PASSWORD was changed in the
-      secrets after the first deploy, the cluster still has the old one: Kafka keeps its
-      SCRAM credentials in its metadata.
-    quiet: true
-  when: "'broker' in kafka.roles"
-
-# The app user's SCRAM credentials were made by the first start's format;
-# a password changed in the secrets since is set here.
-- name: Check the app user's login
-  ansible.builtin.command:
-    argv: [kafka-broker-api-versions.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_app_config }}"]
-  register: kafka_app_login
-  changed_when: false
-  failed_when: false
-  when: "'broker' in kafka.roles"
-
-- name: Set the app user's password
-  ansible.builtin.command:
-    argv: [kafka-configs.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
-           --alter, --entity-type, users, --entity-name, "{{ kafka_user }}",
-           --add-config, "SCRAM-SHA-512=[iterations=8192,password={{ kafka_password }}]"]
-  when: "'broker' in kafka.roles and kafka_app_login.rc != 0"
-  no_log: true
-
-# Until phase 3's ACLs (docs/plans/KAFKA.md, 1.2): every topic, group and
-# transactional ID. Adding an ACL that's there changes nothing.
-- name: Allow the app user every topic and group
-  ansible.builtin.command:
-    argv: [kafka-acls.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
-           --add, --allow-principal, "User:{{ kafka_user }}", --operation, All, "--{{ item }}", "*", --force]
-  loop: [topic, group, transactional-id]
-  changed_when: false
-  when: "'broker' in kafka.roles"
-
-- name: Check the controller quorum has a leader
-  ansible.builtin.command:
-    argv: [kafka-metadata-quorum.sh, --bootstrap-controller, "{{ kafka.voters[0].split('@')[1] }}",
-           --command-config, "{{ kafka_admin_config }}", describe, --status]
-  register: kafka_quorum
-  until: kafka_quorum.rc == 0 and kafka_quorum.stdout is search('LeaderId:[ \t]+[0-9]+')
-  retries: 12
-  delay: 5
+- name: Count the cluster's controllers that answer
+  ansible.builtin.shell:
+    cmd: >-
+      n=0; for a in {{ kafka.voter_addresses | join(' ') }}; do
+      timeout 5 bash -c "exec 3<>/dev/tcp/${a%:*}/${a#*:}" 2>/dev/null && n=$((n+1)); done; echo $n
+    executable: /run/current-system/sw/bin/bash
+  register: kafka_controllers_up
   changed_when: false
 
-# As the app user, with the tools' own client: a topic, a message out, the
-# same message back. Kafka keeps the topic, with an hour's retention.
-- name: Create the check's topic
-  ansible.builtin.command:
-    argv: [kafka-topics.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_app_config }}",
-           --create, --if-not-exists, --topic, nixlab-verify, --partitions, "1",
-           --replication-factor, "{{ [3, kafka.brokers] | min }}", --config, retention.ms=3600000]
-  changed_when: false
-  when: "'broker' in kafka.roles"
-
-- name: Pick the check's message
+- name: Note whether the quorum can form
   ansible.builtin.set_fact:
-    kafka_check_message: "nixlab-verify {{ 2147483647 | random }} {{ 2147483647 | random }}"
-  when: "'broker' in kafka.roles"
+    kafka_quorum_possible: "{{ kafka_controllers_up.stdout | int * 2 > kafka.voter_addresses | length }}"
 
-- name: Produce the message as the app user
-  ansible.builtin.shell:
-    cmd: >-
-      echo "{{ kafka_check_message }}" |
-      kafka-console-producer.sh --bootstrap-server {{ kafka_bootstrap }} --producer.config {{ kafka_app_config }}
-      --topic nixlab-verify
-  changed_when: false
-  when: "'broker' in kafka.roles"
+- name: Say the quorum waits for more controllers
+  ansible.builtin.debug:
+    msg: >-
+      {{ kafka_controllers_up.stdout | int }} of the cluster's {{ kafka.voter_addresses | length }}
+      controllers answer, and its quorum needs more than half: the checks that need it run with
+      the next node's deploy.
+  when: not kafka_quorum_possible
 
-- name: Get the message back
-  ansible.builtin.command:
-    argv: [kafka-console-consumer.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --consumer.config, "{{ kafka_app_config }}",
-           --topic, nixlab-verify, --group, nixlab-verify, --from-beginning, --timeout-ms, "20000"]
-  register: kafka_consumed
-  changed_when: false
-  failed_when: kafka_check_message not in kafka_consumed.stdout
-  when: "'broker' in kafka.roles"
+- name: Check the cluster
+  when: kafka_quorum_possible
+  block:
+    - name: Wait for the broker to take the admin's logins
+      ansible.builtin.command:
+        argv: [kafka-broker-api-versions.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}"]
+      register: kafka_admin_login
+      until: kafka_admin_login.rc == 0
+      retries: 24
+      delay: 5
+      changed_when: false
+      failed_when: false
+      when: "'broker' in kafka.roles"
 
-- name: Check a client without a login is refused
-  ansible.builtin.shell:
-    cmd: >-
-      printf 'security.protocol={{ 'SSL' if kafka.tls else 'PLAINTEXT' }}\n{{ 'ssl.truststore.type=PEM\\nssl.truststore.location=/etc/nixos/nixlab-root.crt\\n' if kafka.tls else '' }}' > /run/kafka-anonymous.properties;
-      timeout 60 kafka-broker-api-versions.sh --bootstrap-server {{ kafka_bootstrap }} --command-config /run/kafka-anonymous.properties;
-      rc=$?; rm -f /run/kafka-anonymous.properties; exit $rc
-  register: kafka_anonymous
-  changed_when: false
-  failed_when: kafka_anonymous.rc == 0
-  when: "'broker' in kafka.roles"
+    - name: Require the admin's login
+      ansible.builtin.assert:
+        that:
+          - kafka_admin_login.rc == 0
+        fail_msg: >-
+          Kafka on {{ vm.name }} didn't take the admin's login at {{ kafka_bootstrap }} in two minutes
+          (journalctl -u apache-kafka on the VM). If KAFKA_ADMIN_PASSWORD was changed in the
+          secrets after the first deploy, the cluster still has the old one: Kafka keeps its
+          SCRAM credentials in its metadata.
+        quiet: true
+      when: "'broker' in kafka.roles"
+
+    # The app user's SCRAM credentials were made by the first start's format;
+    # a password changed in the secrets since is set here.
+    - name: Check the app user's login
+      ansible.builtin.command:
+        argv: [kafka-broker-api-versions.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_app_config }}"]
+      register: kafka_app_login
+      changed_when: false
+      failed_when: false
+      when: "'broker' in kafka.roles"
+
+    - name: Set the app user's password
+      ansible.builtin.command:
+        argv: [kafka-configs.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+               --alter, --entity-type, users, --entity-name, "{{ kafka_user }}",
+               --add-config, "SCRAM-SHA-512=[iterations=8192,password={{ kafka_password }}]"]
+      when: "'broker' in kafka.roles and kafka_app_login.rc != 0"
+      no_log: true
+
+    # Until phase 3's ACLs (docs/plans/KAFKA.md, 1.2): every topic, group and
+    # transactional ID. Adding an ACL that's there changes nothing.
+    - name: Allow the app user every topic and group
+      ansible.builtin.command:
+        argv: [kafka-acls.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+               --add, --allow-principal, "User:{{ kafka_user }}", --operation, All, "--{{ item }}", "*", --force]
+      loop: [topic, group, transactional-id]
+      changed_when: false
+      when: "'broker' in kafka.roles"
+
+    - name: Check the controller quorum has a leader
+      ansible.builtin.command:
+        argv: [kafka-metadata-quorum.sh, --bootstrap-controller, "{{ kafka.voters[0].split('@')[1] }}",
+               --command-config, "{{ kafka_controller_config }}", describe, --status]
+      register: kafka_quorum
+      until: kafka_quorum.rc == 0 and kafka_quorum.stdout is search('LeaderId:[ \t]+[0-9]+')
+      retries: 12
+      delay: 5
+      changed_when: false
+
+    # Static voters (decision 2): the quorum has exactly the file's
+    # controllers.
+    - name: Note the quorum's voters
+      ansible.builtin.set_fact:
+        kafka_voter_ids: >-
+          {{ (kafka_quorum.stdout_lines | select('match', '^CurrentVoters:') | first | default(''))
+             | regex_findall('"id":\s*([0-9]+)') | map('int') | sort | list }}
+
+    - name: Check the quorum's voters are the file's controllers
+      ansible.builtin.assert:
+        that:
+          - kafka_voter_ids == (kafka.controller_ids | sort | list)
+        fail_msg: >-
+          The quorum's voters ({{ kafka_voter_ids | join(', ') }}) aren't the node IDs of the controllers in
+          the network file ({{ kafka.controller_ids | join(', ') }}). A running cluster's controllers can't
+          change without reformatting them (docs/plans/KAFKA.md, decision 2).
+        quiet: true
+
+    - name: List the brokers that have registered
+      ansible.builtin.command:
+        argv: [kafka-broker-api-versions.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}"]
+      register: kafka_registered
+      changed_when: false
+      when: "'broker' in kafka.roles"
+
+    - name: Note the registered brokers
+      ansible.builtin.set_fact:
+        kafka_registered_ids: "{{ kafka_registered.stdout | regex_findall('\\(id: ([0-9]+) ') | map('int') | unique | sort | list }}"
+      when: "'broker' in kafka.roles"
+
+    - name: Check the registered brokers are in the network file
+      ansible.builtin.assert:
+        that:
+          - kafka.node_id in kafka_registered_ids
+          - kafka_registered_ids | difference(kafka.broker_ids) | length == 0
+        fail_msg: >-
+          The cluster's registered brokers are {{ kafka_registered_ids | join(', ') }}; the network file's
+          are {{ kafka.broker_ids | join(', ') }}, this node {{ kafka.node_id }}. A broker that's no longer in the
+          file goes with destroy-host, which moves its partitions first.
+        quiet: true
+      when: "'broker' in kafka.roles"
+
+    - name: Say the message check waits for the other brokers
+      ansible.builtin.debug:
+        msg: >-
+          {{ kafka_registered_ids | length }} of the cluster's {{ kafka.broker_ids | length }} brokers have
+          registered; topics with its replication need them all, so the message check runs with the
+          last one's deploy.
+      when: "'broker' in kafka.roles and kafka_registered_ids | length < kafka.broker_ids | length"
+
+    # Each node consumes in its own group: a cluster's nodes may deploy at
+    # once, and in one group only one of them would get the partition.
+    # As the app user, with the tools' own client: a topic, a message out, the
+    # same message back. Kafka keeps the topic, with an hour's retention.
+    - name: Create the check's topic
+      ansible.builtin.command:
+        argv: [kafka-topics.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_app_config }}",
+               --create, --if-not-exists, --topic, nixlab-verify, --partitions, "1",
+               --replication-factor, "{{ [3, kafka.brokers] | min }}", --config, retention.ms=3600000]
+      changed_when: false
+      when: "'broker' in kafka.roles and kafka_registered_ids | length == kafka.broker_ids | length"
+
+    - name: Pick the check's message
+      ansible.builtin.set_fact:
+        kafka_check_message: "nixlab-verify {{ 2147483647 | random }} {{ 2147483647 | random }}"
+      when: "'broker' in kafka.roles and kafka_registered_ids | length == kafka.broker_ids | length"
+
+    - name: Produce the message as the app user
+      ansible.builtin.shell:
+        cmd: >-
+          echo "{{ kafka_check_message }}" |
+          kafka-console-producer.sh --bootstrap-server {{ kafka_bootstrap }} --producer.config {{ kafka_app_config }}
+          --topic nixlab-verify
+      changed_when: false
+      when: "'broker' in kafka.roles and kafka_registered_ids | length == kafka.broker_ids | length"
+
+    - name: Get the message back
+      ansible.builtin.command:
+        argv: [kafka-console-consumer.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --consumer.config, "{{ kafka_app_config }}",
+               --topic, nixlab-verify, --group, "nixlab-verify-{{ kafka.node_id }}", --from-beginning, --timeout-ms, "20000"]
+      register: kafka_consumed
+      changed_when: false
+      failed_when: kafka_check_message not in kafka_consumed.stdout
+      when: "'broker' in kafka.roles and kafka_registered_ids | length == kafka.broker_ids | length"
+
+    - name: Check a client without a login is refused
+      ansible.builtin.shell:
+        cmd: >-
+          printf 'security.protocol={{ 'SSL' if kafka.tls else 'PLAINTEXT' }}\n{{ 'ssl.truststore.type=PEM\\nssl.truststore.location=/etc/nixos/nixlab-root.crt\\n' if kafka.tls else '' }}' > /run/kafka-anonymous.properties;
+          timeout 60 kafka-broker-api-versions.sh --bootstrap-server {{ kafka_bootstrap }} --command-config /run/kafka-anonymous.properties;
+          rc=$?; rm -f /run/kafka-anonymous.properties; exit $rc
+      register: kafka_anonymous
+      changed_when: false
+      failed_when: kafka_anonymous.rc == 0
+      when: "'broker' in kafka.roles"

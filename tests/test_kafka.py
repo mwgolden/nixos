@@ -147,7 +147,9 @@ class Node(Base):
         self.assertEqual(n["voters"], ["1@10.1.0.55:9093"])
         self.assertEqual(n["cluster_id"], nc.kafka_cluster_id("lab", "kafka-1"))
         self.assertEqual((n["brokers"], n["open_ports"], n["firewall"], n["listen_ports"]), (1, [9092], [], [9091, 9092, 9093]))
-        self.assertEqual(n["health"], "tcp://127.0.0.1:9092")
+        # CONTROLLER, which opens before a new cluster has its quorum.
+        self.assertEqual(n["health"], "tcp://10.1.0.55:9093")
+        self.assertEqual((n["first"], n["first_name"], n["controller_ids"], n["broker_ids"]), (True, "kafka-1", [1], [1]))
 
     def test_exposed_with_a_pki(self):
         self.pki()
@@ -187,16 +189,19 @@ class Template(Base):
                      '"listener.security.protocol.map" = [ "CLIENT:SASL_PLAINTEXT" "INTERNAL:SASL_PLAINTEXT" "CONTROLLER:SASL_PLAINTEXT" ];',
                      '"controller.quorum.voters" = [ "1@10.1.0.55:9093" ];',
                      '"listener.name.internal.scram-sha-512.sasl.jaas.config" = asAdmin;',
+                     '"listener.name.controller.plain.sasl.jaas.config" = controllerJaas;',
+                     '"sasl.mechanism.controller.protocol" = "PLAIN";',
                      '"listener.name.client.scram-sha-512.sasl.jaas.config" = "${scram};";',
                      '"offsets.topic.replication.factor" = lib.mkDefault 1;', '"min.insync.replicas" = lib.mkDefault 1;',
-                     'jvmOptions = [ "-Xms1g" "-Xmx1g" ];', '"secrets.properties:/etc/nixlab/kafka/secrets.properties"',
+                     'jvmOptions = [ "-Xms1g" "-Xmx1g" ];', 'Restart = "always";', '"secrets.properties:/etc/nixlab/kafka/secrets.properties"',
                      "networking.firewall.allowedTCPPorts = [ 9092 ];"):
             self.assertIn(line, text)
         self.assertNotIn("ssl.keystore", text)
         # Passwords only as references the file config provider resolves.
         self.assertIn('secret = key: "\\${file:${secretsFile}:${key}}";', text)
         self.assertIn('password=\\"${secret "admin_password"}\\"', text)
-        self.assertEqual(text.count("password="), 3)
+        self.assertEqual(text.count("password="), 4)
+        self.assertNotIn("listener.name.controller.scram", text)
 
     def test_tls(self):
         self.pki()
@@ -206,6 +211,89 @@ class Template(Base):
                      '"key.pem:/etc/nixlab/tls/key.pem"', '"ca.pem:/etc/nixos/nixlab-root.crt"',
                      '"CLIENT:SASL_SSL" "EXTERNAL:SASL_SSL"', "networking.firewall.allowedTCPPorts = [ 9092 9095 ];"):
             self.assertIn(line, text)
+
+
+class Cluster(Base):
+    """2.1: nodes that join a first node."""
+
+    def three(self, **second):
+        self.add()
+        self.add(name="kafka-2", vm_id=956, ip="10.1.0.56", settings=dict({"join": "kafka-1", "node_id": 2}, **second))
+        self.add(name="kafka-3", vm_id=957, ip="10.1.0.57", settings={"join": "kafka-1", "node_id": 3})
+
+    def node(self, hid):
+        return kafka_filter.kafka_node(nc.network_config_inventory(self.configs), hid)
+
+    def test_three_nodes(self):
+        self.three()
+        self.assertEqual(self.errors(), [])
+        n = self.node("lab.kafka-3")
+        self.assertEqual(n["voters"], ["1@10.1.0.55:9093", "2@10.1.0.56:9093", "3@10.1.0.57:9093"])
+        self.assertEqual((n["first"], n["first_name"], n["brokers"], n["controller_ids"], n["broker_ids"]),
+                         (False, "kafka-1", 3, [1, 2, 3], [1, 2, 3]))
+        self.assertEqual(n["cluster_id"], self.node("lab.kafka-1")["cluster_id"])
+        self.assertEqual(n["voter_addresses"], ["10.1.0.55:9093", "10.1.0.56:9093", "10.1.0.57:9093"])
+        # INTERNAL and CONTROLLER only for the cluster's other nodes.
+        self.assertEqual(n["firewall"], [{"name": "kafka-internal", "port": 9091, "sources": ["10.1.0.55", "10.1.0.56"]},
+                                         {"name": "kafka-controller", "port": 9093, "sources": ["10.1.0.55", "10.1.0.56"]}])
+        self.assertEqual(n["open_ports"], [9092])
+        inv = nc.network_config_inventory(self.configs)
+        edges = {(e["from"], e["to"]) for e in nc.host_relations(inv) if e["source"] == "cluster"}
+        self.assertEqual(edges, {("lab.kafka-2", "lab.kafka-1"), ("lab.kafka-3", "lab.kafka-1")})
+        self.assertEqual(nc.host_secrets_readers(inv, "lab.kafka-1"), ["lab.kafka-2", "lab.kafka-3"])
+
+    def test_replication_defaults_follow_the_brokers(self):
+        self.three()
+        text = Template.render(self, "lab.kafka-2")
+        for line in ('"offsets.topic.replication.factor" = lib.mkDefault 3;', '"transaction.state.log.min.isr" = lib.mkDefault 2;',
+                     '"min.insync.replicas" = lib.mkDefault 2;',
+                     '"controller.quorum.voters" = [ "1@10.1.0.55:9093" "2@10.1.0.56:9093" "3@10.1.0.57:9093" ];'):
+            self.assertIn(line, text)
+
+    def test_node_ids(self):
+        self.add()
+        self.add(name="kafka-2", vm_id=956, ip="10.1.0.56", settings={"join": "kafka-1"})
+        self.assertError("settings.node_id is needed on a node that joins a cluster")
+        self.setUp()
+        self.add()
+        self.add(name="kafka-2", vm_id=956, ip="10.1.0.56", settings={"join": "kafka-1", "node_id": 1})
+        self.assertError("settings.node_id 1 is also kafka-1's")
+
+    def test_join_names_a_first_kafka_node(self):
+        self.add()
+        self.add(name="kafka-2", vm_id=956, ip="10.1.0.56", settings={"join": "postgres", "node_id": 2})
+        self.assertTrue(any("kafka-2" in e and "join" in e for e in self.errors()), self.errors())
+
+    def test_roles_in_a_cluster(self):
+        self.add(settings={"roles": ["controller"]})
+        self.add(name="kafka-2", vm_id=956, ip="10.1.0.56", settings={"join": "kafka-1", "node_id": 2, "roles": ["controller"]})
+        self.assertError("its Kafka cluster has no broker")
+        self.setUp()
+        self.add(settings={"roles": ["controller"]})
+        self.add(name="kafka-2", vm_id=956, ip="10.1.0.56", settings={"join": "kafka-1", "node_id": 2, "roles": ["broker"]})
+        self.assertEqual(self.errors(), [])
+
+    def test_two_controllers_warn(self):
+        self.add()
+        self.add(name="kafka-2", vm_id=956, ip="10.1.0.56", settings={"join": "kafka-1", "node_id": 2})
+        self.assertWarning("its cluster has two voting nodes")
+        self.setUp()
+        self.three()
+        self.assertNoWarning("voting nodes")
+
+    def test_plain_controller_logins_without_a_pki(self):
+        self.three()
+        self.assertWarning("log in to each other's CONTROLLER listener with the admin's password in clear")
+        self.setUp()
+        self.pki()
+        self.three()
+        self.assertNoWarning("CONTROLLER listener")
+
+    def test_same_zone(self):
+        self.configs["lab"]["network"]["dmz"] = {"bridge": "vmbr9", "cidr": "10.1.9.0/24", "gateway": "10.1.9.1"}
+        self.add()
+        self.add(name="kafka-2", vm_id=956, ip="10.1.9.56", zone="dmz", settings={"join": "kafka-1", "node_id": 2})
+        self.assertError("is in zone dmz, but its cluster's first node")
 
 
 class ClusterId(unittest.TestCase):

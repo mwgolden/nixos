@@ -46,7 +46,18 @@ def kafka_node(inventory, hid):
       firewall           nixos_base_source_firewall rules: INTERNAL and
                          CONTROLLER, open to the cluster's other nodes only
       listen_ports       every port it listens on, for network_verify
-      health             the switch's health check
+      health             the switch's health check: CONTROLLER's port on a
+                         controller, which opens before there's a quorum
+                         (a new cluster's first node has none until the
+                         next joins), else CLIENT's. Kafka checks its
+                         configuration before it opens either
+      first, first_name  whether it is its cluster's first node (or alone),
+                         and the first node's host name, whose secrets the
+                         cluster's nodes share
+      controller_ids, broker_ids   the node IDs of the cluster's controllers
+                         and brokers, as the file has them
+      voter_addresses    each controller's address:port, for the deploy's
+                         check that a majority answers
       heap               the JVM's heap
     It raises ValueError for a host that isn't a kafka host."""
     nc = _nc()
@@ -85,6 +96,7 @@ def kafka_node(inventory, hid):
     voters = [f"{int(node_settings(hosts[n])['node_id'])}@{hosts[n]['ip']}:{int(node_settings(hosts[n])['controller_port'])}"
               for n in nodes if "controller" in node_settings(hosts[n])["roles"]]
     brokers = sum(1 for n in nodes if "broker" in node_settings(hosts[n])["roles"])
+    controllers = [n for n in nodes if "controller" in node_settings(hosts[n])["roles"]]
     others = sorted({hosts[n]["ip"] for n in nodes if n != hid})
     cluster_ports = [l for l in listeners if l["name"] in ("INTERNAL", "CONTROLLER")]
     firewall = [{"name": f"kafka-{l['name'].lower()}", "port": l["port"], "sources": others}
@@ -103,8 +115,14 @@ def kafka_node(inventory, hid):
         "open_ports": [l["port"] for l in listeners if l["name"] in ("CLIENT", "EXTERNAL")],
         "firewall": firewall,
         "listen_ports": sorted({l["port"] for l in listeners}),
-        "health": f"tcp://127.0.0.1:{int(settings['port'])}" if "broker" in roles
-                  else f"tcp://{vm['ip']}:{int(settings['controller_port'])}",
+        "health": f"tcp://{vm['ip']}:{int(settings['controller_port'])}" if "controller" in roles
+                  else f"tcp://127.0.0.1:{int(settings['port'])}",
+        "first": hid == first["id"],
+        "first_name": first["name"],
+        "controller_ids": [int(node_settings(hosts[n])["node_id"]) for n in controllers],
+        "broker_ids": sorted(int(node_settings(hosts[n])["node_id"]) for n in nodes
+                             if "broker" in node_settings(hosts[n])["roles"]),
+        "voter_addresses": [f"{hosts[n]['ip']}:{int(node_settings(hosts[n])['controller_port'])}" for n in controllers],
         "heap": str(settings["heap"]),
     }
 
