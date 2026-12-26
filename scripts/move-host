@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Moves a host to another network in the network files, the same change
+# the web UI's Move to network... makes (docs/plans/MOVE-HOST.md, 3.1):
+# its entry from one file to the other with the same vm_id, the entries
+# that name it rewritten, its application settings file moved and its
+# diagram position dropped, everything checked as a whole first. It only
+# edits files: commit them, then run playbooks/move-host.yaml to move the VM.
+#
+#   scripts/move-host lab.runner home                 # a free address on home's LAN
+#   scripts/move-host lab.runner home --ip 192.168.1.40 --zone lan
+#   scripts/move-host test.web test2 --dry-run        # print the changes and diffs only
+#   scripts/move-host lab.runner home --gitea gitea   # the gitea a runner registers with
+#   scripts/move-host lab.web test2 --decline 'test2.web->test.api:80/tcp'
+set -euo pipefail
+cd "$(dirname "$0")/.."
+python=python3
+for candidate in .venv/bin/python ../venv/bin/python; do
+  if [ -x "$candidate" ]; then python=$candidate; break; fi
+done
+exec "$python" scripts/move_host.py "$@"
