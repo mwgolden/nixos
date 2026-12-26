@@ -55,8 +55,9 @@
   ansible.builtin.copy:
     dest: "{{ rabbitmq_definitions_file }}"
     content: >-
-      {{ [{'name': rabbitmq_admin_user, 'password': rabbitmq_admin_password, 'tags': ['administrator']},
-          {'name': rabbitmq_user, 'password': rabbitmq_password, 'tags': []}] | rabbitmq_definitions }}
+      {{ ([{'name': rabbitmq_admin_user, 'password': rabbitmq_admin_password, 'tags': ['administrator']},
+           {'name': rabbitmq_user, 'password': rabbitmq_password, 'tags': []}]
+          + rabbitmq.users | rabbitmq_declared(rabbitmq_user_passwords)) | rabbitmq_definitions(rabbitmq.vhosts) }}
     owner: root
     group: root
     mode: "0600"
@@ -219,14 +220,78 @@
   register: rabbitmq_users
   changed_when: false
 
+- name: Note the users the network file doesn't give it
+  ansible.builtin.set_fact:
+    rabbitmq_users_extra: >-
+      {{ rabbitmq_users.stdout | from_json | map(attribute='user') | list
+         | difference([rabbitmq_admin_user, rabbitmq_user] + rabbitmq.users | map(attribute='name') | list) }}
+
 - name: Remove the users the network file doesn't give it
   ansible.builtin.command:
     argv: [rabbitmqctl, -q, delete_user, "{{ item }}"]
   environment: "{{ rabbitmq_cli_env }}"
-  loop: >-
-    {{ rabbitmq_users.stdout | from_json | map(attribute='user') | list
-       | difference([rabbitmq_admin_user, rabbitmq_user]) }}
+  loop: "{{ rabbitmq_users_extra }}"
   changed_when: true
+
+- name: Say which users were removed
+  ansible.builtin.debug:
+    msg: >-
+      Removed {{ rabbitmq_users_extra | join(', ') }} from {{ vm.name }}'s cluster: the network
+      file doesn't list {{ 'it' if rabbitmq_users_extra | length == 1 else 'them' }}. A user made
+      in the management UI goes this way; add it to settings.users to keep it.
+  when: rabbitmq_users_extra | length > 0
+
+# Vhosts it doesn't list go too, as users do (decision 4), but only empty
+# ones: a vhost's queues and their messages go with it. One with queues
+# stops the deploy, naming them, unless -e rabbitmq_drop_vhosts=true.
+- name: List the node's vhosts
+  ansible.builtin.command:
+    cmd: rabbitmqctl -q list_vhosts name --formatter json
+  environment: "{{ rabbitmq_cli_env }}"
+  register: rabbitmq_vhosts_now
+  changed_when: false
+
+- name: Note the vhosts the network file doesn't give it
+  ansible.builtin.set_fact:
+    rabbitmq_vhosts_extra: >-
+      {{ rabbitmq_vhosts_now.stdout | from_json | map(attribute='name') | list
+         | difference(['/'] + rabbitmq.vhosts) }}
+
+- name: List their queues
+  ansible.builtin.command:
+    argv: [rabbitmqctl, -q, list_queues, -p, "{{ item }}", name, --formatter, json]
+  environment: "{{ rabbitmq_cli_env }}"
+  loop: "{{ rabbitmq_vhosts_extra }}"
+  register: rabbitmq_vhosts_queues
+  changed_when: false
+
+- name: Refuse to remove a vhost with queues
+  vars:
+    rabbitmq_vhosts_full: >-
+      {{ rabbitmq_vhosts_queues.results | default([])
+         | rejectattr('stdout', 'in', ['', '[]']) | map(attribute='item') | list }}
+  ansible.builtin.assert:
+    that:
+      - rabbitmq_vhosts_full | length == 0 or (rabbitmq_drop_vhosts | default(false) | bool)
+    fail_msg: >-
+      {{ vm.name }}'s cluster has vhosts the network file doesn't list, with queues in them:
+      {{ rabbitmq_vhosts_full | join(', ') }}. Removing a vhost deletes its queues and
+      their messages. Add {{ 'it' if rabbitmq_vhosts_full | length == 1 else 'them' }} to
+      settings.vhosts to keep {{ 'it' if rabbitmq_vhosts_full | length == 1 else 'them' }},
+      or run again with -e rabbitmq_drop_vhosts=true to delete them.
+    quiet: true
+
+- name: Remove the vhosts the network file doesn't give it
+  ansible.builtin.command:
+    argv: [rabbitmqctl, -q, delete_vhost, "{{ item }}"]
+  environment: "{{ rabbitmq_cli_env }}"
+  loop: "{{ rabbitmq_vhosts_extra }}"
+  changed_when: true
+
+- name: Say which vhosts were removed
+  ansible.builtin.debug:
+    msg: "Removed the vhosts {{ rabbitmq_vhosts_extra | join(', ') }} from {{ vm.name }}'s cluster: the network file doesn't list them."
+  when: rabbitmq_vhosts_extra | length > 0
 
 - name: Check the node's listeners
   ansible.builtin.command:
@@ -238,6 +303,16 @@
   ansible.builtin.command:
     argv: [rabbitmqctl, -q, authenticate_user, "{{ rabbitmq_user }}", "{{ rabbitmq_password }}"]
   environment: "{{ rabbitmq_cli_env }}"
+  changed_when: false
+  no_log: true
+
+- name: Check the declared users' passwords
+  ansible.builtin.command:
+    argv: [rabbitmqctl, -q, authenticate_user, "{{ item.name }}", "{{ rabbitmq_user_passwords[item.name] }}"]
+  environment: "{{ rabbitmq_cli_env }}"
+  loop: "{{ rabbitmq.users }}"
+  loop_control:
+    label: "{{ item.name }}"
   changed_when: false
   no_log: true
 

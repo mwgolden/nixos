@@ -29,8 +29,30 @@ hosts:
 | `tls_port` | 5671 | AMQPS with the host's certificate, where the network has an OpenBao PKI; 0 turns it off. |
 | `management` | on, 15672 | The management UI and HTTP API. |
 | `prometheus` | on, 15692 | Metrics for a monitoring host's scrape job. |
+| `join` | | The cluster's first node, for a node that joins it ([Clusters](#clusters)). |
+| `vhosts` | `[]` | Vhosts besides `/`, on the first node only ([Users and vhosts](#users-and-vhosts)). |
+| `users` | `[]` | More logins, on the first node only. |
 
 Validation refuses a node with no AMQP listener and two of its ports that are the same (Erlang's 4369 and 25672 included). It warns when plain AMQP is forwarded out of the network or reached from another one, and when the management UI is forwarded without `from:`.
+
+## Users and vhosts
+
+The admin login and the app user are always there, the app user with every permission on `/`. More logins, and the vhosts they use, go on the first node, for the whole cluster:
+
+```yaml
+settings:
+  vhosts: [shop]
+  users:
+    - {name: orders, vhost: shop, configure: '^orders\.', write: '^orders\.', read: '^orders\.'}
+    - {name: reports, vhost: shop, configure: '', write: '', read: '.*', tags: [monitoring]}
+    - {name: jobs}                 # /, every permission, no management UI
+```
+
+Each user has one vhost (`/` by default), and `configure`, `write` and `read`: regular expressions for the queue and exchange names it may declare or delete, publish to or bind, and consume from (`.*` by default; `''` for none). `tags` give it the management UI: `management`, `policymaker`, `monitoring` or `administrator`. Validation warns about `administrator`.
+
+The first node's deploy makes each user's password, `RABBITMQ_USER_<NAME>_PASSWORD` in `<first node>-users` (its name upper-cased, anything but letters and digits as `_`). The other nodes read them. Take one out of OpenBao, or `secrets/<network>/<first node>-users.env`, as for any host's secret.
+
+The role owns the cluster's users and vhosts. A user the file doesn't list goes on the next deploy, which names it: one made by hand in the management UI too. An empty vhost the file doesn't list goes the same way. One with queues stops the deploy, which names it, since its queues and their messages would go with it: add it to `vhosts`, or deploy with `-e rabbitmq_drop_vhosts=true` to delete it.
 
 ## What runs
 
@@ -136,6 +158,8 @@ The keys the role sets are refused: every listener (`listeners.*`, the managemen
 ## Secrets
 
 Made by the first deploy ([env.example](env.example)): `RABBITMQ_ERLANG_COOKIE` (Erlang distribution's), the management login `RABBITMQ_ADMIN_USER` and `RABBITMQ_ADMIN_PASSWORD`, and an application user `RABBITMQ_USER` and `RABBITMQ_PASSWORD`.
+
+The users of `settings.users` have theirs at `<first node>-users`, made by the first node's deploy ([Users and vhosts](#users-and-vhosts)).
 
 ## Files
 

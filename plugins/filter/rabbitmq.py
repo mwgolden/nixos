@@ -37,24 +37,39 @@ def rabbitmq_password_hash(password, salt_key):
     return base64.b64encode(salt + hashlib.sha256(salt + str(password).encode()).digest()).decode()
 
 
-def rabbitmq_definitions(users):
-    """The definitions file's JSON for users [{name, password, tags,
-    vhosts}]: each user's hash, the vhosts they name (/ always), and full
-    permissions on each of their vhosts."""
-    vhosts = ["/"]
+def rabbitmq_definitions(users, vhosts=()):
+    """The definitions file's JSON for users [{name, password, tags, and
+    either vhosts (full permissions on each) or permissions [{vhost,
+    configure, write, read}]}] and the vhosts to make: each user's hash,
+    / and every vhost named, and each user's permissions. A user with
+    neither gets full permissions on /."""
+    names = ["/"] + [v for v in vhosts or [] if v != "/"]
     out_users, permissions = [], []
     for user in users:
         out_users.append({"name": user["name"],
                           "password_hash": rabbitmq_password_hash(user["password"], user["name"]),
                           "hashing_algorithm": "rabbit_password_hashing_sha256",
                           "tags": list(user.get("tags") or [])})
-        for vhost in user.get("vhosts") or ["/"]:
-            if vhost not in vhosts:
-                vhosts.append(vhost)
-            permissions.append({"user": user["name"], "vhost": vhost,
-                                "configure": ".*", "write": ".*", "read": ".*"})
-    return json.dumps({"users": out_users, "vhosts": [{"name": v} for v in vhosts],
+        perms = user.get("permissions")
+        if perms is None:
+            perms = [{"vhost": v, "configure": ".*", "write": ".*", "read": ".*"}
+                     for v in user.get("vhosts") or ["/"]]
+        for perm in perms:
+            if perm["vhost"] not in names:
+                names.append(perm["vhost"])
+            permissions.append({"user": user["name"], "vhost": perm["vhost"], "configure": perm["configure"],
+                                "write": perm["write"], "read": perm["read"]})
+    return json.dumps({"users": out_users, "vhosts": [{"name": v} for v in names],
                        "permissions": permissions}, indent=2, sort_keys=True) + "\n"
+
+
+def rabbitmq_declared(users, passwords):
+    """settings.users (rabbitmq_node's users) as rabbitmq_definitions takes
+    them: each with its password from passwords ({name: password}) and its
+    one vhost's permissions."""
+    return [{"name": u["name"], "password": passwords[u["name"]], "tags": list(u.get("tags") or []),
+             "permissions": [{"vhost": u["vhost"], "configure": u["configure"], "write": u["write"],
+                              "read": u["read"]}]} for u in users or []]
 
 
 def rabbitmq_node(inventory, hid):
@@ -77,6 +92,11 @@ def rabbitmq_node(inventory, hid):
                     list, and what cluster_status must show
       firewall      nixos_base_source_firewall rules: epmd and
                     distribution, open to the cluster's other nodes only
+      vhosts        the cluster's vhosts besides /, from its first node
+      users         the cluster's declared users, from its first node,
+                    with their defaults ({name, vhost, configure, write,
+                    read, tags}); their passwords are at
+                    <first_name>-users
     It raises ValueError for a host that isn't a rabbitmq host."""
     nc = _nc()
     vm = inventory["hosts"].get(hid)
@@ -119,10 +139,12 @@ def rabbitmq_node(inventory, hid):
         "first_name": first["name"],
         "cluster_nodes": [f"rabbit@{hosts[n]['ip']}" for n in nodes],
         "firewall": firewall,
+        "vhosts": [v for v in (first.get("settings") or {}).get("vhosts") or [] if isinstance(v, str)],
+        "users": nc.rabbitmq_users(first.get("settings")),
     }
 
 
 class FilterModule:
     def filters(self):
         return {"rabbitmq_node": rabbitmq_node, "rabbitmq_definitions": rabbitmq_definitions,
-                "rabbitmq_password_hash": rabbitmq_password_hash}
+                "rabbitmq_password_hash": rabbitmq_password_hash, "rabbitmq_declared": rabbitmq_declared}

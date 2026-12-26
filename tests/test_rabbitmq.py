@@ -359,6 +359,110 @@ class Removal(Base):
         self.assertEqual((alone["first"], alone["nodes"]), ("lab.mq-1", ["lab.mq-1"]))
 
 
+class Users(Base):
+    """3.1: declared vhosts and users, on the first node."""
+
+    USERS = [{"name": "orders", "vhost": "shop", "configure": "^orders\\.", "write": "^orders\\.", "read": "^orders\\."},
+             {"name": "reports", "vhost": "shop", "configure": "", "write": "", "read": ".*", "tags": ["monitoring"]},
+             {"name": "jobs"}]
+
+    def first(self, **settings):
+        return self.add(settings={"vhosts": ["shop"], "users": [dict(u) for u in self.USERS], **settings})
+
+    def test_valid(self):
+        self.first()
+        self.assertEqual(self.errors(), [])
+
+    def test_the_cluster_gets_them_from_its_first_node(self):
+        self.first()
+        self.add(name="mq-2", vm_id=952, ip="10.1.0.52", settings={"join": "mq-1"})
+        self.add(name="mq-3", vm_id=953, ip="10.1.0.53", settings={"join": "mq-1"})
+        node = Cluster.node(self, "lab.mq-3")
+        self.assertEqual(node["vhosts"], ["shop"])
+        self.assertEqual(node["users"][1], {"name": "reports", "vhost": "shop", "configure": "", "write": "",
+                                            "read": ".*", "tags": ["monitoring"]})
+        # Defaults: /, everything, no tags.
+        self.assertEqual(node["users"][2], {"name": "jobs", "vhost": "/", "configure": ".*", "write": ".*",
+                                            "read": ".*", "tags": []})
+
+    def test_only_on_the_first_node(self):
+        self.add()
+        self.add(name="mq-2", vm_id=952, ip="10.1.0.52", settings={"join": "mq-1", "users": [{"name": "x"}]})
+        self.assertError("users")
+        self.assertError("mq-2")
+
+    def test_a_vhost_not_listed(self):
+        self.add(settings={"users": [{"name": "orders", "vhost": "shop"}]})
+        self.assertError("settings.users orders: vhost 'shop' isn't / or one of settings.vhosts")
+
+    def test_vhost_names(self):
+        self.add(settings={"vhosts": ["/"]})
+        self.assertError("settings.vhosts lists /")
+        self.setUp()
+        self.add(settings={"vhosts": ["a b"]})
+        self.assertError("settings.vhosts: 'a b' must be")
+        self.setUp()
+        self.add(settings={"vhosts": ["shop", "shop"]})
+        self.assertError("settings.vhosts lists shop twice")
+
+    def test_user_names(self):
+        for users, text in (([{"name": "guest"}], "guest is RabbitMQ's own default user"),
+                            ([{"name": "a b"}], "settings.users[0].name must be"),
+                            ([{"name": "x"}, {"name": "x"}], "settings.users lists x twice"),
+                            ([{"name": "a-b"}, {"name": "a_b"}], "a-b and a_b would share the password "
+                                                                  "RABBITMQ_USER_A_B_PASSWORD"),
+                            ([{"name": "x", "password": "no"}], "settings.users[0] has 'password'")):
+            self.setUp()
+            self.add(settings={"users": users})
+            self.assertError(text)
+
+    def test_permissions_and_tags(self):
+        self.add(settings={"users": [{"name": "x", "read": "("}]})
+        self.assertError("settings.users x.read '(' isn't a regular expression")
+        self.setUp()
+        self.add(settings={"users": [{"name": "x", "tags": ["root"]}]})
+        self.assertError("settings.users x.tags must be a list of management, policymaker, monitoring, administrator")
+        self.setUp()
+        self.add(settings={"users": [{"name": "x", "tags": ["administrator"]}]})
+        self.assertEqual(self.errors(), [])
+        self.assertWarning("settings.users x is an administrator")
+
+    def test_the_definitions(self):
+        users = rabbitmq_filter.rabbitmq_declared(
+            [{"name": "orders", "vhost": "shop", "configure": "^o", "write": "^o", "read": "^o", "tags": []}],
+            {"orders": "c" * 16})
+        text = rabbitmq_filter.rabbitmq_definitions(
+            [{"name": "admin", "password": "a" * 16, "tags": ["administrator"]},
+             {"name": "app", "password": "b" * 16, "tags": []}] + users, ["shop", "empty"])
+        self.assertNotIn("c" * 16, text)
+        d = json.loads(text)
+        self.assertEqual(d["vhosts"], [{"name": "/"}, {"name": "shop"}, {"name": "empty"}])
+        self.assertEqual({(p["user"], p["vhost"], p["configure"], p["read"]) for p in d["permissions"]},
+                         {("admin", "/", ".*", ".*"), ("app", "/", ".*", ".*"), ("orders", "shop", "^o", "^o")})
+
+    def test_the_spec(self):
+        sys.path.insert(0, str(pathlib.Path(ROOT) / "plugins" / "filter"))
+        import host_secrets as hs
+        self.assertEqual(hs.host_secrets_key("RABBITMQ_USER", "a-b"), nc._rabbitmq_secret_key("a-b"))
+
+    def test_the_deploy(self):
+        import yaml
+        tasks = yaml.safe_load((pathlib.Path(ROOT) / "roles" / "rabbitmq" / "tasks" / "prepare.yml").read_text())
+        read = next(t for t in tasks if t.get("name") == "Read the declared users' passwords")
+        rv = read["vars"]
+        self.assertEqual(rv["host_secrets_name"], "{{ rabbitmq.first_name }}-users")
+        # Only the first node makes them; the others read them.
+        self.assertIn("if rabbitmq.first else {}", rv["host_secrets_spec"])
+        configure = yaml.safe_load((pathlib.Path(ROOT) / "roles" / "rabbitmq" / "tasks" / "configure.yml").read_text())
+        names = [t.get("name") for t in configure]
+        refuse = configure[names.index("Refuse to remove a vhost with queues")]
+        self.assertIn("rabbitmq_drop_vhosts", refuse["ansible.builtin.assert"]["that"][0])
+        self.assertLess(names.index("Refuse to remove a vhost with queues"),
+                        names.index("Remove the vhosts the network file doesn't give it"))
+        keep = configure[names.index("Note the users the network file doesn't give it")]
+        self.assertIn("rabbitmq.users | map(attribute='name')", keep["ansible.builtin.set_fact"]["rabbitmq_users_extra"])
+
+
 class ProxyRoute(Base):
     """The management UI on HTTPS behind the network's proxy (found live in
     1.5): the route's backend is TLS, checked against the node's name."""

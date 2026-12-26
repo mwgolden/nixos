@@ -51,3 +51,40 @@
       12 characters. roles/rabbitmq/env.example shows them.
     quiet: true
   no_log: true
+
+# Declared users (docs/plans/RABBITMQ.md, 3.1): one password each, as
+# RABBITMQ_USER_<NAME>_PASSWORD at <first node>-users, which the first
+# node's deploy makes for a user it doesn't have yet. The other nodes read
+# them (docs/plans/HOST-SECRETS-SHARING.md, story 2).
+- name: Read the declared users' passwords
+  ansible.builtin.include_role:
+    name: host_secrets
+  vars:
+    host_secrets_name: "{{ rabbitmq.first_name }}-users"
+    host_secrets_spec: >-
+      {{ (rabbitmq.users | map(attribute='name') | list | host_secrets_entries_spec('RABBITMQ_USER'))
+         if rabbitmq.first else {} }}
+    host_secrets_missing_hint: >-
+      They're made by {{ rabbitmq.first_name }}'s deploy, for the users its settings.users lists.
+      Deploy it first.
+  when: rabbitmq.users | length > 0
+
+- name: Note the declared users' passwords
+  ansible.builtin.set_fact:
+    rabbitmq_user_passwords: >-
+      {{ (dotenv_values | host_secrets_entries(rabbitmq.users | map(attribute='name') | list, 'RABBITMQ_USER'))
+         if rabbitmq.users | length > 0 else {} }}
+  no_log: true
+
+- name: Check the declared users' passwords
+  ansible.builtin.assert:
+    that:
+      - rabbitmq_user_passwords.values() | reject('match', '^.{12,}$') | list | length == 0
+      - rabbitmq_admin_user not in rabbitmq_user_passwords
+      - rabbitmq_user not in rabbitmq_user_passwords
+    fail_msg: >-
+      In {{ rabbitmq.first_name }}-users: each user of settings.users needs a password of
+      at least 12 characters (RABBITMQ_USER_<NAME>_PASSWORD), and none may be named as
+      the admin or app login (RABBITMQ_ADMIN_USER, RABBITMQ_USER).
+    quiet: true
+  no_log: true

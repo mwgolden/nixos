@@ -10,6 +10,68 @@
       "description": "The cluster's first node, a rabbitmq host on this network, for a node that joins its cluster. Empty for the first node, or a single one.",
       "x-host-ref": "rabbitmq"
     },
+    "vhosts": {
+      "type": "array",
+      "description": "Virtual hosts to make, besides /, on the first node only: the cluster's. The deploy removes a vhost not listed when it's empty, and stops when it has queues, naming them.",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+      },
+      "uniqueItems": true,
+      "default": []
+    },
+    "users": {
+      "type": "array",
+      "description": "More logins, on the first node only: the cluster's. Each one's password is made on the first deploy, as RABBITMQ_USER_<NAME>_PASSWORD in <first node>-users. The app login stays. The deploy removes users it doesn't list, including ones made in the management UI.",
+      "default": [],
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The login.",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "vhost": {
+            "type": "string",
+            "description": "Its vhost: / or one of vhosts.",
+            "default": "/"
+          },
+          "configure": {
+            "type": "string",
+            "description": "A regular expression for the queues and exchanges it may declare and delete; '' for none.",
+            "default": ".*"
+          },
+          "write": {
+            "type": "string",
+            "description": "A regular expression for those it may publish to or bind; '' for none.",
+            "default": ".*"
+          },
+          "read": {
+            "type": "string",
+            "description": "A regular expression for those it may consume from; '' for none.",
+            "default": ".*"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Management UI access: management, policymaker, monitoring or administrator. None for an application.",
+            "items": {
+              "enum": [
+                "management",
+                "policymaker",
+                "monitoring",
+                "administrator"
+              ]
+            },
+            "default": []
+          }
+        }
+      }
+    },
     "port": {
       "type": "integer",
       "description": "Plain AMQP. 0 turns it off, leaving only tls_port.",

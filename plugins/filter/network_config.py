@@ -2135,6 +2135,7 @@ class _Checker:
                     self.warn(where, f"port {management}, the management UI, is forwarded without from:, so "
                                      "anything that reaches the router can try its logins. Limit it, or use a "
                                      "proxy: route.")
+            self.check_rabbitmq_users(where, host.get("settings") if isinstance(host.get("settings"), dict) else {})
             # From another network, through a transit gateway or upstream.
             hid = host_id(net["name"], host.get("name"))
             for other_net, others in self.hosts_by_network.items():
@@ -2144,6 +2145,71 @@ class _Checker:
                                 and _int(entry.get("port")) == plain:
                             self.warn(where, f"{other_net}.{other.get('name')} reaches port {plain}, plain AMQP, from "
                                              "another network: its passwords cross in clear. Have it use tls_port.")
+
+    def check_rabbitmq_users(self, where, settings):
+        """vhosts: and users: (docs/plans/RABBITMQ.md, 3.1). Only the first
+        node sets them; check_cluster refuses them on the others."""
+        vhosts = settings.get("vhosts", [])
+        if not isinstance(vhosts, list):
+            self.error(where, "settings.vhosts must be a list of vhost names.")
+            vhosts = []
+        known = {"/"}
+        for vhost in vhosts:
+            if vhost == "/":
+                self.error(where, "settings.vhosts lists /, which every node has already; leave it out.")
+            elif not (isinstance(vhost, str) and RABBITMQ_VHOST_RE.match(vhost)):
+                self.error(where, f"settings.vhosts: {vhost!r} must be 1 to 64 letters, digits, '_', '.' and '-', "
+                                  "starting with a letter or digit.")
+            elif vhost in known:
+                self.error(where, f"settings.vhosts lists {vhost} twice.")
+            known.add(vhost)
+        users = settings.get("users", [])
+        if not isinstance(users, list):
+            self.error(where, "settings.users must be a list of {name, vhost, configure, write, read, tags}.")
+            return
+        names, keys = set(), {}
+        for i, user in enumerate(users):
+            at = f"settings.users[{i}]"
+            if not isinstance(user, dict):
+                self.error(where, f"{at} must be a mapping: {{name, vhost, configure, write, read, tags}}.")
+                continue
+            for key in user:
+                if key not in RABBITMQ_USER_KEYS:
+                    self.error(where, f"{at} has {key!r}; a user takes {', '.join(RABBITMQ_USER_KEYS)}.")
+            name = user.get("name")
+            if not (isinstance(name, str) and RABBITMQ_NAME_RE.match(name)):
+                self.error(where, f"{at}.name must be 1 to 64 letters, digits, '_' and '-', not {name!r}.")
+                continue
+            at = f"settings.users {name}"
+            if name == "guest":
+                self.error(where, f"{at}: guest is RabbitMQ's own default user, which the role removes; "
+                                  "use another name.")
+            if name in names:
+                self.error(where, f"settings.users lists {name} twice.")
+            names.add(name)
+            key = _rabbitmq_secret_key(name)
+            if key in keys and keys[key] != name:
+                self.error(where, f"settings.users {keys[key]} and {name} would share the password "
+                                  f"{key}; rename one.")
+            keys.setdefault(key, name)
+            vhost = user.get("vhost", "/")
+            if vhost not in known:
+                self.error(where, f"{at}: vhost {vhost!r} isn't / or one of settings.vhosts.")
+            for perm in ("configure", "write", "read"):
+                value = user.get(perm, ".*")
+                if not isinstance(value, str):
+                    self.error(where, f"{at}.{perm} must be a regular expression, as text ('' for none).")
+                    continue
+                try:
+                    re.compile(value)
+                except re.error as e:
+                    self.error(where, f"{at}.{perm} {value!r} isn't a regular expression: {e}.")
+            tags = user.get("tags", [])
+            if not isinstance(tags, list) or any(t not in RABBITMQ_USER_TAGS for t in tags):
+                self.error(where, f"{at}.tags must be a list of {', '.join(RABBITMQ_USER_TAGS)}.")
+            elif "administrator" in tags:
+                self.warn(where, f"{at} is an administrator: it can change every user, vhost and permission, "
+                                 "which the next deploy then puts back. The role's admin login is there already.")
 
     def check_spark_s3(self, where, s3):
         """A master's s3: (docs/plans/SPARK.md, 3.1): a host that offers s3
@@ -4211,6 +4277,32 @@ RABBITMQ_DEFAULTS = {"port": 5672, "tls_port": 5671, "management": {"enabled": T
                      "prometheus": {"enabled": True, "port": 15692}}
 RABBITMQ_EPMD_PORT = 4369
 RABBITMQ_DIST_PORT = 25672
+# Declared users and vhosts (docs/plans/RABBITMQ.md, 3.1), on the first
+# node. Names as the deploy's own users are; / always exists. A user's
+# password is RABBITMQ_USER_<NAME>_PASSWORD at <first node>-users.
+RABBITMQ_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+RABBITMQ_VHOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+RABBITMQ_USER_TAGS = ("management", "policymaker", "monitoring", "administrator")
+RABBITMQ_USER_KEYS = ("name", "vhost", "configure", "write", "read", "tags")
+
+
+def rabbitmq_users(settings):
+    """A node's declared users, each with its defaults: [{name, vhost,
+    configure, write, read, tags}]. Entries that aren't mappings are left
+    out (validation names them)."""
+    users = (settings or {}).get("users")
+    out = []
+    for user in users if isinstance(users, list) else []:
+        if isinstance(user, dict):
+            out.append({"name": user.get("name"), "vhost": user.get("vhost", "/"),
+                        "configure": user.get("configure", ".*"), "write": user.get("write", ".*"),
+                        "read": user.get("read", ".*"), "tags": list(user.get("tags") or [])})
+    return out
+
+
+def _rabbitmq_secret_key(name):
+    """RABBITMQ_USER_<NAME>_PASSWORD, as host_secrets_key makes it."""
+    return "_".join(("RABBITMQ_USER", re.sub(r"[^A-Z0-9]", "_", str(name).upper()), "PASSWORD"))
 
 
 # A cluster's nodes join its first node with join: (phase 2). They vote in
