@@ -16,6 +16,9 @@
 # exist, the run stops (deploy it with deploy-host instead). If the VM is
 # already tagged for network, the move happened, or stopped part way, and
 # the run carries on as a redeploy, so running it again is always safe.
+#
+# Afterwards it lists what else to redeploy (routers, proxies, the hosts
+# that use it); -e follow_ups=true redeploys them in the same run.
 
 - name: Check the move of {{ host | default('') }}
   hosts: localhost
@@ -191,3 +194,42 @@
       ansible.builtin.include_tasks: tasks/upstream-reminder.yml
       vars:
         upstream_reminder_hosts: ["{{ network ~ '.' ~ host }}"]
+
+    # Step 7: what the move touched, from the host's edges. Redeployed
+    # here only with -e follow_ups=true (decision 5): that restarts
+    # routers, which every host on both networks goes through.
+    - name: Work out the follow-up deploys
+      ansible.builtin.set_fact:
+        move_followups: "{{ nixlab | host_move_followups(network ~ '.' ~ host, move_from) }}"
+
+    - name: List the follow-up deploys
+      ansible.builtin.debug:
+        msg: >-
+          {{ move_followups | map(attribute='command') | zip(move_followups | map(attribute='why'))
+             | map('join', '  # ') | list if move_followups else 'Nothing else to redeploy.' }}
+
+    - name: Add the follow-up deploys
+      ansible.builtin.add_host:
+        name: "{{ item.host }}"
+        groups: nixlab_followups
+        ansible_user: admin
+        ansible_ssh_private_key_file: "{{ lookup('env', 'NIXOS_DEPLOYMENT_PRIVATE_KEY') }}"
+        ansible_python_interpreter: /run/current-system/sw/bin/python3
+        vm: "{{ nixlab.hosts[item.host] }}"
+        nixlab: "{{ nixlab }}"
+      loop: "{{ move_followups }}"
+      loop_control:
+        label: "{{ item.host }}"
+      when: follow_ups | default(false) | bool
+
+- name: Redeploy what the move of {{ host }} touched
+  hosts: nixlab_followups
+  serial: 1
+  gather_facts: false
+
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Deploy the host
+      ansible.builtin.include_role:
+        name: host_deploy

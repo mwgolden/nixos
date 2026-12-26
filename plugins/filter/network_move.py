@@ -824,6 +824,50 @@ def move_secrets(source, target, name, src, dst, src_where="", dst_where=""):
                        f"first."}
 
 
+def move_followups(inventory, host, source):
+    """Step 7: what to redeploy after host (its ID where it now is) moved
+    from source, and why, from its edges in host_relations: [{host, why}]
+    in the order to deploy them, without the host itself. Routers first:
+    the new network's (its DNS record, DMZ rules and port forwards), then
+    the old one's (to drop them); proxies whose routes changed; then the
+    hosts that read its secrets, use its services or declare uses: of it
+    (their settings may hold its old address). Each is {host, why,
+    command}, the deploy-host run that redeploys it. transit_reminders and
+    upstream-reminder.yml say what is on other networks' routers."""
+    nc = _nc()
+    hosts, nets = inventory["hosts"], inventory["networks"]
+    h = hosts[host]
+    dst = h["network"]
+    out, seen = [], {host}
+
+    def add(hid, why):
+        if hid and hid in hosts and hid not in seen:
+            seen.add(hid)
+            network, _, name = hid.partition(".")
+            out.append({"host": hid, "why": why,
+                        "command": f"ansible-playbook playbooks/deploy-host.yaml -e network={network} -e host={name}"})
+
+    if dst["type"] == "isolated":
+        add(dst.get("router_id"), f"{dst['name']}'s router: {h['name']}'s DNS record, and its DMZ rules and port "
+                                  f"forwards if it has any")
+    old = nets.get(source) or {}
+    if old.get("type") == "isolated":
+        add(old.get("router_id"), f"{source}'s router: to drop {h['name']}'s DNS record and rules there")
+    if h.get("proxy") or any(r["host"] == h["name"] for r in dst.get("proxy_routes") or []):
+        add(dst.get("proxy_id"), f"{dst['name']}'s proxy: {h['name']}'s routes are now there")
+    if old.get("proxy_id"):
+        old_proxy = hosts.get(old["proxy_id"])
+        if old_proxy is not None:
+            add(old["proxy_id"], f"{source}'s proxy: to drop {h['name']}'s routes, if it had any")
+    relations = nc.host_relations(inventory)
+    for e in relations:
+        if e["to"] == host and e["source"] in ("service", "uses", "runner", "cluster"):
+            add(e["from"], f"{e['why']} ({e['where']}): its settings may hold {h['name']}'s old address")
+    for reader in nc.host_secrets_readers(inventory, host, relations):
+        add(reader, f"reads {h['name']}'s secrets in its deploy")
+    return out
+
+
 def move_host_lock_error(source, network, also, lock="network"):
     """Why the run's locks don't cover both networks, or "". also: the
     run's nixlab_lock_also. The run must hold the source network's lock
@@ -843,4 +887,5 @@ class FilterModule:
         # the template move's filters have move_plan.
         return {"host_move_plan": move_plan, "host_move_suggest_ip": move_suggest_ip,
                 "host_move_state": move_host_state, "host_move_lock_error": move_host_lock_error,
-                "host_move_secret_names": move_secret_names, "host_move_secrets": move_secrets}
+                "host_move_secret_names": move_secret_names, "host_move_secrets": move_secrets,
+                "host_move_followups": move_followups}

@@ -501,6 +501,43 @@ class SecretsTasks(unittest.TestCase):
         self.assertEqual(task["when"], "move_state.state == 'move'")
 
 
+class FollowUps(Base):
+    def followups(self, cfg, host, dst, ip):
+        plan = self.plan(cfg, host, dst, ip)
+        after = nc.network_config_inventory(nm.moved_configs(cfg, plan))
+        return nm.move_followups(after, plan["new_id"], plan["src"])
+
+    def test_routers_and_proxies(self):
+        found = self.followups(configs(), "test.test-web", "test2", "10.9.2.50")
+        self.assertEqual([f["host"] for f in found], ["test2.test2-router", "test.test-router", "test.test-proxy"])
+        self.assertEqual(found[0]["command"], "ansible-playbook playbooks/deploy-host.yaml -e network=test2 "
+                                              "-e host=test2-router")
+
+    def test_hosts_that_use_it(self):
+        cfg = configs()
+        add(cfg, "home", {"name": "nb", "type": "jupyter", "vm_id": 942, "ip": "192.168.1.42",
+                          "data_disk": {"size_gb": 20, "storage": "local-lvm"},
+                          "settings": {"kernels": [{"name": "data", "packages": [],
+                                                    "connections": [{"host": "garage"}]}]}})
+        found = self.followups(cfg, "home.garage", "lab", "10.1.0.50")
+        self.assertEqual([f["host"] for f in found], ["lab.router", "home.nb"])
+        self.assertIn("old address", found[1]["why"])
+
+
+class Playbooks(unittest.TestCase):
+    def test_follow_ups_only_with_the_flag(self):
+        plays = yaml.safe_load((ROOT / "playbooks" / "move-host.yaml").read_text())
+        add_host = next(t for t in plays[2]["tasks"] if t.get("name") == "Add the follow-up deploys")
+        self.assertEqual(add_host["when"], "follow_ups | default(false) | bool")
+        self.assertEqual(plays[3]["hosts"], "nixlab_followups")
+
+    def test_deploy_host_says_when_it_is_a_move(self):
+        plays = yaml.safe_load((ROOT / "playbooks" / "deploy-host.yaml").read_text())
+        task = next(t for t in plays[0]["tasks"] if t.get("name") == "Say when this is a move")
+        self.assertIn("move-host.yaml", task["ansible.builtin.debug"]["msg"])
+        self.assertIn("vm_tagged_networks", task["vars"]["deploy_host_tagged"])
+
+
 class SuggestIp(unittest.TestCase):
     def test_first_free_outside_dhcp(self):
         cfg = configs()
