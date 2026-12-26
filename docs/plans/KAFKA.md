@@ -14,9 +14,17 @@ Settled while building:
   - **Application settings** (1.3): Kafka 4.2 still prints its broker configs' documentation (`kafka-run-class.sh kafka.server.KafkaConfig`, HTML with each key's type), so the type has a catalogue: 320 keys on 26.05 (Kafka 4.2.1), 343 on 26.11 (4.3.1). Values written `${provider:...}` are refused, as Kafka's config providers would read the secrets file into them. The health check is CLIENT's port on loopback: Kafka checks its configuration before it opens a listener, so a value it refuses never opens the port. Live: `log.retention.hours: 72` reached `server.properties`; `num.network.threads: 0` kept the port closed for the check's minute, and the deploy rolled back to a running broker.
   - **Single-node rules** (1.1): a node alone must be both a broker and a controller (phase 2's `join:` lets a node be one). The `EXTERNAL` listener's port counts among the node's ports only when an `expose:` forwards it.
 
-- [ ] Phase 1: one node
+- [x] Phase 1: one node
 - [ ] Phase 2: clusters
 - [ ] Phase 3: users, ACLs, topics and metrics
+
+Phase 1, live on the test network (2026-12-25 and 26): test-router, test-vault (the network's PKI and secrets) and test-kafka, its `external_port` forwarded to the workstation only (`wan_port` 19095).
+  - The first deploy formatted the disk with the SCRAM users and passed its own checks: the quorum's leader, a message out and back as the app user, a client without a login refused. Later deploys changed only what every deploy changes (OpenBao's certificate, the build link, the switch); `verify-network` passed.
+  - **From the workstation**, through `EXTERNAL`, checking the certificate against the network's root: `confluent-kafka` (librdkafka 2.16) and kcat on librdkafka 2.8 got metadata advertising `192.168.1.90:19095`, produced and consumed. A wrong password was refused, and a CA bundle without the network's root failed the certificate check. kcat on librdkafka 1.7 (the edenhill and Confluent images) fails SCRAM against Kafka 4.2 with "invalid credentials" where 2.x succeeds with the same login; the README says to use 2.0 or later.
+  - **From another host on the network**, test-vault, through `CLIENT` by name: kcat (nixpkgs, librdkafka 2.13) with the system's CA bundle got `test-kafka.test.home.arpa:9092` advertised, produced and consumed. So the advertised name resolves and the certificate has it.
+  - **Application settings** (1.3): `log.retention.hours: 72` reached `server.properties`; `num.network.threads: 0` was rolled back.
+  - Found and fixed: the quorum check's `regex_search` with a group argument failed in `until`; it is a `search` test now.
+  - The network was destroyed, bridge included, and its files, secrets and the destroy's OpenBao backup deleted.
 
 ## 1. Target
 
