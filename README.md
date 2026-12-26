@@ -159,6 +159,7 @@ On the home core it runs on the UI machine. On a workstation, run it from this c
 | `roles/`                     | One role per host type (its NixOS configuration and service setup), plus shared roles: creating and removing VMs, reading the network files, finding a VM and switching it to its network. See [roles/README.md](roles/README.md) |
 | `playbooks/`                 | `deploy-network.yaml`, `deploy-host.yaml`, `destroy-network.yaml`, `destroy-host.yaml`, `validate-network.yaml`, `verify-network.yaml`, `diagram-network.yaml`, `postgres-users.yaml`, `k3s-kubeconfig.yaml`, `ui-host.yaml`, and `openbao-backup.yaml`, `openbao-check.yaml` and `openbao-restore.yaml` |
 | `secrets/`                   | Host passwords and keys, gitignored. See [secrets/README.md](secrets/README.md) |
+| `scripts/move-host`          | Moves a host to another network file, rewriting the entries that name it. See [docs/MOVING-HOSTS.md](docs/MOVING-HOSTS.md) |
 | `scripts/ssh-cert`           | Gets SSH certificates from an OpenBao SSH user CA. See [roles/openbao/README.md](roles/openbao/README.md#ssh-certificates) |
 | `docs/`                      | [ARCHITECTURE.md](docs/ARCHITECTURE.md), the design and its decisions; [MIGRATING-TO-HOME-CORE.md](docs/MIGRATING-TO-HOME-CORE.md) and [MOVING-HOSTS.md](docs/MOVING-HOSTS.md); and [plans/](docs/plans/) for changes to it |
 | `docs/network-diagrams/`     | One diagram per network, written by deploys and ignored by git. See [Network diagrams](#network-diagrams) |
@@ -554,7 +555,14 @@ In the diagrams, solid lines are the physical and virtual links. Dashed lines ar
 
 ## Moving a VM between networks
 
-Move the host's entry from one network file to the other, give it an address in its new network, and deploy it:
+`scripts/move-host <network>.<host> <network>` (or **Move to network…** in the web UI) moves the host's entry to the other file and rewrites what names it, then `playbooks/move-host.yaml` moves the VM and copies its secrets ([docs/MOVING-HOSTS.md](docs/MOVING-HOSTS.md)):
+
+```bash
+scripts/move-host home.gitea lab --ip 10.1.0.14
+ansible-playbook playbooks/move-host.yaml -e from=home -e network=lab -e host=gitea -e nixlab_lock_also=home
+```
+
+Moving the entry by hand and deploying it also works:
 
 ```bash
 ansible-playbook playbooks/deploy-host.yaml -e network=lab -e host=gitea

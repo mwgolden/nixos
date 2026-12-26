@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type DiagramModel, type FileCommit, type HostState, type Relation, type Run, type Suggestion } from "../api";
 import type { Draft } from "../draft";
 import { HostFields, type Json } from "../forms";
+import { NetworkMoveDialog } from "../NetworkMove";
 import { useCan } from "../Role";
 import { ConfirmDialog, useStartRun } from "../Runs";
 import { AppSettings } from "./AppSettings";
@@ -64,6 +65,13 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
   const [moving, setMoving] = useState(false);
   // A move is pending when the saved file asks for another template than the VM runs.
   const movePending = !!(host?.deployed && host.runs && host.template && host.runs !== host.template);
+  // Moving the host to another network (docs/plans/MOVE-HOST.md, section 4),
+  // and a move saved but not run yet: its VM is still tagged for another network.
+  const [moveDialog, setMoveDialog] = useState(false);
+  const [movedTo, setMovedTo] = useState<string | null>(null);
+  const [releases, setReleases] = useState(false);
+  useEffect(() => { api.repo().then((r) => setReleases(!!r.git)).catch(() => setReleases(false)); }, []);
+  const netMoveFrom = host?.move_from ?? null;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [hostId]);
 
@@ -160,6 +168,41 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
             and the run says how to remove it.
           </p>
         </ConfirmDialog>
+      )}
+      {netMoveFrom && (
+        <div className="notice warn panel-blocked">
+          <p className="flush">
+            Move pending: {name}'s entry is on {network}, and its VM is still on {netMoveFrom}. Move now runs{" "}
+            <code>move-host</code>, which checks it's a move, copies its secrets and moves the VM, its disks kept.
+            {releases && " It uses the selected release, which must hold the move."}
+          </p>
+          {canEdit ? (
+            <div className="actions">
+              <button onClick={() => start({ action: "move-host", network, host: name, source: netMoveFrom })}
+                      disabled={starting || !canRun} title={!canRun ? "Not while the file has problems or a run uses the network" : undefined}>
+                Move now
+              </button>
+            </div>
+          ) : <p className="flush small">Moving a host needs the operator role.</p>}
+          {moveError && <p className="flush" role="alert">{moveError}</p>}
+        </div>
+      )}
+      {canEdit && host && !inline && (
+        <div className="actions panel-move">
+          <button className="small-button" onClick={() => setMoveDialog(true)} disabled={draft.dirty || !!netMoveFrom}
+                  title={draft.dirty ? "Review and save the changes first" : netMoveFrom ? "Its last move hasn't run yet" : undefined}>
+            Move to network…
+          </button>
+        </div>
+      )}
+      {moveDialog && host && (
+        <NetworkMoveDialog network={network} host={name} type={host.type} releases={releases}
+                           onSaved={(dst) => setMovedTo(dst)}
+                           onClose={() => {
+                             setMoveDialog(false);
+                             // Saved: the host is on the other network now, so go there.
+                             if (movedTo) window.location.hash = `#/networks/${movedTo}/host/${encodeURIComponent(name)}`;
+                           }} />
       )}
       {blocked.length > 0 && (
         <div className="notice warn panel-blocked">

@@ -426,6 +426,15 @@ fieldset.subform > legend { padding: 0 4px; }
 .panel-body details.ignored .panel-list { margin-top: 6px; }
 .panel-blocked { margin: 10px 14px 0; font-size: 0.9em; }
 .panel-blocked ul { margin: 6px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+.panel-move { margin: 8px 14px 0; }
+
+/* Move to network… (NetworkMove.tsx) */
+.move-dialog .field-grid { margin-bottom: 12px; }
+.move-dialog details.move-group { margin-top: 10px; }
+.move-dialog details.move-group summary { cursor: pointer; font-weight: 600; }
+.move-dialog .panel-list code, .move-offer code { overflow-wrap: anywhere; }
+.move-offer { cursor: pointer; }
+.move-dialog details > pre.diff { max-height: 320px; overflow: auto; }
 fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 /* The same panel opened under its row on the Hosts and connections tab. */
 .host-panel.inline { flex: none; width: auto; min-height: 0; max-height: none; border-left: 1px solid var(--border); border-radius: 10px; }

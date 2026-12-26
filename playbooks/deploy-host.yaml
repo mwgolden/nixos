@@ -76,6 +76,22 @@
                       + nixlab.hosts[network ~ '.' ~ host].deploy_blocked }}"
         quiet: true
 
+    # A VM tagged for another network is a move (docs/plans/MOVE-HOST.md,
+    # 3.3, decision 6). This deploy still makes it, as docs/MOVING-HOSTS.md
+    # says, but move-host.yaml would check it first and copy its secrets.
+    - name: Say when this is a move
+      ansible.builtin.debug:
+        msg: >-
+          VM {{ deploy_host_vm_id }} is tagged for {{ deploy_host_tagged | join(', ') }}, not {{ network }}:
+          this deploy moves it. playbooks/move-host.yaml -e from={{ deploy_host_tagged | first }}
+          -e network={{ network }} -e host={{ host }} -e nixlab_lock_also={{ deploy_host_tagged | first }}
+          does the same after checking it is a move and copying its secrets; going on.
+      when: deploy_host_tagged | length > 0 and network not in deploy_host_tagged
+      vars:
+        deploy_host_vm_id: "{{ nixlab.hosts[network ~ '.' ~ host].vm_id }}"
+        deploy_host_tagged: >-
+          {{ (network_config_vms.proxmox_vms | default([])) | vm_tagged_networks(deploy_host_vm_id) }}
+
 - name: Deploy {{ host }}
   hosts: nixlab_deploy
   serial: 1
