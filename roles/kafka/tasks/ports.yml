@@ -1,7 +1,8 @@
 # Ports a Kafka host may listen on, besides SSH (22). Used by
-# roles/network_verify to find unexpected services. Filled in by
-# docs/plans/KAFKA.md, story 1.2.
+# roles/network_verify to find unexpected services: its listeners (CLIENT,
+# EXTERNAL with an expose:, INTERNAL and CONTROLLER, the last two kept to a
+# cluster's own nodes by the firewall).
 
 - name: Note the ports a Kafka host listens on
   ansible.builtin.set_fact:
-    verify_expected_ports: []
+    verify_expected_ports: "{{ kafka.listen_ports }}"

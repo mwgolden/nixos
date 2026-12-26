@@ -1,6 +1,20 @@
-# Checks the Kafka host after a deploy. Runs on localhost from
-# roles/host_deploy. Filled in by docs/plans/KAFKA.md, story 1.2.
+# Checks the listeners answer from outside the VM and says how to reach
+# the node. Runs on localhost from roles/host_deploy. On an isolated
+# network only the router can reach the VM, so the check runs there.
+# configure.yml already checked the quorum, produced and consumed a message
+# as the app user, and had a client without a login refused.
 
-- name: Say the Kafka role isn't finished
+- name: Check the listeners answer
+  ansible.builtin.wait_for:
+    host: "{{ final.ip }}"
+    port: "{{ item }}"
+    timeout: 60
+  loop: "{{ kafka.open_ports }}"
+  delegate_to: "{{ final.via_router or 'localhost' }}"
+
+- name: Show how to reach Kafka
   ansible.builtin.debug:
-    msg: "kafka hosts are being built (docs/plans/KAFKA.md, story 1.2): nothing to check yet."
+    msg: >-
+      Kafka is up on {{ vm.name }}, node {{ kafka.node_id }} ({{ kafka.roles | join(' and ') }}):
+      {% for l in kafka.listeners if l.name in ('CLIENT', 'EXTERNAL') %}{{ l.name }} {{ l.advertised }}{{ ', ' if not loop.last else '' }}{% endfor %},
+      {{ kafka.protocol }} with SCRAM-SHA-512 (KAFKA_USER and KAFKA_PASSWORD in its secrets).

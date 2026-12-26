@@ -1,6 +1,6 @@
-# Installs and switches to the Kafka host's NixOS configuration. Runs on
-# the VM with become: true, from roles/host_deploy. Filled in by
-# docs/plans/KAFKA.md, story 1.2; prepare.yml refuses to deploy until then.
+# Installs and switches to the Kafka host's NixOS configuration, then sets
+# up its users and ACLs and checks it, on the VM. Runs with become: true,
+# from roles/host_deploy.
 
 - name: Install the shared NixOS configuration
   ansible.builtin.include_role:
@@ -8,6 +8,79 @@
   vars:
     nixos_base_hostname: "{{ vm.name }}"
     nixos_base_data_disk_serial: kafka-data
+
+- name: Require a certificate for TLS
+  ansible.builtin.assert:
+    that:
+      - nixos_base_tls_cert | default(false) | bool
+    fail_msg: >-
+      The network has an OpenBao PKI, so Kafka's listeners are SASL_SSL with
+      {{ vm.name }}'s certificate, but the host has none (see the certificate
+      steps above). Deploy again once the network's OpenBao answers.
+    quiet: true
+  when: kafka.tls
+
+- name: Create the folder for Kafka's files
+  ansible.builtin.file:
+    path: "{{ kafka_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Look for the secrets from an earlier deploy
+  ansible.builtin.stat:
+    path: "{{ kafka_secrets_file }}"
+  register: kafka_secrets_before
+
+# Loaded by systemd as a credential: the server reads admin_password through
+# its file config provider, and the first start's format all three.
+- name: Install the server's secrets
+  ansible.builtin.copy:
+    dest: "{{ kafka_secrets_file }}"
+    content: |
+      admin_password={{ kafka_admin_password }}
+      app_user={{ kafka_user }}
+      app_password={{ kafka_password }}
+    owner: root
+    group: root
+    mode: "0600"
+  register: kafka_secrets_installed
+  no_log: true
+
+- name: Install the client configurations
+  ansible.builtin.copy:
+    dest: "{{ item.path }}"
+    content: |
+      security.protocol={{ kafka.protocol }}
+      sasl.mechanism=SCRAM-SHA-512
+      sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="{{ item.user }}" password="{{ item.password }}";
+      {% if kafka.tls %}
+      ssl.truststore.type=PEM
+      ssl.truststore.location=/etc/nixos/nixlab-root.crt
+      {% endif %}
+    owner: root
+    group: root
+    mode: "0600"
+  loop:
+    - {path: "{{ kafka_admin_config }}", user: admin, password: "{{ kafka_admin_password }}"}
+    - {path: "{{ kafka_app_config }}", user: "{{ kafka_user }}", password: "{{ kafka_password }}"}
+  loop_control:
+    label: "{{ item.path }}"
+  no_log: true
+
+- name: Install the Kafka configuration
+  ansible.builtin.template:
+    src: kafka.nix.j2
+    dest: /etc/nixos/kafka.nix
+    mode: "0644"
+
+- name: Install the ports only the cluster's nodes may use
+  ansible.builtin.include_role:
+    name: nixos_base
+    tasks_from: source-firewall
+  vars:
+    nixos_base_source_firewall: "{{ kafka.firewall }}"
 
 - name: Install the Kafka host's NixOS configuration
   ansible.builtin.copy:
@@ -19,3 +92,116 @@
   ansible.builtin.include_role:
     name: nixos_base
     tasks_from: switch
+
+# New secrets don't change the unit, so the switch leaves the server on the
+# old admin password.
+- name: Restart Kafka for its new secrets
+  ansible.builtin.systemd_service:
+    name: apache-kafka
+    state: restarted
+  when: kafka_secrets_installed.changed and kafka_secrets_before.stat.exists
+
+- name: Wait for the broker to take the admin's logins
+  ansible.builtin.command:
+    argv: [kafka-broker-api-versions.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}"]
+  register: kafka_admin_login
+  until: kafka_admin_login.rc == 0
+  retries: 24
+  delay: 5
+  changed_when: false
+  failed_when: false
+  when: "'broker' in kafka.roles"
+
+- name: Require the admin's login
+  ansible.builtin.assert:
+    that:
+      - kafka_admin_login.rc == 0
+    fail_msg: >-
+      Kafka on {{ vm.name }} didn't take the admin's login at {{ kafka_bootstrap }} in two minutes
+      (journalctl -u apache-kafka on the VM). If KAFKA_ADMIN_PASSWORD was changed in the
+      secrets after the first deploy, the cluster still has the old one: Kafka keeps its
+      SCRAM credentials in its metadata.
+    quiet: true
+  when: "'broker' in kafka.roles"
+
+# The app user's SCRAM credentials were made by the first start's format;
+# a password changed in the secrets since is set here.
+- name: Check the app user's login
+  ansible.builtin.command:
+    argv: [kafka-broker-api-versions.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_app_config }}"]
+  register: kafka_app_login
+  changed_when: false
+  failed_when: false
+  when: "'broker' in kafka.roles"
+
+- name: Set the app user's password
+  ansible.builtin.command:
+    argv: [kafka-configs.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+           --alter, --entity-type, users, --entity-name, "{{ kafka_user }}",
+           --add-config, "SCRAM-SHA-512=[iterations=8192,password={{ kafka_password }}]"]
+  when: "'broker' in kafka.roles and kafka_app_login.rc != 0"
+  no_log: true
+
+# Until phase 3's ACLs (docs/plans/KAFKA.md, 1.2): every topic, group and
+# transactional ID. Adding an ACL that's there changes nothing.
+- name: Allow the app user every topic and group
+  ansible.builtin.command:
+    argv: [kafka-acls.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_admin_config }}",
+           --add, --allow-principal, "User:{{ kafka_user }}", --operation, All, "--{{ item }}", "*", --force]
+  loop: [topic, group, transactional-id]
+  changed_when: false
+  when: "'broker' in kafka.roles"
+
+- name: Check the controller quorum has a leader
+  ansible.builtin.command:
+    argv: [kafka-metadata-quorum.sh, --bootstrap-controller, "{{ kafka.voters[0].split('@')[1] }}",
+           --command-config, "{{ kafka_admin_config }}", describe, --status]
+  register: kafka_quorum
+  until: kafka_quorum.rc == 0 and kafka_quorum.stdout is search('LeaderId:[ \t]+[0-9]+')
+  retries: 12
+  delay: 5
+  changed_when: false
+
+# As the app user, with the tools' own client: a topic, a message out, the
+# same message back. Kafka keeps the topic, with an hour's retention.
+- name: Create the check's topic
+  ansible.builtin.command:
+    argv: [kafka-topics.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --command-config, "{{ kafka_app_config }}",
+           --create, --if-not-exists, --topic, nixlab-verify, --partitions, "1",
+           --replication-factor, "{{ [3, kafka.brokers] | min }}", --config, retention.ms=3600000]
+  changed_when: false
+  when: "'broker' in kafka.roles"
+
+- name: Pick the check's message
+  ansible.builtin.set_fact:
+    kafka_check_message: "nixlab-verify {{ 2147483647 | random }} {{ 2147483647 | random }}"
+  when: "'broker' in kafka.roles"
+
+- name: Produce the message as the app user
+  ansible.builtin.shell:
+    cmd: >-
+      echo "{{ kafka_check_message }}" |
+      kafka-console-producer.sh --bootstrap-server {{ kafka_bootstrap }} --producer.config {{ kafka_app_config }}
+      --topic nixlab-verify
+  changed_when: false
+  when: "'broker' in kafka.roles"
+
+- name: Get the message back
+  ansible.builtin.command:
+    argv: [kafka-console-consumer.sh, --bootstrap-server, "{{ kafka_bootstrap }}", --consumer.config, "{{ kafka_app_config }}",
+           --topic, nixlab-verify, --group, nixlab-verify, --from-beginning, --timeout-ms, "20000"]
+  register: kafka_consumed
+  changed_when: false
+  failed_when: kafka_check_message not in kafka_consumed.stdout
+  when: "'broker' in kafka.roles"
+
+- name: Check a client without a login is refused
+  ansible.builtin.shell:
+    cmd: >-
+      printf 'security.protocol={{ 'SSL' if kafka.tls else 'PLAINTEXT' }}\n{{ 'ssl.truststore.type=PEM\\nssl.truststore.location=/etc/nixos/nixlab-root.crt\\n' if kafka.tls else '' }}' > /run/kafka-anonymous.properties;
+      timeout 60 kafka-broker-api-versions.sh --bootstrap-server {{ kafka_bootstrap }} --command-config /run/kafka-anonymous.properties;
+      rc=$?; rm -f /run/kafka-anonymous.properties; exit $rc
+  register: kafka_anonymous
+  changed_when: false
+  failed_when: kafka_anonymous.rc == 0
+  when: "'broker' in kafka.roles"

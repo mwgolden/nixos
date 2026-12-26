@@ -5,9 +5,18 @@ the type, its schema, the rules of a single node, and the cluster ID.
 """
 
 import base64
+import json
+import pathlib
+import sys
 import unittest
 
-from test_network_config import TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+import jinja2
+
+from test_network_config import ROOT, TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+
+sys.path.insert(0, str(pathlib.Path(ROOT) / "plugins" / "filter"))
+import kafka as kafka_filter  # noqa: E402
+import pki as pki_filter  # noqa: E402
 
 DISK = {"size_gb": 20, "storage": "local-lvm"}
 
@@ -119,6 +128,84 @@ class Expose(Base):
         self.pki()
         self.add(expose=[{"port": 9095, "wan_port": 19095, "from": ["192.168.1.114"]}])
         self.assertNoWarning("SASL_PLAINTEXT")
+
+
+class Node(Base):
+    """1.2: kafka_node, from the inventory."""
+
+    def node(self, hid="lab.kafka-1"):
+        return kafka_filter.kafka_node(nc.network_config_inventory(self.configs), hid)
+
+    def test_plain(self):
+        self.add()
+        n = self.node()
+        self.assertEqual((n["node_id"], n["roles"], n["protocol"], n["tls"]), (1, ["broker", "controller"], "SASL_PLAINTEXT", False))
+        self.assertEqual([(l["name"], l["bind"], l["port"], l["advertised"]) for l in n["listeners"]],
+                         [("CLIENT", "0.0.0.0", 9092, f"{n['name']}:9092"), ("INTERNAL", "10.1.0.55", 9091, "10.1.0.55:9091"),
+                          ("CONTROLLER", "10.1.0.55", 9093, "")])
+        self.assertEqual(n["name"], "kafka-1.lab.home.arpa")
+        self.assertEqual(n["voters"], ["1@10.1.0.55:9093"])
+        self.assertEqual(n["cluster_id"], nc.kafka_cluster_id("lab", "kafka-1"))
+        self.assertEqual((n["brokers"], n["open_ports"], n["firewall"], n["listen_ports"]), (1, [9092], [], [9091, 9092, 9093]))
+        self.assertEqual(n["health"], "tcp://127.0.0.1:9092")
+
+    def test_exposed_with_a_pki(self):
+        self.pki()
+        self.add(expose=[{"port": 9095, "wan_port": 19095, "from": ["192.168.1.114"]}], settings={"node_id": 7, "heap": "2g"})
+        n = self.node()
+        wan = self.configs["lab"]["hosts"][0]["wan_ip"]
+        self.assertEqual((n["protocol"], n["node_id"], n["heap"]), ("SASL_SSL", 7, "2g"))
+        self.assertIn(("EXTERNAL", "10.1.0.55", 9095, f"{wan}:19095"),
+                      [(l["name"], l["bind"], l["port"], l["advertised"]) for l in n["listeners"]])
+        self.assertEqual(n["open_ports"], [9092, 9095])
+        # The certificate has the router's address, which EXTERNAL advertises.
+        vm = nc.network_config_inventory(self.configs)["hosts"]["lab.kafka-1"]
+        self.assertIn(wan, pki_filter.tls_cert_names(vm)["ip"])
+
+    def test_not_kafka(self):
+        with self.assertRaises(ValueError):
+            kafka_filter.kafka_node(nc.network_config_inventory(self.configs), "lab.postgres")
+
+
+class Template(Base):
+    """1.2: the rendered kafka.nix."""
+
+    def render(self, hid="lab.kafka-1"):
+        node = kafka_filter.kafka_node(nc.network_config_inventory(self.configs), hid)
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(pathlib.Path(ROOT) / "roles" / "kafka" / "templates")),
+                                 trim_blocks=True, keep_trailing_newline=True)
+        env.filters["to_json"] = json.dumps
+        return env.get_template("kafka.nix.j2").render(kafka=node, kafka_secrets_file="/etc/nixlab/kafka/secrets.properties",
+                                                       nixos_base_tls_dir="/etc/nixlab/tls")
+
+    def test_plain(self):
+        self.add()
+        text = self.render()
+        for line in ('"process.roles" = [ "broker" "controller" ];', '"node.id" = 1;',
+                     'listeners = [ "CLIENT://0.0.0.0:9092" "INTERNAL://10.1.0.55:9091" "CONTROLLER://10.1.0.55:9093" ];',
+                     '"advertised.listeners" = [ "CLIENT://kafka-1.lab.home.arpa:9092" "INTERNAL://10.1.0.55:9091" ];',
+                     '"listener.security.protocol.map" = [ "CLIENT:SASL_PLAINTEXT" "INTERNAL:SASL_PLAINTEXT" "CONTROLLER:SASL_PLAINTEXT" ];',
+                     '"controller.quorum.voters" = [ "1@10.1.0.55:9093" ];',
+                     '"listener.name.internal.scram-sha-512.sasl.jaas.config" = asAdmin;',
+                     '"listener.name.client.scram-sha-512.sasl.jaas.config" = "${scram};";',
+                     '"offsets.topic.replication.factor" = lib.mkDefault 1;', '"min.insync.replicas" = lib.mkDefault 1;',
+                     'jvmOptions = [ "-Xms1g" "-Xmx1g" ];', '"secrets.properties:/etc/nixlab/kafka/secrets.properties"',
+                     "networking.firewall.allowedTCPPorts = [ 9092 ];"):
+            self.assertIn(line, text)
+        self.assertNotIn("ssl.keystore", text)
+        # Passwords only as references the file config provider resolves.
+        self.assertIn('secret = key: "\\${file:${secretsFile}:${key}}";', text)
+        self.assertIn('password=\\"${secret "admin_password"}\\"', text)
+        self.assertEqual(text.count("password="), 3)
+
+    def test_tls(self):
+        self.pki()
+        self.add(expose=[{"port": 9095, "wan_port": 19095, "from": ["192.168.1.114"]}])
+        text = self.render()
+        for line in ('"ssl.keystore.type" = "PEM";', '"ssl.truststore.location" = "${credentials}/ca.pem";',
+                     '"key.pem:/etc/nixlab/tls/key.pem"', '"ca.pem:/etc/nixos/nixlab-root.crt"',
+                     '"CLIENT:SASL_SSL" "EXTERNAL:SASL_SSL"', "networking.firewall.allowedTCPPorts = [ 9092 9095 ];"):
+            self.assertIn(line, text)
 
 
 class ClusterId(unittest.TestCase):

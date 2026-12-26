@@ -2,8 +2,8 @@
 #
 # Installed to /etc/nixos on a Kafka host by roles/kafka, next to
 # common.nix and network.nix (hostname and static IP, generated from the
-# host's network file entry). Kafka itself comes with docs/plans/KAFKA.md,
-# story 1.2.
+# host's network file entry), and kafka.nix (Kafka itself, from
+# templates/kafka.nix.j2).
 
 { config, pkgs, ... }:
 
@@ -12,6 +12,8 @@
     ./hardware-configuration.nix
     ./common.nix
     ./network.nix
+    ./kafka.nix
+    ./source-firewall.nix
   ];
 
   # The logs (log.dirs) and the KRaft metadata live on the separate data

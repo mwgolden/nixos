@@ -2,7 +2,7 @@
 
 A NixOS VM running [Apache Kafka](https://kafka.apache.org/) 4 in KRaft mode: a broker, a controller or both, with its logs on a data disk. Clients log in with SASL/SCRAM, over TLS where the network has an OpenBao PKI.
 
-**Being built** ([docs/plans/KAFKA.md](../../docs/plans/KAFKA.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). Network files can plan kafka hosts, and validation checks them, but the deploy refuses until story 1.2 is done.
+**Being built** ([docs/plans/KAFKA.md](../../docs/plans/KAFKA.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)): one node, combined, deploys; clusters, application settings and the full docs come with the plan's later stories.
 
 ```yaml
 hosts:
