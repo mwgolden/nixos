@@ -29,7 +29,19 @@ Settled while building:
 
 - [x] Phase 1: one node
 - [x] Phase 2: clusters
-- [ ] Phase 3: users, ACLs, topics and metrics
+- [x] Phase 3: users, ACLs, topics and metrics
+
+Phase 3, live on the test network (2026-12-26): test-router, test-vault, test-kafka (users `shop` and `report`, their ACLs, `app` on `notebook`, and the topics `orders`, `ledger` and `notebook`; `external_port` forwarded to the workstation), test-jupyter (the `data` kernel with `confluent-kafka` and connections as the app user and as `report`) and test-mon (Prometheus scraping `test-kafka:9404`, Grafana forwarded to the workstation):
+  - **Users and ACLs** (3.1), from the workstation through EXTERNAL: `shop` wrote `orders` and was refused `ledger` (TOPIC_AUTHORIZATION_FAILED); `report` read `orders` in a `report-` group and was refused `ledger`, another group (GROUP_AUTHORIZATION_FAILED) and writing.
+  - **Topics** (3.2): the deploy made the three; `orders` raised from 3 to 5 partitions in the file was given them on the next deploy, its `retention.ms` kept. A topic `handmade` made by hand was left alone and named in a warning.
+  - **The role owns them**: a SCRAM user `ghost` and its ACL, made by hand, were removed by the next deploy, which named both.
+  - **The cell** (3.4), in the kernel's Python with the connections' logins: `nixlab.kafka()` bootstrapped at `10.9.0.21:9092` over SASL_SSL with the network's CA; the app user produced to `notebook` and got the message back, and `report` read `orders`.
+  - **Metrics** (3.3): through Grafana's Prometheus data source, `up{job="kafka"}` was 1, with 6,133 `kafka_*` series, `kafka_server_brokertopicmetrics_messagesin_total` counting the messages in.
+  - `verify-network` passed. The network was destroyed, bridge included, and its files, secrets and the destroy's OpenBao backup deleted.
+
+  Found:
+  - The topic warning's `regex_replace` back-reference wasn't applied under Ansible (it printed `\1`), though plain Jinja applied it; each kind of warning is its own looped task now.
+  - The monitoring host's first deploy failed its Grafana health check: Grafana's first start, with its database migrations retrying on SQLite locks, took longer than the role's wait, and answered a minute later. A redeploy went through. That is the monitoring role's, not Kafka's, and is left as it was.
 
 Phase 2, live on the test network (2026-12-26): test-router, test-vault, test-kafka-1 to test-kafka-3 combined, test-kafka-4 broker-only, every broker's `external_port` forwarded to the workstation on its own port. A producer on the workstation sent numbered messages to `q26` (4 partitions, 3 replicas, `min.insync.replicas` 2) with `acks=all` and idempotence through the forwards, the whole time:
   - **Rolling deploys.** A setting changed on all four nodes, then `deploy-network`: they restarted one at a time, each after its waits. No producer error; the longest time without a confirmed write was 1.49 s.

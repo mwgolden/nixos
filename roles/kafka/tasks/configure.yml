@@ -387,17 +387,30 @@
           loop_control:
             label: "{{ item.name }}: {{ item.config.keys() | join(', ') }}"
 
-        - name: Warn about what the deploy leaves alone
+        - name: Warn about topics the network file doesn't list
           ansible.builtin.debug:
             msg: >-
-              {{ ['Warning (the deploy goes ahead):']
-                 + (kafka_topic_changes.extra | map('regex_replace', '^(.*)$',
-                     'Topic \\1 is in ' ~ vm.name ~ "'s cluster but not in the network file: it is left alone. Add it to settings.topics, or delete it with kafka-topics.sh --delete.") | list)
-                 + (kafka_topic_changes.shrink | map(attribute='name') | map('regex_replace', '^(.*)$',
-                     'Topic \\1 has more partitions than the file gives, and Kafka can\'t lower them: it keeps its own.') | list)
-                 + (kafka_topic_changes.replicas | map(attribute='name') | map('regex_replace', '^(.*)$',
-                     'Topic \\1 has another replication factor than the file gives; the deploy doesn\'t change it (kafka-reassign-partitions does).') | list) }}
-          when: (kafka_topic_changes.extra + kafka_topic_changes.shrink + kafka_topic_changes.replicas) | length > 0
+              Warning (the deploy goes ahead): topic {{ item }} is in {{ vm.name }}'s cluster but not in the
+              network file. It is left alone: add it to settings.topics, or delete it with kafka-topics.sh --delete.
+          loop: "{{ kafka_topic_changes.extra }}"
+
+        - name: Warn about topics with more partitions than the file gives
+          ansible.builtin.debug:
+            msg: >-
+              Warning (the deploy goes ahead): topic {{ item.name }} has {{ item.have }} partitions and the file
+              gives {{ item.want }}. Kafka can't lower them, so it keeps its own.
+          loop: "{{ kafka_topic_changes.shrink }}"
+          loop_control:
+            label: "{{ item.name }}"
+
+        - name: Warn about topics with another replication factor
+          ansible.builtin.debug:
+            msg: >-
+              Warning (the deploy goes ahead): topic {{ item.name }} has {{ item.have }} replicas and the file gives
+              {{ item.want }}. The deploy doesn't change a replication factor (kafka-reassign-partitions does).
+          loop: "{{ kafka_topic_changes.replicas }}"
+          loop_control:
+            label: "{{ item.name }}"
 
     - name: Check the controller quorum has a leader
       ansible.builtin.command:
