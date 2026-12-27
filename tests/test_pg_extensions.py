@@ -5,6 +5,7 @@ preloading, unfree packages, the catalogue checks and the removal guard.
     .venv/bin/python -m unittest discover -s tests
 """
 
+import copy
 import json
 import pathlib
 import sys
@@ -13,6 +14,7 @@ import unittest
 import jinja2
 
 from test_network_config import ROOT, TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+from site_fixture import TEMPLATES
 
 sys.path.insert(0, str(pathlib.Path(ROOT) / "plugins" / "filter"))
 import postgres as postgres_filter  # noqa: E402
@@ -20,11 +22,11 @@ import postgres as postgres_filter  # noqa: E402
 sys.path.insert(0, str(pathlib.Path(ROOT) / "scripts"))
 import postgres_extensions as catalogue_script  # noqa: E402
 
-TEMPLATES = pathlib.Path(ROOT) / "roles" / "postgres" / "templates"
+JINJA_DIR = pathlib.Path(ROOT) / "roles" / "postgres" / "templates"
 
 
 def render(name, **values):
-    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(TEMPLATES)), trim_blocks=True,
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(JINJA_DIR)), trim_blocks=True,
                              keep_trailing_newline=True)
     env.filters["to_json"] = json.dumps
     return env.get_template(name).render(**values)
@@ -106,7 +108,8 @@ class Create(Base):
         self.assertIn('CREATE EXTENSION IF NOT EXISTS "pg_cron" SCHEMA "cron" CASCADE;', text)
 
     def test_valid(self):
-        self.settings(create_extensions=[{"extensions": ["vector", "pg_stat_statements"]},
+        self.settings(extensions=["pgvector", "pg_cron"],
+                      create_extensions=[{"extensions": ["vector", "pg_stat_statements"]},
                                          {"database": "other", "extensions": ["pg_cron"], "schema": "cron"}])
         self.assertNoErrorWith("create_extensions")
         self.assertFalse([w for w in self.warnings() if "create_extensions" in w])
@@ -238,6 +241,70 @@ class Catalogue(unittest.TestCase):
                 self.assertIn(name, seventeen["packages"], f"{path.name}: {name}")
             for name in postgres_filter.preload_spec()["contrib"]:
                 self.assertIn(name, seventeen["contrib"], f"{path.name}: {name}")
+
+
+class CatalogueChecks(Base):
+    """E2.2: names checked against the host's release and major version."""
+
+    release = "26.05"
+
+    def warnings(self, release=None):
+        templates = copy.deepcopy(TEMPLATES)
+        templates["templates"]["nixos-2605"]["release"] = release or self.release
+        return [w for w in nc.network_config_warnings(self.files, templates, TEMPLATE_IP)
+                if "extensions" in w]
+
+    def assertOnly(self, *texts, release=None):
+        found = self.warnings(release)
+        self.assertEqual(len(found), len(texts), found)
+        for text, warning in zip(texts, found):
+            self.assertIn(text, warning)
+
+    def test_clean(self):
+        self.settings(extensions=["postgis", "pgvector", "pg_cron"],
+                      create_extensions=[{"extensions": ["vector", "postgis_topology", "pg_stat_statements"]}])
+        self.assertOnly()
+
+    def test_unknown_package(self):
+        self.settings(extensions=["pgvectr"])
+        self.assertOnly("settings.extensions: pgvectr isn't a PostgreSQL 17 extension package in NixOS 26.05's "
+                        "nixpkgs, so the build would fail. Did you mean pgvector?")
+
+    def test_sql_name_as_package(self):
+        self.settings(extensions=["vector"])
+        self.assertOnly("vector is the SQL name; the package is pgvector.")
+
+    def test_other_version(self):
+        self.settings(version=18, extensions=["citus"])
+        self.assertOnly("citus is broken or unavailable for PostgreSQL 18 in NixOS 26.05's nixpkgs")
+
+    def test_unfree(self):
+        self.settings(extensions=["timescaledb"], create_extensions=[{"extensions": ["timescaledb", "nope"]}])
+        # timescaledb's SQL names are unknown (not in the cache), so nothing
+        # is said about create_extensions.
+        self.assertOnly("settings.extensions: timescaledb is under a licence nixpkgs marks unfree")
+
+    def test_create_needs_package(self):
+        self.settings(create_extensions=[{"extensions": ["vector"]}])
+        self.assertOnly("settings.create_extensions: vector comes from package pgvector, which settings.extensions "
+                        "doesn't list.")
+
+    def test_create_unknown(self):
+        self.settings(extensions=["pgvector"], create_extensions=[{"extensions": ["vectr"]}])
+        self.assertOnly("settings.create_extensions: vectr isn't contrib in PostgreSQL 17, and no package in "
+                        "settings.extensions provides it")
+
+    def test_release_without_catalogue(self):
+        self.settings(extensions=["pgvector"])
+        newest = max(["26.05", "26.11"], key=nc._release_key)
+        self.assertOnly(f"there's no catalogue of PostgreSQL extensions for release 35.05 yet, so the extensions "
+                        f"were checked against release {newest}'s. Make one with scripts/postgres-extensions "
+                        "--template <a 35.05 template>.", release="35.05")
+
+    def test_lookup(self):
+        catalogue, release, exact = nc.pg_extensions_catalogue("26.05")
+        self.assertEqual((catalogue["release"], release, exact), ("26.05", "26.05", True))
+        self.assertFalse(nc.pg_extensions_catalogue("35.05")[2])
 
 
 if __name__ == "__main__":

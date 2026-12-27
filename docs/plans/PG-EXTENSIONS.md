@@ -4,7 +4,7 @@ A postgres host can't declare extensions today. Installing one means editing [fi
 
 ## Progress
 
-Done: E1.1 to E1.4, E2.1 (catalogues for 26.05 and 26.11: 73 and 77 packages per major version). The stories are in [section 7](#7-stories), one commit each.
+Done: E1.1 to E1.4, E2.1 (catalogues for 26.05 and 26.11: 73 and 77 packages per major version), E2.2. The stories are in [section 7](#7-stories), one commit each.
 
 ## 1. What exists
 
