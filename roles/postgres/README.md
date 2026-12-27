@@ -71,6 +71,10 @@ The deploy runs this step after the [users](USERS.md) step, so a schema in `sett
 
 Extensions are never dropped or upgraded. Taking a name out of the list leaves the extension in its database: `DROP EXTENSION` it by hand. After a package update, `SELECT name, installed_version, default_version FROM pg_available_extensions WHERE installed_version <> default_version;` lists the ones to `ALTER EXTENSION … UPDATE` in each database.
 
+### Unfree packages
+
+A few extensions are under licences nixpkgs marks unfree, such as `timescaledb` (Timescale License). nixpkgs refuses to build an unfree package unless told to. Listing one in `settings.extensions` is that consent: `postgres.nix` allows exactly the packages listed, if they are unfree, and nothing else on the VM. `timescaledb-apache` is the Apache-licensed build without the TSL features.
+
 ### Preloaded libraries
 
 Some extensions refuse to work unless their library is in `shared_preload_libraries`: `timescaledb`, `pg_cron`, `pgaudit`, `citus`, `pg_squeeze`, `pg_net`, `pg_tle`, `pg_duckdb`, `pg_auto_failover`, VectorChord, pgvecto.rs and contrib's `pg_stat_statements`. The role adds them itself, for the packages in `settings.extensions` and the contrib names in `settings.create_extensions`. Their libraries are listed in [extensions.yml](extensions.yml).

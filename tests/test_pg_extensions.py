@@ -183,5 +183,24 @@ class Preload(unittest.TestCase):
                 self.assertLessEqual(set(entry), {"library", "first"}, name)
 
 
+class Unfree(unittest.TestCase):
+    """E1.4: the listed packages, and only those, may be unfree."""
+
+    def test_predicate(self):
+        text = postgres_nix(postgres_version=16, postgres_extensions=["timescaledb", "pgvector"])
+        self.assertIn("nixpkgs.config.allowUnfreePredicate = pkg:", text)
+        self.assertIn('(map (name: lib.getName pkgs.postgresql_16.pkgs.${name}) [ "timescaledb" "pgvector" ]);', text)
+
+    def test_none_without_extensions(self):
+        self.assertNotIn("allowUnfree", postgres_nix())
+
+    def test_nothing_else_allows_unfree(self):
+        # The predicate is the only unfree switch on a postgres VM, so a
+        # second definition elsewhere would clash with it.
+        for path in [pathlib.Path(ROOT) / "modules" / "common.nix",
+                     pathlib.Path(ROOT) / "roles" / "postgres" / "files" / "configuration.nix"]:
+            self.assertNotIn("allowUnfree", path.read_text(), path)
+
+
 if __name__ == "__main__":
     unittest.main()
