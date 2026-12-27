@@ -89,8 +89,9 @@ class SettingsCheck(unittest.TestCase):
     def test_unknown_setting(self):
         host(self.files, "lab", "postgres")["settings"]["prot"] = 5433
         found = warnings(self.files)
+        known = ", ".join(sorted(nc.settings_schema("postgres")["properties"]))
         self.assertIn("host postgres (network lab): settings.prot isn't a known setting, so it's ignored. "
-                      "Known: adventureworks, allowed_networks, port, schemas, users, users_database, version.", found)
+                      f"Known: {known}.", found)
         self.assertEqual(errors(self.files), [])  # a warning: deploys still go ahead
 
     def test_wrong_type_and_range(self):

@@ -29,6 +29,14 @@
         "type": "string"
       }
     },
+    "extensions": {
+      "type": "array",
+      "description": "Extension packages to build into the server, by their nixpkgs names in postgresql_<version>.pkgs, such as postgis or pgvector. Contrib extensions (pg_stat_statements, pgcrypto, ...) ship with the server and need none. See roles/postgres/README.md#extensions.",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
     "adventureworks": {
       "type": "object",
       "description": "The AdventureWorks sample database, loaded only if the database doesn't exist yet.",

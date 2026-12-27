@@ -165,9 +165,11 @@ TTL_RE = re.compile(r"^[1-9][0-9]*[smh]$")
 SCHEMA_DIR = pathlib.Path(__file__).resolve().parents[2] / "networks" / "schema"
 # Settings the checks below already validate, as errors; the schema only
 # says they exist.
+# A package in postgresql_<version>.pkgs (docs/plans/PG-EXTENSIONS.md).
+PG_PACKAGE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
 SETTINGS_CHECKED_ELSEWHERE = {
     "openbao": {"tls", "ssh_user_ca", "ssh_host_ca", "pki", "kv_mounts"},
-    "postgres": {"allowed_networks"},
+    "postgres": {"allowed_networks", "extensions"},
     "router": {"vpn"},
 }
 _SCHEMAS = {}
@@ -1156,6 +1158,7 @@ class _Checker:
                     self.warn(where, problem)
             if kind == "postgres":
                 self.check_allowed_networks(where, settings)
+                self.check_postgres_extensions(where, settings)
             elif kind == "openbao":
                 self.check_openbao_authority(where, settings)
 
@@ -3054,6 +3057,25 @@ class _Checker:
             if not (str(item) in self.networks or _net(item) is not None):
                 self.error(where, f"settings.allowed_networks: '{item}' is neither a network in networks/ "
                                   "nor a subnet like 10.1.0.0/24 (host bits zero).")
+
+    def check_postgres_extensions(self, where, settings):
+        """settings.extensions (docs/plans/PG-EXTENSIONS.md, 3.1): nixpkgs
+        package names, once each. postgres.nix quotes them, but a name that
+        isn't one would only fail the Nix build."""
+        given = settings.get("extensions")
+        if given is None:
+            return
+        if not isinstance(given, list):
+            self.error(where, "settings.extensions must be a list of package names, such as [postgis, pgvector].")
+            return
+        seen = set()
+        for name in given:
+            if not isinstance(name, str) or not PG_PACKAGE_RE.match(name):
+                self.error(where, f"settings.extensions: {name!r} isn't a package name (letters, digits, "
+                                  "_ . + and -), such as pgvector.")
+            elif name in seen:
+                self.error(where, f"settings.extensions lists {name} twice.")
+            seen.add(name)
 
     def check_home_names(self):
         """Every host on a home network is <name>.home.arpa, and each alias

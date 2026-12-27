@@ -11,6 +11,10 @@ postgres_settings_defaults:
   # its router's VPN if it has one, plus the upstream network when the
   # host has expose: entries: forwarded connections keep their home address.
   # allowed_networks: [home, lab]
+  # Extension packages built into the server, by their nixpkgs names in
+  # postgresql_<version>.pkgs (README.md, "Extensions"). Contrib ones ship
+  # with the server and need none.
+  extensions: []
   # The AdventureWorks sample database. Only loaded if the database doesn't
   # exist yet, so re-runs never overwrite it.
   adventureworks:
@@ -29,6 +33,7 @@ postgres_allowed_networks: >-
       if 'allowed_networks' in postgres_settings
       else (vm | host_client_networks(nixlab)))
      | network_cidrs(nixlab) }}
+postgres_extensions: "{{ postgres_settings.extensions }}"
 adventureworks_enabled: "{{ postgres_settings.adventureworks.enabled }}"
 adventureworks_database: "{{ postgres_settings.adventureworks.database }}"
 adventureworks_repo: "{{ postgres_settings.adventureworks.repo }}"

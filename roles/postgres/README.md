@@ -16,6 +16,7 @@ hosts:
       version: 17          # 16, 17 or 18
       port: 5432
       # allowed_networks: [home, lab]   # worked out when unset; see below
+      extensions: []       # nixpkgs packages; see Extensions
       adventureworks:
         enabled: false
         database: Adventureworks
@@ -35,6 +36,19 @@ log_min_duration_statement: 500
 ```
 
 [app-settings.yml](app-settings.yml) lists the keys the role or the NixOS module sets, which are refused: `port` (use `settings.port`), `listen_addresses`, `hba_file` (use `settings.allowed_networks`), `ident_file`, the data folder, sockets and PID file, `log_destination`, `password_encryption`, `ssl` and the `include` directives. Parameters PostgreSQL 17.11 doesn't have, and on/off parameters given something else, are warned about (one catalogue per NixOS release, such as [app-settings-keys.26.05.json](app-settings-keys.26.05.json); `scripts/app-settings-keys --template <name> postgres` after a template's pin changes). The NixOS module also checks `postgresql.conf` when the configuration is built (`checkConfig`), so a misspelled parameter or a bad value stops the deploy before anything changes on the VM. After a deploy that changes them, PostgreSQL must accept connections on its port within a minute, or the VM is rolled back to its previous generation and settings.
+
+## Extensions
+
+`settings.extensions` lists the extension packages to build into the server. Use their nixpkgs names in `postgresql_<version>.pkgs`:
+
+```yaml
+    settings:
+      extensions: [postgis, pgvector]
+```
+
+The packages are built for the server's major version, so after a change to `settings.version` the same names are built for the new one. A name nixpkgs doesn't have stops the deploy at the Nix build, before anything changes on the VM. Contrib extensions (`pg_stat_statements`, `pgcrypto`, `hstore`, `pg_trgm`, …) ship with the server and need no entry.
+
+Package names aren't always the SQL names: `pgvector` installs `vector`, and `pgsql-http` installs `http`. Installing a package only makes its extensions available. Each database still needs `CREATE EXTENSION`.
 
 ## Admin login
 
@@ -132,7 +146,7 @@ Edit the host's entry or the files here and redeploy. An existing VM is updated 
 | File | Purpose |
 |---|---|
 | `files/configuration.nix` | NixOS configuration: PostgreSQL and the data disk mount |
-| `templates/postgres.nix.j2` | Generated settings: version, port, allowed networks, firewall |
+| `templates/postgres.nix.j2` | Generated settings: version, port, allowed networks, extensions, firewall |
 | `templates/users.sql.j2` | SQL for [database users](USERS.md) |
 | `env.example`, `users-env.example` | Templates for the admin and users' secrets files |
 | `app-settings.yml` | How [application settings](#application-settings) are merged, and the keys the role sets. `app-settings-keys.<release>.json` is the catalogue of known keys, one per NixOS release, |

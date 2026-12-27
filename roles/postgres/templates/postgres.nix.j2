@@ -5,6 +5,8 @@
   services.postgresql = {
     package = pkgs.postgresql_{{ postgres_version }};
     settings.port = {{ postgres_port }};
+    # settings.extensions, built for this major version.
+    extensions = ps: [ {% for e in postgres_extensions %}ps.{{ e | to_json }} {% endfor %}];
 
     # Password logins from these networks. Local logins use the default rules.
     authentication = ''
