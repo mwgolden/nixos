@@ -7,11 +7,15 @@ preloading, unfree packages, the catalogue checks and the removal guard.
 
 import json
 import pathlib
+import sys
 import unittest
 
 import jinja2
 
 from test_network_config import ROOT, TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+
+sys.path.insert(0, str(pathlib.Path(ROOT) / "plugins" / "filter"))
+import postgres as postgres_filter  # noqa: E402
 
 TEMPLATES = pathlib.Path(ROOT) / "roles" / "postgres" / "templates"
 
@@ -25,7 +29,7 @@ def render(name, **values):
 
 def postgres_nix(**values):
     base = {"postgres_version": 17, "postgres_port": 5432, "postgres_allowed_networks": ["10.1.0.0/24"],
-            "postgres_extensions": []}
+            "postgres_extensions": [], "postgres_preload_libraries": []}
     return render("postgres.nix.j2", **{**base, **values})
 
 
@@ -130,6 +134,53 @@ class Create(Base):
     def test_twice(self):
         self.settings(create_extensions=[{"extensions": ["vector"]}, {"database": "Adventureworks", "extensions": ["vector"]}])
         self.assertError("lists vector twice for database Adventureworks.")
+
+
+class Preload(unittest.TestCase):
+    """E1.3: shared_preload_libraries for the extensions that need it."""
+
+    preload = staticmethod(postgres_filter.postgres_preload)
+
+    def test_none_needed(self):
+        self.assertEqual(self.preload({"extensions": ["pgvector"]}), [])
+        # The application settings' value then stands alone.
+        self.assertEqual(self.preload({"extensions": ["pgvector"]}, {"shared_preload_libraries": "auto_explain"}), [])
+
+    def test_packages_and_contrib(self):
+        settings = {"extensions": ["pgvector", "pg_cron", "timescaledb"],
+                    "create_extensions": [{"extensions": ["vector", "pg_stat_statements"]}]}
+        self.assertEqual(self.preload(settings), ["pg_cron", "timescaledb", "pg_stat_statements"])
+
+    def test_contrib_only(self):
+        self.assertEqual(self.preload({"create_extensions": [{"extensions": ["pg_stat_statements"]}]}),
+                         ["pg_stat_statements"])
+
+    def test_union_with_app_settings(self):
+        app = {"shared_preload_libraries": "auto_explain, 'pg_cron'"}
+        self.assertEqual(self.preload({"extensions": ["pg_cron"]}, app), ["pg_cron", "auto_explain"])
+        self.assertEqual(self.preload({"extensions": ["pg_cron"]}, {"shared_preload_libraries": ["pg_hint_plan"]}),
+                         ["pg_cron", "pg_hint_plan"])
+
+    def test_first(self):
+        app = {"shared_preload_libraries": "auto_explain,citus"}
+        self.assertEqual(self.preload({"extensions": ["pg_cron", "citus"]}, app), ["citus", "pg_cron", "auto_explain"])
+
+    def test_bad_shapes_ignored(self):
+        # Checks report these; the filter just mustn't fail.
+        self.assertEqual(self.preload({"extensions": [{"x": 1}], "create_extensions": ["x", {"extensions": "y"}]}), [])
+
+    def test_rendered(self):
+        text = postgres_nix(postgres_preload_libraries=["citus", "pg_cron"])
+        self.assertIn('settings.shared_preload_libraries = lib.mkOverride 40 "citus,pg_cron";', text)
+        self.assertIn("{ lib, pkgs, ... }:", text)
+        self.assertNotIn("shared_preload_libraries", postgres_nix())
+
+    def test_spec_libraries(self):
+        spec = postgres_filter.preload_spec()
+        for section in ("packages", "contrib"):
+            for name, entry in spec[section].items():
+                self.assertTrue(entry.get("library"), name)
+                self.assertLessEqual(set(entry), {"library", "first"}, name)
 
 
 if __name__ == "__main__":

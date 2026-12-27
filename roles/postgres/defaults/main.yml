@@ -46,6 +46,9 @@ postgres_create_extensions: >-
                           'extensions': e.extensions, 'schema': e.schema | default('', true)}) -%}
   {%- endfor -%}
   {{ out }}
+# shared_preload_libraries: what the extensions need (extensions.yml), then
+# the host's application settings' own (plugins/filter/postgres.py).
+postgres_preload_libraries: "{{ postgres_settings | postgres_preload(vm.app_settings | default({})) }}"
 adventureworks_enabled: "{{ postgres_settings.adventureworks.enabled }}"
 adventureworks_database: "{{ postgres_settings.adventureworks.database }}"
 adventureworks_repo: "{{ postgres_settings.adventureworks.repo }}"

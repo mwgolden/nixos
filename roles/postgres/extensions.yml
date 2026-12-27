@@ -1,0 +1,27 @@
+# Libraries that extensions need in shared_preload_libraries
+# (docs/plans/PG-EXTENSIONS.md, 3.3). Read by plugins/filter/postgres.py,
+# which adds them for the packages in settings.extensions and the contrib
+# names in settings.create_extensions. Only the extensions that refuse to
+# work without preloading are listed; optional preloads (pg_hint_plan,
+# auto_explain, pg_partman's background worker) are left to the host's
+# application settings.
+#
+# first: true puts the library before every other one, as citus requires.
+
+packages:
+  citus: {library: citus, first: true}
+  timescaledb: {library: timescaledb}
+  timescaledb-apache: {library: timescaledb}
+  pg_cron: {library: pg_cron}
+  pgaudit: {library: pgaudit}
+  pg_squeeze: {library: pg_squeeze}
+  pg_net: {library: pg_net}
+  pg_tle: {library: pg_tle}
+  pg_duckdb: {library: pg_duckdb}
+  pg_auto_failover: {library: pgautofailover}
+  vectorchord: {library: vchord}
+  pgvecto-rs: {library: vectors}
+
+# Contrib extensions, by SQL name.
+contrib:
+  pg_stat_statements: {library: pg_stat_statements}

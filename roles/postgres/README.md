@@ -71,6 +71,12 @@ The deploy runs this step after the [users](USERS.md) step, so a schema in `sett
 
 Extensions are never dropped or upgraded. Taking a name out of the list leaves the extension in its database: `DROP EXTENSION` it by hand. After a package update, `SELECT name, installed_version, default_version FROM pg_available_extensions WHERE installed_version <> default_version;` lists the ones to `ALTER EXTENSION … UPDATE` in each database.
 
+### Preloaded libraries
+
+Some extensions refuse to work unless their library is in `shared_preload_libraries`: `timescaledb`, `pg_cron`, `pgaudit`, `citus`, `pg_squeeze`, `pg_net`, `pg_tle`, `pg_duckdb`, `pg_auto_failover`, VectorChord, pgvecto.rs and contrib's `pg_stat_statements`. The role adds them itself, for the packages in `settings.extensions` and the contrib names in `settings.create_extensions`. Their libraries are listed in [extensions.yml](extensions.yml).
+
+Libraries that are only optional, such as `auto_explain` and `pg_hint_plan`, go in the host's [application settings](#application-settings) as `shared_preload_libraries`. When the role adds libraries too, the value is the role's list followed by the application settings' (each once, `citus` first). It is set above application settings, so a value typed there can't drop a library an extension needs. A change to the list restarts PostgreSQL on the deploy's switch.
+
 ## Admin login
 
 Copy [env.example](env.example) to `secrets/<network>/<host>.env`, such as `secrets/lab/postgres.env`:
