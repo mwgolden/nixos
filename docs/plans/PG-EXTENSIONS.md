@@ -4,7 +4,7 @@ A postgres host can't declare extensions today. Installing one means editing [fi
 
 ## Progress
 
-Not started. The stories are in [section 7](#7-stories), one commit each.
+Done: E1.1, E1.2. The stories are in [section 7](#7-stories), one commit each.
 
 ## 1. What exists
 

@@ -37,6 +37,32 @@
       },
       "default": []
     },
+    "create_extensions": {
+      "type": "array",
+      "description": "Extensions to create, per database, with CREATE EXTENSION IF NOT EXISTS: {database, extensions, schema}. They are SQL names, such as vector (from the pgvector package) or pg_stat_statements (contrib). They're never dropped.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "type": "string",
+            "description": "The database. Empty means users_database."
+          },
+          "extensions": {
+            "type": "array",
+            "description": "SQL extension names, such as vector, postgis or pg_stat_statements.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "schema": {
+            "type": "string",
+            "description": "Optional: the schema to create them in. Empty means the extension's own choice, usually public."
+          }
+        },
+        "additionalProperties": false
+      },
+      "default": []
+    },
     "adventureworks": {
       "type": "object",
       "description": "The AdventureWorks sample database, loaded only if the database doesn't exist yet.",

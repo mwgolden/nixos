@@ -86,5 +86,51 @@ class Install(Base):
         self.assertEqual(prop["default"], [])
 
 
+class Create(Base):
+    """E1.2: settings.create_extensions runs CREATE EXTENSION per database."""
+
+    def test_sql(self):
+        text = render("extensions.sql.j2", names=["vector", "uuid-ossp"], schema="")
+        self.assertEqual(text.strip().splitlines(), ['CREATE EXTENSION IF NOT EXISTS "vector" CASCADE;',
+                                                     'CREATE EXTENSION IF NOT EXISTS "uuid-ossp" CASCADE;'])
+
+    def test_sql_schema(self):
+        text = render("extensions.sql.j2", names=["pg_cron"], schema="cron")
+        self.assertIn('CREATE EXTENSION IF NOT EXISTS "pg_cron" SCHEMA "cron" CASCADE;', text)
+
+    def test_valid(self):
+        self.settings(create_extensions=[{"extensions": ["vector", "pg_stat_statements"]},
+                                         {"database": "other", "extensions": ["pg_cron"], "schema": "cron"}])
+        self.assertNoErrorWith("create_extensions")
+        self.assertFalse([w for w in self.warnings() if "create_extensions" in w])
+
+    def test_database_defaults_to_users_database(self):
+        settings = self.settings(create_extensions=[{"extensions": ["vector"]}])
+        settings.pop("users_database")
+        settings.pop("users", None)
+        settings.pop("schemas", None)
+        self.assertError("settings.create_extensions[0] names no database, and there's no settings.users_database")
+
+    def test_shapes(self):
+        self.settings(create_extensions=["vector"])
+        self.assertError("settings.create_extensions[0] must be a mapping")
+        self.settings(create_extensions="vector")
+        self.assertError("settings.create_extensions must be a list")
+
+    def test_entry_problems(self):
+        self.settings(create_extensions=[{"extensions": [], "tables": 1},
+                                         {"extensions": ["bad name"], "schema": "Cron", "database": "a;b"}])
+        for text in ("[0] takes database, extensions and schema, not tables.",
+                     "[0].extensions must list one or more extension names",
+                     "[1].extensions: 'bad name' isn't an extension name",
+                     "[1].schema: 'Cron' isn't a schema name",
+                     "[1].database: 'a;b' isn't a database name"):
+            self.assertError(text)
+
+    def test_twice(self):
+        self.settings(create_extensions=[{"extensions": ["vector"]}, {"database": "Adventureworks", "extensions": ["vector"]}])
+        self.assertError("lists vector twice for database Adventureworks.")
+
+
 if __name__ == "__main__":
     unittest.main()

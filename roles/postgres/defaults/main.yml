@@ -15,6 +15,9 @@ postgres_settings_defaults:
   # postgresql_<version>.pkgs (README.md, "Extensions"). Contrib ones ship
   # with the server and need none.
   extensions: []
+  # Extensions to create, per database: {database, extensions, schema}.
+  # database defaults to users_database. Never dropped.
+  create_extensions: []
   # The AdventureWorks sample database. Only loaded if the database doesn't
   # exist yet, so re-runs never overwrite it.
   adventureworks:
@@ -34,6 +37,15 @@ postgres_allowed_networks: >-
       else (vm | host_client_networks(nixlab)))
      | network_cidrs(nixlab) }}
 postgres_extensions: "{{ postgres_settings.extensions }}"
+# create_extensions with database filled in from users_database and
+# schema '' when unset.
+postgres_create_extensions: >-
+  {%- set out = [] -%}
+  {%- for e in postgres_settings.create_extensions -%}
+  {%- set _ = out.append({'database': e.database | default(postgres_settings.users_database | default(''), true),
+                          'extensions': e.extensions, 'schema': e.schema | default('', true)}) -%}
+  {%- endfor -%}
+  {{ out }}
 adventureworks_enabled: "{{ postgres_settings.adventureworks.enabled }}"
 adventureworks_database: "{{ postgres_settings.adventureworks.database }}"
 adventureworks_repo: "{{ postgres_settings.adventureworks.repo }}"

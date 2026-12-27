@@ -167,9 +167,13 @@ SCHEMA_DIR = pathlib.Path(__file__).resolve().parents[2] / "networks" / "schema"
 # says they exist.
 # A package in postgresql_<version>.pkgs (docs/plans/PG-EXTENSIONS.md).
 PG_PACKAGE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
+# A SQL extension name (uuid-ossp has a hyphen), a database and a schema.
+PG_EXTENSION_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+PG_DATABASE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+PG_SCHEMA_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 SETTINGS_CHECKED_ELSEWHERE = {
     "openbao": {"tls", "ssh_user_ca", "ssh_host_ca", "pki", "kv_mounts"},
-    "postgres": {"allowed_networks", "extensions"},
+    "postgres": {"allowed_networks", "extensions", "create_extensions"},
     "router": {"vpn"},
 }
 _SCHEMAS = {}
@@ -1159,6 +1163,7 @@ class _Checker:
             if kind == "postgres":
                 self.check_allowed_networks(where, settings)
                 self.check_postgres_extensions(where, settings)
+                self.check_postgres_create_extensions(where, settings)
             elif kind == "openbao":
                 self.check_openbao_authority(where, settings)
 
@@ -3076,6 +3081,48 @@ class _Checker:
             elif name in seen:
                 self.error(where, f"settings.extensions lists {name} twice.")
             seen.add(name)
+
+    def check_postgres_create_extensions(self, where, settings):
+        """settings.create_extensions (docs/plans/PG-EXTENSIONS.md, 3.2):
+        {database, extensions, schema} entries; database defaults to
+        users_database. The deploy checks the database exists and the
+        names are available."""
+        given = settings.get("create_extensions")
+        if given is None:
+            return
+        if not isinstance(given, list):
+            self.error(where, "settings.create_extensions must be a list of {database, extensions, schema}.")
+            return
+        users_database = settings.get("users_database")
+        seen = set()
+        for i, entry in enumerate(given):
+            at = f"settings.create_extensions[{i}]"
+            if not isinstance(entry, dict):
+                self.error(where, f"{at} must be a mapping: {{database, extensions, schema}}.")
+                continue
+            unknown = sorted(set(entry) - {"database", "extensions", "schema"})
+            if unknown:
+                self.error(where, f"{at} takes database, extensions and schema, not {', '.join(map(str, unknown))}.")
+            database = entry.get("database") or users_database
+            if not database:
+                self.error(where, f"{at} names no database, and there's no settings.users_database to default to.")
+            elif not isinstance(database, str) or not PG_DATABASE_RE.match(database):
+                self.error(where, f"{at}.database: {database!r} isn't a database name (letters, digits, _ and -).")
+            schema = entry.get("schema")
+            if schema not in (None, "") and (not isinstance(schema, str) or not PG_SCHEMA_RE.match(schema)):
+                self.error(where, f"{at}.schema: {schema!r} isn't a schema name (lowercase letters, digits, "
+                                  "underscores).")
+            names = entry.get("extensions")
+            if not isinstance(names, list) or not names:
+                self.error(where, f"{at}.extensions must list one or more extension names, such as [vector].")
+                continue
+            for name in names:
+                if not isinstance(name, str) or not PG_EXTENSION_RE.match(name):
+                    self.error(where, f"{at}.extensions: {name!r} isn't an extension name (letters, digits, "
+                                      "_ and -), such as vector.")
+                elif (database, name) in seen:
+                    self.error(where, f"settings.create_extensions lists {name} twice for database {database}.")
+                seen.add((database, name))
 
     def check_home_names(self):
         """Every host on a home network is <name>.home.arpa, and each alias
