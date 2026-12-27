@@ -8,6 +8,10 @@
     nixos_base_hostname: "{{ vm.name }}"
     nixos_base_data_disk_serial: postgres-data
 
+# Before postgres.nix changes, and while the old packages are installed.
+- name: Check no extension still in use is taken out
+  ansible.builtin.include_tasks: extensions-guard.yml
+
 - name: Install PostgreSQL settings
   ansible.builtin.template:
     src: postgres.nix.j2
@@ -121,3 +125,8 @@
 - name: Set up database users
   ansible.builtin.include_tasks: users-apply.yml
   when: postgres_users_database | length > 0
+
+# After the users step, so a schema: it names may already be managed there.
+- name: Create extensions
+  ansible.builtin.include_tasks: extensions-apply.yml
+  when: postgres_create_extensions | length > 0

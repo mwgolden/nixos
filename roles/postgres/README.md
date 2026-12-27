@@ -16,6 +16,7 @@ hosts:
       version: 17          # 16, 17 or 18
       port: 5432
       # allowed_networks: [home, lab]   # worked out when unset; see below
+      extensions: []       # nixpkgs packages; see Extensions
       adventureworks:
         enabled: false
         database: Adventureworks
@@ -35,6 +36,54 @@ log_min_duration_statement: 500
 ```
 
 [app-settings.yml](app-settings.yml) lists the keys the role or the NixOS module sets, which are refused: `port` (use `settings.port`), `listen_addresses`, `hba_file` (use `settings.allowed_networks`), `ident_file`, the data folder, sockets and PID file, `log_destination`, `password_encryption`, `ssl` and the `include` directives. Parameters PostgreSQL 17.11 doesn't have, and on/off parameters given something else, are warned about (one catalogue per NixOS release, such as [app-settings-keys.26.05.json](app-settings-keys.26.05.json); `scripts/app-settings-keys --template <name> postgres` after a template's pin changes). The NixOS module also checks `postgresql.conf` when the configuration is built (`checkConfig`), so a misspelled parameter or a bad value stops the deploy before anything changes on the VM. After a deploy that changes them, PostgreSQL must accept connections on its port within a minute, or the VM is rolled back to its previous generation and settings.
+
+## Extensions
+
+`settings.extensions` lists the extension packages to build into the server. Use their nixpkgs names in `postgresql_<version>.pkgs`:
+
+```yaml
+    settings:
+      extensions: [postgis, pgvector]
+```
+
+The packages are built for the server's major version, so after a change to `settings.version` the same names are built for the new one. A name nixpkgs doesn't have stops the deploy at the Nix build, before anything changes on the VM. Contrib extensions (`pg_stat_statements`, `pgcrypto`, `hstore`, `pg_trgm`, …) ship with the server and need no entry.
+
+Package names aren't always the SQL names: `pgvector` installs `vector`, and `pgsql-http` installs `http`. Installing a package only makes its extensions available. Each database still needs `CREATE EXTENSION`, which `settings.create_extensions` runs on every deploy:
+
+```yaml
+    settings:
+      users_database: app
+      extensions: [postgis, pgvector, pg_cron]
+      create_extensions:
+        - extensions: [vector, postgis, pg_stat_statements]   # in users_database
+        - database: other
+          extensions: [pg_cron]
+          schema: cron      # optional; it must exist
+```
+
+| Key | Meaning |
+|---|---|
+| `database` | The database. Defaults to `settings.users_database`. It must already exist. |
+| `extensions` | SQL extension names, from the packages in `settings.extensions` or contrib. |
+| `schema` | Optional: `CREATE EXTENSION … SCHEMA <schema>`. Unset, the extension picks, usually `public`. |
+
+The deploy runs this step after the [users](USERS.md) step, so a schema in `settings.schemas` exists by then. It runs `CREATE EXTENSION IF NOT EXISTS … CASCADE` only for the names a database doesn't have yet, and `CASCADE` adds what they require. Before anything is created, it stops if a database doesn't exist or an extension isn't available on the server.
+
+Extensions are never dropped or upgraded. Taking a name out of `create_extensions` leaves the extension in its database: `DROP EXTENSION` it by hand. Taking a package out of `settings.extensions` while a database still has one of its extensions would leave it broken, so the deploy stops before the switch and names the extension and the database. The VM keeps a record of what is installed in `/etc/nixlab/postgres-extensions.json` for that check. After a change to `settings.version`, the check is skipped, because the new version starts with an empty data directory. After a package update, `SELECT name, installed_version, default_version FROM pg_available_extensions WHERE installed_version <> default_version;` lists the ones to `ALTER EXTENSION … UPDATE` in each database.
+
+### The catalogue
+
+`extensions.<release>.json`, one for each NixOS release a template uses, lists the extension packages that release's nixpkgs has for PostgreSQL 16, 17 and 18. It holds each package's version and the SQL extensions it installs, plus the contrib extensions the server ships with. Validation checks the names against the catalogue for the host's template's release and `settings.version`. It warns about a package nixpkgs doesn't have for that version (with the version that has it, the package a SQL name comes from, or the closest name), one that is broken there, an unfree licence, and a `create_extensions` name that neither contrib nor a listed package provides. The web UI suggests names from it. Deploys don't need it. `scripts/postgres-extensions --template <name>` makes it from the template's pin. Run it again after a pin changes. It builds and downloads nothing: it evaluates the packages and lists their control files from `cache.nixos.org`. Unfree packages aren't in that cache, so their SQL names are unknown.
+
+### Unfree packages
+
+A few extensions are under licences nixpkgs marks unfree, such as `timescaledb` (Timescale License). nixpkgs refuses to build an unfree package unless told to. Listing one in `settings.extensions` is that consent: `postgres.nix` allows exactly the packages listed, if they are unfree, and nothing else on the VM. `timescaledb-apache` is the Apache-licensed build without the TSL features.
+
+### Preloaded libraries
+
+Some extensions refuse to work unless their library is in `shared_preload_libraries`: `timescaledb`, `pg_cron`, `pgaudit`, `citus`, `pg_squeeze`, `pg_net`, `pg_tle`, `pg_duckdb`, `pg_auto_failover`, VectorChord and contrib's `pg_stat_statements`. The role adds them itself, for the packages in `settings.extensions` and the contrib names in `settings.create_extensions`. Their libraries are listed in [extensions.yml](extensions.yml).
+
+Libraries that are only optional, such as `auto_explain` and `pg_hint_plan`, go in the host's [application settings](#application-settings) as `shared_preload_libraries`. When the role adds libraries too, the value is the role's list followed by the application settings' (each once, `citus` first). It is set above application settings, so a value typed there can't drop a library an extension needs. A change to the list restarts PostgreSQL on the deploy's switch.
 
 ## Admin login
 
@@ -61,7 +110,8 @@ Besides the steps every host goes through, the deploy:
 3. Creates or updates the admin user.
 4. Loads AdventureWorks, if enabled.
 5. Creates the [database users](USERS.md) and schemas and grants their access, if `settings.users_database` is set. To apply a change to users without a full deploy, run `playbooks/postgres-users.yaml`.
-6. Checks the port accepts connections (from the router, on an isolated network) and prints how to connect.
+6. Creates the [extensions](#extensions) in `settings.create_extensions`.
+7. Checks the port accepts connections (from the router, on an isolated network) and prints how to connect.
 
 ## Connecting
 
@@ -132,11 +182,13 @@ Edit the host's entry or the files here and redeploy. An existing VM is updated 
 | File | Purpose |
 |---|---|
 | `files/configuration.nix` | NixOS configuration: PostgreSQL and the data disk mount |
-| `templates/postgres.nix.j2` | Generated settings: version, port, allowed networks, firewall |
+| `templates/postgres.nix.j2` | Generated settings: version, port, allowed networks, extensions, firewall |
 | `templates/users.sql.j2` | SQL for [database users](USERS.md) |
+| `templates/extensions.sql.j2` | SQL for [`create_extensions`](#extensions) |
 | `env.example`, `users-env.example` | Templates for the admin and users' secrets files |
+| `extensions.yml`, `extensions.<release>.json` | The libraries extensions [preload](#preloaded-libraries); the [catalogue](#the-catalogue) of extension packages, made by `scripts/postgres-extensions` |
 | `app-settings.yml` | How [application settings](#application-settings) are merged, and the keys the role sets. `app-settings-keys.<release>.json` is the catalogue of known keys, one per NixOS release, |
-| `tasks/` | `prepare.yml` (secrets), `configure.yml` (disk, switch, admin, AdventureWorks, users), `users-prepare.yml` and `users-apply.yml` (database users, also used by `playbooks/postgres-users.yaml`), `verify.yml`, `ports.yml` |
+| `tasks/` | `prepare.yml` (secrets), `configure.yml` (disk, switch, admin, AdventureWorks, users), `users-prepare.yml` and `users-apply.yml` (database users, also used by `playbooks/postgres-users.yaml`), `extensions-guard.yml` and `extensions-apply.yml` ([extensions](#extensions)), `verify.yml`, `ports.yml` |
 
 ## Removing it
 

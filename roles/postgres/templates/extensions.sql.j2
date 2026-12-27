@@ -1,0 +1,9 @@
+{#-
+  Rendered by tasks/extensions-apply.yml and run in one transaction against
+  one database. CASCADE also creates the extensions these require.
+
+  Inputs: names (extensions to create), schema ('' for the extension's own).
+-#}
+{% for name in names %}
+CREATE EXTENSION IF NOT EXISTS "{{ name }}"{% if schema %} SCHEMA "{{ schema }}"{% endif %} CASCADE;
+{% endfor %}

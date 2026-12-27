@@ -117,6 +117,14 @@ export interface SchemaProp {
   "x-format"?: "duration"; // a number and a unit, such as 30d
   "x-units"?: string[];
   "x-host-ref"?: string; // the name of a host of this type on the network
+  "x-suggest"?: "postgres-packages" | "postgres-sql"; // a list of names, with suggestions from a catalogue
+}
+
+/** One release's and major version's PostgreSQL extensions (roles/postgres/extensions.<release>.json). */
+export interface PgExtensions {
+  packages: string[]; // the packages nixpkgs has for that version
+  contrib: string[]; // the SQL names the server ships with
+  sql: Record<string, string[]>; // each package's SQL names, when known
 }
 
 export interface Schemas {
@@ -125,6 +133,7 @@ export interface Schemas {
   settings: Record<string, { description: string; properties: Record<string, SchemaProp> }>;
   app_settings?: Record<string, AppSettingsSpec>; // the types that take application settings
   next_vm_id: number;
+  postgres_extensions?: Record<string, Record<string, PgExtensions>>; // by release, then major version
   templates?: { name: string; release: string }[]; // the branch's site/templates.yaml
   default_template?: string | null;
 }

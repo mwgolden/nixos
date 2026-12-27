@@ -11,6 +11,13 @@ postgres_settings_defaults:
   # its router's VPN if it has one, plus the upstream network when the
   # host has expose: entries: forwarded connections keep their home address.
   # allowed_networks: [home, lab]
+  # Extension packages built into the server, by their nixpkgs names in
+  # postgresql_<version>.pkgs (README.md, "Extensions"). Contrib ones ship
+  # with the server and need none.
+  extensions: []
+  # Extensions to create, per database: {database, extensions, schema}.
+  # database defaults to users_database. Never dropped.
+  create_extensions: []
   # The AdventureWorks sample database. Only loaded if the database doesn't
   # exist yet, so re-runs never overwrite it.
   adventureworks:
@@ -29,6 +36,19 @@ postgres_allowed_networks: >-
       if 'allowed_networks' in postgres_settings
       else (vm | host_client_networks(nixlab)))
      | network_cidrs(nixlab) }}
+postgres_extensions: "{{ postgres_settings.extensions }}"
+# create_extensions with database filled in from users_database and
+# schema '' when unset.
+postgres_create_extensions: >-
+  {%- set out = [] -%}
+  {%- for e in postgres_settings.create_extensions -%}
+  {%- set _ = out.append({'database': e.database | default(postgres_settings.users_database | default(''), true),
+                          'extensions': e.extensions, 'schema': e.schema | default('', true)}) -%}
+  {%- endfor -%}
+  {{ out }}
+# shared_preload_libraries: what the extensions need (extensions.yml), then
+# the host's application settings' own (plugins/filter/postgres.py).
+postgres_preload_libraries: "{{ postgres_settings | postgres_preload(vm.app_settings | default({})) }}"
 adventureworks_enabled: "{{ postgres_settings.adventureworks.enabled }}"
 adventureworks_database: "{{ postgres_settings.adventureworks.database }}"
 adventureworks_repo: "{{ postgres_settings.adventureworks.repo }}"

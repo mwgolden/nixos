@@ -1,0 +1,54 @@
+# Creates settings.create_extensions in their databases
+# (docs/plans/PG-EXTENSIONS.md, 3.2). Runs on the VM with become: true,
+# from configure.yml after the users step, so a schema it names may
+# already be there. Never drops or upgrades an extension.
+
+- name: List databases and available extensions
+  ansible.builtin.command:
+    cmd: >-
+      {{ postgres_psql }} -tA -d postgres
+      -c "SELECT 'db:' || datname FROM pg_database UNION ALL SELECT 'ext:' || name FROM pg_available_extensions"
+  register: postgres_extensions_found
+  changed_when: false
+
+- name: Require the databases and extensions
+  vars:
+    found: "{{ postgres_extensions_found.stdout_lines }}"
+    databases: "{{ found | select('match', '^db:') | map('regex_replace', '^db:', '') | list }}"
+    available: "{{ found | select('match', '^ext:') | map('regex_replace', '^ext:', '') | list }}"
+    missing_databases: "{{ postgres_create_extensions | map(attribute='database') | unique | difference(databases) }}"
+    missing_extensions: "{{ postgres_create_extensions | map(attribute='extensions') | flatten | unique | difference(available) }}"
+  ansible.builtin.assert:
+    that:
+      - missing_databases | length == 0
+      - missing_extensions | length == 0
+    fail_msg: >-
+      {% if missing_databases %}settings.create_extensions of {{ vm.name }} names
+      databases that don't exist: {{ missing_databases | join(', ') }}. Create
+      them first, or fix the names in networks/{{ vm.network.name }}.yaml.{% endif %}
+      {% if missing_extensions %}These extensions aren't available on the server:
+      {{ missing_extensions | join(', ') }}. Add the packages that provide them
+      to settings.extensions (vector comes from pgvector, http from pgsql-http).{% endif %}
+    quiet: true
+
+- name: List the extensions each database has
+  ansible.builtin.command:
+    cmd: "{{ postgres_psql }} -tA -d \"{{ item.database }}\" -c \"SELECT extname FROM pg_extension\""
+  loop: "{{ postgres_create_extensions }}"
+  loop_control:
+    label: "{{ item.database }}"
+  register: postgres_extensions_created
+  changed_when: false
+
+- name: Create extensions
+  ansible.builtin.command:
+    cmd: "{{ postgres_psql }} -1 -f - -d \"{{ item.item.database }}\""
+    stdin: "{{ lookup('ansible.builtin.template', 'extensions.sql.j2') }}"
+  vars:
+    names: "{{ item.item.extensions | reject('in', item.stdout_lines) | list }}"
+    schema: "{{ item.item.schema }}"
+  loop: "{{ postgres_extensions_created.results }}"
+  loop_control:
+    label: "{{ item.item.database }}: {{ names | join(', ') }}"
+  when: names | length > 0
+  changed_when: true

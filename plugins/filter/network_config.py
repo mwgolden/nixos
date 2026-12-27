@@ -165,9 +165,15 @@ TTL_RE = re.compile(r"^[1-9][0-9]*[smh]$")
 SCHEMA_DIR = pathlib.Path(__file__).resolve().parents[2] / "networks" / "schema"
 # Settings the checks below already validate, as errors; the schema only
 # says they exist.
+# A package in postgresql_<version>.pkgs (docs/plans/PG-EXTENSIONS.md).
+PG_PACKAGE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
+# A SQL extension name (uuid-ossp has a hyphen), a database and a schema.
+PG_EXTENSION_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+PG_DATABASE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+PG_SCHEMA_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 SETTINGS_CHECKED_ELSEWHERE = {
     "openbao": {"tls", "ssh_user_ca", "ssh_host_ca", "pki", "kv_mounts"},
-    "postgres": {"allowed_networks"},
+    "postgres": {"allowed_networks", "extensions", "create_extensions"},
     "router": {"vpn"},
 }
 _SCHEMAS = {}
@@ -263,6 +269,50 @@ def app_settings_catalogues(kind):
                     found[match.group(1)] = json.loads(path.read_text())
         _APP_CATALOGUES[kind] = found
     return _APP_CATALOGUES[kind]
+
+
+_PG_CATALOGUES = []
+PG_CATALOGUE_RE = re.compile(r"^extensions\.([0-9]{2}\.(?:05|11))\.json$")
+
+
+def pg_extensions_catalogue(release=None):
+    """(catalogue, release it is for, exact) of PostgreSQL extension
+    packages, from roles/postgres/extensions.<release>.json
+    (docs/plans/PG-EXTENSIONS.md, 3.6): the host's release's, else the
+    newest, which exact=False says. (None, None, True) when there's none."""
+    if not _PG_CATALOGUES:
+        found = {}
+        for path in (ROLES_DIR / "postgres").glob("extensions.*.json"):
+            match = PG_CATALOGUE_RE.match(path.name)
+            if match:
+                found[match.group(1)] = json.loads(path.read_text())
+        _PG_CATALOGUES.append(found)
+    catalogues = _PG_CATALOGUES[0]
+    if not catalogues:
+        return None, None, True
+    if release in catalogues:
+        return catalogues[release], release, True
+    newest = max(catalogues, key=lambda r: _release_key(r) or -1)
+    return catalogues[newest], newest, release is None
+
+
+def pg_extensions_suggestions():
+    """The catalogues, cut down for the web UI's name suggestions
+    (docs/plans/PG-EXTENSIONS.md, 3.7): {release: {version: {packages:
+    [available names], contrib: [...], sql: {package: [SQL names]}}}}."""
+    pg_extensions_catalogue()
+    out = {}
+    for release, catalogue in sorted(_PG_CATALOGUES[0].items()):
+        out[release] = {}
+        for version, entry in sorted(catalogue.get("versions", {}).items()):
+            packages = {n: p for n, p in entry.get("packages", {}).items() if p.get("available", True)}
+            out[release][version] = {"packages": sorted(packages), "contrib": entry.get("contrib", []),
+                                     "sql": {n: p["sql"] for n, p in sorted(packages.items()) if p.get("sql")}}
+    return out
+
+
+# The x-suggest form hints the web UI fills from the catalogues.
+FORM_SUGGESTIONS = ("postgres-packages", "postgres-sql")
 
 
 def app_settings_catalogue(kind, release=None):
@@ -1156,6 +1206,9 @@ class _Checker:
                     self.warn(where, problem)
             if kind == "postgres":
                 self.check_allowed_networks(where, settings)
+                self.check_postgres_extensions(where, settings)
+                self.check_postgres_catalogue(where, net["name"], host, settings)
+                self.check_postgres_create_extensions(where, settings)
             elif kind == "openbao":
                 self.check_openbao_authority(where, settings)
 
@@ -3054,6 +3107,141 @@ class _Checker:
             if not (str(item) in self.networks or _net(item) is not None):
                 self.error(where, f"settings.allowed_networks: '{item}' is neither a network in networks/ "
                                   "nor a subnet like 10.1.0.0/24 (host bits zero).")
+
+    def check_postgres_extensions(self, where, settings):
+        """settings.extensions (docs/plans/PG-EXTENSIONS.md, 3.1): nixpkgs
+        package names, once each. postgres.nix quotes them, but a name that
+        isn't one would only fail the Nix build."""
+        given = settings.get("extensions")
+        if given is None:
+            return
+        if not isinstance(given, list):
+            self.error(where, "settings.extensions must be a list of package names, such as [postgis, pgvector].")
+            return
+        seen = set()
+        for name in given:
+            if not isinstance(name, str) or not PG_PACKAGE_RE.match(name):
+                self.error(where, f"settings.extensions: {name!r} isn't a package name (letters, digits, "
+                                  "_ . + and -), such as pgvector.")
+            elif name in seen:
+                self.error(where, f"settings.extensions lists {name} twice.")
+            seen.add(name)
+
+    def check_postgres_create_extensions(self, where, settings):
+        """settings.create_extensions (docs/plans/PG-EXTENSIONS.md, 3.2):
+        {database, extensions, schema} entries; database defaults to
+        users_database. The deploy checks the database exists and the
+        names are available."""
+        given = settings.get("create_extensions")
+        if given is None:
+            return
+        if not isinstance(given, list):
+            self.error(where, "settings.create_extensions must be a list of {database, extensions, schema}.")
+            return
+        users_database = settings.get("users_database")
+        seen = set()
+        for i, entry in enumerate(given):
+            at = f"settings.create_extensions[{i}]"
+            if not isinstance(entry, dict):
+                self.error(where, f"{at} must be a mapping: {{database, extensions, schema}}.")
+                continue
+            unknown = sorted(set(entry) - {"database", "extensions", "schema"})
+            if unknown:
+                self.error(where, f"{at} takes database, extensions and schema, not {', '.join(map(str, unknown))}.")
+            database = entry.get("database") or users_database
+            if not database:
+                self.error(where, f"{at} names no database, and there's no settings.users_database to default to.")
+            elif not isinstance(database, str) or not PG_DATABASE_RE.match(database):
+                self.error(where, f"{at}.database: {database!r} isn't a database name (letters, digits, _ and -).")
+            schema = entry.get("schema")
+            if schema not in (None, "") and (not isinstance(schema, str) or not PG_SCHEMA_RE.match(schema)):
+                self.error(where, f"{at}.schema: {schema!r} isn't a schema name (lowercase letters, digits, "
+                                  "underscores).")
+            names = entry.get("extensions")
+            if not isinstance(names, list) or not names:
+                self.error(where, f"{at}.extensions must list one or more extension names, such as [vector].")
+                continue
+            for name in names:
+                if not isinstance(name, str) or not PG_EXTENSION_RE.match(name):
+                    self.error(where, f"{at}.extensions: {name!r} isn't an extension name (letters, digits, "
+                                      "_ and -), such as vector.")
+                elif (database, name) in seen:
+                    self.error(where, f"settings.create_extensions lists {name} twice for database {database}.")
+                seen.add((database, name))
+
+    def check_postgres_catalogue(self, where, network, host, settings):
+        """settings.extensions and create_extensions against the catalogue
+        of the host's release and major version (docs/plans/PG-EXTENSIONS.md,
+        3.6). Warnings: the catalogue may lag the pin, and the Nix build
+        and the deploy's own check stop a real mistake."""
+        release = self.host_release(network, host)
+        catalogue, used, exact = pg_extensions_catalogue(release)
+        if catalogue is None:
+            return
+        version = settings.get("version", (settings_schema("postgres") or {}).get("properties", {})
+                               .get("version", {}).get("default", 17))
+        packages_by_version = {v: e.get("packages", {}) for v, e in catalogue.get("versions", {}).items()}
+        entry = catalogue.get("versions", {}).get(str(version))
+        if entry is None:
+            return
+        packages, nixos = entry.get("packages", {}), f"NixOS {used}"
+        listed = [n for n in settings.get("extensions") or [] if isinstance(n, str)] \
+            if isinstance(settings.get("extensions"), list) else []
+        creates = [c for c in settings.get("create_extensions") or [] if isinstance(c, dict)] \
+            if isinstance(settings.get("create_extensions"), list) else []
+        checked = False
+        for name in listed:
+            if not PG_PACKAGE_RE.match(name):
+                continue
+            checked = True
+            package = packages.get(name)
+            if package is None:
+                others = sorted((v for v, p in packages_by_version.items() if (p.get(name) or {}).get("available", True)
+                                 and name in p), key=int)
+                by_sql = sorted(n for n, p in packages.items() if name in (p.get("sql") or []))
+                if others:
+                    hint = f" It is for PostgreSQL {', '.join(others)}."
+                elif by_sql:
+                    hint = f" {name} is the SQL name; the package is {by_sql[0]}."
+                else:
+                    import difflib
+                    near = difflib.get_close_matches(name, list(packages), n=1, cutoff=0.7)
+                    hint = f" Did you mean {near[0]}?" if near else ""
+                self.warn(where, f"settings.extensions: {name} isn't a PostgreSQL {version} extension package in "
+                                 f"{nixos}'s nixpkgs, so the build would fail.{hint}")
+            elif package.get("available") is False:
+                self.warn(where, f"settings.extensions: {name} is broken or unavailable for PostgreSQL {version} in "
+                                 f"{nixos}'s nixpkgs, so the build would fail.")
+            elif package.get("unfree"):
+                self.warn(where, f"settings.extensions: {name} is under a licence nixpkgs marks unfree; listing it "
+                                 "allows it on this VM (roles/postgres/README.md#unfree-packages).")
+        # What the server will have. Unfree packages' SQL names are unknown,
+        # so with one listed a name can't be said to be missing.
+        provided = set(entry.get("contrib", []))
+        known = True
+        for name in listed:
+            package = packages.get(name) or {}
+            if "sql" in package:
+                provided.update(package["sql"])
+            elif package.get("available", True) and name in packages:
+                known = False
+        for create in creates:
+            names = create.get("extensions") if isinstance(create.get("extensions"), list) else []
+            for name in names:
+                if not known or not isinstance(name, str) or name in provided or not PG_EXTENSION_RE.match(name):
+                    continue
+                checked = True
+                from_packages = sorted(n for n, p in packages.items() if name in (p.get("sql") or []))
+                if from_packages:
+                    self.warn(where, f"settings.create_extensions: {name} comes from package "
+                                     f"{' or '.join(from_packages)}, which settings.extensions doesn't list.")
+                else:
+                    self.warn(where, f"settings.create_extensions: {name} isn't contrib in PostgreSQL {version}, "
+                                     "and no package in settings.extensions provides it, so the deploy would stop.")
+        if checked and not exact:
+            self.warn(where, f"there's no catalogue of PostgreSQL extensions for release {release} yet, so the "
+                             f"extensions were checked against release {used}'s. Make one with "
+                             f"scripts/postgres-extensions --template <a {release} template>.")
 
     def check_home_names(self):
         """Every host on a home network is <name>.home.arpa, and each alias

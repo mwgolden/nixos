@@ -59,7 +59,11 @@ class SchemaFiles(unittest.TestCase):
                         self.assertRegex(prop["default"], rf"^\d+({'|'.join(map(re.escape, units))})$", at)
                 if "x-advanced" in prop:
                     self.assertIs(prop["x-advanced"], True, at)
+                if "x-suggest" in prop:
+                    self.assertIn(prop["x-suggest"], nc.FORM_SUGGESTIONS, at)
+                    self.assertEqual((prop.get("items") or {}).get("type"), "string", f"{at}: x-suggest is for lists of names")
                 walk(prop.get("properties") or {}, at)
+                walk((prop.get("items") or {}).get("properties") or {}, f"{at}[]")
                 walk((prop.get("items") or {}).get("properties") or {}, f"{at}[]")
         for kind in nc.HOST_TYPES:
             walk(nc.settings_schema(kind)["properties"], kind)
@@ -89,8 +93,9 @@ class SettingsCheck(unittest.TestCase):
     def test_unknown_setting(self):
         host(self.files, "lab", "postgres")["settings"]["prot"] = 5433
         found = warnings(self.files)
+        known = ", ".join(sorted(nc.settings_schema("postgres")["properties"]))
         self.assertIn("host postgres (network lab): settings.prot isn't a known setting, so it's ignored. "
-                      "Known: adventureworks, allowed_networks, port, schemas, users, users_database, version.", found)
+                      f"Known: {known}.", found)
         self.assertEqual(errors(self.files), [])  # a warning: deploys still go ahead
 
     def test_wrong_type_and_range(self):

@@ -192,6 +192,13 @@ class EditorApi(UiTestCase):
         # F15.2: the template: fields' choices, from the branch's site files.
         self.assertEqual(data["templates"], [{"name": "nixos-2605", "release": "26.05"}])
         self.assertEqual(data["default_template"], "nixos-2605")
+        # PG extensions E3.1: names for postgres's x-suggest fields.
+        seventeen = data["postgres_extensions"]["26.05"]["17"]
+        self.assertIn("pgvector", seventeen["packages"])
+        self.assertNotIn("plv8", seventeen["packages"])  # unavailable there
+        self.assertIn("pg_stat_statements", seventeen["contrib"])
+        self.assertEqual(seventeen["sql"]["pgvector"], ["vector"])
+        self.assertEqual(data["settings"]["postgres"]["properties"]["extensions"]["x-suggest"], "postgres-packages")
 
     def test_preview_writes_nothing(self):
         before = self.path.read_text()

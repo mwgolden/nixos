@@ -561,5 +561,6 @@ The web UI builds its forms from the schemas in [schema/](schema/). A few keys t
 | `x-visible-if: {other: value}` | Shown only when the other settings have those values (or defaults). |
 | `x-format: duration` with `x-units` | A number and a unit, such as `30d`, from the units listed. |
 | `x-host-ref: <type>` | A host of that type on the same network, picked from a list. |
+| `x-suggest: postgres-packages` or `postgres-sql` | A list of names, with suggestions as you type: the extension packages nixpkgs has for the host's release and PostgreSQL version, or the SQL names of contrib and of the packages it lists (from [the catalogue](../roles/postgres/README.md#the-catalogue)). Other names can still be typed. |
 
 A list of mappings gets one sub-form per item when its `items` lists `properties`; otherwise, and for settings such as an `openbao` host's `pki` that take two shapes, the form sends you to the editor's YAML tab.
