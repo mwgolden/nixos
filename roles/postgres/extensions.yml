@@ -20,7 +20,6 @@ packages:
   pg_duckdb: {library: pg_duckdb}
   pg_auto_failover: {library: pgautofailover}
   vectorchord: {library: vchord}
-  pgvecto-rs: {library: vectors}
 
 # Contrib extensions, by SQL name.
 contrib:

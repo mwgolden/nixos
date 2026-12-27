@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Makes roles/postgres/extensions.<release>.json, the catalogue of the
+# PostgreSQL extension packages a template's pinned nixpkgs has, for each
+# major version the postgres schema allows (docs/plans/PG-EXTENSIONS.md,
+# 3.6). Validation and the web UI read it; deploys don't need it.
+#
+#   scripts/postgres-extensions [--template <name>]
+#
+# --template: a template in the site's templates.yaml (default: the site's
+# default). Run it again after a template's pin changes. Nothing is built
+# or downloaded: the packages are evaluated, and their extension control
+# files are listed from https://cache.nixos.org. Unfree packages aren't in
+# the cache, so their SQL names are left out. Uses Nix when it's installed,
+# else the nixos-lab:nix container that bootstrap.sh builds.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+template=""
+if [ "${1:-}" = "--template" ]; then
+  [ $# -ge 2 ] || { echo "usage: scripts/postgres-extensions [--template <name>]" >&2; exit 2; }
+  template=$2
+  shift 2
+fi
+[ $# -eq 0 ] || { echo "usage: scripts/postgres-extensions [--template <name>]" >&2; exit 2; }
+
+python=python3
+for candidate in .venv/bin/python ../venv/bin/python; do
+  if [ -x "$candidate" ]; then python=$candidate; break; fi
+done
+eval "$("$python" plugins/filter/nixos_templates.py template-env ${template:+"$template"})"
+versions=$("$python" -c 'import json; print(" ".join(map(str, json.load(open("networks/schema/postgres.json"))["properties"]["version"]["enum"])))')
+echo "==> postgres extensions from template $NIXLAB_TEMPLATE_NAME (release $NIXLAB_TEMPLATE_RELEASE, nixpkgs ${NIXLAB_TEMPLATE_REV:0:7}), versions $versions" >&2
+
+# Writes eval.json (each version's server and packages) and listing.txt
+# (store path, tab, control file) to the folder given.
+find_packages='
+set -euo pipefail
+nix() { command nix --extra-experimental-features "nix-command" "$@"; }
+out=$1 rev=$2 narhash=$3; shift 3
+versions=$(printf "\"%s\" " "$@")
+nix eval --json --impure --expr "
+let
+  pkgs = import (builtins.fetchTarball { url = \"https://github.com/NixOS/nixpkgs/archive/$rev.tar.gz\"; sha256 = \"$narhash\"; }) {
+    system = \"x86_64-linux\"; config.allowUnfree = true; };
+  lib = pkgs.lib;
+  try = v: let r = builtins.tryEval v; in if r.success then r.value else null;
+  free = p: lib.all (l: l.free or true) (lib.toList (p.meta.license or [ ]));
+  one = p:
+    let path = try (if p.meta.available or true then p.outPath else null);
+    in if path == null then { available = false; }
+       else { out = path; version = try (p.version or \"\"); unfree = (try (free p)) == false; };
+  isPackage = p: (try (lib.isDerivation p)) == true;
+  ver = v: let s = pkgs.\"postgresql_\${v}\"; in {
+    server = s.outPath; version = s.version;
+    packages = lib.mapAttrs (_: one) (lib.filterAttrs (_: isPackage) s.pkgs);
+  };
+in lib.genAttrs [ $versions ] ver" > "$out/eval.json"
+# Every store path, once: the servers and the available packages.
+grep -o "/nix/store/[a-z0-9]*-[^\"]*" "$out/eval.json" | sort -u > "$out/paths.txt"
+list() { nix store ls --store https://cache.nixos.org "$1/share/postgresql/extension" 2>/dev/null \
+  | sed -n "s|^\./\(.*\)\.control$|$1\t\1|p" || true; }
+export -f list nix
+xargs -P 8 -I{} bash -c "list {}" < "$out/paths.txt" > "$out/listing.txt"
+'
+
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+chmod 777 "$tmp"
+args=(/out "$NIXLAB_TEMPLATE_REV" "$NIXLAB_TEMPLATE_NARHASH")
+# shellcheck disable=SC2206 # the version numbers
+args+=($versions)
+if command -v nix >/dev/null; then
+  args[0]=$tmp
+  bash -c "$find_packages" bash "${args[@]}"
+else
+  image_id="$(docker image inspect -f '{{.Id}}' nixos-lab:nix 2>/dev/null | cut -d: -f2 | cut -c1-12)" || true
+  if [ -z "$image_id" ]; then
+    echo "error: neither Nix nor the nixos-lab:nix image (./bootstrap.sh builds it) is here." >&2
+    exit 1
+  fi
+  docker run --rm -v "$tmp:/out" -v "nixos-lab-nix-$image_id:/nix" nixos-lab:nix \
+    bash -c "$find_packages" bash "${args[@]}"
+fi
+dest="roles/postgres/extensions.$NIXLAB_TEMPLATE_RELEASE.json"
+"$python" scripts/postgres_extensions.py "$NIXLAB_TEMPLATE_RELEASE" "$NIXLAB_TEMPLATE_REV" \
+  "$tmp/eval.json" "$tmp/listing.txt" > "$tmp/catalogue.json"
+mv "$tmp/catalogue.json" "$dest"
+echo "==> wrote $dest" >&2

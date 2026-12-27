@@ -71,13 +71,17 @@ The deploy runs this step after the [users](USERS.md) step, so a schema in `sett
 
 Extensions are never dropped or upgraded. Taking a name out of the list leaves the extension in its database: `DROP EXTENSION` it by hand. After a package update, `SELECT name, installed_version, default_version FROM pg_available_extensions WHERE installed_version <> default_version;` lists the ones to `ALTER EXTENSION … UPDATE` in each database.
 
+### The catalogue
+
+`extensions.<release>.json`, one for each NixOS release a template uses, lists the extension packages that release's nixpkgs has for PostgreSQL 16, 17 and 18. It holds each package's version and the SQL extensions it installs, plus the contrib extensions the server ships with. Validation checks the names against it and the web UI suggests names from it. Deploys don't need it. `scripts/postgres-extensions --template <name>` makes it from the template's pin. Run it again after a pin changes. It builds and downloads nothing: it evaluates the packages and lists their control files from `cache.nixos.org`. Unfree packages aren't in that cache, so their SQL names are unknown.
+
 ### Unfree packages
 
 A few extensions are under licences nixpkgs marks unfree, such as `timescaledb` (Timescale License). nixpkgs refuses to build an unfree package unless told to. Listing one in `settings.extensions` is that consent: `postgres.nix` allows exactly the packages listed, if they are unfree, and nothing else on the VM. `timescaledb-apache` is the Apache-licensed build without the TSL features.
 
 ### Preloaded libraries
 
-Some extensions refuse to work unless their library is in `shared_preload_libraries`: `timescaledb`, `pg_cron`, `pgaudit`, `citus`, `pg_squeeze`, `pg_net`, `pg_tle`, `pg_duckdb`, `pg_auto_failover`, VectorChord, pgvecto.rs and contrib's `pg_stat_statements`. The role adds them itself, for the packages in `settings.extensions` and the contrib names in `settings.create_extensions`. Their libraries are listed in [extensions.yml](extensions.yml).
+Some extensions refuse to work unless their library is in `shared_preload_libraries`: `timescaledb`, `pg_cron`, `pgaudit`, `citus`, `pg_squeeze`, `pg_net`, `pg_tle`, `pg_duckdb`, `pg_auto_failover`, VectorChord and contrib's `pg_stat_statements`. The role adds them itself, for the packages in `settings.extensions` and the contrib names in `settings.create_extensions`. Their libraries are listed in [extensions.yml](extensions.yml).
 
 Libraries that are only optional, such as `auto_explain` and `pg_hint_plan`, go in the host's [application settings](#application-settings) as `shared_preload_libraries`. When the role adds libraries too, the value is the role's list followed by the application settings' (each once, `citus` first). It is set above application settings, so a value typed there can't drop a library an extension needs. A change to the list restarts PostgreSQL on the deploy's switch.
 
@@ -182,6 +186,7 @@ Edit the host's entry or the files here and redeploy. An existing VM is updated 
 | `templates/users.sql.j2` | SQL for [database users](USERS.md) |
 | `templates/extensions.sql.j2` | SQL for [`create_extensions`](#extensions) |
 | `env.example`, `users-env.example` | Templates for the admin and users' secrets files |
+| `extensions.yml`, `extensions.<release>.json` | The libraries extensions [preload](#preloaded-libraries); the [catalogue](#the-catalogue) of extension packages, made by `scripts/postgres-extensions` |
 | `app-settings.yml` | How [application settings](#application-settings) are merged, and the keys the role sets. `app-settings-keys.<release>.json` is the catalogue of known keys, one per NixOS release, |
 | `tasks/` | `prepare.yml` (secrets), `configure.yml` (disk, switch, admin, AdventureWorks, users), `users-prepare.yml` and `users-apply.yml` (database users, also used by `playbooks/postgres-users.yaml`), `extensions-apply.yml`, `verify.yml`, `ports.yml` |
 

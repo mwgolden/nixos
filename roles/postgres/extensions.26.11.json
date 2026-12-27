@@ -1,0 +1,1586 @@
+{
+ "made_by": "scripts/postgres-extensions",
+ "nixpkgs": "1fbe61b",
+ "release": "26.11",
+ "versions": {
+  "16": {
+   "contrib": [
+    "adminpack",
+    "amcheck",
+    "autoinc",
+    "bloom",
+    "btree_gin",
+    "btree_gist",
+    "citext",
+    "cube",
+    "dblink",
+    "dict_int",
+    "dict_xsyn",
+    "earthdistance",
+    "file_fdw",
+    "fuzzystrmatch",
+    "hstore",
+    "insert_username",
+    "intagg",
+    "intarray",
+    "isn",
+    "lo",
+    "ltree",
+    "moddatetime",
+    "old_snapshot",
+    "pageinspect",
+    "pg_buffercache",
+    "pg_freespacemap",
+    "pg_prewarm",
+    "pg_stat_statements",
+    "pg_surgery",
+    "pg_trgm",
+    "pg_visibility",
+    "pg_walinspect",
+    "pgcrypto",
+    "pgrowlocks",
+    "pgstattuple",
+    "plpgsql",
+    "postgres_fdw",
+    "refint",
+    "seg",
+    "sslinfo",
+    "tablefunc",
+    "tcn",
+    "tsm_system_rows",
+    "tsm_system_time",
+    "unaccent",
+    "uuid-ossp",
+    "xml2"
+   ],
+   "packages": {
+    "age": {
+     "sql": [
+      "age"
+     ],
+     "version": "1.6.0-rc0"
+    },
+    "anonymizer": {
+     "sql": [
+      "anon"
+     ],
+     "version": "3.4.0"
+    },
+    "apache_datasketches": {
+     "sql": [
+      "datasketches"
+     ],
+     "version": "1.7.0"
+    },
+    "citus": {
+     "sql": [
+      "citus",
+      "citus_columnar"
+     ],
+     "version": "14.2.0"
+    },
+    "h3-pg": {
+     "sql": [
+      "h3",
+      "h3_postgis"
+     ],
+     "version": "4.2.3"
+    },
+    "hypopg": {
+     "sql": [
+      "hypopg"
+     ],
+     "version": "1.4.5"
+    },
+    "ip4r": {
+     "sql": [
+      "ip4r"
+     ],
+     "version": "2.4.3"
+    },
+    "jsonb_deep_sum": {
+     "sql": [
+      "jsonb_deep_sum"
+     ],
+     "version": "0-unstable-2026-06-17"
+    },
+    "lantern": {
+     "sql": [
+      "lantern"
+     ],
+     "version": "0.5.0"
+    },
+    "lead": {
+     "available": false
+    },
+    "ogr_fdw": {
+     "sql": [
+      "ogr_fdw"
+     ],
+     "version": "1.1.9"
+    },
+    "omnigres": {
+     "sql": [
+      "omni",
+      "omni_auth",
+      "omni_aws",
+      "omni_cloudevents",
+      "omni_containers",
+      "omni_credentials",
+      "omni_csv",
+      "omni_datasets",
+      "omni_email",
+      "omni_http",
+      "omni_httpc",
+      "omni_httpd",
+      "omni_id",
+      "omni_json",
+      "omni_kube",
+      "omni_ledger",
+      "omni_manifest",
+      "omni_mimetypes",
+      "omni_os",
+      "omni_polyfill",
+      "omni_python",
+      "omni_regex",
+      "omni_schema",
+      "omni_seq",
+      "omni_service",
+      "omni_session",
+      "omni_sql",
+      "omni_sqlite",
+      "omni_test",
+      "omni_txn",
+      "omni_types",
+      "omni_var",
+      "omni_vfs",
+      "omni_vfs_types_v1",
+      "omni_web",
+      "omni_worker",
+      "omni_xml",
+      "omni_yaml"
+     ],
+     "version": "0-unstable-2025-09-26"
+    },
+    "periods": {
+     "sql": [
+      "periods"
+     ],
+     "version": "1.2.3"
+    },
+    "pg-gvm": {
+     "sql": [
+      "pg-gvm"
+     ],
+     "version": "22.6.19"
+    },
+    "pg-semver": {
+     "sql": [
+      "semver"
+     ],
+     "version": "0.43.0"
+    },
+    "pg_auto_failover": {
+     "sql": [
+      "pgautofailover"
+     ],
+     "version": "2.2"
+    },
+    "pg_background": {
+     "sql": [
+      "pg_background"
+     ],
+     "version": "2.0.5"
+    },
+    "pg_bigm": {
+     "sql": [
+      "pg_bigm"
+     ],
+     "version": "1.2-20261118"
+    },
+    "pg_byteamagic": {
+     "sql": [
+      "byteamagic"
+     ],
+     "version": "0.2.4"
+    },
+    "pg_cron": {
+     "sql": [
+      "pg_cron"
+     ],
+     "version": "1.6.8"
+    },
+    "pg_csv": {
+     "sql": [
+      "pg_csv"
+     ],
+     "version": "1.0.2"
+    },
+    "pg_duckdb": {
+     "sql": [
+      "pg_duckdb"
+     ],
+     "version": "1.1.1"
+    },
+    "pg_ed25519": {
+     "available": false
+    },
+    "pg_graphql": {
+     "sql": [
+      "pg_graphql"
+     ],
+     "version": "1.6.3"
+    },
+    "pg_hint_plan": {
+     "sql": [
+      "pg_hint_plan"
+     ],
+     "version": "1.6.3"
+    },
+    "pg_hll": {
+     "sql": [
+      "hll"
+     ],
+     "version": "2.21"
+    },
+    "pg_ivm": {
+     "sql": [
+      "pg_ivm"
+     ],
+     "version": "1.17"
+    },
+    "pg_libversion": {
+     "sql": [
+      "libversion"
+     ],
+     "version": "2.0.1"
+    },
+    "pg_net": {
+     "sql": [
+      "pg_net"
+     ],
+     "version": "0.20.5"
+    },
+    "pg_partman": {
+     "sql": [
+      "pg_partman"
+     ],
+     "version": "5.5.1"
+    },
+    "pg_rational": {
+     "sql": [
+      "pg_rational"
+     ],
+     "version": "0.0.3"
+    },
+    "pg_relusage": {
+     "sql": [
+      "pg_relusage"
+     ],
+     "version": "0.0.1"
+    },
+    "pg_repack": {
+     "sql": [
+      "pg_repack"
+     ],
+     "version": "1.5.3"
+    },
+    "pg_roaringbitmap": {
+     "sql": [
+      "roaringbitmap"
+     ],
+     "version": "1.3.0"
+    },
+    "pg_safeupdate": {
+     "version": "1.7"
+    },
+    "pg_search": {
+     "sql": [
+      "pg_search"
+     ],
+     "version": "0.25.10"
+    },
+    "pg_similarity": {
+     "sql": [
+      "pg_similarity"
+     ],
+     "version": "pg_similarity_1_0-unstable-2021-01-12"
+    },
+    "pg_squeeze": {
+     "sql": [
+      "pg_squeeze"
+     ],
+     "version": "1.9.6"
+    },
+    "pg_textsearch": {
+     "available": false
+    },
+    "pg_tle": {
+     "sql": [
+      "pg_tle"
+     ],
+     "version": "1.5.3"
+    },
+    "pg_topn": {
+     "sql": [
+      "topn"
+     ],
+     "version": "2.7.1"
+    },
+    "pg_uuidv7": {
+     "version": "1.7.0"
+    },
+    "pg_when": {
+     "sql": [
+      "pg_when"
+     ],
+     "version": "0.1.11"
+    },
+    "pgactive": {
+     "sql": [
+      "pgactive"
+     ],
+     "version": "2.1.10"
+    },
+    "pgaudit": {
+     "sql": [
+      "pgaudit"
+     ],
+     "version": "16.1"
+    },
+    "pgddl": {
+     "sql": [
+      "ddlx"
+     ],
+     "version": "0.32"
+    },
+    "pgjwt": {
+     "sql": [
+      "pgjwt"
+     ],
+     "version": "0-unstable-2023-03-02"
+    },
+    "pglite_fusion": {
+     "sql": [
+      "pglite_fusion"
+     ],
+     "version": "0.0.8"
+    },
+    "pgmq": {
+     "sql": [
+      "pgmq"
+     ],
+     "version": "1.13.2"
+    },
+    "pgroonga": {
+     "sql": [
+      "pgroonga",
+      "pgroonga_database"
+     ],
+     "version": "4.1.0"
+    },
+    "pgrouting": {
+     "sql": [
+      "pgrouting"
+     ],
+     "version": "4.0.2"
+    },
+    "pgsodium": {
+     "sql": [
+      "pgsodium"
+     ],
+     "version": "3.1.11"
+    },
+    "pgsql-http": {
+     "sql": [
+      "http"
+     ],
+     "version": "1.7.2"
+    },
+    "pgtap": {
+     "sql": [
+      "pgtap"
+     ],
+     "version": "1.3.4"
+    },
+    "pgvector": {
+     "sql": [
+      "vector"
+     ],
+     "version": "0.8.7"
+    },
+    "pgvectorscale": {
+     "sql": [
+      "vectorscale"
+     ],
+     "version": "0.9.1"
+    },
+    "pgx_ulid": {
+     "sql": [
+      "ulid"
+     ],
+     "version": "0.2.3"
+    },
+    "plperl": {
+     "version": "16.16"
+    },
+    "plpgsql_check": {
+     "sql": [
+      "plpgsql_check"
+     ],
+     "version": "2.11.0"
+    },
+    "plpython3": {
+     "version": "16.16"
+    },
+    "plr": {
+     "sql": [
+      "plr"
+     ],
+     "version": "8.4.8.6"
+    },
+    "pltcl": {
+     "version": "16.16"
+    },
+    "pointcloud": {
+     "sql": [
+      "pointcloud",
+      "pointcloud_postgis"
+     ],
+     "version": "1.2.5"
+    },
+    "postgis": {
+     "sql": [
+      "address_standardizer",
+      "address_standardizer_data_us",
+      "postgis",
+      "postgis_raster",
+      "postgis_tiger_geocoder",
+      "postgis_topology"
+     ],
+     "version": "3.6.4"
+    },
+    "repmgr": {
+     "sql": [
+      "repmgr"
+     ],
+     "version": "5.5.1"
+    },
+    "rum": {
+     "sql": [
+      "rum"
+     ],
+     "version": "1.3.15-unstable-2026-11-18"
+    },
+    "smlar": {
+     "available": false
+    },
+    "sqlite_fdw": {
+     "sql": [
+      "sqlite_fdw"
+     ],
+     "version": "2.5.0"
+    },
+    "system_stats": {
+     "sql": [
+      "system_stats"
+     ],
+     "version": "4.1"
+    },
+    "tds_fdw": {
+     "sql": [
+      "tds_fdw"
+     ],
+     "version": "2.0.5-unstable-2026-07-21"
+    },
+    "temporal_tables": {
+     "sql": [
+      "temporal_tables"
+     ],
+     "version": "1.2.2"
+    },
+    "timescaledb": {
+     "unfree": true,
+     "version": "2.32.2"
+    },
+    "timescaledb-apache": {
+     "sql": [
+      "timescaledb"
+     ],
+     "version": "2.32.2"
+    },
+    "timescaledb_toolkit": {
+     "unfree": true,
+     "version": "1.28.0"
+    },
+    "tsja": {
+     "version": "0.5.0"
+    },
+    "vectorchord": {
+     "sql": [
+      "vchord"
+     ],
+     "version": "1.1.1"
+    },
+    "wal2json": {
+     "version": "2.7"
+    }
+   },
+   "server": "16.16"
+  },
+  "17": {
+   "contrib": [
+    "amcheck",
+    "autoinc",
+    "bloom",
+    "btree_gin",
+    "btree_gist",
+    "citext",
+    "cube",
+    "dblink",
+    "dict_int",
+    "dict_xsyn",
+    "earthdistance",
+    "file_fdw",
+    "fuzzystrmatch",
+    "hstore",
+    "insert_username",
+    "intagg",
+    "intarray",
+    "isn",
+    "lo",
+    "ltree",
+    "moddatetime",
+    "pageinspect",
+    "pg_buffercache",
+    "pg_freespacemap",
+    "pg_prewarm",
+    "pg_stat_statements",
+    "pg_surgery",
+    "pg_trgm",
+    "pg_visibility",
+    "pg_walinspect",
+    "pgcrypto",
+    "pgrowlocks",
+    "pgstattuple",
+    "plpgsql",
+    "postgres_fdw",
+    "refint",
+    "seg",
+    "sslinfo",
+    "tablefunc",
+    "tcn",
+    "tsm_system_rows",
+    "tsm_system_time",
+    "unaccent",
+    "uuid-ossp",
+    "xml2"
+   ],
+   "packages": {
+    "age": {
+     "sql": [
+      "age"
+     ],
+     "version": "1.7.0-rc0"
+    },
+    "anonymizer": {
+     "sql": [
+      "anon"
+     ],
+     "version": "3.4.0"
+    },
+    "apache_datasketches": {
+     "sql": [
+      "datasketches"
+     ],
+     "version": "1.7.0"
+    },
+    "citus": {
+     "sql": [
+      "citus",
+      "citus_columnar"
+     ],
+     "version": "14.2.0"
+    },
+    "h3-pg": {
+     "sql": [
+      "h3",
+      "h3_postgis"
+     ],
+     "version": "4.2.3"
+    },
+    "hypopg": {
+     "sql": [
+      "hypopg"
+     ],
+     "version": "1.4.5"
+    },
+    "ip4r": {
+     "sql": [
+      "ip4r"
+     ],
+     "version": "2.4.3"
+    },
+    "jsonb_deep_sum": {
+     "sql": [
+      "jsonb_deep_sum"
+     ],
+     "version": "0-unstable-2026-06-17"
+    },
+    "lantern": {
+     "version": "0.5.0"
+    },
+    "lead": {
+     "sql": [
+      "tin"
+     ],
+     "version": "1.0.6-unstable-2026-10-08"
+    },
+    "ogr_fdw": {
+     "sql": [
+      "ogr_fdw"
+     ],
+     "version": "1.1.9"
+    },
+    "omnigres": {
+     "sql": [
+      "omni",
+      "omni_auth",
+      "omni_aws",
+      "omni_cloudevents",
+      "omni_containers",
+      "omni_credentials",
+      "omni_csv",
+      "omni_datasets",
+      "omni_email",
+      "omni_http",
+      "omni_httpc",
+      "omni_httpd",
+      "omni_id",
+      "omni_json",
+      "omni_kube",
+      "omni_ledger",
+      "omni_manifest",
+      "omni_mimetypes",
+      "omni_os",
+      "omni_polyfill",
+      "omni_python",
+      "omni_regex",
+      "omni_rest",
+      "omni_schema",
+      "omni_seq",
+      "omni_service",
+      "omni_session",
+      "omni_sql",
+      "omni_sqlite",
+      "omni_test",
+      "omni_txn",
+      "omni_types",
+      "omni_var",
+      "omni_vfs",
+      "omni_vfs_types_v1",
+      "omni_web",
+      "omni_worker",
+      "omni_xml",
+      "omni_yaml"
+     ],
+     "version": "0-unstable-2025-09-26"
+    },
+    "periods": {
+     "sql": [
+      "periods"
+     ],
+     "version": "1.2.3"
+    },
+    "pg-gvm": {
+     "sql": [
+      "pg-gvm"
+     ],
+     "version": "22.6.19"
+    },
+    "pg-semver": {
+     "sql": [
+      "semver"
+     ],
+     "version": "0.43.0"
+    },
+    "pg_auto_failover": {
+     "sql": [
+      "pgautofailover"
+     ],
+     "version": "2.2"
+    },
+    "pg_background": {
+     "sql": [
+      "pg_background"
+     ],
+     "version": "2.0.5"
+    },
+    "pg_bigm": {
+     "sql": [
+      "pg_bigm"
+     ],
+     "version": "1.2-20261118"
+    },
+    "pg_byteamagic": {
+     "sql": [
+      "byteamagic"
+     ],
+     "version": "0.2.4"
+    },
+    "pg_cron": {
+     "sql": [
+      "pg_cron"
+     ],
+     "version": "1.6.8"
+    },
+    "pg_csv": {
+     "sql": [
+      "pg_csv"
+     ],
+     "version": "1.0.2"
+    },
+    "pg_duckdb": {
+     "sql": [
+      "pg_duckdb"
+     ],
+     "version": "1.1.1"
+    },
+    "pg_ed25519": {
+     "available": false
+    },
+    "pg_graphql": {
+     "sql": [
+      "pg_graphql"
+     ],
+     "version": "1.6.3"
+    },
+    "pg_hint_plan": {
+     "sql": [
+      "pg_hint_plan"
+     ],
+     "version": "1.7.2"
+    },
+    "pg_hll": {
+     "sql": [
+      "hll"
+     ],
+     "version": "2.21"
+    },
+    "pg_ivm": {
+     "sql": [
+      "pg_ivm"
+     ],
+     "version": "1.17"
+    },
+    "pg_libversion": {
+     "sql": [
+      "libversion"
+     ],
+     "version": "2.0.1"
+    },
+    "pg_net": {
+     "sql": [
+      "pg_net"
+     ],
+     "version": "0.20.5"
+    },
+    "pg_partman": {
+     "sql": [
+      "pg_partman"
+     ],
+     "version": "5.5.1"
+    },
+    "pg_rational": {
+     "sql": [
+      "pg_rational"
+     ],
+     "version": "0.0.3"
+    },
+    "pg_relusage": {
+     "sql": [
+      "pg_relusage"
+     ],
+     "version": "0.0.1"
+    },
+    "pg_repack": {
+     "sql": [
+      "pg_repack"
+     ],
+     "version": "1.5.3"
+    },
+    "pg_roaringbitmap": {
+     "sql": [
+      "roaringbitmap"
+     ],
+     "version": "1.3.0"
+    },
+    "pg_safeupdate": {
+     "version": "1.7"
+    },
+    "pg_search": {
+     "sql": [
+      "pg_search"
+     ],
+     "version": "0.25.10"
+    },
+    "pg_similarity": {
+     "sql": [
+      "pg_similarity"
+     ],
+     "version": "pg_similarity_1_0-unstable-2021-01-12"
+    },
+    "pg_squeeze": {
+     "sql": [
+      "pg_squeeze"
+     ],
+     "version": "1.9.6"
+    },
+    "pg_textsearch": {
+     "sql": [
+      "pg_textsearch"
+     ],
+     "version": "1.6.0"
+    },
+    "pg_tle": {
+     "sql": [
+      "pg_tle"
+     ],
+     "version": "1.5.3"
+    },
+    "pg_topn": {
+     "sql": [
+      "topn"
+     ],
+     "version": "2.7.1"
+    },
+    "pg_uuidv7": {
+     "sql": [
+      "pg_uuidv7"
+     ],
+     "version": "1.7.0"
+    },
+    "pg_when": {
+     "sql": [
+      "pg_when"
+     ],
+     "version": "0.1.11"
+    },
+    "pgactive": {
+     "sql": [
+      "pgactive"
+     ],
+     "version": "2.1.10"
+    },
+    "pgaudit": {
+     "sql": [
+      "pgaudit"
+     ],
+     "version": "17.1"
+    },
+    "pgddl": {
+     "sql": [
+      "ddlx"
+     ],
+     "version": "0.32"
+    },
+    "pgjwt": {
+     "sql": [
+      "pgjwt"
+     ],
+     "version": "0-unstable-2023-03-02"
+    },
+    "pglite_fusion": {
+     "sql": [
+      "pglite_fusion"
+     ],
+     "version": "0.0.8"
+    },
+    "pgmq": {
+     "sql": [
+      "pgmq"
+     ],
+     "version": "1.13.2"
+    },
+    "pgroonga": {
+     "sql": [
+      "pgroonga",
+      "pgroonga_database"
+     ],
+     "version": "4.1.0"
+    },
+    "pgrouting": {
+     "sql": [
+      "pgrouting"
+     ],
+     "version": "4.0.2"
+    },
+    "pgsodium": {
+     "sql": [
+      "pgsodium"
+     ],
+     "version": "3.1.11"
+    },
+    "pgsql-http": {
+     "sql": [
+      "http"
+     ],
+     "version": "1.7.2"
+    },
+    "pgtap": {
+     "sql": [
+      "pgtap"
+     ],
+     "version": "1.3.4"
+    },
+    "pgvector": {
+     "sql": [
+      "vector"
+     ],
+     "version": "0.8.7"
+    },
+    "pgvectorscale": {
+     "sql": [
+      "vectorscale"
+     ],
+     "version": "0.9.1"
+    },
+    "pgx_ulid": {
+     "sql": [
+      "ulid"
+     ],
+     "version": "0.2.3"
+    },
+    "plperl": {
+     "version": "17.12"
+    },
+    "plpgsql_check": {
+     "sql": [
+      "plpgsql_check"
+     ],
+     "version": "2.11.0"
+    },
+    "plpython3": {
+     "version": "17.12"
+    },
+    "plr": {
+     "sql": [
+      "plr"
+     ],
+     "version": "8.4.8.6"
+    },
+    "pltcl": {
+     "version": "17.12"
+    },
+    "pointcloud": {
+     "sql": [
+      "pointcloud",
+      "pointcloud_postgis"
+     ],
+     "version": "1.2.5"
+    },
+    "postgis": {
+     "sql": [
+      "address_standardizer",
+      "address_standardizer_data_us",
+      "postgis",
+      "postgis_raster",
+      "postgis_tiger_geocoder",
+      "postgis_topology"
+     ],
+     "version": "3.6.4"
+    },
+    "repmgr": {
+     "sql": [
+      "repmgr"
+     ],
+     "version": "5.5.1"
+    },
+    "rum": {
+     "sql": [
+      "rum"
+     ],
+     "version": "1.3.15-unstable-2026-11-18"
+    },
+    "smlar": {
+     "available": false
+    },
+    "sqlite_fdw": {
+     "sql": [
+      "sqlite_fdw"
+     ],
+     "version": "2.5.0"
+    },
+    "system_stats": {
+     "sql": [
+      "system_stats"
+     ],
+     "version": "4.1"
+    },
+    "tds_fdw": {
+     "sql": [
+      "tds_fdw"
+     ],
+     "version": "2.0.5-unstable-2026-07-21"
+    },
+    "temporal_tables": {
+     "sql": [
+      "temporal_tables"
+     ],
+     "version": "1.2.2"
+    },
+    "timescaledb": {
+     "unfree": true,
+     "version": "2.32.2"
+    },
+    "timescaledb-apache": {
+     "sql": [
+      "timescaledb"
+     ],
+     "version": "2.32.2"
+    },
+    "timescaledb_toolkit": {
+     "unfree": true,
+     "version": "1.28.0"
+    },
+    "tsja": {
+     "version": "0.5.0"
+    },
+    "vectorchord": {
+     "sql": [
+      "vchord"
+     ],
+     "version": "1.1.1"
+    },
+    "wal2json": {
+     "version": "2.7"
+    }
+   },
+   "server": "17.12"
+  },
+  "18": {
+   "contrib": [
+    "amcheck",
+    "autoinc",
+    "bloom",
+    "btree_gin",
+    "btree_gist",
+    "citext",
+    "cube",
+    "dblink",
+    "dict_int",
+    "dict_xsyn",
+    "earthdistance",
+    "file_fdw",
+    "fuzzystrmatch",
+    "hstore",
+    "insert_username",
+    "intagg",
+    "intarray",
+    "isn",
+    "lo",
+    "ltree",
+    "moddatetime",
+    "pageinspect",
+    "pg_buffercache",
+    "pg_freespacemap",
+    "pg_logicalinspect",
+    "pg_prewarm",
+    "pg_stat_statements",
+    "pg_surgery",
+    "pg_trgm",
+    "pg_visibility",
+    "pg_walinspect",
+    "pgcrypto",
+    "pgrowlocks",
+    "pgstattuple",
+    "plpgsql",
+    "postgres_fdw",
+    "refint",
+    "seg",
+    "sslinfo",
+    "tablefunc",
+    "tcn",
+    "tsm_system_rows",
+    "tsm_system_time",
+    "unaccent",
+    "uuid-ossp",
+    "xml2"
+   ],
+   "packages": {
+    "age": {
+     "sql": [
+      "age"
+     ],
+     "version": "1.8.0-rc0"
+    },
+    "anonymizer": {
+     "sql": [
+      "anon"
+     ],
+     "version": "3.4.0"
+    },
+    "apache_datasketches": {
+     "sql": [
+      "datasketches"
+     ],
+     "version": "1.7.0"
+    },
+    "citus": {
+     "sql": [
+      "citus",
+      "citus_columnar"
+     ],
+     "version": "14.2.0"
+    },
+    "h3-pg": {
+     "sql": [
+      "h3",
+      "h3_postgis"
+     ],
+     "version": "4.2.3"
+    },
+    "hypopg": {
+     "sql": [
+      "hypopg"
+     ],
+     "version": "1.4.5"
+    },
+    "ip4r": {
+     "sql": [
+      "ip4r"
+     ],
+     "version": "2.4.3"
+    },
+    "jsonb_deep_sum": {
+     "sql": [
+      "jsonb_deep_sum"
+     ],
+     "version": "0-unstable-2026-06-17"
+    },
+    "lantern": {
+     "available": false
+    },
+    "lead": {
+     "sql": [
+      "tin"
+     ],
+     "version": "1.0.6-unstable-2026-10-08"
+    },
+    "ogr_fdw": {
+     "sql": [
+      "ogr_fdw"
+     ],
+     "version": "1.1.9"
+    },
+    "omnigres": {
+     "sql": [
+      "omni",
+      "omni_auth",
+      "omni_aws",
+      "omni_cloudevents",
+      "omni_containers",
+      "omni_credentials",
+      "omni_csv",
+      "omni_datasets",
+      "omni_email",
+      "omni_http",
+      "omni_httpc",
+      "omni_httpd",
+      "omni_id",
+      "omni_json",
+      "omni_kube",
+      "omni_ledger",
+      "omni_manifest",
+      "omni_mimetypes",
+      "omni_os",
+      "omni_polyfill",
+      "omni_python",
+      "omni_regex",
+      "omni_schema",
+      "omni_seq",
+      "omni_service",
+      "omni_session",
+      "omni_sql",
+      "omni_sqlite",
+      "omni_test",
+      "omni_txn",
+      "omni_types",
+      "omni_var",
+      "omni_vfs",
+      "omni_vfs_types_v1",
+      "omni_web",
+      "omni_worker",
+      "omni_xml",
+      "omni_yaml"
+     ],
+     "version": "0-unstable-2025-09-26"
+    },
+    "periods": {
+     "sql": [
+      "periods"
+     ],
+     "version": "1.2.3"
+    },
+    "pg-gvm": {
+     "sql": [
+      "pg-gvm"
+     ],
+     "version": "22.6.19"
+    },
+    "pg-semver": {
+     "sql": [
+      "semver"
+     ],
+     "version": "0.43.0"
+    },
+    "pg_auto_failover": {
+     "available": false
+    },
+    "pg_background": {
+     "sql": [
+      "pg_background"
+     ],
+     "version": "2.0.5"
+    },
+    "pg_bigm": {
+     "sql": [
+      "pg_bigm"
+     ],
+     "version": "1.2-20261118"
+    },
+    "pg_byteamagic": {
+     "sql": [
+      "byteamagic"
+     ],
+     "version": "0.2.4"
+    },
+    "pg_cron": {
+     "sql": [
+      "pg_cron"
+     ],
+     "version": "1.6.8"
+    },
+    "pg_csv": {
+     "sql": [
+      "pg_csv"
+     ],
+     "version": "1.0.2"
+    },
+    "pg_duckdb": {
+     "sql": [
+      "pg_duckdb"
+     ],
+     "version": "1.1.1"
+    },
+    "pg_ed25519": {
+     "available": false
+    },
+    "pg_graphql": {
+     "sql": [
+      "pg_graphql"
+     ],
+     "version": "1.6.3"
+    },
+    "pg_hint_plan": {
+     "sql": [
+      "pg_hint_plan"
+     ],
+     "version": "1.8.1"
+    },
+    "pg_hll": {
+     "sql": [
+      "hll"
+     ],
+     "version": "2.21"
+    },
+    "pg_ivm": {
+     "sql": [
+      "pg_ivm"
+     ],
+     "version": "1.17"
+    },
+    "pg_libversion": {
+     "sql": [
+      "libversion"
+     ],
+     "version": "2.0.1"
+    },
+    "pg_net": {
+     "sql": [
+      "pg_net"
+     ],
+     "version": "0.20.5"
+    },
+    "pg_partman": {
+     "sql": [
+      "pg_partman"
+     ],
+     "version": "5.5.1"
+    },
+    "pg_rational": {
+     "sql": [
+      "pg_rational"
+     ],
+     "version": "0.0.3"
+    },
+    "pg_relusage": {
+     "sql": [
+      "pg_relusage"
+     ],
+     "version": "0.0.1"
+    },
+    "pg_repack": {
+     "sql": [
+      "pg_repack"
+     ],
+     "version": "1.5.3"
+    },
+    "pg_roaringbitmap": {
+     "sql": [
+      "roaringbitmap"
+     ],
+     "version": "1.3.0"
+    },
+    "pg_safeupdate": {
+     "version": "1.7"
+    },
+    "pg_search": {
+     "sql": [
+      "pg_search"
+     ],
+     "version": "0.25.10"
+    },
+    "pg_similarity": {
+     "sql": [
+      "pg_similarity"
+     ],
+     "version": "pg_similarity_1_0-unstable-2021-01-12"
+    },
+    "pg_squeeze": {
+     "sql": [
+      "pg_squeeze"
+     ],
+     "version": "1.9.6"
+    },
+    "pg_textsearch": {
+     "sql": [
+      "pg_textsearch"
+     ],
+     "version": "1.6.0"
+    },
+    "pg_tle": {
+     "sql": [
+      "pg_tle"
+     ],
+     "version": "1.5.3"
+    },
+    "pg_topn": {
+     "sql": [
+      "topn"
+     ],
+     "version": "2.7.1"
+    },
+    "pg_uuidv7": {
+     "sql": [
+      "pg_uuidv7"
+     ],
+     "version": "1.7.0"
+    },
+    "pg_when": {
+     "sql": [
+      "pg_when"
+     ],
+     "version": "0.1.11"
+    },
+    "pgactive": {
+     "sql": [
+      "pgactive"
+     ],
+     "version": "2.1.10"
+    },
+    "pgaudit": {
+     "sql": [
+      "pgaudit"
+     ],
+     "version": "18.0"
+    },
+    "pgddl": {
+     "sql": [
+      "ddlx"
+     ],
+     "version": "0.32"
+    },
+    "pgjwt": {
+     "sql": [
+      "pgjwt"
+     ],
+     "version": "0-unstable-2023-03-02"
+    },
+    "pglite_fusion": {
+     "sql": [
+      "pglite_fusion"
+     ],
+     "version": "0.0.8"
+    },
+    "pgmq": {
+     "sql": [
+      "pgmq"
+     ],
+     "version": "1.13.2"
+    },
+    "pgroonga": {
+     "sql": [
+      "pgroonga",
+      "pgroonga_database"
+     ],
+     "version": "4.1.0"
+    },
+    "pgrouting": {
+     "sql": [
+      "pgrouting"
+     ],
+     "version": "4.0.2"
+    },
+    "pgsodium": {
+     "sql": [
+      "pgsodium"
+     ],
+     "version": "3.1.11"
+    },
+    "pgsql-http": {
+     "sql": [
+      "http"
+     ],
+     "version": "1.7.2"
+    },
+    "pgtap": {
+     "sql": [
+      "pgtap"
+     ],
+     "version": "1.3.4"
+    },
+    "pgvector": {
+     "sql": [
+      "vector"
+     ],
+     "version": "0.8.7"
+    },
+    "pgvectorscale": {
+     "sql": [
+      "vectorscale"
+     ],
+     "version": "0.9.1"
+    },
+    "pgx_ulid": {
+     "sql": [
+      "ulid"
+     ],
+     "version": "0.2.3"
+    },
+    "plperl": {
+     "version": "18.7"
+    },
+    "plpgsql_check": {
+     "sql": [
+      "plpgsql_check"
+     ],
+     "version": "2.11.0"
+    },
+    "plpython3": {
+     "version": "18.7"
+    },
+    "plr": {
+     "sql": [
+      "plr"
+     ],
+     "version": "8.4.8.6"
+    },
+    "pltcl": {
+     "version": "18.7"
+    },
+    "pointcloud": {
+     "sql": [
+      "pointcloud",
+      "pointcloud_postgis"
+     ],
+     "version": "1.2.5"
+    },
+    "postgis": {
+     "sql": [
+      "address_standardizer",
+      "address_standardizer_data_us",
+      "postgis",
+      "postgis_raster",
+      "postgis_tiger_geocoder",
+      "postgis_topology"
+     ],
+     "version": "3.6.4"
+    },
+    "repmgr": {
+     "sql": [
+      "repmgr"
+     ],
+     "version": "5.5.1"
+    },
+    "rum": {
+     "sql": [
+      "rum"
+     ],
+     "version": "1.3.15-unstable-2026-11-18"
+    },
+    "smlar": {
+     "available": false
+    },
+    "sqlite_fdw": {
+     "available": false
+    },
+    "system_stats": {
+     "sql": [
+      "system_stats"
+     ],
+     "version": "4.1"
+    },
+    "tds_fdw": {
+     "sql": [
+      "tds_fdw"
+     ],
+     "version": "2.0.5-unstable-2026-07-21"
+    },
+    "temporal_tables": {
+     "sql": [
+      "temporal_tables"
+     ],
+     "version": "1.2.2"
+    },
+    "timescaledb": {
+     "unfree": true,
+     "version": "2.32.2"
+    },
+    "timescaledb-apache": {
+     "sql": [
+      "timescaledb"
+     ],
+     "version": "2.32.2"
+    },
+    "timescaledb_toolkit": {
+     "unfree": true,
+     "version": "1.28.0"
+    },
+    "tsja": {
+     "version": "0.5.0"
+    },
+    "vectorchord": {
+     "sql": [
+      "vchord"
+     ],
+     "version": "1.1.1"
+    },
+    "wal2json": {
+     "version": "2.7"
+    }
+   },
+   "server": "18.7"
+  }
+ }
+}

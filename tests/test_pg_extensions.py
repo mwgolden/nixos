@@ -17,6 +17,9 @@ from test_network_config import ROOT, TEMPLATE_IP, TEMPLATE_VM_ID, load_networks
 sys.path.insert(0, str(pathlib.Path(ROOT) / "plugins" / "filter"))
 import postgres as postgres_filter  # noqa: E402
 
+sys.path.insert(0, str(pathlib.Path(ROOT) / "scripts"))
+import postgres_extensions as catalogue_script  # noqa: E402
+
 TEMPLATES = pathlib.Path(ROOT) / "roles" / "postgres" / "templates"
 
 
@@ -200,6 +203,41 @@ class Unfree(unittest.TestCase):
         for path in [pathlib.Path(ROOT) / "modules" / "common.nix",
                      pathlib.Path(ROOT) / "roles" / "postgres" / "files" / "configuration.nix"]:
             self.assertNotIn("allowUnfree", path.read_text(), path)
+
+
+class Catalogue(unittest.TestCase):
+    """E2.1: scripts/postgres-extensions and the catalogues it made."""
+
+    def test_assembly(self):
+        found = {"17": {"server": "/nix/store/a-postgresql-17.11", "version": "17.11", "packages": {
+            "pgvector": {"out": "/nix/store/b-pgvector", "version": "0.8.2", "unfree": False},
+            "timescaledb": {"out": "/nix/store/c-timescaledb", "version": "2.27.1", "unfree": True},
+            "citus": {"available": False}}}}
+        listing = ("/nix/store/a-postgresql-17.11\tpgcrypto\n/nix/store/a-postgresql-17.11\tplpgsql\n"
+                   "/nix/store/b-pgvector\tvector\n/nix/store/b-pgvector\tvector--0.8.2\n")
+        out = catalogue_script.catalogue("26.05", "cf9d2fb3e50f", found, listing)
+        self.assertEqual(out["nixpkgs"], "cf9d2fb")
+        self.assertEqual(out["versions"]["17"], {
+            "server": "17.11", "contrib": ["pgcrypto", "plpgsql"],
+            "packages": {"citus": {"available": False}, "pgvector": {"sql": ["vector"], "version": "0.8.2"},
+                         "timescaledb": {"unfree": True, "version": "2.27.1"}}})
+
+    def test_committed(self):
+        found = sorted((pathlib.Path(ROOT) / "roles" / "postgres").glob("extensions.*.json"))
+        self.assertTrue(found)
+        versions = {str(v) for v in nc.settings_schema("postgres")["properties"]["version"]["enum"]}
+        for path in found:
+            data = json.loads(path.read_text())
+            self.assertEqual(path.name, f"extensions.{data['release']}.json")
+            self.assertEqual(set(data["versions"]), versions, path.name)
+            seventeen = data["versions"]["17"]
+            self.assertIn("pg_stat_statements", seventeen["contrib"])
+            self.assertEqual(seventeen["packages"]["pgvector"]["sql"], ["vector"])
+            # Every package extensions.yml preloads is one nixpkgs has.
+            for name in postgres_filter.preload_spec()["packages"]:
+                self.assertIn(name, seventeen["packages"], f"{path.name}: {name}")
+            for name in postgres_filter.preload_spec()["contrib"]:
+                self.assertIn(name, seventeen["contrib"], f"{path.name}: {name}")
 
 
 if __name__ == "__main__":
