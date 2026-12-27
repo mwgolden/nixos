@@ -45,7 +45,7 @@
     cmd: "{{ postgres_psql }} -1 -f - -d \"{{ item.item.database }}\""
     stdin: "{{ lookup('ansible.builtin.template', 'extensions.sql.j2') }}"
   vars:
-    names: "{{ item.item.extensions | difference(item.stdout_lines) }}"
+    names: "{{ item.item.extensions | reject('in', item.stdout_lines) | list }}"
     schema: "{{ item.item.schema }}"
   loop: "{{ postgres_extensions_created.results }}"
   loop_control:

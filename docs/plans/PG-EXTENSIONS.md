@@ -4,7 +4,19 @@ A postgres host can't declare extensions today. Installing one means editing [fi
 
 ## Progress
 
-Done: E1.1 to E1.4, E2.1 (catalogues for 26.05 and 26.11: 73 and 77 packages per major version), E2.2, E2.3, E3.1. Left: E4.1, the live check, which waits for the user's OK. The stories are in [section 7](#7-stories), one commit each.
+Done (2026-12-27): every story in [section 7](#7-stories) is built, and the live check passed.
+
+- E1.1 to E1.4: install, create, preload, unfree.
+- E2.1: catalogues for 26.05 and 26.11, with 73 and 77 packages for each major version.
+- E2.2: checks against the catalogue.
+- E2.3: the removal guard. It reads the removed packages' control files on the VM instead of the catalogue, so unfree packages are covered.
+- E3.1: name suggestions in the web UI.
+- E4.1, live on a throwaway `test` network (router and one postgres 17 VM, NixOS 26.05), destroyed afterwards:
+  - `deploy-network` passed, with `extensions: [pgvector, postgis, timescaledb]` and `vector`, `postgis`, `timescaledb` and `pg_stat_statements` created in `postgres`. All four worked in queries: vector distance, `postgis_version()`, `pg_stat_statements`.
+  - `shared_preload_libraries` was `timescaledb,pg_stat_statements,auto_explain`: the role's libraries, then the one from the host's application settings.
+  - A second deploy changed only the build link and the switch, and created nothing.
+  - With `pgvector` taken out while `vector` was still created, the guard stopped the deploy before the switch: "vector (package pgvector) is still created in postgres; DROP EXTENSION it there first, or keep pgvector in settings.extensions." After `DROP EXTENSION vector`, the deploy passed and the record listed only `postgis` and `timescaledb`.
+  - Fixed there: the create step now keeps the order the file lists names in.
 
 ## 1. What exists
 
