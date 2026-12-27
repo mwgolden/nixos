@@ -1,0 +1,66 @@
+# Stops the deploy before the switch when it would take out an extension
+# package whose extensions a database still has
+# (docs/plans/PG-EXTENSIONS.md, 3.5). Runs on the VM with become: true,
+# from configure.yml. The running system's
+# /etc/nixlab/postgres-extensions.json says what is installed; the removed
+# packages' store paths are still on the VM, so their control files say
+# which SQL extensions they provide.
+
+- name: Read the installed extension packages
+  ansible.builtin.slurp:
+    src: /etc/nixlab/postgres-extensions.json
+  register: postgres_extensions_installed
+  failed_when: false
+
+- name: Note the extension packages this deploy takes out
+  ansible.builtin.set_fact:
+    postgres_extensions_removed: >-
+      {{ ((postgres_extensions_installed.content | b64decode | from_json)
+          if postgres_extensions_installed.content is defined else {})
+         | postgres_removed_packages(postgres_extensions, postgres_version) }}
+
+- name: Check no database still has their extensions
+  when: postgres_extensions_removed | length > 0
+  block:
+    - name: Find the removed packages' extensions
+      ansible.builtin.find:
+        paths: "{{ item.value }}/share/postgresql/extension"
+        patterns: "*.control"
+      loop: "{{ postgres_extensions_removed | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      register: postgres_extensions_controls
+
+    - name: List the databases
+      ansible.builtin.command:
+        cmd: >-
+          {{ postgres_psql }} -tA -d postgres
+          -c "SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate"
+      register: postgres_extensions_databases
+      changed_when: false
+
+    - name: List each database's extensions
+      ansible.builtin.command:
+        cmd: "{{ postgres_psql }} -tA -d \"{{ item }}\" -c \"SELECT extname FROM pg_extension\""
+      loop: "{{ postgres_extensions_databases.stdout_lines }}"
+      register: postgres_extensions_in_use
+      changed_when: false
+
+    - name: Refuse to remove extensions still in use
+      vars:
+        provided: >-
+          {{ dict(postgres_extensions_controls.results
+                  | map(attribute='item.key')
+                  | zip(postgres_extensions_controls.results
+                        | map(attribute='files')
+                        | map('map', attribute='path')
+                        | map('postgres_extension_names'))) }}
+        created: >-
+          {{ dict(postgres_extensions_in_use.results | map(attribute='item')
+                  | zip(postgres_extensions_in_use.results | map(attribute='stdout_lines'))) }}
+        problems: "{{ provided | postgres_removal_problems(created) }}"
+      ansible.builtin.assert:
+        that:
+          - problems | length == 0
+        fail_msg: "{{ problems | join(' ') }}"
+        quiet: true

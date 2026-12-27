@@ -30,5 +30,13 @@
       (map (name: lib.getName pkgs.postgresql_{{ postgres_version }}.pkgs.${name}) [ {% for e in postgres_extensions %}{{ e | to_json }} {% endfor %}]);
 
 {% endif %}
+  # What the running system has installed, for the next deploy's check that
+  # a package taken out isn't still in use (tasks/extensions-guard.yml).
+  environment.etc."nixlab/postgres-extensions.json".text = builtins.toJSON {
+    version = {{ postgres_version }};
+    packages = lib.genAttrs [ {% for e in postgres_extensions %}{{ e | to_json }} {% endfor %}]
+      (name: "${pkgs.postgresql_{{ postgres_version }}.pkgs.${name}}");
+  };
+
   networking.firewall.allowedTCPPorts = [ {{ postgres_port }} ];
 }

@@ -4,6 +4,10 @@ Used by roles/postgres and its tests.
 postgres_preload gives shared_preload_libraries: the libraries the
 host's extensions need (roles/postgres/extensions.yml), then any its
 application settings list, each once, with a first: library ahead of all.
+
+postgres_removed_packages and postgres_removal_problems are the guard
+that stops a deploy taking out a package whose extensions a database
+still has (3.5).
 """
 
 import pathlib
@@ -58,6 +62,44 @@ def postgres_preload(settings, app_settings=None, spec=None):
     return firsts + [lib for lib in out if lib not in firsts]
 
 
+def postgres_removed_packages(installed, listed, version):
+    """{package: store path} of the packages installed now (the VM's
+    /etc/nixlab/postgres-extensions.json, as {version, packages}) that
+    listed no longer has. {} when the major version changes, since the new
+    version starts an empty data directory."""
+    installed = installed if isinstance(installed, dict) else {}
+    if str(installed.get("version", "")) != str(version):
+        return {}
+    listed = set(listed or [])
+    return {name: path for name, path in sorted((installed.get("packages") or {}).items()) if name not in listed}
+
+
+def postgres_extension_names(control_files):
+    """SQL extension names from control file paths, leaving out the
+    secondary <name>--<version>.control files."""
+    names = []
+    for path in control_files or []:
+        base = str(path).rsplit("/", 1)[-1]
+        if base.endswith(".control") and "--" not in base:
+            names.append(base[:-len(".control")])
+    return sorted(set(names))
+
+
+def postgres_removal_problems(provided, created):
+    """Messages for each extension a removed package provides that a
+    database still has. provided: {package: [SQL names]}; created:
+    {database: [extension names]}."""
+    problems = []
+    for package, names in sorted((provided or {}).items()):
+        for database, there in sorted((created or {}).items()):
+            for name in sorted(set(names) & set(there or [])):
+                problems.append(f"{name} (package {package}) is still created in {database}; DROP EXTENSION it "
+                                f"there first, or keep {package} in settings.extensions.")
+    return problems
+
+
 class FilterModule:
     def filters(self):
-        return {"postgres_preload": postgres_preload}
+        return {"postgres_preload": postgres_preload, "postgres_removed_packages": postgres_removed_packages,
+                "postgres_extension_names": postgres_extension_names,
+                "postgres_removal_problems": postgres_removal_problems}

@@ -69,7 +69,7 @@ Package names aren't always the SQL names: `pgvector` installs `vector`, and `pg
 
 The deploy runs this step after the [users](USERS.md) step, so a schema in `settings.schemas` exists by then. It runs `CREATE EXTENSION IF NOT EXISTS … CASCADE` only for the names a database doesn't have yet, and `CASCADE` adds what they require. Before anything is created, it stops if a database doesn't exist or an extension isn't available on the server.
 
-Extensions are never dropped or upgraded. Taking a name out of the list leaves the extension in its database: `DROP EXTENSION` it by hand. After a package update, `SELECT name, installed_version, default_version FROM pg_available_extensions WHERE installed_version <> default_version;` lists the ones to `ALTER EXTENSION … UPDATE` in each database.
+Extensions are never dropped or upgraded. Taking a name out of `create_extensions` leaves the extension in its database: `DROP EXTENSION` it by hand. Taking a package out of `settings.extensions` while a database still has one of its extensions would leave it broken, so the deploy stops before the switch and names the extension and the database. The VM keeps a record of what is installed in `/etc/nixlab/postgres-extensions.json` for that check. After a change to `settings.version`, the check is skipped, because the new version starts with an empty data directory. After a package update, `SELECT name, installed_version, default_version FROM pg_available_extensions WHERE installed_version <> default_version;` lists the ones to `ALTER EXTENSION … UPDATE` in each database.
 
 ### The catalogue
 
@@ -188,7 +188,7 @@ Edit the host's entry or the files here and redeploy. An existing VM is updated 
 | `env.example`, `users-env.example` | Templates for the admin and users' secrets files |
 | `extensions.yml`, `extensions.<release>.json` | The libraries extensions [preload](#preloaded-libraries); the [catalogue](#the-catalogue) of extension packages, made by `scripts/postgres-extensions` |
 | `app-settings.yml` | How [application settings](#application-settings) are merged, and the keys the role sets. `app-settings-keys.<release>.json` is the catalogue of known keys, one per NixOS release, |
-| `tasks/` | `prepare.yml` (secrets), `configure.yml` (disk, switch, admin, AdventureWorks, users), `users-prepare.yml` and `users-apply.yml` (database users, also used by `playbooks/postgres-users.yaml`), `extensions-apply.yml`, `verify.yml`, `ports.yml` |
+| `tasks/` | `prepare.yml` (secrets), `configure.yml` (disk, switch, admin, AdventureWorks, users), `users-prepare.yml` and `users-apply.yml` (database users, also used by `playbooks/postgres-users.yaml`), `extensions-guard.yml` and `extensions-apply.yml` ([extensions](#extensions)), `verify.yml`, `ports.yml` |
 
 ## Removing it
 

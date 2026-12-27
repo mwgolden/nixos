@@ -307,5 +307,47 @@ class CatalogueChecks(Base):
         self.assertFalse(nc.pg_extensions_catalogue("35.05")[2])
 
 
+class RemovalGuard(unittest.TestCase):
+    """E2.3: a package taken out while a database still has its extensions."""
+
+    def test_record_rendered(self):
+        text = postgres_nix(postgres_extensions=["pgvector", "pgsql-http"])
+        self.assertIn('environment.etc."nixlab/postgres-extensions.json".text = builtins.toJSON {', text)
+        self.assertIn('packages = lib.genAttrs [ "pgvector" "pgsql-http" ]', text)
+        self.assertIn('(name: "${pkgs.postgresql_17.pkgs.${name}}");', text)
+        # Written with none too, so the next deploy knows nothing was installed.
+        self.assertIn("packages = lib.genAttrs [ ]", postgres_nix())
+
+    def test_removed(self):
+        installed = {"version": 17, "packages": {"pgvector": "/nix/store/a-pgvector", "postgis": "/nix/store/b"}}
+        removed = postgres_filter.postgres_removed_packages
+        self.assertEqual(removed(installed, ["postgis"], 17), {"pgvector": "/nix/store/a-pgvector"})
+        self.assertEqual(removed(installed, ["postgis", "pgvector"], "17"), {})
+        # A new major version starts an empty data directory.
+        self.assertEqual(removed(installed, [], 18), {})
+        self.assertEqual(removed({}, [], 17), {})
+
+    def test_names(self):
+        self.assertEqual(postgres_filter.postgres_extension_names(
+            ["/s/share/postgresql/extension/postgis.control", "/s/share/postgresql/extension/postgis--3.6.control",
+             "/s/share/postgresql/extension/postgis_topology.control"]), ["postgis", "postgis_topology"])
+
+    def test_problems(self):
+        problems = postgres_filter.postgres_removal_problems(
+            {"pgvector": ["vector"], "postgis": ["postgis", "postgis_topology"]},
+            {"app": ["plpgsql", "vector"], "gis": ["postgis"], "other": ["plpgsql"]})
+        self.assertEqual(problems, [
+            "vector (package pgvector) is still created in app; DROP EXTENSION it there first, or keep pgvector "
+            "in settings.extensions.",
+            "postgis (package postgis) is still created in gis; DROP EXTENSION it there first, or keep postgis "
+            "in settings.extensions."])
+        self.assertEqual(postgres_filter.postgres_removal_problems({"pgvector": ["vector"]}, {"app": []}), [])
+
+    def test_runs_before_the_switch(self):
+        text = (pathlib.Path(ROOT) / "roles" / "postgres" / "tasks" / "configure.yml").read_text()
+        self.assertLess(text.index("extensions-guard.yml"), text.index("Install PostgreSQL settings"))
+        self.assertLess(text.index("Install PostgreSQL settings"), text.index("tasks_from: switch"))
+
+
 if __name__ == "__main__":
     unittest.main()
