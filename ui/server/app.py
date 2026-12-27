@@ -586,6 +586,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 # catalogue of known keys; types without them are left out.
                 "app_settings": {kind: spec for kind in networks.nc.HOST_TYPES
                                  if (spec := networks.nc.app_settings_spec(kind)) is not None},
+                # Extension names for postgres's x-suggest fields, per release and version.
+                "postgres_extensions": networks.nc.pg_extensions_suggestions(),
                 "next_vm_id": networks.next_vm_id(),
                 # The branch's declared templates, for the template: fields.
                 **networks.template_choices()}

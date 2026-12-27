@@ -165,6 +165,7 @@ export function Field({ spec, value, onCommit, problem }: {
 interface Ctx {
   settings: Json; // the host's settings, for x-visible-if
   hosts: Json[]; // every host in the draft, for x-host-ref
+  suggestions: Record<string, string[]>; // names for x-suggest fields, by hint
   problems: string[]; // the checks' messages about this host
   onChange: (changes: Change[]) => void;
 }
@@ -281,6 +282,7 @@ function Setting({ name, prop, value, path, ctx }: { name: string; prop: SchemaP
     return (
       <Shell id={id} label={name} tip={tip} onReset={reset} problem={problem} wide>
         <Chips id={id} name={name} value={Array.isArray(value) ? value : []} placeholder={isSet(value) ? undefined : prop.default}
+               suggestions={prop["x-suggest"] ? ctx.suggestions[prop["x-suggest"]] : undefined}
                onAdd={(item) => ctx.onChange([Array.isArray(value) ? { op: "append", path, value: item } : set(path, [item])])}
                onRemove={(i) => ctx.onChange([del([...path, i])])} />
       </Shell>
@@ -390,10 +392,13 @@ function Duration({ id, name, prop, tip, value, reset, problem, commit }: {
 const UNIT_NAMES: Record<string, string> = { s: "seconds", m: "minutes", h: "hours", d: "days", w: "weeks", y: "years" };
 
 /** A list of strings as chips; Enter or a comma adds what's typed. */
-export function Chips({ id, name, value, placeholder, onAdd, onRemove }: {
+export function Chips({ id, name, value, placeholder, onAdd, onRemove, suggestions }: {
   id: string; name: string; value: string[]; placeholder?: unknown; onAdd: (v: string) => void; onRemove: (i: number) => void;
+  suggestions?: string[]; // offered while typing, leaving out the ones already there
 }) {
   const [text, setText] = useState("");
+  const listId = `${id}-suggestions`;
+  const offered = (suggestions ?? []).filter((s) => !value.includes(s));
   const add = () => {
     const v = text.trim().replace(/,$/, "").trim();
     if (v) onAdd(v);
@@ -407,7 +412,7 @@ export function Chips({ id, name, value, placeholder, onAdd, onRemove }: {
           <button type="button" aria-label={`Remove ${v} from ${name}`} onClick={() => onRemove(i)}>×</button>
         </span>
       ))}
-      <input id={id} value={text} spellCheck={false}
+      <input id={id} value={text} spellCheck={false} list={offered.length ? listId : undefined}
              placeholder={value.length ? "add…" : Array.isArray(placeholder) && placeholder.length ? `default: ${placeholder.join(", ")}` : "add…"}
              onChange={(e) => (e.target.value.endsWith(",") ? (setText(e.target.value), setTimeout(add)) : setText(e.target.value))}
              onBlur={() => text.trim() && add()}
@@ -415,6 +420,7 @@ export function Chips({ id, name, value, placeholder, onAdd, onRemove }: {
                if (e.key === "Enter") { e.preventDefault(); add(); }
                else if (e.key === "Backspace" && text === "" && value.length) onRemove(value.length - 1);
              }} />
+      {offered.length > 0 && <datalist id={listId}>{offered.map((s) => <option key={s} value={s} />)}</datalist>}
     </div>
   );
 }
@@ -425,7 +431,7 @@ function ObjectList({ name, prop, tip, value, path, ctx, reset, problem }: {
 }) {
   const items: Json[] = Array.isArray(value) ? value : [];
   const props = prop.items!.properties!;
-  const title = (item: Json, i: number) => item?.name ?? item?.job ?? item?.schema ?? `item ${i + 1}`;
+  const title = (item: Json, i: number) => item?.name ?? item?.job ?? item?.schema ?? item?.database ?? `item ${i + 1}`;
   const swap = (i: number, j: number) => ctx.onChange([set([...path, i], items[j]), set([...path, j], items[i])]);
   return (
     <fieldset className={`subform field wide${problem ? " has-problem" : ""}`}>
@@ -526,6 +532,25 @@ export function templateSpec(schemas: Schemas, fallback: string | null | undefin
   return { label: "template", kind: "select", options: names, placeholder: fallback || "none declared", help };
 }
 
+/** Names for a postgres host's x-suggest fields, from the catalogue of its
+ * template's release (else the newest) and its major version
+ * (docs/plans/PG-EXTENSIONS.md, 3.7). The SQL names are contrib's and
+ * those of the packages it lists. */
+export function pgSuggestions(schemas: Schemas, settings: Json, props: Record<string, SchemaProp>,
+                              template?: string): Record<string, string[]> {
+  const byRelease = schemas.postgres_extensions ?? {};
+  const name = template || schemas.default_template;
+  const release = schemas.templates?.find((t) => t.name === name)?.release;
+  const newest = Object.keys(byRelease).sort().pop();
+  const catalogue = byRelease[release && byRelease[release] ? release : newest ?? ""];
+  const entry = catalogue?.[String(settings?.version ?? props.version?.default ?? "")];
+  if (!entry) return {};
+  const listed: string[] = Array.isArray(settings?.extensions) ? settings.extensions : [];
+  const sql = new Set([...listed.flatMap((p) => entry.sql[p] ?? []), ...entry.contrib]);
+  sql.delete("plpgsql"); // every database has it already
+  return { "postgres-packages": entry.packages, "postgres-sql": [...sql].sort() };
+}
+
 export function HostFields({ index, host, schemas, netType, netTemplate, onChange, problems = [], hosts = [] }: {
   index: number;
   host: Json;
@@ -544,7 +569,8 @@ export function HostFields({ index, host, schemas, netType, netTemplate, onChang
   const schema = schemas.settings[type];
   const props = schema?.properties ?? {};
   const settings = host?.settings ?? {};
-  const ctx: Ctx = { settings, hosts, problems, onChange };
+  const ctx: Ctx = { settings, hosts, problems, onChange,
+                     suggestions: type === "postgres" ? pgSuggestions(schemas, settings, props, host?.template ?? netTemplate) : {} };
   const entries = Object.entries(props).filter(([, p]) => supported(p));
   const shown = entries.filter(([k, p]) => isSet(settings[k]) || (applies(p, settings, props) && (advanced || !p["x-advanced"])));
   // The host's own advanced field: template (docs/plans/completed/NIXOS-TEMPLATES.md, 3.3).

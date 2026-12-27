@@ -35,7 +35,8 @@
       "items": {
         "type": "string"
       },
-      "default": []
+      "default": [],
+      "x-suggest": "postgres-packages"
     },
     "create_extensions": {
       "type": "array",
@@ -52,7 +53,8 @@
             "description": "SQL extension names, such as vector, postgis or pg_stat_statements.",
             "items": {
               "type": "string"
-            }
+            },
+            "x-suggest": "postgres-sql"
           },
           "schema": {
             "type": "string",

@@ -296,6 +296,25 @@ def pg_extensions_catalogue(release=None):
     return catalogues[newest], newest, release is None
 
 
+def pg_extensions_suggestions():
+    """The catalogues, cut down for the web UI's name suggestions
+    (docs/plans/PG-EXTENSIONS.md, 3.7): {release: {version: {packages:
+    [available names], contrib: [...], sql: {package: [SQL names]}}}}."""
+    pg_extensions_catalogue()
+    out = {}
+    for release, catalogue in sorted(_PG_CATALOGUES[0].items()):
+        out[release] = {}
+        for version, entry in sorted(catalogue.get("versions", {}).items()):
+            packages = {n: p for n, p in entry.get("packages", {}).items() if p.get("available", True)}
+            out[release][version] = {"packages": sorted(packages), "contrib": entry.get("contrib", []),
+                                     "sql": {n: p["sql"] for n, p in sorted(packages.items()) if p.get("sql")}}
+    return out
+
+
+# The x-suggest form hints the web UI fills from the catalogues.
+FORM_SUGGESTIONS = ("postgres-packages", "postgres-sql")
+
+
 def app_settings_catalogue(kind, release=None):
     """(catalogue, release it is for, exact): the catalogue for a host on
     release, else the newest one, which exact=False says

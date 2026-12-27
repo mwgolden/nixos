@@ -59,7 +59,11 @@ class SchemaFiles(unittest.TestCase):
                         self.assertRegex(prop["default"], rf"^\d+({'|'.join(map(re.escape, units))})$", at)
                 if "x-advanced" in prop:
                     self.assertIs(prop["x-advanced"], True, at)
+                if "x-suggest" in prop:
+                    self.assertIn(prop["x-suggest"], nc.FORM_SUGGESTIONS, at)
+                    self.assertEqual((prop.get("items") or {}).get("type"), "string", f"{at}: x-suggest is for lists of names")
                 walk(prop.get("properties") or {}, at)
+                walk((prop.get("items") or {}).get("properties") or {}, f"{at}[]")
                 walk((prop.get("items") or {}).get("properties") or {}, f"{at}[]")
         for kind in nc.HOST_TYPES:
             walk(nc.settings_schema(kind)["properties"], kind)
