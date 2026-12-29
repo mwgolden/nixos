@@ -7,8 +7,16 @@ directly, so it isn't checked: it says so instead.
 
 unseal() is the one change: an admin's Unseal button gives a sealed
 OpenBao the keys from its init file in secrets/.
+
+The state also carries the tokens' warnings, from the daily renewal's
+record (playbooks/openbao-renew-tokens.yaml, ui-state/openbao-tokens.json):
+a token refused (expired or revoked), one not renewed that expires within
+WARN_DAYS or whose expiry isn't known, and a record older than STALE_DAYS
+(the timer isn't running). No record, no warnings: the renewal hasn't run
+on this machine yet.
 """
 
+import datetime
 import json
 import threading
 import time
@@ -16,6 +24,54 @@ import time
 # /v1/sys/health answers with a status per state; these make them distinct.
 HEALTH = "/v1/sys/health?standbyok=false&sealedcode=503&uninitcode=501&standbycode=429"
 STATES = {200: "active", 429: "standby", 503: "sealed", 501: "not initialized"}
+
+TOKENS_RECORD = "ui-state/openbao-tokens.json"
+WARN_DAYS = 7
+STALE_DAYS = 2
+
+
+def _when(value):
+    try:
+        moment = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=datetime.timezone.utc)
+
+
+def token_warnings(record, now=None):
+    """[{openbao, name, file, message}] for the header, from the renewal's
+    record (or None). Never holds a token: the record has none."""
+    if not isinstance(record, dict):
+        return []
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    warnings = []
+    checked = _when(record.get("checked"))
+    if checked and now - checked > datetime.timedelta(days=STALE_DAYS):
+        warnings.append({"openbao": "", "name": "", "file": "",
+                         "message": f"The OpenBao tokens were last renewed {checked:%Y-%m-%d}: is the "
+                                    "nixlab-openbao-tokens timer running? (journalctl -u nixlab-openbao-tokens)"})
+    for t in record.get("tokens") or []:
+        if not isinstance(t, dict):
+            continue
+        what = {key: str(t.get(key) or "") for key in ("openbao", "name", "file")}
+        state, expires = t.get("state"), _when(t.get("expires")) if t.get("expires") else None
+        if state == "refused":
+            message = (f"{what['name']} ({what['file']}) was refused by {what['openbao']}: expired or revoked. "
+                       f"Deploy {what['openbao']} to make it again.")
+        elif expires and expires <= now:
+            message = (f"{what['name']} ({what['file']}) expired {expires:%Y-%m-%d %H:%M} UTC. "
+                       f"Deploy {what['openbao']} to make it again.")
+        elif expires and expires - now <= datetime.timedelta(days=WARN_DAYS):
+            why = f" ({t.get('error')})" if state != "renewed" and t.get("error") else ""
+            message = (f"{what['name']} ({what['file']}) expires {expires:%Y-%m-%d %H:%M} UTC{why}. "
+                       f"It renews itself daily once {what['openbao']} can be reached; a deploy of it renews it too.")
+        elif state != "renewed" and not expires:
+            message = (f"{what['name']} ({what['file']}) couldn't be renewed ({t.get('error') or state}) "
+                       f"and when it expires isn't known. Deploy {what['openbao']} if it doesn't recover.")
+        else:
+            continue
+        warnings.append({**what, "message": message})
+    return warnings
 
 
 class OpenBaoHealth:
@@ -34,8 +90,8 @@ class OpenBaoHealth:
         return self.session
 
     def state(self, refresh=False):
-        """{"hosts": [{id, url, state, version, error}]}, kept for max_age
-        seconds. Raises InvalidNetworks when the files have problems."""
+        """{"hosts": [{id, url, state, version, error}], "tokens":
+        [{openbao, name, file, message}]}, kept for max_age seconds. Raises InvalidNetworks when the files have problems."""
         with self.lock:
             if not refresh and self.cached is not None and self.clock() - self.cached_at < self.max_age:
                 return self.cached
@@ -46,10 +102,16 @@ class OpenBaoHealth:
                 continue
             endpoint = self.networks.nc.openbao_endpoint(inventory, host["id"])
             hosts.append(self._check(host["id"], endpoint))
-        result = {"hosts": sorted(hosts, key=lambda h: h["id"])}
+        result = {"hosts": sorted(hosts, key=lambda h: h["id"]), "tokens": token_warnings(self._record())}
         with self.lock:
             self.cached, self.cached_at = result, self.clock()
         return result
+
+    def _record(self):
+        try:
+            return json.loads((self.root / TOKENS_RECORD).read_text())
+        except (OSError, ValueError):
+            return None
 
     def _check(self, host_id, endpoint):
         out = {"id": host_id, "url": endpoint["url"], "state": "unknown", "version": None, "error": None}

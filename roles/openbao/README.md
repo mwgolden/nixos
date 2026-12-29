@@ -250,7 +250,7 @@ The audit log records every certificate issued. The deploys ask for certificates
 
 ## The network's tokens
 
-On a network whose secrets this host keeps, every deploy of it also makes and renews narrower tokens than the root token. Each is an orphan (revoking the root token doesn't revoke it), periodic (768h, renewed on every deploy), and named, so the audit log says whose it was:
+On a network whose secrets this host keeps, every deploy of it also makes and renews narrower tokens than the root token. Each is an orphan (revoking the root token doesn't revoke it), periodic (768h, renewed on every deploy of this host and every day on the UI machine, below), and named, so the audit log says whose it was:
 
 | Token | File | Policy |
 |---|---|---|
@@ -264,7 +264,13 @@ set -a; . /etc/openbao/env; set +a
 BAO_TOKEN=$(cat /etc/openbao/postgres.token) bao kv get lab/postgres
 ```
 
-A host in the DMZ can't reach this host, so its timer fails; its deploys still renew it.
+A host in the DMZ can't reach this host, so its timer fails; its deploys, and the UI machine's daily renewal, still renew it.
+
+**Renewing them without a deploy.** A token renews itself (`auth/token/renew-self`, which the default policy every token here has allows), so nothing needs the root or admin token for it:
+- each host deploy that reads its secrets from here renews the deploy token it used ([host_secrets](../host_secrets/tasks/main.yml)); a failed renewal there is reported and the deploy goes on
+- on the UI machine the `nixlab-openbao-tokens` timer runs [playbooks/openbao-renew-tokens.yaml](../../playbooks/openbao-renew-tokens.yaml) daily. It renews every token in `secrets/` that an openbao host made (the admin token, the deploy token and the read-only tokens, not the UI's own, which `nixlab-ui-cert` renews), through the network's router when this host is behind one, and records each one's expiry in `ui-state/openbao-tokens.json`, from which the UI warns ([ui/README.md](../../ui/README.md)). It fails when any wasn't renewed. Run it by hand with `nixlab-ui playbook playbooks/openbao-renew-tokens.yaml`, or from a workstation with `ansible-playbook playbooks/openbao-renew-tokens.yaml`
+
+A token already expired can't renew itself: deploy this host to make it again.
 
 A token that is missing, expired or revoked is made again on the next deploy of this host; `-e openbao_rotate_tokens=true` replaces them all and revokes the old ones. Destroying a host revokes its read-only token (its secret stays). The root token is then needed only by this host's own deploy.
 

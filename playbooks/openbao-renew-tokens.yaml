@@ -1,0 +1,93 @@
+# Renews every OpenBao token this machine holds, changing nothing else:
+#
+#   ansible-playbook playbooks/openbao-renew-tokens.yaml
+#
+# The tokens each openbao host makes (roles/openbao: the admin token, the
+# network's deploy token and its hosts' read-only tokens) are periodic:
+# each lasts 768h from its last renewal. A deploy of the openbao host
+# renews them, and host deploys renew the deploy token they use
+# (roles/host_secrets), but a network left alone for 32 days would find
+# them expired. This renews each with auth/token/renew-self, which needs
+# only the token itself, through the network's router when OpenBao is
+# behind one, as host deploys reach it.
+#
+# On the UI machine a daily timer runs it (nixlab-openbao-tokens,
+# ui-host/configuration.nix.j2). What happened goes to
+# ui-state/openbao-tokens.json, from which the UI's header warns about a
+# token refused, or one it couldn't renew that expires within a week
+# (plugins/filter/openbao_tokens.py). A token that is refused has expired
+# or been revoked: deploy its openbao host to make it again.
+#
+# No run lock: it only renews tokens, which a deploy running alongside
+# also does, and copies OpenBao's certificate to the router, as deploys do.
+# Fails, after writing the record, when any token wasn't renewed.
+
+- name: Renew the OpenBao tokens
+  hosts: localhost
+  gather_facts: false
+  vars:
+    renew_root: "{{ playbook_dir }}/.."
+    renew_record_file: "{{ renew_root }}/ui-state/openbao-tokens.json"
+
+  tasks:
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Load the network files
+      ansible.builtin.include_role:
+        name: network_config
+      vars:
+        network_config_check_proxmox: false
+
+    # Adds the routers, to reach an OpenBao behind one.
+    - name: Add the routers to the inventory
+      ansible.builtin.include_role:
+        name: network_config
+        tasks_from: inventory
+      vars:
+        network_config_deploy: []
+
+    - name: Start with no answers
+      ansible.builtin.set_fact:
+        renew_results: []
+
+    - name: Renew each OpenBao's tokens
+      ansible.builtin.include_tasks: tasks/openbao-renew-host.yml
+      loop: "{{ nixlab.hosts.values() | selectattr('type', 'equalto', 'openbao') | sort(attribute='id') | list }}"
+      loop_control:
+        loop_var: renew_bao
+        label: "{{ renew_bao.id }}"
+
+    - name: Work out the record
+      ansible.builtin.set_fact:
+        renew_record: >-
+          {{ renew_results | openbao_token_status(
+               lookup('ansible.builtin.file', renew_record_file, errors='ignore') | default('', true) | from_json
+               if lookup('ansible.builtin.file', renew_record_file, errors='ignore') | default('', true) | length > 0
+               else none) }}
+
+    - name: Make the folder for the record
+      ansible.builtin.file:
+        path: "{{ renew_record_file | dirname }}"
+        state: directory
+        mode: "0700"
+
+    - name: Write the record
+      ansible.builtin.copy:
+        content: "{{ renew_record | to_nice_json }}\n"
+        dest: "{{ renew_record_file }}"
+        mode: "0600"
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ renew_record | openbao_token_lines }}"
+
+    - name: Fail when a token wasn't renewed
+      ansible.builtin.assert:
+        that:
+          - renew_record | openbao_token_failures | length == 0
+        fail_msg: >-
+          {{ renew_record | openbao_token_failures | length }} token(s) weren't
+          renewed: see the report above. A refused token has expired or been
+          revoked; deploy its openbao host to make it again.
+        quiet: true

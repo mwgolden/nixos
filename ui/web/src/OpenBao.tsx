@@ -1,9 +1,11 @@
 // OpenBao's state in the header: deploys need it up and unsealed
 // (docs/plans/HOME-CORE.md, section 5). Read every 30 seconds; an OpenBao
-// behind an isolated network's router isn't checked.
+// behind an isolated network's router isn't checked. Also the tokens the
+// daily renewal (playbooks/openbao-renew-tokens.yaml) warns about, for
+// every OpenBao, behind a router or not: refused, or expiring within a week.
 
 import { useEffect, useState } from "react";
-import { api, type OpenBaoHost } from "./api";
+import { api, type OpenBaoHost, type OpenBaoTokenWarning } from "./api";
 import { useAsksCode, useCan } from "./Role";
 
 const CLASS: Record<string, string> = { active: "running", standby: "running", sealed: "missing" };
@@ -38,17 +40,20 @@ function UnsealButton({ id, onDone }: { id: string; onDone: () => void }) {
 
 export function OpenBaoStatus() {
   const [hosts, setHosts] = useState<OpenBaoHost[] | null>(null);
+  const [tokens, setTokens] = useState<OpenBaoTokenWarning[]>([]);
   const canUnseal = useCan("admin");
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let alive = true;
-    const read = () => api.openbao(tick > 0).then((d) => alive && setHosts(d.hosts)).catch(() => alive && setHosts(null));
+    const read = () => api.openbao(tick > 0)
+      .then((d) => { if (alive) { setHosts(d.hosts); setTokens(d.tokens ?? []); } })
+      .catch(() => { if (alive) { setHosts(null); setTokens([]); } });
     read();
     const timer = window.setInterval(read, 30000);
     return () => { alive = false; window.clearInterval(timer); };
   }, [tick]);
   const checked = (hosts ?? []).filter((h) => h.state !== "unknown");
-  if (!checked.length) return null;
+  if (!checked.length && !tokens.length) return null;
   return (
     <span className="openbao-status">
       {checked.map((h) => (
@@ -58,6 +63,16 @@ export function OpenBaoStatus() {
           {h.state === "sealed" && canUnseal && <> <UnsealButton id={h.id} onDone={() => setTick((t) => t + 1)} /></>}
         </span>
       ))}
+      {tokens.length > 0 && (
+        <details className="token-warnings bad">
+          <summary>
+            {tokens.length === 1 ? "1 OpenBao token needs attention" : `${tokens.length} OpenBao tokens need attention`}
+          </summary>
+          <ul className="token-warning-list">
+            {tokens.map((t, i) => <li key={`${t.file}-${i}`}>{t.message}</li>)}
+          </ul>
+        </details>
+      )}
     </span>
   );
 }
