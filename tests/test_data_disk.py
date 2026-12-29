@@ -598,6 +598,13 @@ class MoveTasks(unittest.TestCase):
                     if t.get("name") == "Refuse to move a data disk's mount without the flag")
         self.assertIn("not (nixos_base_data_disk_move | default(false) | bool)", task["when"])
         self.assertIn("put the entries back in their old order", task["ansible.builtin.fail"]["msg"])
+        # proxmox_vm_info returns the notes in the VM's config, not beside
+        # it. Read from beside it, every deploy compared with the fallback
+        # for a VM with no record (seen in D5.1).
+        compare_task = next(t for t in self.tasks("roles/proxmox_vm/tasks/main.yml")
+                            if t.get("name") == "Compare the data disks' mounts with the last deploy's")
+        expr = compare_task["ansible.builtin.set_fact"]["proxmox_vm_data_disk_changes"]
+        self.assertIn("proxmox_vm_existing.config.description", expr)
 
     def test_boot_and_restart_with_the_flag(self):
         tasks = self.tasks("roles/nixos_base/tasks/switch.yml")
@@ -606,6 +613,8 @@ class MoveTasks(unittest.TestCase):
         self.assertIn("'boot' if nixos_base_data_disk_moving | bool else 'switch'", switch["ansible.builtin.command"]["argv"])
         restart = names.index("Restart {{ vm.name }} onto its new data disk mounts")
         self.assertEqual(restart, names.index("Switch to NixOS configuration") + 1)
+        # NixOS has no /sbin/shutdown (seen in D5.1).
+        self.assertEqual(tasks[restart]["ansible.builtin.reboot"]["search_paths"], ["/run/current-system/sw/bin"])
         self.assertLess(restart, names.index("Check the data disks' mounts"))
         self.assertLess(names.index("Check the data disks' mounts"),
                         names.index("Record the VM's address and DNS name in its Proxmox notes"))

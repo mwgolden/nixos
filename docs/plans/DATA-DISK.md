@@ -22,6 +22,18 @@ This plan makes five changes:
 - D2.3 (2026-12-29): `playbooks/remove-data-disk.yaml` and `proxmox_data_disk_removable`. The steps of 3.10, each play only after the one before it succeeded. `switch.yml`'s pin steps are now `nixos_base/tasks/pin.yml` and its mount check `data-disk-check.yml`, which the playbook includes too.
 - D3.1 (2026-12-29): `/api/schema` has `data_disk_mounts`, `data_disk_default_mount` and `data_disks_max`. The host form edits the disks as rows (short form for one; Mark for removal on all but the service's disk; Delete entry on the last), the palette offers a disk to every type, and the hardware data is `data_disks`. **Remove data disks…** (menu and panel) starts the admin-only `remove-data-disk` run with the typed host name and an option to keep the volumes; **Move data disk mounts** passes `nixos_base_data_disk_move` to deploys. The diagram docs list each disk with its mount. One difference from 3.9: the form can't see Proxmox, so Delete entry is offered on the last row whatever its slot holds, and says the deploy stops if a disk it no longer lists is attached.
 - D4.1 (2026-12-29): `networks/README.md` has the `data_disk` and `data_disks` rows, a Data disks section (with Moving a mount and Removing a disk) and the checks. Each of the 13 role READMEs says where its disk goes, that it can grow but not be removed, and how to mount it elsewhere; the workstation's has its own section (D1.5). The root README, `ui/README.md`, `roles/README.md`, `docs/ARCHITECTURE.md` and the `host-types` and `nixos-module` skills are up to date.
+- D5.1 (2026-12-29): live check on a throwaway `test` network (router 901, postgres `test-db` 902, workstation `test-ws` 903), deployed first from `main` so `test-db` started as an existing host. Every step passed:
+  1. Redeploying `test-db` from this branch kept the same system path (`/run/current-system`); only `/etc/nixos` changed (`data-disk.nix` added, the mount gone from `configuration.nix`, the import in `common.nix`).
+  2. `test-ws` with disks at `/data` and `/data-archive`: both mounted by serial and owned by `dev`, who can write to them.
+  3. A second `test-db` disk at `/srv/backups` was added, formatted and mounted, owned by root.
+  4. The first mount changed to `/srv/pg`: refused without the flag; with it, the VM restarted with the disk at `/srv/pg` bound onto `/var/lib/postgresql`, PostgreSQL running and a test row intact. The kernel's letters for the two disks swapped across the restart; the mounts go by serial, so nothing noticed. `findmnt --source` matches the disk for a bind mount.
+  5. The two entries swapped, both larger: the mount check stopped the deploy, naming both disks, and Proxmox kept 10 GB and 4 GB.
+  6. The second workstation entry deleted: the slot check stopped the deploy.
+  7. `remove: true` on the postgres service disk: validation refused it.
+  8. `remove: true` on the second workstation disk: the deploy refused while it was attached. `remove-data-disk` with `keep_volume=true` left it as `unused0`, unmounted, with the notes updated. Without the flag on `/srv/backups`, the volume was deleted and PostgreSQL kept running from its own disk. Deploys with the marked entries then passed.
+  9. On 903's real config, the removal check refused a `scsi0` entry and a volume backed by `base-9011-disk-0`.
+
+  Two bugs found and fixed: the restart used Ansible's `reboot` without `search_paths` (NixOS has no `/sbin/shutdown`), and `proxmox_vm` read the notes from `proxmox_vm_existing.description` rather than `.config.description`, so every deploy fell back to the record of a VM deployed before this plan. Both have tests in `tests/test_data_disk.py`. The network, its bridge and its volumes were destroyed afterwards.
 
 ## 1. What exists
 

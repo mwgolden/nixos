@@ -135,6 +135,8 @@
 - name: Restart {{ vm.name }} onto its new data disk mounts
   ansible.builtin.reboot:
     reboot_timeout: 600
+    # NixOS has no /sbin/shutdown.
+    search_paths: [/run/current-system/sw/bin]
   when:
     - nixos_base_data_disk_moving | bool
     - not ansible_check_mode

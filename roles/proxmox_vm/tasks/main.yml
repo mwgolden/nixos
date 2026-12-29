@@ -176,7 +176,7 @@
       ansible.builtin.set_fact:
         proxmox_vm_data_disk_changes: >-
           {{ [] if proxmox_vm_new_clone
-             else (proxmox_vm_existing.description | default('')
+             else (proxmox_vm_existing.config.description | default('')
                    | recorded_data_disk_mounts(proxmox_vm_disks_config, proxmox_vm_disks)
                    | data_disk_mount_changes(proxmox_vm_disks)) }}
 
