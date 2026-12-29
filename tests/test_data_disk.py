@@ -7,7 +7,7 @@ checks in section 3.7.
 
 import unittest
 
-from test_network_config import TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
+from test_network_config import ROOT, TEMPLATE_IP, TEMPLATE_VM_ID, load_networks, network_config as nc
 
 DISK = {"size_gb": 20, "storage": "local-lvm"}
 
@@ -250,6 +250,127 @@ class Mounts(unittest.TestCase):
                              "settings": {"user": "sam"}, "data_disk": {**DISK, "mount": "/home/sam"}})
         found = nc.network_config_errors(files, TEMPLATE_VM_ID, TEMPLATE_IP)
         self.assertTrue(any("disky" in e and "/home/sam would hide" in e for e in found), found)
+
+
+def disks(kind, *entries):
+    return nc.resolve_data_disks({"type": kind, "data_disks": list(entries)})
+
+
+class Slots(unittest.TestCase):
+    """proxmox_data_disk_slots (3.3)."""
+
+    def check(self, config, wanted, host="db"):
+        return nc.proxmox_data_disk_slots(config, wanted, host)
+
+    PG = "local-lvm:vm-114-disk-1,serial=postgres-data,size=20G"
+    PG2 = "bulk:vm-114-disk-2,serial=postgres-data2,size=500G"
+
+    def test_new_vm(self):
+        self.assertEqual(self.check({"scsi0": "local-lvm:base-110-disk-0/vm-114-disk-0,size=8G"},
+                                    disks("postgres", DISK, {**DISK, "mount": "/b"})), [])
+
+    def test_disks_in_place_and_one_appended(self):
+        config = {"scsi1": self.PG}
+        self.assertEqual(self.check(config, disks("postgres", DISK, {**DISK, "mount": "/b"})), [])
+        self.assertEqual(self.check({**config, "scsi2": self.PG2}, disks("postgres", DISK, {**DISK, "mount": "/b"})), [])
+
+    def test_never_reads_scsi0(self):
+        self.assertEqual(self.check({"scsi0": "local-lvm:vm-114-disk-0,serial=postgres-data,size=8G"}, []), [])
+
+    def test_slot_taken_by_the_template(self):
+        found = self.check({"scsi1": "local-lvm:vm-114-disk-1,size=4G"}, disks("postgres", DISK))
+        self.assertEqual(len(found), 1)
+        self.assertIn("scsi1 already holds a disk with no serial", found[0])
+        found = self.check({"scsi2": "local-lvm:vm-114-cloudinit,media=cdrom"},
+                           disks("postgres", DISK, {**DISK, "mount": "/b"}))
+        self.assertIn("scsi2 already holds a disk with no serial (local-lvm:vm-114-cloudinit)", found[0])
+
+    def test_other_serial(self):
+        found = self.check({"scsi1": "local-lvm:vm-114-disk-1,serial=gitea-data,size=4G"}, disks("postgres", DISK))
+        self.assertIn("already holds the disk gitea-data", found[0])
+
+    def test_entry_deleted_while_attached(self):
+        found = self.check({"scsi1": self.PG, "scsi2": self.PG2}, disks("postgres", DISK))
+        self.assertEqual(len(found), 1)
+        self.assertIn("scsi2 holds the data disk postgres-data2, which the network file no longer lists", found[0])
+        self.assertIn("remove-data-disk.yaml -e host=db", found[0])
+
+    def test_unknown_disk_past_the_list_is_left_alone(self):
+        self.assertEqual(self.check({"scsi1": self.PG, "scsi3": "local-lvm:vm-114-disk-9,size=1G"},
+                                    disks("postgres", DISK)), [])
+
+    def test_marked_remove_while_attached(self):
+        found = self.check({"scsi1": self.PG, "scsi2": self.PG2},
+                           disks("postgres", DISK, {**DISK, "mount": "/b", "remove": True}))
+        self.assertEqual(len(found), 1)
+        self.assertIn("scsi2 (postgres-data2) is marked remove: true but is still attached", found[0])
+
+    def test_placeholder_with_an_empty_slot(self):
+        self.assertEqual(self.check({"scsi1": self.PG, "scsi3": "bulk:vm-114-disk-3,serial=postgres-data3,size=9G"},
+                                    disks("postgres", DISK, {**DISK, "remove": True}, {**DISK, "mount": "/c"})), [])
+
+    def test_reordered_list_passes(self):
+        # Serials follow position, so a swap isn't visible here; the mount
+        # check before proxmox_vm catches it (3.6).
+        config = {"scsi1": self.PG, "scsi2": self.PG2, "scsi3": "bulk:vm-114-disk-3,serial=postgres-data3,size=9G"}
+        self.assertEqual(self.check(config, disks("postgres", DISK, {"size_gb": 9, "storage": "bulk", "mount": "/c"},
+                                                  {"size_gb": 500, "storage": "bulk", "mount": "/b"})), [])
+
+
+class ProxmoxVmTasks(unittest.TestCase):
+    """roles/proxmox_vm: the list of disks, and the single form the UI host
+    passes."""
+
+    def setUp(self):
+        import jinja2
+        import yaml
+        tasks = yaml.safe_load((ROOT / "roles" / "proxmox_vm" / "tasks" / "main.yml").read_text())
+
+        def find(items):
+            for item in items:
+                if item.get("name") == "Note the data disks":
+                    return item
+                found = find(item.get("block") or [])
+                if found:
+                    return found
+        self.task = find(tasks)
+        self.env = jinja2.Environment()
+        self.env.filters["combine"] = lambda a, b: {**a, **b}
+        self.env.globals["inventory_hostname"] = "lab.db"
+        self.loop = next(t for t in self.walk(tasks) if t.get("name") == "Add or grow the data disks")
+
+    def walk(self, items):
+        for item in items:
+            yield item
+            yield from self.walk(item.get("block") or [])
+
+    def render(self, text, **values):
+        import ast
+        return ast.literal_eval(self.env.from_string(text).render(**values).strip())
+
+    def test_list(self):
+        wanted = disks("postgres", DISK, {**DISK, "mount": "/b", "remove": True})
+        found = self.render(self.task["ansible.builtin.set_fact"]["proxmox_vm_disks"],
+                            proxmox_vm_data_disks=wanted, proxmox_vm_data_disk={})
+        self.assertEqual(found, wanted)
+        looped = self.render(self.loop["loop"], proxmox_vm_disks=found)
+        self.assertEqual([d["slot"] for d in looped], ["scsi1"])
+
+    def test_single_disk_of_the_ui_host(self):
+        single = {"size_gb": 60, "storage": "local-lvm", "serial": "nixlab-ui-data", "setting": "x"}
+        found = self.render(self.task["ansible.builtin.set_fact"]["proxmox_vm_disks"],
+                            proxmox_vm_data_disks=[], proxmox_vm_data_disk=single)
+        self.assertEqual(found, [{**single, "slot": "scsi1", "remove": False}])
+        self.assertEqual(self.render(self.loop["loop"], proxmox_vm_disks=found), [{**found[0], "for_host": "lab.db"}])
+
+    def test_none(self):
+        self.assertEqual(self.render(self.task["ansible.builtin.set_fact"]["proxmox_vm_disks"],
+                                     proxmox_vm_data_disks=[], proxmox_vm_data_disk={}), [])
+
+    def test_host_deploy_passes_the_list(self):
+        text = (ROOT / "roles" / "host_deploy" / "tasks" / "main.yml").read_text()
+        self.assertIn('proxmox_vm_data_disks: "{{ vm.data_disks }}"', text)
+        self.assertNotIn("proxmox_vm_data_disk:", text)
 
 
 if __name__ == "__main__":

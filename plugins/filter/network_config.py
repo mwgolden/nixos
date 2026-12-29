@@ -3943,6 +3943,48 @@ def proxmox_has_cloudinit(config):
                for k, v in (config or {}).items())
 
 
+def _proxmox_disk_serial(value):
+    """The serial of a Proxmox disk option, such as
+    "local-lvm:vm-114-disk-1,serial=gitea-data,size=40G", or ""."""
+    match = re.search(r"(?:^|,)serial=([^,]+)", str(value or ""))
+    return match.group(1) if match else ""
+
+
+def proxmox_data_disk_slots(config, disks, host=""):
+    """Why the data disks can't go on a VM whose Proxmox configuration is
+    config, or [] (docs/plans/DATA-DISK.md, 3.3). disks are vm.data_disks
+    (slot, serial, remove). Only scsi1 to scsi8 are read: never scsi0, the
+    OS disk. Problems: a listed slot holding another disk (the template's,
+    say), a slot past the list holding a data disk the file no longer lists,
+    and a disk marked remove that is still attached. Reordered entries pass:
+    their serials follow their slots, so the mount check catches them."""
+    config = config or {}
+    wanted = {d["slot"]: d for d in disks or []}
+    playbook = f"playbooks/remove-data-disk.yaml -e host={host}" if host else "playbooks/remove-data-disk.yaml"
+    problems = []
+    for n in range(1, DATA_DISKS_MAX + 1):
+        slot = f"scsi{n}"
+        value = config.get(slot)
+        if value is None:
+            continue
+        found = _proxmox_disk_serial(value)
+        disk = wanted.get(slot)
+        if disk is None:
+            if re.search(r"-data\d*$", found):
+                problems.append(f"{slot} holds the data disk {found}, which the network file no longer lists. "
+                                f"Put its entry back with remove: true and run {playbook} to remove it.")
+            continue
+        if found != disk["serial"]:
+            what = f"the disk {found}" if found else "a disk with no serial"
+            problems.append(f"{slot} already holds {what} ({str(value).split(',')[0]}), not {disk['serial']}, "
+                            "so the data disk can't go there. If it came with the template, rebuild the template "
+                            "without it.")
+        elif disk.get("remove"):
+            problems.append(f"{slot} ({found}) is marked remove: true but is still attached. Run {playbook} to "
+                            "remove it, or take remove: out to keep it.")
+    return problems
+
+
 def proxmox_cloudinit_wanted(attach, searchdomain=""):
     """The cloud-init options that give a VM's first boot the address its
     deploy moves it to (vm.attach): ipconfig0, nameserver and, when given,
@@ -6703,6 +6745,7 @@ class FilterModule:
             "proxmox_hardware_changes": proxmox_hardware_changes,
             "proxmox_hardware_wanted": proxmox_hardware_wanted,
             "proxmox_has_cloudinit": proxmox_has_cloudinit,
+            "proxmox_data_disk_slots": proxmox_data_disk_slots,
             "proxmox_cloudinit_wanted": proxmox_cloudinit_wanted,
             "proxmox_cloudinit_changes": proxmox_cloudinit_changes,
             "network_config_capacity_errors": network_config_capacity_errors,

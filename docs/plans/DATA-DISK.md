@@ -13,6 +13,7 @@ This plan makes five changes:
 ## Progress
 
 - D1.1 (2026-12-29): `data_disks:` and `mount` in the model and checks; `vm.data_disks`, with `vm.data_disk` as the first disk. Tests in `tests/test_data_disk.py`.
+- D1.2 (2026-12-29): `proxmox_vm` takes `proxmox_vm_data_disks` (the UI host's single `proxmox_vm_data_disk` still works), checks the slots with `proxmox_data_disk_slots` before touching any disk, and adds or grows each disk on its slot. The slot check already refuses a disk marked `remove: true` that is still attached (part of D2.2).
 
 ## 1. What exists
 

@@ -145,9 +145,35 @@
         - proxmox_vm_cloudinit_config | proxmox_has_cloudinit
         - proxmox_vm_cloudinit_config | proxmox_cloudinit_changes(proxmox_vm_cloudinit) | length > 0
 
-    - name: Add or grow the data disk
+    # proxmox_vm_data_disks, or the single proxmox_vm_data_disk on scsi1.
+    - name: Note the data disks
+      ansible.builtin.set_fact:
+        proxmox_vm_disks: >-
+          {{ proxmox_vm_data_disks if proxmox_vm_data_disks | length > 0
+             else ([proxmox_vm_data_disk | combine({'slot': 'scsi1', 'remove': false})] if proxmox_vm_data_disk | length > 0 else []) }}
+        proxmox_vm_disks_config: >-
+          {{ (proxmox_vm_info_cloned.proxmox_vms | first).config
+             if proxmox_vm_new_clone else proxmox_vm_existing.config | default({}) }}
+
+    # Before any disk is added or grown: a slot that holds another disk, a
+    # data disk the file no longer lists, or one marked remove that is still
+    # attached. Never reads scsi0.
+    - name: Check the data disk slots
+      ansible.builtin.assert:
+        that:
+          - proxmox_vm_disks_config | proxmox_data_disk_slots(proxmox_vm_disks, proxmox_vm_name) | length == 0
+        fail_msg: >-
+          {{ proxmox_vm_disks_config | proxmox_data_disk_slots(proxmox_vm_disks, proxmox_vm_name) | join(' ') }}
+          Nothing was changed on the disks.
+        quiet: true
+
+    - name: Add or grow the data disks
       ansible.builtin.include_tasks: data-disk.yml
-      when: proxmox_vm_data_disk | length > 0
+      # Each item its host's own (tests/test_parallel_deploy.py, LoopedIncludes).
+      loop: "{{ proxmox_vm_disks | rejectattr('remove', 'true') | map('combine', {'for_host': inventory_hostname}) | list }}"
+      loop_control:
+        loop_var: proxmox_vm_disk
+        label: "{{ proxmox_vm_disk.slot }}"
 
     # A card that is already there is set to this, keeping its MAC
     # address; one that matches is left alone.
