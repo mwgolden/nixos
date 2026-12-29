@@ -373,5 +373,87 @@ class ProxmoxVmTasks(unittest.TestCase):
         self.assertNotIn("proxmox_vm_data_disk:", text)
 
 
+def render_data_disk_nix(**values):
+    import jinja2
+    env = jinja2.Environment(trim_blocks=True, lstrip_blocks=False)
+    env.filters["data_disk_mounts"] = nc.data_disk_mounts
+    return env.from_string((ROOT / "modules" / "data-disk.nix.j2").read_text()).render(**values)
+
+
+class DataDiskNix(unittest.TestCase):
+    """modules/data-disk.nix.j2 and data_disk_mounts (3.4)."""
+
+    def vm(self, kind, *entries):
+        return {"type": kind, "data_disks": disks(kind, *entries)}
+
+    def body(self, text):
+        return "\n".join(l for l in text.splitlines() if not l.startswith("#")).strip()
+
+    def test_no_disks(self):
+        self.assertEqual(self.body(render_data_disk_nix(vm={"type": "webserver", "data_disks": []})), "{ }")
+
+    def test_no_vm_the_ui_host(self):
+        self.assertEqual(self.body(render_data_disk_nix()), "{ }")
+
+    def test_default_path_sets_what_the_role_set(self):
+        text = render_data_disk_nix(vm=self.vm("postgres", DISK))
+        self.assertIn('''  fileSystems."/var/lib/postgresql" = {
+    device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_postgres-data";
+    fsType = "ext4";
+    options = [ "nofail" ];
+  };''', text)
+        self.assertTrue(self.body(text).startswith("{ ... }:\n{"))
+        self.assertTrue(self.body(text).endswith("}"))
+
+    def test_every_service_type(self):
+        for kind, path in nc.DATA_DISK_MOUNTS.items():
+            with self.subTest(kind=kind):
+                text = render_data_disk_nix(vm=self.vm(kind, DISK))
+                self.assertIn(f'fileSystems."{path}" = {{', text)
+                self.assertIn(f"scsi-0QEMU_QEMU_HARDDISK_{kind}-data\"", text)
+
+    def test_removed_disk_left_out(self):
+        mounts = nc.data_disk_mounts(disks("workstation", {**DISK, "remove": True}))
+        self.assertEqual(mounts, [])
+
+    def test_mounts_for_the_check(self):
+        self.assertEqual(nc.data_disk_mounts(disks("postgres", DISK)), [{
+            "mount": "/var/lib/postgresql", "device": "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_postgres-data",
+            "fs_type": "ext4", "options": ["nofail"],
+            "source": "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_postgres-data",
+            "description": "scsi1 (postgres-data) at /var/lib/postgresql"}])
+
+
+class Roles(unittest.TestCase):
+    """The roles no longer mount their disk or pass its serial (D1.3)."""
+
+    def test_no_role_mounts_its_disk(self):
+        for kind in nc.DATA_DISK_MOUNTS:
+            files = list((ROOT / "roles" / kind).rglob("*.nix")) + list((ROOT / "roles" / kind).rglob("*.nix.j2"))
+            for path in files:
+                with self.subTest(path=str(path.relative_to(ROOT))):
+                    self.assertNotIn("QEMU_HARDDISK", path.read_text())
+
+    def test_no_role_passes_the_serial(self):
+        for path in (ROOT / "roles").rglob("*.yml"):
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                self.assertNotIn("nixos_base_data_disk_serial", path.read_text())
+
+    def test_common_imports_it_and_every_writer_writes_it(self):
+        self.assertIn("./data-disk.nix", (ROOT / "modules" / "common.nix").read_text())
+        for path in ("roles/nixos_base/tasks/main.yml", "playbooks/tasks/ui-host-configure.yml",
+                     "proxmox/scripts/install-nix.yaml", "playbooks/check-eval.yaml", "playbooks/check-template.yaml"):
+            with self.subTest(path=path):
+                self.assertIn("data-disk.nix", (ROOT / path).read_text())
+
+    def test_nixos_base_formats_every_disk(self):
+        import yaml
+        tasks = yaml.safe_load((ROOT / "roles" / "nixos_base" / "tasks" / "main.yml").read_text())
+        by_name = {t.get("name"): t for t in tasks}
+        self.assertIn("rejectattr('remove')", by_name["Note the data disks"]["ansible.builtin.set_fact"]["nixos_base_data_disks"])
+        self.assertEqual(by_name["Format data disks"]["loop"], "{{ nixos_base_data_disks }}")
+        self.assertFalse(by_name["Format data disks"]["community.general.filesystem"].get("force"))
+
+
 if __name__ == "__main__":
     unittest.main()

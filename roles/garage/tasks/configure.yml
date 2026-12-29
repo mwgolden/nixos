@@ -6,7 +6,6 @@
     name: nixos_base
   vars:
     nixos_base_hostname: "{{ vm.name }}"
-    nixos_base_data_disk_serial: garage-data
 
 - name: Install Garage settings
   ansible.builtin.template:

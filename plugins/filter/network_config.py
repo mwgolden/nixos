@@ -240,6 +240,29 @@ def host_data_disk_entries(host):
     return [host["data_disk"]] if host.get("data_disk") else []
 
 
+def data_disk_device(disk):
+    """Where the VM sees a data disk: by its serial."""
+    return f"/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_{disk['serial']}"
+
+
+def data_disk_mounts(disks):
+    """The mounts data-disk.nix sets for vm.data_disks, in order, and that
+    the deploy checks after its switch (docs/plans/DATA-DISK.md, 3.4): each
+    {mount, device, fs_type, options, source, description}. source is what
+    findmnt shows as the mount's source. Disks marked remove are left out.
+    Each disk is mounted at its mount with nofail."""
+    mounts = []
+    for disk in disks or []:
+        if disk.get("remove"):
+            continue
+        if disk["mount"] != disk["service_path"]:
+            continue  # other mounts: D1.4 and D1.5
+        device = data_disk_device(disk)
+        mounts.append({"mount": disk["mount"], "device": device, "fs_type": "ext4", "options": ["nofail"],
+                       "source": device, "description": f"{disk['slot']} ({disk['serial']}) at {disk['mount']}"})
+    return mounts
+
+
 def resolve_data_disks(host):
     """vm.data_disks (3.2): each disk with its slot, serial, size, storage,
     mount, service_path (the type's path, on the first disk of a type in
@@ -6746,6 +6769,7 @@ class FilterModule:
             "proxmox_hardware_wanted": proxmox_hardware_wanted,
             "proxmox_has_cloudinit": proxmox_has_cloudinit,
             "proxmox_data_disk_slots": proxmox_data_disk_slots,
+            "data_disk_mounts": data_disk_mounts,
             "proxmox_cloudinit_wanted": proxmox_cloudinit_wanted,
             "proxmox_cloudinit_changes": proxmox_cloudinit_changes,
             "network_config_capacity_errors": network_config_capacity_errors,

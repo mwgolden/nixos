@@ -60,16 +60,11 @@ in
     };
   };
 
-  # Everything Garage keeps (objects, metadata and the RPC secret) lives on
-  # the separate data disk (scsi1, serial "garage-data"), which roles/garage
-  # formats.
-  # nofail keeps the VM bootable over SSH if the disk is missing; Garage then
+  # Everything Garage keeps (objects, metadata and the RPC secret) lives
+  # on the data disk, which nixos_base formats and mounts here
+  # (data-disk.nix, from vm.data_disks; docs/plans/DATA-DISK.md). The
+  # mount has nofail: the VM boots without the disk, and Garage then
   # refuses to start instead of writing to the root disk.
-  fileSystems.${dataDir} = {
-    device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_garage-data";
-    fsType = "ext4";
-    options = [ "nofail" ];
-  };
 
   # Creates Garage's folders on the mounted disk, and the RPC secret the
   # first time. The secret stays on the data disk, so it never ends up in

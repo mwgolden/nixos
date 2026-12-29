@@ -143,6 +143,7 @@
         - {src: roles/nixos_base/templates/ssh-trust.nix.j2, dest: ssh-trust.nix}
         - {src: roles/nixos_base/templates/openbao-client.nix.j2, dest: openbao-client.nix}
         - {src: roles/nixos_base/templates/source-firewall.nix.j2, dest: source-firewall.nix}
+        - {src: modules/data-disk.nix.j2, dest: data-disk.nix}
       loop_control:
         label: "{{ item.dest }}"
       vars:
@@ -219,6 +220,7 @@
             - {name: openbao-client.nix, content: "{ }\n"}
             - {name: pki-trust.nix, content: "{ }\n"}
             - {name: app-settings.nix, content: "{ }\n"}
+            - {name: data-disk.nix, content: "{ }\n"}
           loop_control:
             label: "{{ item.name }}"
 

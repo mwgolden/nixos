@@ -117,12 +117,12 @@
     # common.nix imports them. The template trusts no SSH CA or TLS root,
     # has no OpenBao token and no application settings; each VM's deploy
     # writes its own (roles/nixos_base).
-    - name: Install empty SSH trust, OpenBao client, TLS trust and application settings
+    - name: Install empty SSH trust, OpenBao client, TLS trust, application settings and data disks
       ansible.builtin.copy:
         dest: "/mnt/etc/nixos/{{ item }}"
         content: "# Written by proxmox/scripts/install-nix.yaml; replaced by each VM's deploy.\n{ }\n"
         mode: "0644"
-      loop: [ssh-trust.nix, openbao-client.nix, pki-trust.nix, app-settings.nix]
+      loop: [ssh-trust.nix, openbao-client.nix, pki-trust.nix, app-settings.nix, data-disk.nix]
 
     # The template's release, which every clone keeps as its stateVersion
     # (docs/plans/completed/NIXOS-TEMPLATES.md, 3.4). common.nix imports it.

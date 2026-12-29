@@ -53,15 +53,11 @@
 {% endif %}
 {% if vm.data_disk %}
 
-  # Docker's images, containers and volumes live on the separate data disk
-  # (scsi1, serial "gitea_runner-data"), which roles/gitea_runner formats.
-  # nofail keeps the VM bootable over SSH if the disk is missing; Docker
-  # then refuses to start instead of filling the root disk.
-  fileSystems."/var/lib/docker" = {
-    device = "{{ data_disk_device }}";
-    fsType = "ext4";
-    options = [ "nofail" ];
-  };
+  # Docker's images, containers and volumes live on the data disk, which
+  # nixos_base formats and mounts at /var/lib/docker (data-disk.nix, from
+  # vm.data_disks; docs/plans/DATA-DISK.md). The mount has nofail: the VM
+  # boots without the disk, and Docker then refuses to start instead of
+  # filling the root disk.
   systemd.services.docker = {
     requires = [ "var-lib-docker.mount" ];
     after = [ "var-lib-docker.mount" ];

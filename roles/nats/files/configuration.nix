@@ -35,13 +35,9 @@ in
     serviceConfig.EnvironmentFile = "/etc/nats/nats.env";
   };
 
-  # JetStream's streams live on the separate data disk (scsi1, serial
-  # "nats-data"), which roles/nats formats.
-  # nofail keeps the VM bootable over SSH if the disk is missing; NATS then
-  # refuses to start instead of writing to the root disk.
-  fileSystems.${dataDir} = {
-    device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_nats-data";
-    fsType = "ext4";
-    options = [ "nofail" ];
-  };
+  # JetStream's streams live on the data disk, which nixos_base formats
+  # and mounts here (data-disk.nix, from vm.data_disks;
+  # docs/plans/DATA-DISK.md). The mount has nofail: the VM boots without
+  # the disk, and NATS then refuses to start instead of writing to the
+  # root disk.
 }

@@ -21,15 +21,11 @@
     settings.password_encryption = "scram-sha-256";
   };
 
-  # Database files live on the separate data disk (scsi1, serial
-  # "postgres-data"), which roles/postgres formats.
-  # nofail keeps the VM bootable over SSH if the disk is missing;
-  # PostgreSQL then refuses to start instead of writing to the root disk.
-  fileSystems."/var/lib/postgresql" = {
-    device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_postgres-data";
-    fsType = "ext4";
-    options = [ "nofail" ];
-  };
+  # Database files live on the data disk, which nixos_base formats and
+  # mounts here (data-disk.nix, from vm.data_disks;
+  # docs/plans/DATA-DISK.md). The mount has nofail: the VM boots without
+  # the disk, and PostgreSQL then refuses to start instead of writing to
+  # the root disk.
 
   systemd.services.postgresql = {
     requires = [ "var-lib-postgresql.mount" ];

@@ -44,7 +44,7 @@ Start from `roles/webserver` (smallest) or `roles/nats` (settings, secrets, a da
 
 Ask first:
 
-- Does it keep data? Then it needs a **data disk** (`DATA_DISK_TYPES`, mounted at `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<type>-data`, formatted by `nixos_base`).
+- Does it keep data? Then it needs a **data disk**: its path in `DATA_DISK_MOUNTS`, and the type in `DATA_DISK_TYPES` if it needs one. `nixos_base` formats and mounts it (`data-disk.nix`); the VM sees it as `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<type>-data`.
 - Does it need **secrets**? Then `secrets.yaml` and `env.example` with the same keys, read in `prepare.yml` with `host_secrets`, written root-only before the switch, never in the Nix store.
 - Does it serve a **web interface**? Then HTTPS from the network's PKI where it has one (see gitea's `gitea_serves_https`), and a `proxy:` route works for it.
 - Which **ports** does it listen on? Open them in the firewall, and list them in `tasks/ports.yml` (anything else listening fails `verify-network`).

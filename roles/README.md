@@ -12,7 +12,7 @@ Two kinds of role live here:
 | `host_deploy` | Deploys one host: runs the steps below, calling into its host type role |
 | `proxmox_vm` | Clones the template, or updates an existing VM, and adds its data disk and network cards, and sets its CPU type, cores and memory (restarting it only with `-e proxmox_vm_restart=true`). A new clone's net0 goes on its own bridge and its cloud-init address is set before its first start |
 | `proxmox_vm_remove` | Deletes a VM and its disks |
-| `nixos_base` | Finds the VM, checks it's the right one, installs `common.nix` and `network.nix`, formats the data disk, and switches to the new configuration |
+| `nixos_base` | Finds the VM, checks it's the right one, installs `common.nix`, `network.nix` and `data-disk.nix`, formats and mounts the data disks, and switches to the new configuration |
 | `isolated_bridge` | Creates and removes the Proxmox bridges of isolated networks |
 | `network_verify` | Checks the whole network after a deploy. See its [README](network_verify/README.md) |
 | `host_secrets` | Reads a host's secrets: `secrets/<network>/<host>.env`, or the network's OpenBao host when it has one, importing the file there first. See [secrets/README.md](../secrets/README.md#networks-with-an-openbao-host) |
@@ -97,7 +97,6 @@ Every `configure.yml` follows the same outline:
     name: nixos_base
   vars:
     nixos_base_hostname: "{{ vm.name }}"
-    nixos_base_data_disk_serial: <type>-data   # only with a data disk
 
 # Secrets and generated .nix files go here, before the switch.
 
@@ -188,7 +187,7 @@ A host may read another host's secrets on its own network, when its network file
 
 ### Data disk
 
-A type that keeps data on its own disk gets one when its host has `data_disk:`. The disk's serial is `<type>-data`, so on the VM it is `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<type>-data`. Pass that serial to `nixos_base` (above) to format it, mount it in `configuration.nix` with `options = [ "nofail" ]`, and make the service require the mount, so it fails rather than writing to the root disk.
+A type that keeps data on its own disk gets one when its host has `data_disk:`. Give the type its path in `DATA_DISK_MOUNTS` in `plugins/filter/network_config.py`, such as `/var/lib/<type>`, and add it to `DATA_DISK_TYPES` if it can't run without the disk. `nixos_base` formats the disk and mounts it there with `nofail`, in `/etc/nixos/data-disk.nix`; the role doesn't mount it. The role's service requires the mount unit (`var-lib-<type>.mount`, or `RequiresMountsFor`), so it fails rather than writing to the root disk. `vm.data_disk` is that disk (`slot`, `serial`, `size_gb`, `storage`, `mount`); the VM sees it as `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<type>-data` ([docs/plans/DATA-DISK.md](../docs/plans/DATA-DISK.md)).
 
 ### What the tasks can use
 

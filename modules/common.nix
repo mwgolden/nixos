@@ -23,7 +23,10 @@ in
   # state-version.nix holds system.stateVersion: the release the machine
   # was first installed with, written once by the template's install or the
   # first deploy (roles/nixos_base/tasks/state-version.yml) and never changed.
-  imports = [ ./ssh-trust.nix ./openbao-client.nix ./pki-trust.nix ./app-settings.nix ./state-version.nix ];
+  # data-disk.nix mounts the host's data disks ({ } without any;
+  # docs/plans/DATA-DISK.md).
+  imports = [ ./ssh-trust.nix ./openbao-client.nix ./pki-trust.nix ./app-settings.nix ./state-version.nix
+              ./data-disk.nix ];
 
   environment.systemPackages = with pkgs; [
               python3

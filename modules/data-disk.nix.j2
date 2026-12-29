@@ -1,0 +1,26 @@
+# /etc/nixos/data-disk.nix: the host's data disks (docs/plans/DATA-DISK.md),
+# written by roles/nixos_base from vm.data_disks and imported by common.nix.
+# { } for a host without data disks.
+#
+# Each disk is found by its serial and mounted with nofail, so the VM still
+# boots over SSH without it; the service that needs it requires its mount
+# unit and refuses to start instead of writing to the root disk. Disks
+# marked remove: true are left out. The mounts come from the
+# data_disk_mounts filter, which the deploy's check after the switch reads
+# too.
+{% set data_disk_mounts = (vm.data_disks | default([])) | data_disk_mounts if vm is defined else [] %}
+{% if data_disk_mounts | length == 0 %}
+{ }
+{% else %}
+{ ... }:
+{
+{% for m in data_disk_mounts %}
+  # {{ m.description }}
+  fileSystems."{{ m.mount }}" = {
+    device = "{{ m.device }}";
+    fsType = "{{ m.fs_type }}";
+    options = [ {% for option in m.options %}"{{ option }}" {% endfor %}];
+  };
+{% endfor %}
+}
+{% endif %}

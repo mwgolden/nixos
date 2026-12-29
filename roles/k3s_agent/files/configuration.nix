@@ -16,13 +16,9 @@
     ./source-firewall.nix
   ];
 
-  # containerd's images and local volumes live on the separate data disk
-  # (scsi1, serial "k3s_agent-data"), which nixos_base formats. nofail
-  # keeps the VM bootable over SSH if the disk is missing; k3s then refuses
-  # to start (RequiresMountsFor in k3s.nix).
-  fileSystems."/var/lib/rancher" = {
-    device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_k3s_agent-data";
-    fsType = "ext4";
-    options = [ "nofail" ];
-  };
+  # containerd's images and local volumes live on the data disk, which
+  # nixos_base formats and mounts here (data-disk.nix, from vm.data_disks;
+  # docs/plans/DATA-DISK.md). The mount has nofail: the VM boots without
+  # the disk, and k3s then refuses to start instead of writing to the root
+  # disk.
 }
