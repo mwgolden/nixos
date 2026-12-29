@@ -12,7 +12,7 @@ This plan makes five changes:
 
 ## Progress
 
-Not started.
+- D1.1 (2026-12-29): `data_disks:` and `mount` in the model and checks; `vm.data_disks`, with `vm.data_disk` as the first disk. Tests in `tests/test_data_disk.py`.
 
 ## 1. What exists
 

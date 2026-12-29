@@ -84,7 +84,7 @@ CORES_RANGE = (1, 64)
 MEMORY_MB_RANGE = (512, 262144)
 
 HOST_KEYS = {"name", "type", "vm_id", "ip", "wan_ip", "full_clone", "cpu", "cores", "memory_mb",
-             "data_disk", "settings", "expose", "proxy", "zone", "reach", "core", "aliases", "uses",
+             "data_disk", "data_disks", "settings", "expose", "proxy", "zone", "reach", "core", "aliases", "uses",
              "uses_ignore", "template", "skip_release_check"}
 ZONES = ("lan", "dmz")
 # A template's name, as site/templates.yaml allows (nixos_templates.NAME_RE).
@@ -182,6 +182,78 @@ _SCHEMAS = {}
 # Host types whose data lives on a second disk, which they must have.
 DATA_DISK_TYPES = ("postgres", "gitea", "garage", "nats", "openbao", "monitoring", "k3s_server", "k3s_agent",
                    "jupyter", "spark_worker", "rabbitmq", "kafka")
+
+# Where each type that keeps its data on a disk has its first disk
+# (docs/plans/DATA-DISK.md, 3.1): the default mount, and the path the
+# service uses, which a different mount is bind-mounted onto. The types of
+# DATA_DISK_TYPES, and gitea_runner, whose disk is optional.
+DATA_DISK_MOUNTS = {
+    "postgres": "/var/lib/postgresql", "gitea": "/var/lib/gitea", "garage": "/var/lib/garage",
+    "nats": "/var/lib/nats", "openbao": "/var/lib/openbao", "monitoring": "/var/lib/monitoring",
+    "k3s_server": "/var/lib/rancher", "k3s_agent": "/var/lib/rancher", "jupyter": "/var/lib/private",
+    "spark_worker": "/var/lib/spark", "rabbitmq": "/var/lib/rabbitmq", "kafka": "/var/lib/kafka",
+    "gitea_runner": "/var/lib/docker",
+}
+assert set(DATA_DISK_TYPES) <= set(DATA_DISK_MOUNTS)
+# The first disk's mount on any other type.
+GENERIC_DATA_DISK_MOUNT = "/data"
+# scsi1 to scsi8; serials <type>-data, <type>-data2 … <type>-data8, inside
+# Proxmox's 20-byte serial limit.
+DATA_DISKS_MAX = 8
+DATA_DISK_KEYS = {"size_gb", "storage", "mount", "remove"}
+_MOUNT_RE = re.compile(r"^(/[A-Za-z0-9._-]+)+$")
+# A data disk is never mounted in or under these.
+_MOUNT_SYSTEM_TREES = ("/nix", "/boot", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/proc", "/sys",
+                       "/dev", "/run", "/tmp")
+# Nor exactly on these, whose files a fresh disk would hide (and /home/<user>).
+_MOUNT_HIDING = ("/var", "/var/lib", "/root", "/home")
+
+
+def _path_within(path, top):
+    """path is top or under it."""
+    return path == top or path.startswith(top + "/")
+
+
+def data_disk_mount_problem(path, users=("admin",)):
+    """Why path can't be a data disk's mount, or "" (3.7). users are the
+    host's login users, whose /home/<user> a disk would hide."""
+    if not isinstance(path, str):
+        return "must be a path, like /data."
+    if path == "/":
+        return "can't be /."
+    if not _MOUNT_RE.match(path) or any(part in (".", "..") for part in path.split("/")):
+        return (f"'{path}' must be an absolute path made of letters, digits, '.', '_' and '-', like /data/projects: "
+                "no trailing /, no // and no . or .. parts.")
+    for tree in _MOUNT_SYSTEM_TREES:
+        if _path_within(path, tree):
+            return f"{path} is in {tree}, which belongs to the system."
+    if path in _MOUNT_HIDING + tuple(f"/home/{user}" for user in users):
+        return f"a disk mounted at {path} would hide the files already there; give it a folder of its own, like /data."
+    return ""
+
+
+def host_data_disk_entries(host):
+    """A host entry's data disks as a list: data_disks:, or data_disk: as a
+    list of one, or []."""
+    if "data_disks" in host:
+        return list(host.get("data_disks") or [])
+    return [host["data_disk"]] if host.get("data_disk") else []
+
+
+def resolve_data_disks(host):
+    """vm.data_disks (3.2): each disk with its slot, serial, size, storage,
+    mount, service_path (the type's path, on the first disk of a type in
+    DATA_DISK_MOUNTS, else "") and remove. Of a host that passed the checks."""
+    kind = host["type"]
+    service = DATA_DISK_MOUNTS.get(kind, "")
+    result = []
+    for i, disk in enumerate(host_data_disk_entries(host)):
+        n = i + 1
+        mount = disk.get("mount") or ((service or GENERIC_DATA_DISK_MOUNT) if i == 0 else "")
+        result.append({"slot": f"scsi{n}", "serial": f"{kind}-data" if n == 1 else f"{kind}-data{n}",
+                       "size_gb": int(disk["size_gb"]), "storage": disk["storage"], "mount": mount,
+                       "service_path": service if i == 0 else "", "remove": disk.get("remove") is True})
+    return result
 
 
 def settings_schema(kind):
@@ -810,6 +882,86 @@ class _Checker:
     def warn(self, where, message):
         self.warnings.append(f"{where}: {message}")
 
+    def check_data_disks(self, where, host, kind):
+        """data_disk: or data_disks: (docs/plans/DATA-DISK.md, 3.7)."""
+        if "data_disk" in host and "data_disks" in host:
+            self.error(where, "has both data_disk and data_disks; use data_disk for one disk, "
+                              "or data_disks for a list.")
+            return
+        if "data_disks" in host:
+            disks = host["data_disks"]
+            if not isinstance(disks, list) or not 1 <= len(disks) <= DATA_DISKS_MAX:
+                self.error(where, f"data_disks must be a list of 1 to {DATA_DISKS_MAX} disks, "
+                                  "each {size_gb, storage, mount}.")
+                return
+            labels = [f"data_disks[{i}]" for i in range(len(disks))]
+        elif host.get("data_disk") is not None:
+            disks, labels = [host["data_disk"]], ["data_disk"]
+        else:
+            disks, labels = [], []
+        if not disks:
+            if kind in DATA_DISK_TYPES:
+                self.error(where, f"a {kind} host needs a data_disk with size_gb and storage.")
+            return
+
+        service = DATA_DISK_MOUNTS.get(kind, "")
+        users = ["admin"]
+        if kind == "workstation":
+            settings = host.get("settings")
+            user = settings.get("user", "dev") if isinstance(settings, dict) else "dev"
+            if isinstance(user, str):
+                users.append(user)
+        mounted = []  # (what, path) of the disks that stay, and the service's bind
+        for i, (disk, label) in enumerate(zip(disks, labels)):
+            if not isinstance(disk, dict):
+                self.error(where, f"{label} must be a mapping of size_gb, storage and mount.")
+                continue
+            unknown = sorted(set(disk) - DATA_DISK_KEYS, key=str)
+            if unknown:
+                self.error(where, f"{label} has keys it doesn't use: {', '.join(map(str, unknown))}. "
+                                  f"It takes {', '.join(sorted(DATA_DISK_KEYS))}.")
+            size = _int(disk.get("size_gb"))
+            if size is None or size < 1:
+                self.error(where, f"{label}.size_gb must be a whole number of GB, at least 1.")
+            if not isinstance(disk.get("storage"), str):
+                self.error(where, f"{label}.storage must name a Proxmox storage, like local-lvm.")
+            if "remove" in disk and disk["remove"] is not True:
+                self.error(where, f"{label}.remove must be true, or left out.")
+            removing = disk.get("remove") is True
+            if removing and i == 0 and service:
+                self.error(where, f"{label} is where a {kind} host keeps its data ({service}): it can grow but "
+                                  "can't be removed. Only destroying the host deletes it.")
+            mount = disk.get("mount")
+            if mount is None:
+                if i > 0 and not removing:
+                    self.error(where, f"{label} needs a mount: only the first disk has a default.")
+                elif i == 0 and not service and not removing:
+                    self.warn(where, f"{label} is mounted at {GENERIC_DATA_DISK_MOUNT}; nothing on a {kind} "
+                                     "uses it unless you put it there.")
+                mount = (service or GENERIC_DATA_DISK_MOUNT) if i == 0 else None
+            else:
+                problem = data_disk_mount_problem(mount, users)
+                if problem:
+                    self.error(where, f"{label}.mount {problem}")
+                    mount = None
+                elif i == 0 and service and mount != service and (_path_within(mount, service)
+                                                                   or _path_within(service, mount)):
+                    self.error(where, f"{label}.mount {mount} and {service}, where a {kind} keeps its data, "
+                                      "are inside one another, so the disk would be bind-mounted into itself.")
+                    mount = None
+            if mount and not removing:
+                mounted.append((f"{label} ({mount})", mount))
+                if i == 0 and service and mount != service:
+                    mounted.append((f"the {kind}'s data folder ({service})", service))
+        for a in range(len(mounted)):
+            for b in range(a + 1, len(mounted)):
+                (what_a, path_a), (what_b, path_b) = mounted[a], mounted[b]
+                if path_a == path_b:
+                    self.error(where, f"{what_a} and {what_b} are mounted at the same path.")
+                elif _path_within(path_a, path_b) or _path_within(path_b, path_a):
+                    self.error(where, f"{what_a} and {what_b} are inside one another; data disks "
+                                      "can't be mounted inside each other.")
+
     def check_template_name(self, where, key, value):
         """template: on a network or a host names a declared template."""
         if not isinstance(value, str) or not TEMPLATE_NAME_RE.match(value):
@@ -1095,7 +1247,7 @@ class _Checker:
         if kind == TRANSIT_GATEWAY:
             # Its ip is its management address on the upstream network.
             zone_net = self.networks.get(net.get("upstream"))
-            for key in ("zone", "reach", "uses", "expose", "proxy", "data_disk", "aliases", "core"):
+            for key in ("zone", "reach", "uses", "expose", "proxy", "data_disk", "data_disks", "aliases", "core"):
                 if key in host:
                     self.error(where, f"{key} isn't used on a {TRANSIT_GATEWAY}.")
             if "zone" in host:
@@ -1183,15 +1335,8 @@ class _Checker:
                     self.error(where, f"{key} must be a whole number from {low} to {high}, "
                                       f"without quotes, such as {key}: {example}; not {value!r}.")
 
-        disk = host.get("data_disk")
-        if disk is not None:
-            size = _int(disk.get("size_gb")) if isinstance(disk, dict) else None
-            if size is None or size < 1:
-                self.error(where, "data_disk.size_gb must be a whole number of GB, at least 1.")
-            if not isinstance(disk, dict) or not isinstance(disk.get("storage"), str):
-                self.error(where, "data_disk.storage must name a Proxmox storage, like local-lvm.")
-        elif kind in DATA_DISK_TYPES:
-            self.error(where, f"a {kind} host needs a data_disk with size_gb and storage.")
+        if kind != TRANSIT_GATEWAY:
+            self.check_data_disks(where, host, kind)
 
         if not isinstance(host.get("settings", {}), dict):
             self.error(where, "settings must be a mapping.")
@@ -4111,7 +4256,7 @@ def network_config_inventory(network_configs):
             attach_net = networks[net["upstream"]] if is_router or is_tgw else net
             # Where net0 sits: the bridge's settings, for the host's zone.
             segment = net["dmz"] if zone == "dmz" else attach_net
-            disk = h.get("data_disk")
+            disks = resolve_data_disks(h)
             hosts[host_id(name, h["name"])] = {
                 "id": host_id(name, h["name"]),
                 "name": h["name"],
@@ -4127,11 +4272,11 @@ def network_config_inventory(network_configs):
                 "cores": int(h.get("cores", 0)),
                 "memory_mb": int(h.get("memory_mb", 0)),
                 "settings": h.get("settings") or {},
-                # The serial is per type: each type's configuration.nix
-                # mounts /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<type>-data.
-                "data_disk": ({"serial": f"{h['type']}-data",
-                               "size_gb": int(disk["size_gb"]),
-                               "storage": disk["storage"]} if disk else {}),
+                # Each disk with its slot, serial and mount (resolve_data_disks).
+                # data_disk is the first, the service's disk: {} when there's
+                # none, or it is being removed.
+                "data_disks": disks,
+                "data_disk": disks[0] if disks and not disks[0]["remove"] else {},
                 "network": net,
                 "zone": zone,
                 "attach": {
