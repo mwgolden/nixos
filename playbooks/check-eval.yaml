@@ -100,6 +100,12 @@
         file: "{{ eval_code }}/roles/{{ vm.type }}/defaults/main.yml"
       when: (eval_code ~ '/roles/' ~ vm.type ~ '/defaults/main.yml') is file
 
+    # As roles/workstation passes it to nixos_base (above the defaults
+    # include_vars loaded).
+    - name: Note who owns the data disks no service uses
+      ansible.builtin.set_fact:
+        nixos_base_data_disk_owner: "{{ workstation_user if vm.type == 'workstation' else '' }}"
+
     - name: Load the stand-ins for what a deploy learns
       ansible.builtin.include_vars:
         file: "{{ eval_code }}/scripts/check-eval/facts.yml"

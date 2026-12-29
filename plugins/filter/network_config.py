@@ -245,32 +245,36 @@ def data_disk_device(disk):
     return f"/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_{disk['serial']}"
 
 
-def data_disk_mounts(disks):
+def data_disk_mounts(disks, owner=""):
     """The mounts data-disk.nix sets for vm.data_disks, in order, and that
-    the deploy checks after its switch (docs/plans/DATA-DISK.md, 3.4): each
-    {mount, device, fs_type, options, source, description}. source is what
-    findmnt shows as the mount's source. Disks marked remove are left out.
+    the deploy checks after its switch (docs/plans/DATA-DISK.md, 3.4, 3.5):
+    each {slot, mount, device, fs_type, options, source, owner,
+    description}. source is what findmnt shows as the mount's source.
+    Disks marked remove are left out.
 
     Each disk is mounted at its mount with nofail. A service's disk mounted
     elsewhere is also bind-mounted onto the service's path (3.4), with
     x-systemd.requires-mounts-for so the bind fails when the disk is
     missing, instead of covering an empty folder on the root disk. The disk
-    root is bound, so findmnt shows the disk as the bind's source too."""
+    root is bound, so findmnt shows the disk as the bind's source too.
+
+    owner (a workstation's user) is given the mount point of every disk no
+    service uses (3.5); "" leaves it to root."""
     mounts = []
     for disk in disks or []:
         if disk.get("remove"):
             continue
-        if not disk["service_path"]:
-            continue  # disks no service uses: D1.5
         device = data_disk_device(disk)
         what = f"{disk['slot']} ({disk['serial']})"
-        mounts.append({"mount": disk["mount"], "device": device, "fs_type": "ext4", "options": ["nofail"],
-                       "source": device, "description": f"{what} at {disk['mount']}"})
-        if disk["service_path"] and disk["mount"] != disk["service_path"]:
-            mounts.append({"mount": disk["service_path"], "device": disk["mount"], "fs_type": "none",
+        service = disk["service_path"]
+        mounts.append({"slot": disk["slot"], "mount": disk["mount"], "device": device, "fs_type": "ext4",
+                       "options": ["nofail"], "source": device, "owner": "" if service else owner,
+                       "description": f"{what} at {disk['mount']}"})
+        if service and disk["mount"] != service:
+            mounts.append({"slot": disk["slot"], "mount": service, "device": disk["mount"], "fs_type": "none",
                            "options": ["bind", "nofail", f"x-systemd.requires-mounts-for={disk['mount']}"],
-                           "source": device,
-                           "description": f"{what} bound from {disk['mount']} onto {disk['service_path']}"})
+                           "source": device, "owner": "",
+                           "description": f"{what} bound from {disk['mount']} onto {service}"})
     return mounts
 
 

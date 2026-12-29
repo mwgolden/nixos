@@ -436,11 +436,46 @@ class DataDiskNix(unittest.TestCase):
         mounts = nc.data_disk_mounts(disks("postgres", {**DISK, "mount": "/var/lib/postgresql"}))
         self.assertEqual([m["mount"] for m in mounts], ["/var/lib/postgresql"])
 
-    def test_eval_has_a_custom_mount(self):
+    def test_eval_has_custom_and_extra_mounts(self):
         import yaml
         hosts = yaml.safe_load((ROOT / "scripts" / "check-eval" / "eval.yaml").read_text())["hosts"]
         pg = next(h for h in hosts if h["type"] == "postgres")
-        self.assertEqual(pg["data_disk"]["mount"], "/srv/pg")
+        self.assertEqual([d["mount"] for d in pg["data_disks"]], ["/srv/pg", "/srv/backups"])
+        ws = next(h for h in hosts if h["type"] == "workstation")
+        self.assertEqual(len(ws["data_disks"]), 2)
+
+    def test_disks_no_service_uses(self):
+        text = render_data_disk_nix(vm=self.vm("workstation", DISK, {**DISK, "mount": "/archive"}))
+        for serial, path in (("workstation-data", "/data"), ("workstation-data2", "/archive")):
+            self.assertIn(f'''  fileSystems."{path}" = {{
+    device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_{serial}";
+    fsType = "ext4";
+    options = [ "nofail" ];
+  }};''', text)
+        self.assertNotIn("data-disk-owner", text)
+
+    def test_later_disk_of_a_service_type(self):
+        mounts = nc.data_disk_mounts(disks("postgres", DISK, {**DISK, "mount": "/srv/backups"}), "dev")
+        self.assertEqual([(m["mount"], m["owner"]) for m in mounts],
+                         [("/var/lib/postgresql", ""), ("/srv/backups", "dev")])
+
+    def test_workstation_owner(self):
+        text = render_data_disk_nix(vm=self.vm("workstation", DISK, {**DISK, "mount": "/archive"}),
+                                    nixos_base_data_disk_owner="dev")
+        self.assertIn('''  systemd.services."data-disk-owner-scsi2" = {
+    description = "Give dev the data disk at /archive";
+    wantedBy = [ "multi-user.target" ];
+    unitConfig.RequiresMountsFor = [ "/archive" ];''', text)
+        self.assertIn("      chown dev:users /archive\n", text)
+        self.assertIn('systemd.services."data-disk-owner-scsi1"', text)
+
+    def test_service_disk_never_given_an_owner(self):
+        text = render_data_disk_nix(vm=self.vm("gitea_runner", DISK), nixos_base_data_disk_owner="dev")
+        self.assertNotIn("data-disk-owner", text)
+
+    def test_workstation_passes_its_user(self):
+        text = (ROOT / "roles" / "workstation" / "tasks" / "configure.yml").read_text()
+        self.assertIn('nixos_base_data_disk_owner: "{{ workstation_user }}"', text)
 
     def test_removed_disk_left_out(self):
         mounts = nc.data_disk_mounts(disks("workstation", {**DISK, "remove": True}))
@@ -448,7 +483,7 @@ class DataDiskNix(unittest.TestCase):
 
     def test_mounts_for_the_check(self):
         self.assertEqual(nc.data_disk_mounts(disks("postgres", DISK)), [{
-            "mount": "/var/lib/postgresql", "device": "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_postgres-data",
+            "slot": "scsi1", "owner": "", "mount": "/var/lib/postgresql", "device": "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_postgres-data",
             "fs_type": "ext4", "options": ["nofail"],
             "source": "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_postgres-data",
             "description": "scsi1 (postgres-data) at /var/lib/postgresql"}])

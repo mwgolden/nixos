@@ -1,6 +1,10 @@
 # Host name written to /etc/nixos/network.nix. Required for main.yml.
 nixos_base_hostname: ""
 
+# The user who owns the mount points of the data disks no service uses (a
+# workstation's user), or "" for root (docs/plans/DATA-DISK.md, 3.5).
+nixos_base_data_disk_owner: ""
+
 # A URL on the VM that answers 200 when its service is healthy, given by
 # roles whose type takes application settings. After a deploy that changed
 # them, a failing check rolls the VM back (tasks/switch.yml). '' for none.

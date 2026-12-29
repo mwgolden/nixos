@@ -156,6 +156,22 @@ The hash is written to `/etc/workstation/password.hash` on the VM, readable only
 
 Accounts come only from the configuration (`users.mutableUsers = false`), so a change to the password, keys or `sudo` takes effect on the next deploy. It also means the user can't change their own password with `passwd`: change the hash and redeploy.
 
+## Data disks
+
+A workstation can have data disks, for projects or anything too big for the system disk. Each one is mounted where its `mount` says; the first defaults to `/data`, and later ones must name a path. The user owns each mount point, so they can write there without `sudo`; the files on it are left as they are.
+
+```yaml
+  - name: ws
+    type: workstation
+    vm_id: 120
+    ip: 10.1.0.20
+    data_disks:
+      - {size_gb: 200, storage: local-lvm}                  # /data
+      - {size_gb: 1000, storage: bulk, mount: /archive}
+```
+
+A disk can't be mounted at `/home` or the user's home folder, which would hide what is already there. See [networks/README.md](../../networks/README.md) for the rules every data disk follows.
+
 ## Deploying
 
 ```bash
