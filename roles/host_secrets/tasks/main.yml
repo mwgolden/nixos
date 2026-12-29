@@ -90,8 +90,11 @@
   vars:
     # The network's deploy token once the openbao host has made it,
     # otherwise the root token (docs/plans/completed/NETWORK-SECURITY.md, 4.4).
+    host_secrets_deploy_token: >-
+      {{ (lookup('ansible.builtin.file', host_secrets_deploy_token_file, errors='ignore') | default('', true) | trim)
+         if host_secrets_use_store else '' }}
     host_secrets_token: >-
-      {{ ((lookup('ansible.builtin.file', host_secrets_deploy_token_file, errors='ignore') | default('', true) | trim)
+      {{ (host_secrets_deploy_token
           or (lookup('ansible.builtin.file', host_secrets_init_file) | from_json).root_token | default(''))
          if host_secrets_use_store else '' }}
     host_secrets_via: "{{ host_secrets_store.via_router | default('') or 'localhost' }}"
@@ -170,10 +173,43 @@
         fail_msg: >-
           The token in {{ host_secrets_store.deploy_token_file }} (or, without
           it, the root token in {{ host_secrets_store.init_file }}) was refused
-          by OpenBao on {{ host_secrets_store.name }}. Deploy it again, which
-          makes a new deploy token: {{ host_secrets_deploy_openbao }}. If the
-          root token was revoked, make a new one first (bao operator generate-root).
+          by OpenBao on {{ host_secrets_store.name }}: expired (it lasts 768h
+          from its last renewal) or revoked. Deploy it again, which makes a
+          new deploy token: {{ host_secrets_deploy_openbao }}. If the root
+          token was revoked, make a new one first (bao operator generate-root).
         quiet: true
+
+    # The deploy token is periodic (roles/openbao, tokens.yml): renewing it
+    # on every use keeps it alive while the network is deployed, without
+    # waiting for a deploy of the openbao host. The default policy allows
+    # renew-self. The root token never expires, so it isn't renewed. A
+    # failure here doesn't stop the deploy: the token worked a moment ago.
+    - name: Renew the deploy token
+      ansible.builtin.uri:
+        url: "{{ host_secrets_store.url }}/v1/auth/token/renew-self"
+        method: POST
+        ca_path: "{{ host_secrets_ca or omit }}"
+        headers:
+          X-Vault-Token: "{{ host_secrets_deploy_token }}"
+        body_format: json
+        body: {}
+      register: host_secrets_renewed
+      failed_when: false
+      changed_when: false
+      delegate_to: "{{ host_secrets_via }}"
+      when: host_secrets_deploy_token | length > 0 and host_secrets_mount.status == 200
+      no_log: true
+
+    - name: Say the deploy token couldn't be renewed
+      ansible.builtin.debug:
+        msg: >-
+          The deploy token in {{ host_secrets_store.deploy_token_file }} works
+          but couldn't be renewed ({{ 'no answer' if host_secrets_renewed.status | default(-1) == -1
+          else 'HTTP ' ~ host_secrets_renewed.status }}). It still expires 768h
+          after its last renewal; the daily renewal on the UI machine
+          (playbooks/openbao-renew-tokens.yaml) or a deploy of
+          {{ host_secrets_store.name }} renews it.
+      when: host_secrets_renewed is not skipped and host_secrets_renewed.status | default(-1) != 200
 
     - name: Require the network's mount
       ansible.builtin.assert:

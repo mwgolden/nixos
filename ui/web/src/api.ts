@@ -814,6 +814,8 @@ export interface AccountsState {
 }
 
 export interface OpenBaoHost { id: string; url: string; state: string; version: string | null; error: string | null }
+// A token the daily renewal (playbooks/openbao-renew-tokens.yaml) warns about.
+export interface OpenBaoTokenWarning { openbao: string; name: string; file: string; message: string }
 
 // Hosts' secrets (ui/server/secrets.py). The listing never holds values.
 export interface SecretsHost {
@@ -913,7 +915,7 @@ export const api = {
     call<RemoteResult>("/api/remote", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...change, code }),
     }),
-  openbao: (refresh = false) => call<{ hosts: OpenBaoHost[] }>(`/api/openbao${refresh ? "?refresh=true" : ""}`),
+  openbao: (refresh = false) => call<{ hosts: OpenBaoHost[]; tokens?: OpenBaoTokenWarning[] }>(`/api/openbao${refresh ? "?refresh=true" : ""}`),
   login: (name: string, password: string, code: string) =>
     call<Session>("/api/login", {
       method: "POST",

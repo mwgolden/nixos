@@ -288,6 +288,51 @@ in
     };
   };
 
+  # The OpenBao tokens' daily renewal (playbooks/openbao-renew-tokens.yaml):
+  # each token in secrets/ that an openbao host made (admin, deploy and
+  # read-only) renews itself, through the network's router when OpenBao
+  # is behind one, so a network left alone for 32 days doesn't find them
+  # expired. It writes ui-state/openbao-tokens.json, from which the
+  # header warns. It never deploys. Run it now with
+  # systemctl start nixlab-openbao-tokens; journalctl -u nixlab-openbao-tokens.
+  systemd.services.nixlab-openbao-tokens = {
+    description = "Renew the OpenBao tokens nixlab holds";
+    wants = [ "network-online.target" ];
+    after = [ "network-online.target" ];
+    # Skipped, not failed, until the install step brings code that has it.
+    unitConfig.ConditionPathExists = runsFrom ++ [ "${home}/nixos/playbooks/openbao-renew-tokens.yaml" ];
+{% if ui_host_state_on_data_disk | default(false) %}
+    unitConfig.RequiresMountsFor = [ home ];
+{% endif %}
+    # As nixlab-ui playbook runs one: ssh to the routers, the machine's Nix.
+    path = playbookPath;
+    environment = {
+      HOME = home;
+      NIXLAB_NETWORKS_DIR = "${home}/networks";
+      NIXLAB_NATIVE_NIX = "1";
+      ANSIBLE_NOCOLOR = "1";
+      LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib pkgs.zlib ];
+    };
+    serviceConfig = {
+      Type = "oneshot";
+      User = "nixlab";
+      Group = "nixlab";
+      WorkingDirectory = "${home}/nixos";
+      # proxmox/.env names the deployment key the routers are reached with.
+      ExecStart = "${pkgs.bash}/bin/bash -c 'set -a; [ ! -f proxmox/.env ] || . proxmox/.env; set +a; exec ../venv/bin/ansible-playbook playbooks/openbao-renew-tokens.yaml'";
+      UMask = "0077";
+    };
+  };
+  systemd.timers.nixlab-openbao-tokens = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "10min";
+      OnCalendar = "daily";
+      Persistent = true;
+      RandomizedDelaySec = "1h";
+    };
+  };
+
   # SSH from anywhere it can be reached (services.openssh opens it); HTTPS
   # only from {{ ui_host_allow | join(', ') }}.
   networking.nftables.enable = true;

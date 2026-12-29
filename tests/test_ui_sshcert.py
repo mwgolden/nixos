@@ -8,6 +8,7 @@ network has an OpenBao with ssh_user_ca.
 """
 
 import base64
+import json
 import pathlib
 import shutil
 import struct
@@ -254,6 +255,29 @@ class TestOpenBaoHealth(SshCertTestCase):
         url, verify = fake.calls[0]
         self.assertIn("/v1/sys/health", url)
         self.assertEqual(verify, str(self.repo / "secrets" / "home" / "openbao-tls.crt"))
+
+    def test_token_warnings_from_the_renewal(self):
+        # The daily renewal's record (playbooks/openbao-renew-tokens.yaml):
+        # warnings for every OpenBao, behind a router or not.
+        import datetime
+        now = datetime.datetime.now(datetime.timezone.utc)
+        iso = lambda days: (now + datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+        record = {"checked": iso(0), "tokens": [
+            {"openbao": "home.openbao", "name": "nixlab-admin", "file": "secrets/home/openbao-admin-token",
+             "state": "renewed", "renewed": iso(0), "expires": iso(32), "error": None},
+            {"openbao": "agent-developer.openbao", "name": "deploy-agent-developer",
+             "file": "secrets/agent-developer/openbao-deploy-token", "state": "refused",
+             "renewed": None, "expires": None, "error": "refused: expired or revoked"}]}
+        (self.repo / "ui-state").mkdir(exist_ok=True)
+        (self.repo / "ui-state" / "openbao-tokens.json").write_text(json.dumps(record))
+        self.addCleanup((self.repo / "ui-state" / "openbao-tokens.json").unlink)
+        result, _ = self.health(200)
+        self.assertEqual([t["name"] for t in result["tokens"]], ["deploy-agent-developer"])
+        self.assertIn("Deploy agent-developer.openbao", result["tokens"][0]["message"])
+
+    def test_no_record_no_token_warnings(self):
+        result, _ = self.health(200)
+        self.assertEqual(result["tokens"], [])
 
     def test_isolated_ones_arent_checked(self):
         result, fake = self.health(200)

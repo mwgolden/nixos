@@ -1,0 +1,85 @@
+# One openbao host's tokens, for playbooks/openbao-renew-tokens.yaml. Runs
+# on localhost, with renew_bao (the host's inventory entry), nixlab and
+# renew_root; adds what each renewal answered to renew_results. The same
+# tokens as its deploy makes (roles/openbao, admin-token.yml and
+# tokens.yml), less the UI's own, which ui/server/tlscert.py renews. Only
+# those whose file is here are asked about; an openbao host never deployed
+# (no init file) is left out.
+
+- name: Note {{ renew_bao.id }}'s tokens
+  ansible.builtin.set_fact:
+    renew_endpoint: "{{ nixlab | openbao_endpoint(renew_bao.id) }}"
+    renew_candidates: >-
+      {{ ([renew_bao.network.name | openbao_admin_token(renew_bao.name)]
+          + (([renew_bao.network.name | openbao_deploy_token(renew_bao.name)]
+              + (nixlab | openbao_read_tokens(renew_bao.network.name)))
+             if (nixlab | network_secrets_store(renew_bao.network.name)).host_id | default('') == renew_bao.id
+             else [])) }}
+
+- name: Look for {{ renew_bao.id }}'s init file
+  ansible.builtin.stat:
+    path: "{{ renew_root }}/{{ renew_endpoint.init_file }}"
+  register: renew_init
+
+- name: Look for {{ renew_bao.id }}'s token files
+  ansible.builtin.stat:
+    path: "{{ renew_root }}/{{ item.file }}"
+  loop: "{{ renew_candidates }}"
+  loop_control:
+    label: "{{ item.file }}"
+  register: renew_files
+  when: renew_init.stat.exists
+
+- name: Renew {{ renew_bao.id }}'s tokens
+  when: renew_init.stat.exists and renew_here | length > 0
+  vars:
+    renew_here: >-
+      {{ (renew_files.results | default([])) | selectattr('stat', 'defined')
+         | selectattr('stat.exists') | map(attribute='item') | list }}
+    renew_via: "{{ renew_endpoint.via_router or 'localhost' }}"
+    # As roles/host_secrets: the certificate where the requests are made.
+    renew_ca: >-
+      {{ '' if not renew_endpoint.ca_file
+         else ('/tmp/nixlab-' ~ renew_bao.id ~ '-tls.crt') if renew_endpoint.via_router
+         else (renew_root ~ '/' ~ renew_endpoint.ca_file) }}
+  block:
+    - name: Copy {{ renew_bao.id }}'s certificate to the router
+      ansible.builtin.copy:
+        src: "{{ renew_root }}/{{ renew_endpoint.ca_file }}"
+        dest: "{{ renew_ca }}"
+        mode: "0644"
+      delegate_to: "{{ renew_via }}"
+      ignore_unreachable: true
+      failed_when: false
+      when: renew_endpoint.ca_file | length > 0 and renew_endpoint.via_router | length > 0
+
+    # renew-self resets a periodic token's TTL to its period. The default
+    # policy, which each of these tokens has, allows it.
+    - name: Renew {{ renew_bao.id }}'s tokens with themselves
+      ansible.builtin.uri:
+        url: "{{ renew_endpoint.url }}/v1/auth/token/renew-self"
+        method: POST
+        ca_path: "{{ renew_ca or omit }}"
+        headers:
+          X-Vault-Token: "{{ lookup('ansible.builtin.file', renew_root ~ '/' ~ item.file) | trim }}"
+        body_format: json
+        body: {}
+        status_code: [200, 400, 403, 503]
+        timeout: 15
+      loop: "{{ renew_here }}"
+      loop_control:
+        label: "{{ item.file }}"
+      register: renew_answers
+      delegate_to: "{{ renew_via }}"
+      ignore_unreachable: true
+      failed_when: false
+      changed_when: false
+      no_log: true
+
+    # Only the status and TTL: the answers also hold the tokens.
+    - name: Note what {{ renew_bao.id }} answered
+      ansible.builtin.set_fact:
+        renew_results: >-
+          {{ renew_results + (renew_answers
+             | openbao_token_answers(renew_bao.id, renew_bao.network.name, renew_here)) }}
+      no_log: true
