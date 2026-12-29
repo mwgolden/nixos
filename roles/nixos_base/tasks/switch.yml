@@ -65,6 +65,25 @@
     quiet: true
   when: nixos_base_switch_result | length > 0
 
+# A data disk's mount that moves (-e nixos_base_data_disk_move=true; see
+# roles/proxmox_vm): the new system is set for the next boot and the VM
+# restarts onto it, so nothing is unmounted under a running service
+# (docs/plans/DATA-DISK.md, 3.6).
+- name: Note whether a data disk's mount moves
+  ansible.builtin.set_fact:
+    nixos_base_data_disk_moving: "{{ (proxmox_vm_data_disk_changes | default([])) | length > 0 }}"
+
+- name: Require a data disk move to keep {{ vm.name }}'s address and template
+  ansible.builtin.assert:
+    that:
+      - connect.ip == final.ip
+      - nixos_base_switch_result | length == 0
+    fail_msg: >-
+      {{ vm.name }}'s data disk mounts move in the same run as a change of address or a
+      template move. Do them in separate runs. Nothing was switched.
+    quiet: true
+  when: nixos_base_data_disk_moving | bool
+
 # Building first downloads everything and shows any errors here, so the
 # switch below is quick and unlikely to fail.
 - name: Build NixOS configuration
@@ -133,16 +152,24 @@
 # judge: it rolls back, as for a service that starts and then fails.
 - name: Switch to NixOS configuration
   ansible.builtin.command:
-    argv: "{{ ['nixos-rebuild', 'switch'] + nixos_base_nixpkgs_args }}"
+    argv: "{{ ['nixos-rebuild', 'boot' if nixos_base_data_disk_moving | bool else 'switch'] + nixos_base_nixpkgs_args }}"
   register: nixos_base_switch
   failed_when: nixos_base_switch.rc != 0 and not nixos_base_switch_judged_by_health | bool
   vars:
     nixos_base_switch_judged_by_health: >-
       {{ not ansible_check_mode and nixos_base_app_settings_health | length > 0
-         and (nixos_base_app_settings_change | default({})).changed | default(false) }}
+         and (nixos_base_app_settings_change | default({})).changed | default(false)
+         and not nixos_base_data_disk_moving | bool }}
   when:
     - connect.ip == final.ip
     - nixos_base_switch_result | length == 0
+
+- name: Restart {{ vm.name }} onto its new data disk mounts
+  ansible.builtin.reboot:
+    reboot_timeout: 600
+  when:
+    - nixos_base_data_disk_moving | bool
+    - not ansible_check_mode
 
 - name: Switch to the system the move built
   when: nixos_base_switch_result | length > 0
@@ -363,7 +390,11 @@
     proxmox_vm_api_config:
       description: "{{ notes_new }}"
     notes_old: "{{ proxmox_vm_config.description | default('') }}"
-    notes_new: "{{ notes_old | record_address(final.ip, final.bridge, vm.dns_name) }}"
+    # And where each data disk is mounted, once the check above passed
+    # (docs/plans/DATA-DISK.md, 3.6).
+    notes_new: >-
+      {{ notes_old | record_address(final.ip, final.bridge, vm.dns_name)
+         | record_data_disks(vm.data_disks | default([])) }}
   when: notes_new != notes_old
 
 # What it runs now: the nixpkgs: line in the notes and the tpl- tag

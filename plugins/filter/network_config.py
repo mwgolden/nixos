@@ -4749,6 +4749,43 @@ def recorded_move(description):
     return dict(zip(("from", "to", "date", "snapshot"), match.groups()))
 
 
+# Where each data disk was mounted, as a deploy records it after its check
+# (docs/plans/DATA-DISK.md, 3.6): "scsi1=/var/lib/postgresql scsi2=/srv/b".
+DATA_DISKS_RE = re.compile(r"^nixlab-data-disks: ?(.*)$", re.M)
+
+
+def record_data_disks(description, disks):
+    """The VM's notes with its nixlab-data-disks: line set to where each
+    disk of vm.data_disks not marked remove is mounted, or the line taken
+    out when there are none. Other lines are kept."""
+    mounts = " ".join(f"{d['slot']}={d['mount']}" for d in disks or [] if not d.get("remove"))
+    return _set_line(description or "", DATA_DISKS_RE, f"nixlab-data-disks: {mounts}" if mounts else "")
+
+
+def recorded_data_disk_mounts(description, config, disks):
+    """Where the VM's data disks were mounted: {slot: mount}, from its notes.
+    A VM deployed before the record has only the one disk a type mounted
+    at its path: when the record is missing and scsi1 holds the first disk
+    of disks, that is its service_path. A disk on a type that used none
+    was never mounted, so it isn't in the result."""
+    match = DATA_DISKS_RE.search(description or "")
+    if match:
+        return dict(item.split("=", 1) for item in match.group(1).split() if "=" in item)
+    first = next((d for d in disks or [] if d["slot"] == "scsi1"), None)
+    if first and first.get("service_path") and _proxmox_disk_serial((config or {}).get("scsi1")) == first["serial"]:
+        return {"scsi1": first["service_path"]}
+    return {}
+
+
+def data_disk_mount_changes(recorded, disks):
+    """The disks of vm.data_disks whose recorded mount ({slot: mount}) isn't
+    the one they now have: [{slot, serial, old, new}]. A new disk, or one
+    marked remove, isn't a change. A reordered list looks the same as
+    mounts that changed (3.6)."""
+    return [{"slot": d["slot"], "serial": d["serial"], "old": recorded[d["slot"]], "new": d["mount"]}
+            for d in disks or [] if not d.get("remove") and d["slot"] in recorded and recorded[d["slot"]] != d["mount"]]
+
+
 def record_address(description, ip, bridge, dns_name=""):
     """The VM's notes with its recorded address set to ip on bridge, and its
     DNS name set to dns_name (or removed, when dns_name is empty).
@@ -6785,6 +6822,9 @@ class FilterModule:
             "proxmox_has_cloudinit": proxmox_has_cloudinit,
             "proxmox_data_disk_slots": proxmox_data_disk_slots,
             "data_disk_mounts": data_disk_mounts,
+            "record_data_disks": record_data_disks,
+            "recorded_data_disk_mounts": recorded_data_disk_mounts,
+            "data_disk_mount_changes": data_disk_mount_changes,
             "proxmox_cloudinit_wanted": proxmox_cloudinit_wanted,
             "proxmox_cloudinit_changes": proxmox_cloudinit_changes,
             "network_config_capacity_errors": network_config_capacity_errors,

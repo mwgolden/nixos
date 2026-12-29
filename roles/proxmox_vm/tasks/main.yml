@@ -167,6 +167,33 @@
           Nothing was changed on the disks.
         quiet: true
 
+    # Where each disk was mounted, from the VM's notes, against where the
+    # network file mounts it now (docs/plans/DATA-DISK.md, 3.6). A move
+    # needs -e nixos_base_data_disk_move=true, and then nixos_base switches
+    # at boot and restarts the VM. Checked before any disk is added or
+    # grown, so a reordered list never grows the wrong disk.
+    - name: Compare the data disks' mounts with the last deploy's
+      ansible.builtin.set_fact:
+        proxmox_vm_data_disk_changes: >-
+          {{ [] if proxmox_vm_new_clone
+             else (proxmox_vm_existing.description | default('')
+                   | recorded_data_disk_mounts(proxmox_vm_disks_config, proxmox_vm_disks)
+                   | data_disk_mount_changes(proxmox_vm_disks)) }}
+
+    - name: Refuse to move a data disk's mount without the flag
+      ansible.builtin.fail:
+        msg: >-
+          {{ proxmox_vm_name }}'s data disks would move:
+          {% for c in proxmox_vm_data_disk_changes %}{{ c.slot }} ({{ c.serial }}) from {{ c.old }} to {{ c.new }}{{ '; ' if not loop.last else '.' }}{% endfor %}
+          Remounting under a running service is unreliable, so this needs a
+          restart: run again with -e nixos_base_data_disk_move=true to switch
+          at boot and restart the VM. If you reordered data_disks, put the
+          entries back in their old order instead; the flag moves the mounts,
+          not the disks. Nothing was changed.
+      when:
+        - proxmox_vm_data_disk_changes | length > 0
+        - not (nixos_base_data_disk_move | default(false) | bool)
+
     - name: Add or grow the data disks
       ansible.builtin.include_tasks: data-disk.yml
       # Each item its host's own (tests/test_parallel_deploy.py, LoopedIncludes).

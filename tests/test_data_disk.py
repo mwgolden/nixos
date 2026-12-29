@@ -520,5 +520,98 @@ class Roles(unittest.TestCase):
         self.assertFalse(by_name["Format data disks"]["community.general.filesystem"].get("force"))
 
 
+class MountChanges(unittest.TestCase):
+    """The record in the notes and the move check (3.6)."""
+
+    PG = "local-lvm:vm-114-disk-1,serial=postgres-data,size=20G"
+
+    def test_record_and_read_back(self):
+        wanted = disks("postgres", DISK, {**DISK, "mount": "/srv/b"}, {**DISK, "mount": "/c", "remove": True})
+        notes = nc.record_data_disks("nixlab-address: 10.1.0.12 on vmbr1", wanted)
+        self.assertEqual(notes, "nixlab-address: 10.1.0.12 on vmbr1\nnixlab-data-disks: scsi1=/var/lib/postgresql scsi2=/srv/b")
+        self.assertEqual(nc.recorded_data_disk_mounts(notes, {}, wanted),
+                         {"scsi1": "/var/lib/postgresql", "scsi2": "/srv/b"})
+        again = nc.record_data_disks(notes, disks("postgres", {**DISK, "mount": "/srv/pg"}))
+        self.assertEqual(again.count("nixlab-data-disks"), 1)
+        self.assertIn("nixlab-data-disks: scsi1=/srv/pg", again)
+
+    def test_no_disks_takes_the_line_out(self):
+        notes = nc.record_data_disks("a\nnixlab-data-disks: scsi1=/data", [])
+        self.assertEqual(notes, "a")
+        self.assertEqual(nc.record_data_disks("a", []), "a")
+
+    def test_host_from_before_the_record(self):
+        wanted = disks("postgres", {**DISK, "mount": "/srv/pg"})
+        self.assertEqual(nc.recorded_data_disk_mounts("nixlab-address: x on y", {"scsi1": self.PG}, wanted),
+                         {"scsi1": "/var/lib/postgresql"})
+        self.assertEqual(nc.data_disk_mount_changes({"scsi1": "/var/lib/postgresql"}, wanted),
+                         [{"slot": "scsi1", "serial": "postgres-data", "old": "/var/lib/postgresql", "new": "/srv/pg"}])
+
+    def test_unmounted_disk_from_before_the_record(self):
+        wanted = disks("workstation", {**DISK, "mount": "/projects"})
+        config = {"scsi1": "local-lvm:vm-120-disk-1,serial=workstation-data,size=20G"}
+        self.assertEqual(nc.recorded_data_disk_mounts("", config, wanted), {})
+
+    def test_new_vm_or_new_disk(self):
+        self.assertEqual(nc.recorded_data_disk_mounts("", {}, disks("postgres", DISK)), {})
+        wanted = disks("postgres", DISK, {**DISK, "mount": "/srv/b"})
+        self.assertEqual(nc.data_disk_mount_changes({"scsi1": "/var/lib/postgresql"}, wanted), [])
+
+    def test_one_changed_among_several(self):
+        wanted = disks("workstation", DISK, {**DISK, "mount": "/b2"}, {**DISK, "mount": "/c"})
+        recorded = {"scsi1": "/data", "scsi2": "/b", "scsi3": "/c"}
+        self.assertEqual([(c["slot"], c["old"], c["new"]) for c in nc.data_disk_mount_changes(recorded, wanted)],
+                         [("scsi2", "/b", "/b2")])
+
+    def test_swapped_disks(self):
+        wanted = disks("workstation", DISK, {**DISK, "mount": "/c"}, {**DISK, "mount": "/b"})
+        recorded = {"scsi1": "/data", "scsi2": "/b", "scsi3": "/c"}
+        self.assertEqual([(c["slot"], c["old"], c["new"]) for c in nc.data_disk_mount_changes(recorded, wanted)],
+                         [("scsi2", "/b", "/c"), ("scsi3", "/c", "/b")])
+
+    def test_marked_remove_isnt_a_change(self):
+        wanted = disks("workstation", DISK, {**DISK, "mount": "/b", "remove": True})
+        self.assertEqual(nc.data_disk_mount_changes({"scsi1": "/data", "scsi2": "/elsewhere"}, wanted), [])
+
+
+class MoveTasks(unittest.TestCase):
+    """The move check comes before any disk changes; the flag switches at
+    boot and restarts the VM; the record follows the check."""
+
+    def tasks(self, path):
+        import yaml
+
+        def walk(items):
+            for item in items:
+                yield item
+                yield from walk(item.get("block") or [])
+        return list(walk(yaml.safe_load((ROOT / path).read_text())))
+
+    def test_check_before_any_disk_changes(self):
+        names = [t.get("name") for t in self.tasks("roles/proxmox_vm/tasks/main.yml")]
+        compare = names.index("Compare the data disks' mounts with the last deploy's")
+        refuse = names.index("Refuse to move a data disk's mount without the flag")
+        self.assertLess(names.index("Check the data disk slots"), names.index("Add or grow the data disks"))
+        self.assertLess(compare, refuse)
+        self.assertLess(refuse, names.index("Add or grow the data disks"))
+        task = next(t for t in self.tasks("roles/proxmox_vm/tasks/main.yml")
+                    if t.get("name") == "Refuse to move a data disk's mount without the flag")
+        self.assertIn("not (nixos_base_data_disk_move | default(false) | bool)", task["when"])
+        self.assertIn("put the entries back in their old order", task["ansible.builtin.fail"]["msg"])
+
+    def test_boot_and_restart_with_the_flag(self):
+        tasks = self.tasks("roles/nixos_base/tasks/switch.yml")
+        names = [t.get("name") for t in tasks]
+        switch = next(t for t in tasks if t.get("name") == "Switch to NixOS configuration")
+        self.assertIn("'boot' if nixos_base_data_disk_moving | bool else 'switch'", switch["ansible.builtin.command"]["argv"])
+        restart = names.index("Restart {{ vm.name }} onto its new data disk mounts")
+        self.assertEqual(restart, names.index("Switch to NixOS configuration") + 1)
+        self.assertLess(restart, names.index("Check the data disks are mounted"))
+        self.assertLess(names.index("Check the data disks are mounted"),
+                        names.index("Record the VM's address and DNS name in its Proxmox notes"))
+        record = tasks[names.index("Record the VM's address and DNS name in its Proxmox notes")]
+        self.assertIn("record_data_disks", record["vars"]["notes_new"])
+
+
 if __name__ == "__main__":
     unittest.main()
