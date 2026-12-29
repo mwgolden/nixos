@@ -82,10 +82,11 @@ ACTIONS = {
     # after its gateway (docs/plans/completed/TRANSIT-GATEWAY.md); the run then locks
     # those networks too (nixlab_lock_also, set in check).
     "deploy-network": ("playbooks/deploy-network.yaml", ("network",),
-                       {"restart": "proxmox_vm_restart", "parallel": ("deploy_parallel", 1, 8),
+                       {"restart": "proxmox_vm_restart", "move_disks": "nixos_base_data_disk_move",
+                        "parallel": ("deploy_parallel", 1, 8),
                         "transit_routers": "transit_routers"}, "network"),
     "deploy-host": ("playbooks/deploy-host.yaml", ("network", "host"),
-                    {"restart": "proxmox_vm_restart"}, "network"),
+                    {"restart": "proxmox_vm_restart", "move_disks": "nixos_base_data_disk_move"}, "network"),
     # A host's VM moved to the network its entry is now in (docs/plans/
     # MOVE-HOST.md, 3.2): from is the network it leaves, whose lock the run
     # takes too (nixlab_lock_also). follow_ups redeploys what the move
@@ -93,6 +94,10 @@ ACTIONS = {
     "move-host": ("playbooks/move-host.yaml", ("network", "host", "from"),
                   {"restart": "proxmox_vm_restart", "follow_ups": "follow_ups"}, "network"),
     "destroy-host": ("playbooks/destroy-host.yaml", ("network", "host", "confirm"), {}, "network"),
+    # The data disks a host's file marks remove: true (docs/plans/DATA-DISK.md,
+    # 3.10). Typed: the host's name. keep_volume detaches without deleting.
+    "remove-data-disk": ("playbooks/remove-data-disk.yaml", ("network", "host", "confirm-remove"),
+                         {"keep_volume": "keep_volume"}, "network"),
     "destroy-network": ("playbooks/destroy-network.yaml", ("network", "confirm"),
                         {"remove_bridge": "remove_bridge"}, "network"),
     # Moves a host to the template its file names (docs/plans/completed/NIXOS-TEMPLATES.md,
@@ -361,6 +366,10 @@ class Runs:
             raise RunError("Give older_than_days, a number of days.")
         if "confirm-host" in needs and confirm != host:
             raise RunError(f"Type '{host}' to confirm.")
+        if "confirm-remove" in needs:
+            if confirm != host:
+                raise RunError(f"Type '{host}' to confirm.")
+            extra["confirm_remove"] = host
         core = nets.core_hosts(network) if network else []
         if action == "destroy-network" and core:
             raise RunError(f"{network} has core hosts ({', '.join(core)}), which destroy-network never deletes.", 409)

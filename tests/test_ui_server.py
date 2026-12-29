@@ -1024,7 +1024,7 @@ class Roles(UiTestCase):
         self.assertEqual(self.save().status_code, 200)
         # Arguments that fail their checks: not refused for the role.
         self.assertEqual(self.start(action="deploy-network", network="nope").status_code, 400)
-        for action in ("destroy-network", "destroy-host", "template-build"):
+        for action in ("destroy-network", "destroy-host", "remove-data-disk", "template-build"):
             response = self.start(action=action, network="lab", host="router", confirm="x")
             self.assertEqual(response.status_code, 403, action)
             self.assertIn("needs the admin role", response.json()["detail"])

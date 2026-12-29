@@ -37,9 +37,9 @@ flowchart TB
 | Host | Type | VM ID | Zone | Address | Ports | Data disk | Deployed |
 |---|---|---|---|---|---|---|---|
 | router | router | 113 | router | 192.168.1.13 (LAN 10.1.0.1) | — | — | yes |
-| postgres | postgres | 112 | lan | 10.1.0.12 | tcp 5432 | 20 GB on local-lvm | yes |
+| postgres | postgres | 112 | lan | 10.1.0.12 | tcp 5432 | 20 GB on local-lvm at /var/lib/postgresql | yes |
 | proxy | proxy | 116 | dmz | 10.1.1.10 | tcp 443, tcp 80 | — | yes |
-| forge | gitea | 140 | lan | 10.1.0.14 | tcp 3000 | 40 GB on local-lvm | yes |
+| forge | gitea | 140 | lan | 10.1.0.14 | tcp 3000 | 40 GB on local-lvm at /var/lib/gitea | yes |
 | ws | workstation | 120 | lan | 10.1.0.20 | — | — | yes |
 
 ## Software

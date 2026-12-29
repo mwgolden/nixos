@@ -163,7 +163,13 @@ export function DropDialog({ item, target, model, data, schemas, onSubmit, onClo
           {field("name", "Name", undefined, { autoFocus: !!target })}
           {field("vm_id", "VM ID", undefined, { inputMode: "numeric" })}
           {field("ip", "Address", <small className="muted">{suggestion.cidr ? `In ${suggestion.cidr}.` : ""} The checks say if it's taken.</small>)}
-          {needsDisk && field("size_gb", "Data disk, GB", <small className="muted">A {item.type} host keeps its data on a second disk.</small>, { inputMode: "numeric" })}
+          {needsDisk ? field("size_gb", "Data disk, GB", <small className="muted">A {item.type} host keeps its data on a second disk.</small>, { inputMode: "numeric" })
+            : field("size_gb", "Data disk, GB (optional)",
+                    <small className="muted">
+                      {schemas.data_disk_mounts?.[item.type]
+                        ? `Its data goes on it, at ${schemas.data_disk_mounts[item.type]}.`
+                        : `Mounted at ${schemas.data_disk_default_mount ?? "/data"}. Empty: none.`} More disks in its settings.
+                    </small>, { inputMode: "numeric" })}
         </>}
         {item.kind === "route" && <>
           {field("name", "Name", <small className="muted">One DNS label, served as name.&lt;domain&gt;.</small>, { autoFocus: !!target })}

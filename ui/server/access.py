@@ -45,7 +45,7 @@ VIEWER_CHANGES = [re.compile(p) for p in (r"^/api/logout$", r"^/api/validate$", 
 ADMIN_PATHS = [re.compile(p) for p in (r"^/api/templates/new(/.*)?$", r"^/api/site(/.*)?$", r"^/api/templates/[^/]+/settings$", r"^/api/templates/[^/]+/pin$", r"^/api/templates/[^/]+/pin-draft$", r"^/api/accounts(/.*)?$", r"^/api/openbao/[^/]+/unseal$",
                                        r"^/api/secrets(/.*)?$", r"^/api/remote$",
                                        r"^/api/networks/[^/]+/delete$")]
-ADMIN_ACTIONS = {"destroy-host", "destroy-network", "template-build", "template-check", "template-move",
+ADMIN_ACTIONS = {"destroy-host", "destroy-network", "remove-data-disk", "template-build", "template-check", "template-move",
                  "snapshot-remove", "snapshot-remove-old", "snapshot-rollback", "template-update",
                  "template-declare"}
 
@@ -59,7 +59,7 @@ LOGIN_STEPS_UP = True
 
 
 def step_up_needed(action, options):
-    return action in ("destroy-host", "destroy-network", "template-move", "snapshot-rollback", "template-update") or \
+    return action in ("destroy-host", "destroy-network", "remove-data-disk", "template-move", "snapshot-rollback", "template-update") or \
         (action == "template-build" and bool(options.get("force") or options.get("rebuild")))
 
 

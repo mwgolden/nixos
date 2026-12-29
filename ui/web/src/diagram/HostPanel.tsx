@@ -6,8 +6,9 @@
 // (runs, and commits of the network file or its application settings that
 // changed it: GET /api/networks/{name}/history).
 
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { api, type DiagramModel, type FileCommit, type HostState, type Relation, type Run, type Suggestion } from "../api";
+import { DESTROY_OFF_TITLE, DestroyArmed } from "../Destroy";
 import type { Draft } from "../draft";
 import { HostFields, type Json } from "../forms";
 import { NetworkMoveDialog } from "../NetworkMove";
@@ -44,17 +45,22 @@ interface Props {
   relations: Relation[]; // host_relations edges of the network's hosts
   suggestions: Suggestion[];
   onDeploy: (host: string) => void;
+  onRemoveDisks?: (host: string) => void; // admins: remove the disks its file marks remove: true
   onClose: () => void;
   inline?: boolean; // opened under its row in the host table, not beside the topology
 }
 
 export function HostPanel({ network, hostId, host, known, model, draft, runs, canEdit, canRun, appPending, appApplied,
-                           relations, suggestions, onDeploy, onClose, inline }: Props) {
+                           relations, suggestions, onDeploy, onRemoveDisks, onClose, inline }: Props) {
   const name = hostId.slice(network.length + 1);
   const [tab, setTab] = useState<Tab>("host");
   const [width, setWidth] = useState(() => Number(localStorage.getItem(WIDTH_KEY)) || 420);
   const node = model.nodes.find((n) => n.host === hostId);
   const state = node ? stateOf(node, host, known) : "unknown";
+  // Its data disks as the file sets them (docs/plans/DATA-DISK.md).
+  const disks = node?.hardware?.data_disks ?? [];
+  const marked = disks.some((disk) => disk.remove);
+  const { armed } = useContext(DestroyArmed);
   // Uses its router would drop: deploying it stops until the files open them.
   const blocked = node?.deploy_blocked ?? [];
   // What the Dependencies tab asks you to look at.
@@ -122,6 +128,24 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
             {host ? <>{host.type} · VM {host.vm_id} · <code>{host.ip}</code> · {host.zone}</> : "Not in the saved file yet"}
             {STATE_LABEL[state] && <> · {STATE_LABEL[state]}</>}
           </div>
+          {disks.length > 0 && (
+            <div className="muted small">
+              Data disks:{" "}
+              {disks.map((disk, i) => (
+                <span key={i}>{i > 0 ? "; " : ""}{disk.size_gb} GB at <code>{disk.mount}</code>{disk.remove ? " (to remove)" : ""}</span>
+              ))}
+            </div>
+          )}
+          {marked && onRemoveDisks && (
+            <div className="actions">
+              <button className="small-button danger" onClick={() => onRemoveDisks(name)}
+                      disabled={!canRun || !armed || host?.deployed === false}
+                      title={!armed ? DESTROY_OFF_TITLE : host?.deployed === false ? "Its VM doesn't exist yet"
+                        : !canRun ? "Not while the file has problems or a run uses the network" : undefined}>
+                Remove data disks…
+              </button>
+            </div>
+          )}
           {host?.template && (
             <div className="muted small">
               {host.deployed === true && host.runs ? <>Runs NixOS {host.runs_release ?? "?"} (<code>{host.runs}</code>)</>

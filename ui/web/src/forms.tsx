@@ -469,6 +469,113 @@ function ObjectList({ name, prop, tip, value, path, ctx, reset, problem }: {
   );
 }
 
+/** A host entry's data disks: data_disks:, or data_disk: as a list of one. */
+export function hostDisks(host: Json): Json[] {
+  return Array.isArray(host?.data_disks) ? host.data_disks : host?.data_disk ? [host.data_disk] : [];
+}
+
+/** The edits that add a disk: data_disk: for the first, and the list form from the second on. */
+export function addDiskChanges(host: Json, path: Path): Change[] {
+  const disks = hostDisks(host);
+  const fresh = { storage: "local-lvm" };
+  if (disks.length === 0) return [set([...path, "data_disk"], fresh)];
+  if (!Array.isArray(host?.data_disks)) return [del([...path, "data_disk"]), set([...path, "data_disks"], [disks[0], fresh])];
+  return [{ op: "append", path: [...path, "data_disks"], value: fresh }];
+}
+
+/** The edits that delete the last disk's entry, back to data_disk: when one is left. */
+export function deleteLastDiskChanges(host: Json, path: Path): Change[] {
+  const disks = hostDisks(host);
+  if (!Array.isArray(host?.data_disks)) return [del([...path, "data_disk"])];
+  if (disks.length === 2) return [del([...path, "data_disks"]), set([...path, "data_disk"], disks[0])];
+  return [del([...path, "data_disks", disks.length - 1])];
+}
+
+/**
+ * A host's data disks (docs/plans/DATA-DISK.md): data_disk: while there is one, data_disks: once there are more. A disk's
+ * slot is its place in the list, so a disk is marked remove: true rather than taken out; only the last entry can be deleted.
+ */
+export function DataDisks({ host, path, type, schemas, onChange, problems }: {
+  host: Json; path: Path; type: string; schemas: Schemas; onChange: (changes: Change[]) => void; problems: string[];
+}) {
+  const listed = Array.isArray(host?.data_disks);
+  const disks = hostDisks(host);
+  const at = (i: number): Path => (listed ? [...path, "data_disks", i] : [...path, "data_disk"]);
+  const service = schemas.data_disk_mounts?.[type];
+  const fallback = schemas.data_disk_default_mount ?? "/data";
+  const max = schemas.data_disks_max ?? 8;
+  const required = (schemas.data_disk_types ?? []).includes(type);
+  const problem = problems.find((m) => /\bdata_disks?\b/.test(m)) ?? null;
+  const add = () => onChange(addDiskChanges(host, path));
+  const deleteLast = () => onChange(deleteLastDiskChanges(host, path));
+  const tip = [
+    service ? `The first disk is where a ${type} keeps its data, at ${service}. It can grow but can't be removed.`
+      : `The first disk is mounted at ${fallback} unless it names a mount.`,
+    "Every later disk needs a mount. Changing a deployed disk's mount needs a restart: deploy with Move data disk mounts.",
+  ];
+  return (
+    <fieldset className={`subform field wide${problem ? " has-problem" : ""}`}>
+      <legend className="field-label"><span className="label">data disks</span><Tip label="data disks" lines={tip} /></legend>
+      {problem && <small className="field-problem">{problem}</small>}
+      {disks.length === 0 && (
+        <p className="muted small">{required ? `None. A ${type} host needs one for its data.` : "None."}</p>
+      )}
+      {disks.map((disk, i) => {
+        const isService = i === 0 && !!service;
+        const removing = disk?.remove === true;
+        const commit = (key: string) => (v: Json | undefined) =>
+          onChange([v === undefined ? del([...at(i), key]) : set([...at(i), key], v)]);
+        const mountHelp = isService
+          ? `Where it is mounted. Empty: ${service}. Anywhere else, it is also bound onto ${service}, where the ${type} looks.`
+          : i === 0 ? `Where it is mounted. Empty: ${fallback}.` : "Where it is mounted. Needed for every disk after the first.";
+        return (
+          <div key={i} className={`subcard${removing ? " removing" : ""}`}>
+            <div className="subcard-head">
+              <span className="disk-title">
+                <strong>scsi{i + 1}</strong>
+                {isService && <span className="muted small">where a {type} keeps its data</span>}
+                {removing && <span className="badge warn">to remove</span>}
+              </span>
+              <span className="actions">
+                {!isService && (removing
+                  ? <button type="button" className="small-button" onClick={() => onChange([del([...at(i), "remove"])])}
+                            title="Keep the disk: takes remove: true out">Keep</button>
+                  : <button type="button" className="small-button danger" onClick={() => onChange([set([...at(i), "remove"], true)])}
+                            title="Marks it remove: true. Remove data disks then deletes it and what is on it.">Mark for removal</button>)}
+                {i === disks.length - 1 && !(i === 0 && required) && (
+                  <button type="button" className="small-button" onClick={deleteLast}
+                          title="Deletes the entry from the file. Only for a disk never deployed, or one already removed: a deploy stops while a disk the file doesn't list is still attached.">
+                    Delete entry
+                  </button>
+                )}
+              </span>
+            </div>
+            {removing ? (
+              <p className="muted small">
+                Marked <code>remove: true</code>: deleted with what is on it when Remove data disks runs. The entry stays so
+                the disks after it keep their slots. Deploys stop until it is removed.
+              </p>
+            ) : (
+              <div className="field-grid">
+                <Field spec={{ label: "size_gb", kind: "int", required: true, help: "Its size in GB. It can grow, never shrink." }}
+                       value={disk?.size_gb} onCommit={commit("size_gb")} />
+                <Field spec={{ label: "storage", kind: "text", required: true, placeholder: "local-lvm", help: "The Proxmox storage it goes on." }}
+                       value={disk?.storage} onCommit={commit("storage")} />
+                <Field spec={{ label: "mount", kind: "text", placeholder: i === 0 ? service ?? fallback : "required", help: mountHelp }}
+                       value={disk?.mount} onCommit={commit("mount")} />
+              </div>
+            )}
+          </div>
+        );
+      })}
+      <button type="button" className="small-button" onClick={add} disabled={disks.length >= max}
+              title={disks.length >= max ? `A host has at most ${max} data disks.` : undefined}>
+        Add disk
+      </button>
+    </fieldset>
+  );
+}
+
 /** A mapping of names to text, such as environment variables. */
 function KeyValues({ name, tip, value, path, ctx, reset, problem }: {
   name: string; tip: string[]; value: Record<string, Json>; path: Path; ctx: Ctx; reset?: () => void; problem: string | null;
@@ -611,11 +718,9 @@ export function HostFields({ index, host, schemas, netType, netTemplate, onChang
           <Field spec={{ label: "core", kind: "bool", placeholder: "false", help: "Never deleted with its network (OpenBao, git)" }}
                  value={host?.core} onCommit={setAt(["core"])} />
         )}
-        <Field spec={{ label: "data_disk.size_gb", kind: "int", help: "A second disk for the service's data, in GB." }} value={host?.data_disk?.size_gb}
-               onCommit={(v) => onChange(v === undefined && !host?.data_disk?.storage ? [del([...path, "data_disk"])]
-                 : [v === undefined ? del([...path, "data_disk", "size_gb"]) : set([...path, "data_disk", "size_gb"], v)])} />
-        <Field spec={{ label: "data_disk.storage", kind: "text", placeholder: "local-lvm", help: "The Proxmox storage the data disk goes on." }}
-               value={host?.data_disk?.storage} onCommit={setAt(["data_disk", "storage"])} />
+        {type !== "transit_gateway" && (
+          <DataDisks host={host} path={path} type={type} schemas={schemas} onChange={onChange} problems={problems} />
+        )}
         {!templateHidden && (
           <Field spec={templateSpec(schemas, fallback,
                    "The NixOS template it's cloned from, or, once its VM exists, the one it should run. Changing it on a host that exists needs a move.",
