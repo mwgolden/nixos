@@ -167,6 +167,10 @@ They're written as JSON and set when the hub starts, so no value is ever Python 
 
 The first deploy makes the local login, `JUPYTER_USER` (`hubadmin` by default, a hub admin) and `JUPYTER_PASSWORD`. See [env.example](env.example).
 
+## Data disk
+
+Its data disk is mounted at `/var/lib/private`, where it keeps its data. It can grow (raise `size_gb` and redeploy) but can't be removed: it goes only with the host. To mount it elsewhere, give it a `mount`; it is then bound onto `/var/lib/private` too, so the service doesn't change. A host can have more disks under `data_disks:`, each mounted where it says. See [Data disks](../../networks/README.md#data-disks).
+
 ## Files
 
 | File | What it is |

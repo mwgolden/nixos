@@ -253,6 +253,10 @@ They go to `services.apache-kafka.settings`. Validation checks them against the 
 
 Kafka checks its configuration before it opens a listener, so the deploy's health check (a controller's `CONTROLLER` port, a broker-only node's `CLIENT` port) catches a value it refuses, and rolls back.
 
+## Data disk
+
+Its data disk is mounted at `/var/lib/kafka`, where it keeps its data. It can grow (raise `size_gb` and redeploy) but can't be removed: it goes only with the host. To mount it elsewhere, give it a `mount`; it is then bound onto `/var/lib/kafka` too, so the service doesn't change. A host can have more disks under `data_disks:`, each mounted where it says. See [Data disks](../../networks/README.md#data-disks).
+
 ## Files
 
 | File | What it is |

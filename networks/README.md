@@ -63,7 +63,8 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `aliases` | no | More names for a host on a home network, each `<alias>.home.arpa`, such as `[git]` for a gitea host. A home host is `<name>.home.arpa` in any case. Each name goes in its TLS and SSH host certificates; add a DNS record for each on your home router, which the deploy lists. Names and aliases are unique across home networks, and can't be a network's name (whose domain is `<network>.home.arpa`) or `nixlab` (the web UI's). A new or changed name needs the network's OpenBao deployed first, which signs home's intermediate for exactly these names. Only on home networks. |
 | `cores` | no | CPU cores, 1 to 64 and no more than the Proxmox node has. Not set: the VM keeps what it has; a new VM gets its template's (`cores` in `site/templates.yaml`, else the settings', 2). |
 | `memory_mb` | no | Memory in MB, 512 to 262144. Not set: the VM keeps what it has; a new VM gets its template's (`memory_mb` in `site/templates.yaml`, else the settings', 4096). |
-| `data_disk` | postgres, gitea, garage, nats, openbao, monitoring, k3s_server, k3s_agent, jupyter, spark_worker, rabbitmq, kafka; optional for gitea_runner | `size_gb` and `storage`. It can grow but never shrink. |
+| `data_disk` | postgres, gitea, garage, nats, openbao, monitoring, k3s_server, k3s_agent, jupyter, spark_worker, rabbitmq, kafka; optional for every other type | One [data disk](#data-disks): `size_gb`, `storage`, and optionally `mount` and `remove`. It can grow but never shrink. |
+| `data_disks` | no | Up to 8 [data disks](#data-disks), instead of `data_disk`: a list of the same mappings. The first is the one `data_disk` would be; every later one needs a `mount`. Entries only go at the end. |
 | `expose` | no, isolated networks only | Ports forwarded to this host from its router's WAN address. Each entry has `port` (on the host), and optionally `wan_port` (on the router, defaults to `port`), `proto` (`tcp` or `udp`, defaults to `tcp`), `name` (needed when a host has more than one) and `from`, the only sources that may use it: host IDs on the upstream (`home.ws`), addresses and subnets. Without `from`, anyone that reaches the router's WAN address may. Redeploy the router after changing these. See [Limiting a port forward](#limiting-a-port-forward). |
 | `proxy` | no | Web services on this host for the network's `proxy` host to serve over HTTPS. Each entry has `name`, one DNS label, served as `<name>.<domain>`, and `port`, the port on this host. `external: true` also publishes it through the router's TCP 443 and 80 (isolated networks only; off by default). Needs a host of type `proxy` on the same network. See [roles/proxy](../roles/proxy/README.md). |
 | `settings` | no | Settings for this host type. The defaults are in the host type's role, and [schema/](schema/) lists each type's settings with their types. The application's own configuration, such as gitea's `app.ini`, goes in its [application settings](#application-settings) instead. |
@@ -99,6 +100,66 @@ ansible-playbook playbooks/deploy-host.yaml -e network=lab -e host=ws -e proxmox
 ```
 
 The VM is shut down cleanly (ACPI) and started again, once for all of its changes, so it's down for its boot time. If it doesn't shut down within 120 seconds, the deploy fails rather than forcing it off. `deploy-network.yaml` lists every VM still waiting at the end of its run.
+
+## Data disks
+
+Any host can have data disks besides its system disk: one under `data_disk:`, or up to 8 under `data_disks:`. They are attached as `scsi1` to `scsi8`, in list order, and each one is formatted (ext4) the first time it is deployed, never again.
+
+```yaml
+  - name: db
+    type: postgres
+    data_disk: {size_gb: 100, storage: local-lvm}             # at /var/lib/postgresql
+
+  - name: db2
+    type: postgres
+    data_disks:
+      - {size_gb: 100, storage: local-lvm, mount: /srv/pg}    # bound onto /var/lib/postgresql
+      - {size_gb: 500, storage: bulk, mount: /srv/backups}
+
+  - name: ws
+    type: workstation
+    data_disks:
+      - {size_gb: 200, storage: local-lvm}                    # at /data
+      - {size_gb: 1000, storage: bulk, mount: /archive}
+```
+
+- **Where each disk goes.** A type that keeps its data on a disk (postgres, gitea, garage, nats, openbao, monitoring, k3s_server, k3s_agent, jupyter, spark_worker, rabbitmq, kafka, gitea_runner) puts its first disk at its own path, such as `/var/lib/postgresql`. Any other type puts its first disk at `/data`. Every later disk names its `mount`.
+- **A different mount for a service's disk.** The disk is mounted at `mount` and bound onto the type's path, so the service is unchanged and finds its data where it always does. If the disk is missing at boot, the service doesn't start, rather than write to the system disk.
+- **Who owns it.** root, except on a workstation, whose user owns the mount point of each disk.
+- **What a mount can't be.** `/`, anywhere in `/nix`, `/boot`, `/etc`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/proc`, `/sys`, `/dev`, `/run` or `/tmp`, or exactly `/var`, `/var/lib`, `/root`, `/home` or a user's home folder, whose files a fresh disk would hide. Two disks can't share a mount or be mounted inside one another, and a service's disk can't be mounted inside its own path.
+- **Growing.** Raise `size_gb` and redeploy; the disk and its filesystem grow. A disk never shrinks.
+- **Order.** A disk's place in the list is its identity, so new entries only go at the end. A deploy refuses a list whose disks moved: it checks each disk's mount against the one recorded in the VM's Proxmox notes before it changes any disk.
+
+### Moving a mount
+
+Changing a deployed disk's `mount` needs a restart, since a disk can't be reliably unmounted under a running service. The deploy stops and says so, unless it is run with the flag; in the web UI, tick **Move data disk mounts**:
+
+```bash
+ansible-playbook playbooks/deploy-host.yaml -e network=lab -e host=db2 -e nixos_base_data_disk_move=true
+```
+
+The new system is set for the next boot, and the VM restarts onto it. No data moves: the disk is the same, mounted elsewhere.
+
+### Removing a disk
+
+Mark the disk's entry `remove: true`, then run the removal playbook (in the web UI: **Remove data disks…**, an admin action with **Allow destroy** on):
+
+```yaml
+    data_disks:
+      - {size_gb: 200, storage: local-lvm}
+      - {size_gb: 300, storage: bulk, mount: /scratch, remove: true}
+      - {size_gb: 1000, storage: bulk, mount: /archive}
+```
+
+```bash
+ansible-playbook playbooks/remove-data-disk.yaml -e network=lab -e host=ws
+```
+
+It lists the disks, asks you to type the host name, sets the system without them for the next boot, shuts the VM down cleanly, detaches the disks and deletes their volumes (`-e keep_volume=true` keeps them in Proxmox as unused disks), and starts the VM again. Until it has run, deploys of the host stop.
+
+- **The entry stays** as a placeholder, so the disks after it keep their slots. A placeholder at the end of the list can be deleted; a later disk can take a placeholder's place.
+- **Never removed:** the VM's system disk (`scsi0`, which a linked clone shares with its template), its cloud-init drive, or the disk a service keeps its data on. That last can grow, but only goes with the host (`destroy-host.yaml`).
+- **Deleting an entry** whose disk is still attached, instead of marking it, stops the next deploy, which names the disk. Put the entry back with `remove: true`.
 
 ## Templates
 
@@ -515,6 +576,7 @@ Checked in the files, by [plugins/filter/network_config.py](../plugins/filter/ne
 - [Clusters](#clusters): `join:` and `cluster:` name a first node of the right type on the same network; every node shares its zone and release; cluster-wide settings are only on the first node; k3s's pod and service ranges overlap no network's subnets, nor each other, and something in the cluster runs pods.
 - [Application settings](#application-settings): each file's network and host exist and its type takes them; the file's shape; no key the role sets, no secret-looking key, no value that reads a secret.
 - No `settings:` that moved to application settings (gitea's `migrations_*`).
+- [Data disks](#data-disks): `data_disk` or `data_disks`, not both; 1 to 8 disks, each with `size_gb` and `storage`; a `mount` on every disk after the first; mounts that are absolute paths outside the system's folders, unique, and not inside one another or the service's path; `remove: true` never on a service's disk.
 - A [transit network](#transit-networks): exactly one host, a `transit_gateway` (and that type nowhere else); its attachments are isolated networks, each attached once, to one gateway at most, with a unique VLAN from 2 to 4094 and a `/30` link inside `cidr` that overlaps no other; each names an existing table, and propagates only a DMZ it has; propagations name attachments; static routes stay inside an attached network's subnets and give either `attachment` or `blackhole: true`; no table has two routes to one prefix. A `reach:` or `uses:` across it is accepted only when the tables route both ways, and never to a router, an `openbao` host or the gateway.
 
 Reported as warnings, which stop only deploys of the host they name:
@@ -527,6 +589,7 @@ Reported as warnings, which don't stop a deploy:
 - A relationship detected but not declared, and a `uses_ignore` entry with nothing left to ignore ([Dependencies](#dependencies)).
 - Application settings keys their application's catalogue doesn't know, or of the wrong kind.
 - A template in `site/templates.yaml` that no host uses.
+- A data disk on a type that doesn't use one, mounted at `/data` because it names no `mount`.
 - A cluster with an even number of voting nodes; a k3s API forwarded without `from:`; a k3s node with less than 2048 MB of memory.
 - A transit network's route table that no attachment is associated with.
 - In the web UI's checks, before a save: each host whose template the change moves.

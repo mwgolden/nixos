@@ -243,6 +243,10 @@ Made by the first deploy ([env.example](env.example)): `RABBITMQ_ERLANG_COOKIE` 
 
 The users of `settings.users` have theirs at `<first node>-users`, made by the first node's deploy ([Users and vhosts](#users-and-vhosts)).
 
+## Data disk
+
+Its data disk is mounted at `/var/lib/rabbitmq`, where it keeps its data. It can grow (raise `size_gb` and redeploy) but can't be removed: it goes only with the host. To mount it elsewhere, give it a `mount`; it is then bound onto `/var/lib/rabbitmq` too, so the service doesn't change. A host can have more disks under `data_disks:`, each mounted where it says. See [Data disks](../../networks/README.md#data-disks).
+
 ## Files
 
 | File | What it is |

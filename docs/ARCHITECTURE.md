@@ -367,14 +367,15 @@ The target layout, reached in stages (see [PLAN.md](plans/completed/PLAN.md)):
 │   ├── destroy-network.yaml
 │   ├── deploy-host.yaml
 │   ├── destroy-host.yaml
+│   ├── remove-data-disk.yaml    # removes the data disks a host's file marks remove: true
 │   ├── ui-host.yaml             # makes and updates the UI machine, from a workstation
 │   └── openbao-backup.yaml, openbao-check.yaml, openbao-restore.yaml
 ├── ui/                          # the web UI: server/ (Python) and web/ (React)
 ├── ui-host/                     # the UI machine's settings and NixOS configuration
 ├── roles/
-│   ├── proxmox_vm/              # clone, data disk, NICs, start
+│   ├── proxmox_vm/              # clone, data disks (one slot each), NICs, start
 │   ├── proxmox_vm_remove/       # guarded VM deletion
-│   ├── nixos_base/              # common.nix, network.nix, placement, switch
+│   ├── nixos_base/              # common.nix, network.nix, data-disk.nix (formats and mounts data disks), placement, switch
 │   ├── dotenv/                  # reads secrets files
 │   ├── host_secrets/            # a host's secrets: its file, or the network's OpenBao;
 │   │                            # made from roles/<type>/secrets.yaml when missing
