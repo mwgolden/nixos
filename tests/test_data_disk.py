@@ -606,9 +606,11 @@ class MoveTasks(unittest.TestCase):
         self.assertIn("'boot' if nixos_base_data_disk_moving | bool else 'switch'", switch["ansible.builtin.command"]["argv"])
         restart = names.index("Restart {{ vm.name }} onto its new data disk mounts")
         self.assertEqual(restart, names.index("Switch to NixOS configuration") + 1)
-        self.assertLess(restart, names.index("Check the data disks are mounted"))
-        self.assertLess(names.index("Check the data disks are mounted"),
+        self.assertLess(restart, names.index("Check the data disks' mounts"))
+        self.assertLess(names.index("Check the data disks' mounts"),
                         names.index("Record the VM's address and DNS name in its Proxmox notes"))
+        check = [t.get("name") for t in self.tasks("roles/nixos_base/tasks/data-disk-check.yml")]
+        self.assertEqual(check, ["Look at the data disks' mounts", "Check the data disks are mounted"])
         record = tasks[names.index("Record the VM's address and DNS name in its Proxmox notes")]
         self.assertIn("record_data_disks", record["vars"]["notes_new"])
 
@@ -651,6 +653,144 @@ class MarkedForRemoval(unittest.TestCase):
         loop = env.from_string("{{ proxmox_vm_disks | rejectattr('remove', 'true') | map('combine', {'for_host': 'h'}) | list }}")
         import ast
         self.assertEqual([d["slot"] for d in ast.literal_eval(loop.render(proxmox_vm_disks=self.disks))], ["scsi1", "scsi3"])
+
+
+class Removable(unittest.TestCase):
+    """proxmox_data_disk_removable (3.10), against Proxmox config fixtures."""
+
+    TAGS = ["nixlab", "net-lab", "type-workstation"]
+    REQUIRED = ["nixlab", "net-lab"]
+
+    def check(self, config, wanted, tags=None):
+        return nc.proxmox_data_disk_removable(config, wanted, self.TAGS if tags is None else tags, self.REQUIRED)
+
+    def ws(self):
+        return disks("workstation", DISK, {**DISK, "mount": "/scratch", "remove": True})
+
+    def full_clone(self):
+        return {"scsi0": "local-lvm:vm-120-disk-0,size=8G",
+                "scsi1": "local-lvm:vm-120-disk-1,serial=workstation-data,size=20G",
+                "scsi2": "bulk:vm-120-disk-2,serial=workstation-data2,size=20G",
+                "ide2": "local-lvm:vm-120-cloudinit,media=cdrom", "tags": "nixlab;net-lab"}
+
+    def test_later_disk_on_a_full_clone(self):
+        found = self.check(self.full_clone(), self.ws())
+        self.assertEqual(found["problems"], [])
+        self.assertEqual([(d["slot"], d["volume"]) for d in found["disks"]], [("scsi2", "bulk:vm-120-disk-2")])
+
+    def test_later_disk_on_a_linked_clone(self):
+        config = {**self.full_clone(), "scsi0": "local-lvm:base-110-disk-0/vm-120-disk-0,size=8G"}
+        self.assertEqual([d["slot"] for d in self.check(config, self.ws())["disks"]], ["scsi2"])
+
+    def test_first_generic_disk(self):
+        wanted = disks("workstation", {**DISK, "remove": True})
+        self.assertEqual([d["slot"] for d in self.check(self.full_clone(), wanted)["disks"]], ["scsi1"])
+
+    def test_never_scsi0(self):
+        wanted = [{**self.ws()[1], "slot": "scsi0", "serial": "workstation-data"}]
+        found = self.check({"scsi0": "local-lvm:vm-120-disk-0,serial=workstation-data,size=8G"}, wanted)
+        self.assertEqual(found["disks"], [])
+        self.assertIn("scsi0 isn't a data disk slot", found["problems"][0])
+
+    def test_cloud_init_drive(self):
+        config = {**self.full_clone(), "scsi2": "local-lvm:vm-120-cloudinit,media=cdrom"}
+        found = self.check(config, self.ws())
+        self.assertEqual(found["disks"], [])
+        self.assertIn("scsi2 is the cloud-init drive", found["problems"][0])
+
+    def test_base_image(self):
+        for volume in ("local-lvm:base-110-disk-1", "local-lvm:base-110-disk-1/vm-120-disk-2"):
+            with self.subTest(volume=volume):
+                config = {**self.full_clone(), "scsi2": f"{volume},serial=workstation-data2,size=20G"}
+                found = self.check(config, self.ws())
+                self.assertEqual(found["disks"], [])
+                self.assertIn("template's base image", found["problems"][0])
+
+    def test_serial_doesnt_match(self):
+        config = {**self.full_clone(), "scsi2": "bulk:vm-120-disk-2,serial=other-data,size=20G"}
+        found = self.check(config, self.ws())
+        self.assertEqual(found["disks"], [])
+        self.assertIn("holds the disk other-data", found["problems"][0])
+
+    def test_service_disk(self):
+        # The network file's checks refuse it first; the playbook checks again.
+        wanted = [{**disks("postgres", DISK)[0], "remove": True}]
+        found = self.check({"scsi1": "local-lvm:vm-114-disk-1,serial=postgres-data,size=20G"}, wanted)
+        self.assertEqual(found["disks"], [])
+        self.assertIn("can grow but can't be removed", found["problems"][0])
+
+    def test_template_vm(self):
+        found = self.check({**self.full_clone(), "template": 1}, self.ws())
+        self.assertEqual(found["disks"], [])
+        self.assertIn("the VM is a template", found["problems"][0])
+
+    def test_untagged_vm(self):
+        found = self.check(self.full_clone(), self.ws(), tags=["nixlab"])
+        self.assertEqual(found["disks"], [])
+        self.assertIn("doesn't have the tags net-lab", found["problems"][0])
+
+    def test_already_removed(self):
+        config = self.full_clone()
+        del config["scsi2"]
+        self.assertEqual(self.check(config, self.ws()), {"problems": [], "disks": []})
+
+
+class RemovePlaybook(unittest.TestCase):
+    """playbooks/remove-data-disk.yaml: nothing changes before the checks
+    and the confirmation; each play only after the one before it."""
+
+    def setUp(self):
+        import yaml
+        self.plays = yaml.safe_load((ROOT / "playbooks" / "remove-data-disk.yaml").read_text())
+
+    def names(self, play):
+        return [t.get("name") for t in play["tasks"]]
+
+    def task(self, play, name):
+        return next(t for t in play["tasks"] if t.get("name") == name)
+
+    def test_plays_in_order(self):
+        self.assertEqual([p["name"] for p in self.plays], [
+            "Check what to remove", "Set the system without the disks for the next boot", "Detach the disks",
+            "Check the {{ host }} VM", "Record what is left"])
+        self.assertEqual([p["hosts"] for p in self.plays],
+                         ["localhost", "{{ network }}.{{ host }}", "localhost", "{{ network }}.{{ host }}", "localhost"])
+
+    def test_checks_and_confirmation_before_anything_changes(self):
+        names = self.names(self.plays[0])
+        for earlier in ("Load the network files", "Refuse what can't be removed", "Ask for the host name"):
+            self.assertLess(names.index(earlier), names.index("Check the confirmation"))
+        confirm = self.task(self.plays[0], "Check the confirmation")["ansible.builtin.assert"]["that"][0]
+        self.assertIn("confirm_remove", confirm)
+        self.assertIn("== host", confirm)
+        self.assertIn("proxmox_data_disk_removable", self.task(self.plays[0], "Note what may be removed")["ansible.builtin.set_fact"]["remove_check"])
+
+    def test_boot_not_switch(self):
+        argv = self.task(self.plays[1], "Set the system for the next boot")["ansible.builtin.command"]["argv"]
+        self.assertIn("'nixos-rebuild', 'boot'", argv)
+        self.assertIn("nixos_base_nixpkgs_args", argv)
+        self.assertNotIn("switch", str(self.plays[1]))
+
+    def test_detach_only_after_the_boot_and_a_clean_shutdown(self):
+        play = self.plays[2]
+        names = self.names(play)
+        self.assertEqual(names[0], "Stop unless the VM is set to boot without the disks")
+        self.assertIn("remove_boot_set", play["tasks"][0]["when"])
+        shutdown = self.task(play, "Shut down the {{ host }} VM")["community.proxmox.proxmox_kvm"]
+        self.assertFalse(shutdown["force"])
+        self.assertLess(names.index("Require the {{ host }} VM to shut down"), names.index("Detach and delete the disks"))
+        detach = self.task(play, "Detach and delete the disks")
+        self.assertEqual(detach["loop"], "{{ remove_check.disks }}")
+        self.assertEqual(detach["community.proxmox.proxmox_disk"]["state"],
+                         "{{ 'detached' if keep_volume | default(false) | bool else 'absent' }}")
+
+    def test_check_and_record_only_after_detach(self):
+        self.assertIn("remove_detached", self.plays[3]["tasks"][0]["when"])
+        self.assertIn("remove_checked", self.plays[4]["tasks"][0]["when"])
+        names = self.names(self.plays[3])
+        self.assertLess(names.index("Check the other disks' mounts"), names.index("Note that the VM was checked"))
+        record = self.task(self.plays[4], "Record the data disks' mounts in the VM's notes")
+        self.assertIn("record_data_disks", record["vars"]["proxmox_vm_api_config"]["description"])
 
 
 if __name__ == "__main__":

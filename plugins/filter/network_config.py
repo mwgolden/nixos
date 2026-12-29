@@ -4023,6 +4023,56 @@ def proxmox_data_disk_slots(config, disks, host=""):
     return problems
 
 
+def proxmox_data_disk_removable(config, disks, tags=(), required_tags=()):
+    """What playbooks/remove-data-disk.yaml may remove from a VM whose
+    Proxmox configuration is config (docs/plans/DATA-DISK.md, 3.10):
+    {problems, disks}. disks are the entries of vm.data_disks marked remove
+    whose slot still holds a disk; problems, when there are any, mean
+    nothing may be removed. tags are the VM's, required_tags the ones it
+    must carry to be the project's.
+
+    Never removed: scsi0 (the OS disk, which a linked clone shares with its
+    template) or anything else outside scsi1 to scsi8; the cloud-init drive;
+    a template's base image, or a volume backed by one; a disk whose serial
+    isn't its entry's; the service's disk; any disk of a template, or of a
+    VM that isn't the project's."""
+    config = config or {}
+    problems = []
+    if str(config.get("template", "0")) == "1":
+        problems.append("the VM is a template; its disks are never removed.")
+    missing = [t for t in required_tags if t not in set(tags or ())]
+    if missing:
+        problems.append(f"the VM doesn't have the tags {', '.join(missing)}, so this project doesn't treat it "
+                        "as its own.")
+    removing = []
+    for disk in disks or []:
+        if not disk.get("remove"):
+            continue
+        slot = disk["slot"]
+        if slot not in {f"scsi{n}" for n in range(1, DATA_DISKS_MAX + 1)}:
+            problems.append(f"{slot} isn't a data disk slot; only scsi1 to scsi{DATA_DISKS_MAX} are.")
+            continue
+        if disk.get("service_path"):
+            problems.append(f"{slot} ({disk['serial']}) is where the service keeps its data "
+                            f"({disk['service_path']}): it can grow but can't be removed.")
+            continue
+        value = config.get(slot)
+        if value is None:
+            continue  # already gone: a placeholder
+        volume = str(value).split(",")[0]
+        found = _proxmox_disk_serial(value)
+        if "cloudinit" in str(value) or "media=cdrom" in str(value):
+            problems.append(f"{slot} is the cloud-init drive ({volume}), not a data disk.")
+        elif re.search(r"(?:^|[:/])base-\d+-disk-\d+", volume):
+            problems.append(f"{slot} ({volume}) is, or is backed by, a template's base image.")
+        elif found != disk["serial"]:
+            problems.append(f"{slot} holds {('the disk ' + found) if found else 'a disk with no serial'} "
+                            f"({volume}), not {disk['serial']}.")
+        else:
+            removing.append({**disk, "volume": volume})
+    return {"problems": problems, "disks": [] if problems else removing}
+
+
 def proxmox_cloudinit_wanted(attach, searchdomain=""):
     """The cloud-init options that give a VM's first boot the address its
     deploy moves it to (vm.attach): ipconfig0, nameserver and, when given,
@@ -6821,6 +6871,7 @@ class FilterModule:
             "proxmox_hardware_wanted": proxmox_hardware_wanted,
             "proxmox_has_cloudinit": proxmox_has_cloudinit,
             "proxmox_data_disk_slots": proxmox_data_disk_slots,
+            "proxmox_data_disk_removable": proxmox_data_disk_removable,
             "data_disk_mounts": data_disk_mounts,
             "record_data_disks": record_data_disks,
             "recorded_data_disk_mounts": recorded_data_disk_mounts,

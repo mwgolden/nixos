@@ -157,7 +157,7 @@ On the home core it runs on the UI machine. On a workstation, run it from this c
 | `playbooks/validate-network.yaml` | Checks the network files, and checks them against Proxmox |
 | `plugins/filter/`, `tests/`  | Network file checks and their tests: `.venv/bin/python -m unittest discover -s tests` |
 | `roles/`                     | One role per host type (its NixOS configuration and service setup), plus shared roles: creating and removing VMs, reading the network files, finding a VM and switching it to its network. See [roles/README.md](roles/README.md) |
-| `playbooks/`                 | `deploy-network.yaml`, `deploy-host.yaml`, `destroy-network.yaml`, `destroy-host.yaml`, `validate-network.yaml`, `verify-network.yaml`, `diagram-network.yaml`, `postgres-users.yaml`, `k3s-kubeconfig.yaml`, `ui-host.yaml`, and `openbao-backup.yaml`, `openbao-check.yaml` and `openbao-restore.yaml` |
+| `playbooks/`                 | `deploy-network.yaml`, `deploy-host.yaml`, `destroy-network.yaml`, `destroy-host.yaml`, `remove-data-disk.yaml`, `validate-network.yaml`, `verify-network.yaml`, `diagram-network.yaml`, `postgres-users.yaml`, `k3s-kubeconfig.yaml`, `ui-host.yaml`, and `openbao-backup.yaml`, `openbao-check.yaml` and `openbao-restore.yaml` |
 | `secrets/`                   | Host passwords and keys, gitignored. See [secrets/README.md](secrets/README.md) |
 | `scripts/move-host`          | Moves a host to another network file, rewriting the entries that name it. See [docs/MOVING-HOSTS.md](docs/MOVING-HOSTS.md) |
 | `scripts/ssh-cert`           | Gets SSH certificates from an OpenBao SSH user CA. See [roles/openbao/README.md](roles/openbao/README.md#ssh-certificates) |
@@ -466,6 +466,14 @@ ansible-playbook playbooks/destroy-host.yaml -e network=lab -e host=postgres
 ```
 
 Remove its entry from the network file too, or the next deploy creates it again. A router can't be deleted while VMs of its network still exist, and only VMs tagged as the project's are deleted.
+
+To remove one data disk instead, mark its entry `remove: true` in the network file, then run (it lists the disks and asks you to type the name):
+
+```bash
+ansible-playbook playbooks/remove-data-disk.yaml -e network=lab -e host=ws
+```
+
+It deletes the disk's volume unless you add `-e keep_volume=true`. The OS disk and the disk a service such as postgres keeps its data on are never removed; they go only with the host ([networks/README.md](networks/README.md)).
 
 ## Network addressing
 

@@ -19,6 +19,7 @@ This plan makes five changes:
 - D1.5 (2026-12-29): every disk no service uses is mounted at its `mount` (the first at `/data` by default), on any type. A workstation passes `nixos_base_data_disk_owner`, and a oneshot unit gives its user each such mount point. `eval.yaml` has a second postgres disk and two workstation disks; both evaluate on 26.05 and 26.11.
 - D2.1 (2026-12-29): the deploy records each disk's mount in the VM's notes (`nixlab-data-disks:`) after its check. `proxmox_vm` compares the record with the file before any disk changes, and refuses a moved mount, or a reordered list, without `-e nixos_base_data_disk_move=true`. With the flag, `nixos_base` switches with `boot` and restarts the VM. This differs from the plan's `findmnt` over SSH, because the deploy only finds the VM after `proxmox_vm` (3.6).
 - D2.2 (2026-12-29): `remove: true` is checked (D1.1), keeps its slot, and is never attached (D1.2), formatted or mounted (D1.3), or recorded (D2.1). The deploy stops while its disk is still attached (D1.2). `MarkedForRemoval` in `tests/test_data_disk.py` follows one marked disk through each step.
+- D2.3 (2026-12-29): `playbooks/remove-data-disk.yaml` and `proxmox_data_disk_removable`. The steps of 3.10, each play only after the one before it succeeded. `switch.yml`'s pin steps are now `nixos_base/tasks/pin.yml` and its mount check `data-disk-check.yml`, which the playbook includes too.
 
 ## 1. What exists
 

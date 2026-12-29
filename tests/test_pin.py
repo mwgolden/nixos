@@ -74,7 +74,9 @@ class Switch(unittest.TestCase):
     """F9.3: the build and the switch get the fetched store path."""
 
     def setUp(self):
-        self.tasks = yaml.safe_load((ROOT / "roles" / "nixos_base" / "tasks" / "switch.yml").read_text())
+        # The pin's tasks are in pin.yml, which switch.yml includes first.
+        tasks = ROOT / "roles" / "nixos_base" / "tasks"
+        self.tasks = yaml.safe_load((tasks / "pin.yml").read_text()) + yaml.safe_load((tasks / "switch.yml").read_text())
         self.by_name = {t.get("name"): t for t in self.tasks}
 
     def test_fetch_checks_the_hash_and_prints_a_store_path(self):
