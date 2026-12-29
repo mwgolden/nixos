@@ -613,5 +613,45 @@ class MoveTasks(unittest.TestCase):
         self.assertIn("record_data_disks", record["vars"]["notes_new"])
 
 
+class MarkedForRemoval(unittest.TestCase):
+    """remove: true end to end (D2.2): checked, kept in its slot, never
+    attached, formatted, mounted or recorded, and the deploy stops while
+    its disk is still attached."""
+
+    def setUp(self):
+        self.disks = disks("workstation", DISK, {**DISK, "mount": "/scratch", "remove": True},
+                           {**DISK, "mount": "/archive"})
+
+    def test_keeps_its_slot(self):
+        self.assertEqual([(d["slot"], d["remove"]) for d in self.disks],
+                         [("scsi1", False), ("scsi2", True), ("scsi3", False)])
+
+    def test_not_mounted_or_recorded(self):
+        self.assertEqual([m["mount"] for m in nc.data_disk_mounts(self.disks)], ["/data", "/archive"])
+        self.assertEqual(nc.record_data_disks("", self.disks), "nixlab-data-disks: scsi1=/data scsi3=/archive")
+        self.assertNotIn("/scratch", render_data_disk_nix(vm={"type": "workstation", "data_disks": self.disks}))
+
+    def test_deploy_stops_while_attached(self):
+        config = {"scsi1": "l:vm-1-disk-1,serial=workstation-data,size=20G",
+                  "scsi2": "l:vm-1-disk-2,serial=workstation-data2,size=20G",
+                  "scsi3": "l:vm-1-disk-3,serial=workstation-data3,size=20G"}
+        found = nc.proxmox_data_disk_slots(config, self.disks, "ws")
+        self.assertEqual(len(found), 1)
+        self.assertIn("scsi2 (workstation-data2) is marked remove: true but is still attached", found[0])
+        del config["scsi2"]
+        self.assertEqual(nc.proxmox_data_disk_slots(config, self.disks, "ws"), [])
+
+    def test_not_attached_by_proxmox_vm(self):
+        import jinja2
+        import yaml
+        text = (ROOT / "roles" / "proxmox_vm" / "tasks" / "main.yml").read_text()
+        self.assertIn("proxmox_vm_disks | rejectattr('remove', 'true')", text)
+        env = jinja2.Environment()
+        env.filters["combine"] = lambda a, b: {**a, **b}
+        loop = env.from_string("{{ proxmox_vm_disks | rejectattr('remove', 'true') | map('combine', {'for_host': 'h'}) | list }}")
+        import ast
+        self.assertEqual([d["slot"] for d in ast.literal_eval(loop.render(proxmox_vm_disks=self.disks))], ["scsi1", "scsi3"])
+
+
 if __name__ == "__main__":
     unittest.main()
