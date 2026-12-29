@@ -412,6 +412,36 @@ class DataDiskNix(unittest.TestCase):
                 self.assertIn(f'fileSystems."{path}" = {{', text)
                 self.assertIn(f"scsi-0QEMU_QEMU_HARDDISK_{kind}-data\"", text)
 
+    def test_custom_service_mount_is_bound_onto_the_service_path(self):
+        text = render_data_disk_nix(vm=self.vm("postgres", {**DISK, "mount": "/srv/pg"}))
+        self.assertIn('''  fileSystems."/srv/pg" = {
+    device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_postgres-data";
+    fsType = "ext4";
+    options = [ "nofail" ];
+  };''', text)
+        self.assertIn('''  fileSystems."/var/lib/postgresql" = {
+    device = "/srv/pg";
+    fsType = "none";
+    options = [ "bind" "nofail" "x-systemd.requires-mounts-for=/srv/pg" ];
+  };''', text)
+
+    def test_bind_checked_against_the_disk(self):
+        mounts = nc.data_disk_mounts(disks("garage", {**DISK, "mount": "/srv/garage"}))
+        self.assertEqual([(m["mount"], m["source"]) for m in mounts], [
+            ("/srv/garage", "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_garage-data"),
+            ("/var/lib/garage", "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_garage-data")])
+        self.assertEqual(mounts[1]["description"], "scsi1 (garage-data) bound from /srv/garage onto /var/lib/garage")
+
+    def test_mount_equal_to_the_default_has_no_bind(self):
+        mounts = nc.data_disk_mounts(disks("postgres", {**DISK, "mount": "/var/lib/postgresql"}))
+        self.assertEqual([m["mount"] for m in mounts], ["/var/lib/postgresql"])
+
+    def test_eval_has_a_custom_mount(self):
+        import yaml
+        hosts = yaml.safe_load((ROOT / "scripts" / "check-eval" / "eval.yaml").read_text())["hosts"]
+        pg = next(h for h in hosts if h["type"] == "postgres")
+        self.assertEqual(pg["data_disk"]["mount"], "/srv/pg")
+
     def test_removed_disk_left_out(self):
         mounts = nc.data_disk_mounts(disks("workstation", {**DISK, "remove": True}))
         self.assertEqual(mounts, [])

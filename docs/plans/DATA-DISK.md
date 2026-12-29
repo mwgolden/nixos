@@ -15,6 +15,7 @@ This plan makes five changes:
 - D1.1 (2026-12-29): `data_disks:` and `mount` in the model and checks; `vm.data_disks`, with `vm.data_disk` as the first disk. Tests in `tests/test_data_disk.py`.
 - D1.2 (2026-12-29): `proxmox_vm` takes `proxmox_vm_data_disks` (the UI host's single `proxmox_vm_data_disk` still works), checks the slots with `proxmox_data_disk_slots` before touching any disk, and adds or grows each disk on its slot. The slot check already refuses a disk marked `remove: true` that is still attached (part of D2.2).
 - D1.3 (2026-12-29): `nixos_base` formats every disk and writes `/etc/nixos/data-disk.nix` (`modules/data-disk.nix.j2`, from the `data_disk_mounts` filter), which `common.nix` imports. The 13 roles no longer mount their disk or pass its serial. A `findmnt` check follows the switch. The UI host, the template installer, `check-template` and `check-eval` write `data-disk.nix` too. `check-eval` of the 13 types (and workstation) on 26.05 and 26.11 gives the same 28 system derivations before and after, so existing hosts build the same system.
+- D1.4 (2026-12-29): a service's disk with its own `mount` is mounted there and bind-mounted onto the service's path, with `x-systemd.requires-mounts-for`; the check after the switch looks at both. `eval.yaml`'s postgres host mounts its disk at `/srv/pg`, and evaluates on 26.05 and 26.11.
 
 ## 1. What exists
 

@@ -250,16 +250,27 @@ def data_disk_mounts(disks):
     the deploy checks after its switch (docs/plans/DATA-DISK.md, 3.4): each
     {mount, device, fs_type, options, source, description}. source is what
     findmnt shows as the mount's source. Disks marked remove are left out.
-    Each disk is mounted at its mount with nofail."""
+
+    Each disk is mounted at its mount with nofail. A service's disk mounted
+    elsewhere is also bind-mounted onto the service's path (3.4), with
+    x-systemd.requires-mounts-for so the bind fails when the disk is
+    missing, instead of covering an empty folder on the root disk. The disk
+    root is bound, so findmnt shows the disk as the bind's source too."""
     mounts = []
     for disk in disks or []:
         if disk.get("remove"):
             continue
-        if disk["mount"] != disk["service_path"]:
-            continue  # other mounts: D1.4 and D1.5
+        if not disk["service_path"]:
+            continue  # disks no service uses: D1.5
         device = data_disk_device(disk)
+        what = f"{disk['slot']} ({disk['serial']})"
         mounts.append({"mount": disk["mount"], "device": device, "fs_type": "ext4", "options": ["nofail"],
-                       "source": device, "description": f"{disk['slot']} ({disk['serial']}) at {disk['mount']}"})
+                       "source": device, "description": f"{what} at {disk['mount']}"})
+        if disk["service_path"] and disk["mount"] != disk["service_path"]:
+            mounts.append({"mount": disk["service_path"], "device": disk["mount"], "fs_type": "none",
+                           "options": ["bind", "nofail", f"x-systemd.requires-mounts-for={disk['mount']}"],
+                           "source": device,
+                           "description": f"{what} bound from {disk['mount']} onto {disk['service_path']}"})
     return mounts
 
 
