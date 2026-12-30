@@ -85,30 +85,6 @@
           "description": "token: clients need the host's SPARK_CONNECT_TOKEN, over TLS with the host's certificate (needs the network's OpenBao PKI). none: anyone who reaches the port can run jobs, so limit who does. Not set: token where the network has an OpenBao PKI, none elsewhere."
         }
       }
-    },
-    "kubernetes": {
-      "type": "object",
-      "description": "With manager kubernetes: the ports its executors listen on, on the address of the node each runs on. Every node of the cluster that runs pods opens them to its drivers and its other nodes.",
-      "x-visible-if": {
-        "manager": "kubernetes"
-      },
-      "properties": {
-        "executor_port": {
-          "type": "integer",
-          "description": "The first port executors listen on for blocks: each executor at once on a node takes the next one, up to max_executors.",
-          "minimum": 1,
-          "maximum": 65535,
-          "default": 7079,
-          "x-advanced": true
-        },
-        "max_executors": {
-          "type": "integer",
-          "description": "How many executors may run at once on one node: each takes one of the executor ports, so this many are opened on every node.",
-          "minimum": 1,
-          "maximum": 64,
-          "default": 4
-        }
-      }
     }
   },
   "additionalProperties": false

@@ -88,7 +88,9 @@ def spark_node(inventory, hid):
                     account and token_secret (the driver's service account
                     and its token's Secret there), ca_file, image (the
                     image's name; the tag is the package's version, in the
-                    template), executor_port, max_executors}
+                    template), cluster_cidr (its pods' addresses) and
+                    route_via (the first server's address: this host's
+                    route to them), nodes (the cluster's nodes' addresses)}
     It raises ValueError for a host that isn't in a Spark cluster."""
     nc = _nc()
     hosts = inventory["hosts"]
@@ -294,9 +296,10 @@ def _kubernetes_driver(inventory, hid):
     """spark_node for a driver whose executors run on a k3s cluster
     (docs/plans/SPARK.md, phase 5): the same keys, from the driver's own
     settings and the cluster's kubernetes-api, with no master. Executors
-    run on their node's network (decision 11), on the driver's
-    kubernetes.executor_port range, and connect back to its ports from
-    their node's address."""
+    are pods (decision 11): they connect back to this host's ports from
+    their node's address, as flannel masquerades them, and this host
+    reaches them through a route to the pods' addresses by way of the
+    first server."""
     nc = _nc()
     hosts = inventory["hosts"]
     vm = hosts[hid]
@@ -309,8 +312,6 @@ def _kubernetes_driver(inventory, hid):
     k3s_cluster = nc.host_cluster(inventory, target)
     version = str(settings.get("version") or nc.SPARK_DEFAULTS["spark_master"]["version"])
     driver = {k: int(settings[k]) for k in nc.SPARK_DRIVER_DEFAULTS}
-    executor_port, last = nc.spark_kubernetes_ports(vm)
-    max_executors = last - executor_port + 1
     ranges = {what: (first, last) for what, first, last in nc.spark_port_ranges(vm)}
     api_url = f"https://{api['address']}:{api['port']}"
     account = nc.SPARK_KUBERNETES_ACCOUNT_PREFIX + vm["name"]
@@ -333,10 +334,9 @@ def _kubernetes_driver(inventory, hid):
         "spark.driver.port": driver["driver_port"],
         "spark.driver.blockManager.port": driver["block_manager_port"],
         "spark.ui.port": driver["ui_port"],
-        # Executors' block managers on their node's address, the next port
-        # for each executor at once on a node.
-        "spark.blockManager.port": executor_port,
-        "spark.port.maxRetries": max(driver["max_apps"], max_executors),
+        # The next port for each application at once. Executors have their
+        # pods' own addresses, so theirs needn't be fixed.
+        "spark.port.maxRetries": driver["max_apps"],
     }
     connect = _connect(nc, vm, settings, conf)
     nodes = sorted({hosts[n]["ip"] for n in (k3s_cluster or {"nodes": [target]})["nodes"]})
@@ -383,8 +383,8 @@ def _kubernetes_driver(inventory, hid):
             "token_secret": account + "-token",
             "ca_file": SPARK_KUBERNETES_CA_FILE,
             "image": nc.SPARK_KUBERNETES_IMAGE,
-            "executor_port": executor_port,
-            "max_executors": max_executors,
+            "cluster_cidr": str(dict(nc.K3S_DEFAULTS, **(first_server.get("settings") or {}))["cluster_cidr"]),
+            "route_via": first_server["ip"],
             "nodes": nodes,
         },
     }

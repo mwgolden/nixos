@@ -41,17 +41,9 @@ let
   settings = roleSettings // s3aSettings // config.nixlab.spark.settings;
 {% elif spark.manager == 'kubernetes' %}
   # Executors on a k3s cluster (docs/plans/SPARK.md, phase 5): its nodes
-  # build the image from their own pin, tagged with Spark's version, and
-  # executors use their node's network (decision 11), so this host, which
-  # can't reach pods' addresses, reaches them on the node's.
-  executorPodTemplate = pkgs.writeText "spark-executor-pod.json" (builtins.toJSON {
-    apiVersion = "v1";
-    kind = "Pod";
-    spec = { hostNetwork = true; dnsPolicy = "ClusterFirstWithHostNet"; };
-  });
+  # build the image from their own pin, tagged with Spark's version.
   kubernetesSettings = {
     "spark.kubernetes.container.image" = "{{ spark.kubernetes.image }}:${package.version}";
-    "spark.kubernetes.executor.podTemplateFile" = "${executorPodTemplate}";
   };
   settings = roleSettings // kubernetesSettings // config.nixlab.spark.settings;
 {% else %}
@@ -249,6 +241,14 @@ in
       "key.pem:{{ nixos_base_tls_dir }}/key.pem"
     ];
 {% endif %}
+{% endif %}
+{% if spark.manager == 'kubernetes' %}
+    # The executors' pods (decision 11): this host reaches their addresses
+    # through the cluster's first server, whose flannel takes them on to
+    # the node each runs on and brings the answers back.
+    networking.interfaces.ens18.ipv4.routes = [
+      { address = "{{ spark.kubernetes.cluster_cidr.split('/')[0] }}"; prefixLength = {{ spark.kubernetes.cluster_cidr.split('/')[1] }}; via = "{{ spark.kubernetes.route_via }}"; }
+    ];
 {% endif %}
 {% if spark.kind == 'driver' %}
     # The services module makes the spark user only for a master or worker.

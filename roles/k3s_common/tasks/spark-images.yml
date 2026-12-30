@@ -9,7 +9,8 @@
 
 - name: Read the Spark images this configuration gives
   ansible.builtin.command:
-    argv: [grep, -o, "/var/lib/rancher/k3s/agent/images/nixlab-spark-[^ ]*", /etc/tmpfiles.d/10-k3s.conf]
+    # The rules quote their paths ('/var/lib/...'): the quote isn't the name's.
+    argv: [grep, -o, "/var/lib/rancher/k3s/agent/images/nixlab-spark-[^ ']*", /etc/tmpfiles.d/10-k3s.conf]
   register: k3s_spark_images_given
   changed_when: false
   failed_when: false
@@ -26,6 +27,14 @@
     path: "{{ item }}"
     state: absent
   loop: "{{ k3s_spark_images_found.files | map(attribute='path') | reject('in', k3s_spark_images_given.stdout_lines) | list }}"
+
+# tmpfiles puts the links in place at boot and when its rules change, not
+# on every switch: put back any this configuration gives that's missing.
+- name: Link the Spark images this configuration gives
+  ansible.builtin.command:
+    argv: [systemd-tmpfiles, --create, --prefix=/var/lib/rancher/k3s/agent/images]
+  changed_when: false
+  when: k3s_spark_images_given.stdout_lines | length > 0
 
 - name: Note the Spark images k3s is given after the switch
   ansible.builtin.command:

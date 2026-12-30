@@ -2845,17 +2845,14 @@ class _Checker:
     def check_spark_kubernetes(self, net, where, host, by_name):
         """A Spark driver's manager (docs/plans/SPARK.md, phase 5): with
         kubernetes, the first server of a k3s cluster on this network, in
-        its zone and release, and executors' ports that meet none of its
-        nodes'; without, none of the settings only Kubernetes has. Whether
+        its zone and release; without, none of the settings only
+        Kubernetes has. Whether
         cluster: names a host offering kubernetes-api is check_services'."""
         settings = _cluster_settings(host)
         if not spark_on_kubernetes(host):
             if "version" in settings:
                 self.error(where, "settings.version is only for manager: kubernetes. A standalone driver runs its "
                                   "master's settings.version: remove it here.")
-            if "kubernetes" in settings:
-                self.error(where, "settings.kubernetes is only for manager: kubernetes. A standalone driver's "
-                                  "executors run on its master's workers, on the master's executor_port.")
             return
         name = str(host.get("name") or "")
         if len(name) > 63 - len(SPARK_KUBERNETES_ACCOUNT_PREFIX):
@@ -2871,7 +2868,6 @@ class _Checker:
                               "deploy reads its service account's token there and its executors connect back to "
                               f"it on many ports. Name a k3s_server of network {net['name']} by its bare name.")
         target = by_name.get(ref) if isinstance(ref, str) else None
-        api_port = K3S_DEFAULTS["api_port"]
         if target is not None and target.get("type") == "k3s_server":
             first_name = _cluster_settings(target).get("join")
             first = by_name.get(first_name) if first_name else target
@@ -2879,26 +2875,17 @@ class _Checker:
                 self.error(where, f"settings.cluster is '{ref}', which joins {first_name}. Name the cluster's "
                                   "first server instead: it ships Spark's namespace and service accounts.")
             if first is not None:
-                api_port = _int(_cluster_settings(first).get("api_port", K3S_DEFAULTS["api_port"])) or api_port
                 if host.get("zone", "lan") != first.get("zone", "lan"):
                     self.error(where, f"it is in zone {host.get('zone', 'lan')}, but its k3s cluster's first server "
-                                      f"{first.get('name')} is in zone {first.get('zone', 'lan')}. Its executors and "
-                                      "it connect to each other on many ports, which zones don't let through.")
+                                      f"{first.get('name')} is in zone {first.get('zone', 'lan')}. It reaches its executors' "
+                                      "pods through that server, which must be on its own subnet, and they connect "
+                                      "back to it on many ports.")
                 release, theirs = self.host_release(net["name"], host), self.host_release(net["name"], first)
                 if release and theirs and release != theirs:
                     self.error(where, f"its template is release {release}, but its k3s cluster's first server "
                                       f"{first.get('name')} is on {theirs}. Its executors' image is built on the "
                                       "cluster's nodes from their release, and must run the driver's Spark and "
                                       "Python: move them to one release.")
-        first, last = spark_kubernetes_ports(host)
-        if last > 65535:
-            self.error(where, "settings.kubernetes: its executors' ports run past 65535.")
-            return
-        for o_first, o_last, what in ((api_port, api_port, "the Kubernetes API's port"),) + K3S_NODE_PORTS:
-            if first <= o_last and o_first <= last:
-                span = lambda a, b: str(a) if a == b else f"{a}-{b}"
-                self.error(where, f"settings.kubernetes: its executors' ports ({span(first, last)}) overlap "
-                                  f"{what} ({span(o_first, o_last)}) on the cluster's nodes, where executors listen.")
 
     def check_jupyter(self, net, hosts):
         """jupyter hosts (docs/plans/completed/JUPYTER.md): kernels with unique names
@@ -5445,9 +5432,7 @@ SPARK_S3_BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
 SPARK_S3_ENDPOINT_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$")
 SPARK_CONNECT_VERSIONS = ("4.0",)
 # Spark on Kubernetes (phase 5): a driver whose executors run as pods on a
-# k3s cluster, on their nodes' network (decision 11), each node taking up to
-# max_executors of them, on the ports from executor_port.
-SPARK_KUBERNETES_DEFAULTS = {"executor_port": 7079, "max_executors": 4}
+# k3s cluster, in its pod network (decision 11).
 # Each such driver's service account on the cluster is this and its name
 # (plugins/filter/k3s.py), which Kubernetes takes up to 63 characters.
 SPARK_KUBERNETES_ACCOUNT_PREFIX = "nixlab-"
@@ -5455,10 +5440,6 @@ SPARK_KUBERNETES_ACCOUNT_PREFIX = "nixlab-"
 # which the cluster's nodes build (plugins/filter/k3s.py, decision 12).
 SPARK_KUBERNETES_NAMESPACE = "spark"
 SPARK_KUBERNETES_IMAGE = "nixlab/spark"
-# k3s's own ports on every node, which executors' ports mustn't meet; the
-# API's is the cluster's setting.
-K3S_NODE_PORTS = ((22, 22, "SSH"), (10250, 10250, "the kubelet's port"), (2379, 2380, "etcd's ports"),
-                  (30000, 32767, "Kubernetes' NodePorts"))
 
 
 def spark_on_kubernetes(host):
@@ -5466,16 +5447,6 @@ def spark_on_kubernetes(host):
     (manager: kubernetes): it isn't in a Spark cluster then, but uses the
     cluster's kubernetes-api."""
     return host.get("type") == "spark_driver" and _cluster_settings(host).get("manager") == "kubernetes"
-
-
-def spark_kubernetes_ports(host):
-    """A Kubernetes driver's executors' ports on each node, (first, last)."""
-    given = _cluster_settings(host).get("kubernetes")
-    given = given if isinstance(given, dict) else {}
-    first = _int(given.get("executor_port", SPARK_KUBERNETES_DEFAULTS["executor_port"]))
-    count = _int(given.get("max_executors", SPARK_KUBERNETES_DEFAULTS["max_executors"]))
-    first = first if first is not None else SPARK_KUBERNETES_DEFAULTS["executor_port"]
-    return first, first + (count if count and count > 0 else 1) - 1
 
 
 def spark_connect_auth(host, pki_provider):

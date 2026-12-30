@@ -567,9 +567,7 @@ class Spark(Base):
         self.cluster()
         for hid in ("lab.k3s-1", "lab.k3s-a1"):
             spark = self.node(hid)
-            self.assertEqual((spark["drivers"], spark["images"], spark["executor_ports"], spark["manifests"]),
-                             ([], [], [], []))
-            self.assertNotIn("spark-executors", [r["name"] for r in self.firewall(hid)])
+            self.assertEqual((spark["drivers"], spark["images"], spark["manifests"]), ([], [], []))
         text = self.render("lab.k3s-1")
         self.assertNotIn("sparkImage", text)
         self.assertNotIn("nixlab-spark", text)
@@ -582,44 +580,32 @@ class Spark(Base):
         self.assertEqual(spark["drivers"], [{"name": "batch", "ip": "10.1.0.42", "account": "nixlab-batch",
                                              "token": "nixlab-batch-token", "version": "4.0", "package": "spark_4_0"}])
         self.assertEqual(spark["images"], [{"version": "4.0", "package": "spark_4_0"}])
-        self.assertEqual(spark["executor_ports"], [[7079, 7082]])
-        self.assertEqual(spark["listen_ports"], [7079, 7080, 7081, 7082])
-        # The executors' ports, from the driver and the cluster's other nodes.
-        rule = next(r for r in self.firewall("lab.k3s-1") if r["name"] == "spark-executors")
-        self.assertEqual(rule, {"name": "spark-executors", "ports": ["7079-7082"], "sources": ["10.1.0.31", "10.1.0.42"]})
-        self.assertIn("7079:7082", "\n".join(source_firewall.source_firewall_lines(self.firewall("lab.k3s-1"))))
+        # Executors are pods: no port of the nodes' is opened for them.
+        self.assertEqual([r["name"] for r in self.firewall("lab.k3s-1")], ["k3s-kubelet", "k3s-flannel", "k3s-etcd"])
 
     def test_agents_run_executors_too(self):
         self.cluster()
         self.driver()
         spark = self.node("lab.k3s-a1")
         self.assertEqual(spark["images"], [{"version": "4.0", "package": "spark_4_0"}])
-        self.assertEqual(spark["executor_ports"], [[7079, 7082]])
         self.assertEqual(spark["manifests"], [], "only the first server ships the accounts")
-        rule = next(r for r in self.firewall("lab.k3s-a1") if r["name"] == "spark-executors")
-        self.assertEqual(rule["sources"], ["10.1.0.30", "10.1.0.42"])
 
     def test_a_server_without_pods_runs_none(self):
         self.cluster(server_settings={"workloads": False})
         self.driver()
         spark = self.node("lab.k3s-1")
-        self.assertEqual((spark["images"], spark["executor_ports"]), ([], []))
+        self.assertEqual(spark["images"], [])
         self.assertNotEqual(spark["manifests"], [], "it still ships the accounts")
-        self.assertNotIn("spark-executors", [r["name"] for r in self.firewall("lab.k3s-1")])
 
-    def test_drivers_share_the_ports_and_versions(self):
+    def test_an_image_per_version(self):
         self.cluster()
         self.driver()
-        self.driver("adhoc", "10.1.0.43", kubernetes={"executor_port": 7083, "max_executors": 2})
-        self.driver("old", "10.1.0.44", version="3.5", kubernetes={"executor_port": 7300, "max_executors": 1})
+        self.driver("adhoc", "10.1.0.43")
+        self.driver("old", "10.1.0.44", version="3.5")
         spark = self.node("lab.k3s-a1")
         self.assertEqual([d["name"] for d in spark["drivers"]], ["adhoc", "batch", "old"])
         self.assertEqual(spark["images"], [{"version": "3.5", "package": "spark_3_5"},
                                            {"version": "4.0", "package": "spark_4_0"}])
-        # Ranges that meet are one.
-        self.assertEqual(spark["executor_ports"], [[7079, 7084], [7300, 7300]])
-        rule = next(r for r in self.firewall("lab.k3s-a1") if r["name"] == "spark-executors")
-        self.assertEqual(rule["ports"], ["7079-7084", 7300])
 
     def test_only_its_own_drivers(self):
         self.cluster()
@@ -660,7 +646,23 @@ class Spark(Base):
         self.assertIn("services.k3s.images = [ (sparkImage pkgs.spark_4_0) ];", agent)
         self.assertNotIn("nixlab-spark.content", agent)
 
-    def test_ports_for_network_verify(self):
-        self.cluster()
-        self.driver(kubernetes={"max_executors": 2})
-        self.assertEqual(self.node("lab.k3s-a1")["listen_ports"], [7079, 7080])
+
+
+class SparkImageLinks(unittest.TestCase):
+    """roles/k3s_common/tasks/spark-images.yml reads tmpfiles' rules, which
+    quote their paths: the quote mustn't be taken as the link's name, or
+    every link looks stale and is removed (found live in SPARK.md 5.5)."""
+
+    def test_the_pattern_leaves_the_quote_out(self):
+        import re
+        import yaml
+        tasks = yaml.safe_load((pathlib.Path(ROOT) / "roles" / "k3s_common" / "tasks" / "spark-images.yml").read_text())
+        argv = next(t for t in tasks if t["name"].startswith("Read the Spark images"))["ansible.builtin.command"]["argv"]
+        pattern = argv[2].replace("[^ ']*", "[^ ']*")
+        rule = ("'L+' '/var/lib/rancher/k3s/agent/images/nixlab-spark-4.0.1.tar.zst' '-' '-' '-' '-' "
+                "/nix/store/x-nixlab-spark-4.0.1.tar.zst")
+        self.assertEqual(re.findall(pattern, rule), ["/var/lib/rancher/k3s/agent/images/nixlab-spark-4.0.1.tar.zst"])
+
+    def test_missing_links_are_put_back(self):
+        text = (pathlib.Path(ROOT) / "roles" / "k3s_common" / "tasks" / "spark-images.yml").read_text()
+        self.assertIn("systemd-tmpfiles, --create, --prefix=/var/lib/rancher/k3s/agent/images", text)

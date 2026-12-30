@@ -106,10 +106,7 @@ def k3s_node(inventory, hid):
                     image's name), drivers ([{name, ip, account, token
                     (its token Secret's name), version, package}], by name),
                     images ([{version, package}]: the images this node
-                    builds, on a node that runs pods), executor_ports
-                    ([[first, last]]: where executors listen here, on a node
-                    that runs pods), listen_ports (those ports, one by
-                    one), manifests (the first server's, for
+                    builds, on a node that runs pods), manifests (the first server's, for
                     services.k3s.manifests: [] without drivers)}
     It raises ValueError for a host that isn't a k3s node."""
     nc = _nc()
@@ -161,9 +158,8 @@ def k3s_node(inventory, hid):
     node_ports = (([int(ingress["http_node_port"]), int(ingress["https_node_port"])] if ingress["enabled"] else [])
                   + [int(p) for p in first_settings.get("node_ports") or []]) if workloads else []
     # Spark drivers that name this cluster (docs/plans/SPARK.md, phase 5).
-    # Their executors run on every node that runs pods, on the node's
-    # network (decision 11): those nodes build the image and take the
-    # executors' ports, from the drivers and the cluster's other nodes.
+    # Their executors are pods (decision 11), on every node that runs pods:
+    # those nodes build the image (decision 12).
     drivers = sorted((h for h in hosts.values() if h["network"]["name"] == vm["network"]["name"]
                       and nc.spark_on_kubernetes(h) and (h.get("settings") or {}).get("cluster") == first["name"]),
                      key=lambda h: h["name"])
@@ -173,28 +169,15 @@ def k3s_node(inventory, hid):
         account = nc.SPARK_KUBERNETES_ACCOUNT_PREFIX + h["name"]
         spark_drivers.append({"name": h["name"], "ip": h["ip"], "account": account, "token": account + "-token",
                               "version": version, "package": "spark_" + version.replace(".", "_")})
-    executor_ports = []
-    if workloads:
-        for first_port, last_port in sorted({nc.spark_kubernetes_ports(h) for h in drivers}):
-            if executor_ports and first_port <= executor_ports[-1][1] + 1:
-                executor_ports[-1][1] = max(executor_ports[-1][1], last_port)
-            else:
-                executor_ports.append([first_port, last_port])
     spark = {
         "namespace": _nc().SPARK_KUBERNETES_NAMESPACE,
         "image": _nc().SPARK_KUBERNETES_IMAGE,
         "drivers": spark_drivers,
         "images": sorted(({"version": d["version"], "package": d["package"]} for d in spark_drivers),
                          key=lambda i: i["version"]) if workloads else [],
-        "executor_ports": executor_ports,
-        "listen_ports": [port for a, b in executor_ports for port in range(a, b + 1)],
         "manifests": spark_manifests(spark_drivers) if is_first and spark_drivers else [],
     }
     spark["images"] = [i for n, i in enumerate(spark["images"]) if i not in spark["images"][:n]]
-    if executor_ports:
-        firewall.append({"name": "spark-executors",
-                         "ports": [f"{a}-{b}" if a != b else a for a, b in executor_ports],
-                         "sources": sorted({h["ip"] for h in drivers} | set(addresses(others)))})
 
     registry = {}
     wanted = first_settings.get("registry") or {}

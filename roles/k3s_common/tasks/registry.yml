@@ -27,7 +27,7 @@
     src: "{{ role_path }}/../../secrets/{{ k3s.registry.network }}/{{ k3s.registry.proxy }}-ca.crt"
     dest: /etc/rancher/k3s/registry-ca.crt
     mode: "0644"
-  when: k3s.registry and k3s.registry.proxy_ca
+  when: k3s.registry | length > 0 and k3s.registry.proxy_ca | bool
 
 - name: Install the registries k3s pulls from
   ansible.builtin.copy:

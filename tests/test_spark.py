@@ -736,8 +736,7 @@ class Kubernetes(Base):
 
     def test_with_connect_and_its_ports(self):
         self.k3s()
-        self.driver(version="4.0", connect={"port": 15002, "auth": "none"},
-                    kubernetes={"executor_port": 7300, "max_executors": 8})
+        self.driver(version="4.0", connect={"port": 15002, "auth": "none"})
         self.assertEqual(self.errors(), [])
 
     def test_not_in_a_spark_cluster(self):
@@ -802,25 +801,9 @@ class Kubernetes(Base):
         self.assertTrue(any("its template is release 26.11, but its k3s cluster's first server k3s-1 is on 26.05"
                             in e for e in found), found)
 
-    def test_executor_ports_meet_none_of_k3s(self):
-        self.k3s()
-        self.driver(kubernetes={"executor_port": 10248, "max_executors": 4})
-        self.assertError("its executors' ports (10248-10251) overlap the kubelet's port (10250)")
-
-    def test_executor_ports_meet_not_the_api(self):
-        self.k3s()
-        self.driver(kubernetes={"executor_port": 6440, "max_executors": 4})
-        self.assertError("overlap the Kubernetes API's port (6443)")
-
-    def test_executor_ports_end_by_65535(self):
-        self.k3s()
-        self.driver(kubernetes={"executor_port": 65534, "max_executors": 4})
-        self.assertError("settings.kubernetes: its executors' ports run past 65535.")
-
     def test_only_kubernetes_has_its_settings(self):
-        self.cluster(driver={"version": "4.0", "kubernetes": {"max_executors": 2}})
+        self.cluster(driver={"version": "4.0"})
         self.assertError("settings.version is only for manager: kubernetes")
-        self.assertError("settings.kubernetes is only for manager: kubernetes")
 
     def test_connect_needs_spark_4(self):
         self.k3s()
@@ -837,8 +820,7 @@ class Kubernetes(Base):
     def test_the_schema_defaults_match(self):
         props = nc.settings_schema("spark_driver")["properties"]
         self.assertEqual(props["manager"]["default"], "standalone")
-        self.assertEqual({k: v["default"] for k, v in props["kubernetes"]["properties"].items()},
-                         nc.SPARK_KUBERNETES_DEFAULTS)
+        self.assertNotIn("kubernetes", props, "executors have their pods' own ports (decision 11)")
 
     def test_a_name_that_fits_an_account(self):
         self.k3s()
@@ -871,13 +853,16 @@ class KubernetesNode(Kubernetes):
                            "spark.kubernetes.authenticate.driver.serviceAccountName": "spark",
                            "spark.kubernetes.authenticate.caCertFile": "/etc/spark-kubernetes/ca.crt",
                            "spark.driver.host": "10.1.0.42", "spark.driver.port": 7100,
-                           "spark.blockManager.port": 7079, "spark.port.maxRetries": 4,
+                           "spark.port.maxRetries": 4,
                            "spark.authenticate": True, "spark.network.crypto.enabled": True}.items():
             self.assertEqual(conf[key], value, key)
         self.assertNotIn("spark.shuffle.service.enabled", conf)
+        # Executors have their pods' own addresses, so their ports aren't fixed.
+        self.assertNotIn("spark.blockManager.port", conf)
         k8s = node["kubernetes"]
         self.assertEqual((k8s["account"], k8s["token_secret"], k8s["first_id"], k8s["nodes"]),
                          ("nixlab-batch", "nixlab-batch-token", "lab.k3s-1", ["10.1.0.50", "10.1.0.51"]))
+        self.assertEqual((k8s["cluster_cidr"], k8s["route_via"]), ("10.42.0.0/16", "10.1.0.50"))
         # The token reaches the client configuration at boot, never the store.
         self.assertFalse(any("oauthToken" in key for key in conf))
 
@@ -888,11 +873,11 @@ class KubernetesNode(Kubernetes):
                                                      "sources": ["10.1.0.50", "10.1.0.51"]}])
         self.assertEqual(self.node()["open_port_ranges"], [{"from": 4040, "to": 4043}])
 
-    def test_its_executor_ports(self):
-        self.k3s()
-        self.driver(max_apps=2, kubernetes={"executor_port": 7300, "max_executors": 6})
-        conf = self.node()["settings"]
-        self.assertEqual((conf["spark.blockManager.port"], conf["spark.port.maxRetries"]), (7300, 6))
+    def test_the_route_follows_the_cluster(self):
+        self.k3s(settings={"cluster_cidr": "10.60.0.0/16"})
+        self.driver()
+        self.assertEqual(self.node()["kubernetes"]["cluster_cidr"], "10.60.0.0/16")
+        self.assertIn('{ address = "10.60.0.0"; prefixLength = 16; via = "10.1.0.50"; }', self.render())
 
     def test_its_own_version(self):
         self.k3s()
@@ -912,12 +897,14 @@ class KubernetesNode(Kubernetes):
         self.driver()
         text = self.render()
         for line in ('"spark.kubernetes.container.image" = "nixlab/spark:${package.version}";',
-                     'spec = { hostNetwork = true; dnsPolicy = "ClusterFirstWithHostNet"; };',
+                     'networking.interfaces.ens18.ipv4.routes = [',
+                     '{ address = "10.42.0.0"; prefixLength = 16; via = "10.1.0.50"; }',
                      'echo "spark.kubernetes.authenticate.oauthToken $SPARK_KUBERNETES_TOKEN"',
                      'echo "spark.kubernetes.authenticate.submission.oauthToken $SPARK_KUBERNETES_TOKEN"',
                      "settings = roleSettings // kubernetesSettings // config.nixlab.spark.settings;"):
             self.assertIn(line, text)
         self.assertNotIn("spark.authenticate.secret $_SPARK_AUTH_SECRET", text)
+        self.assertNotIn("hostNetwork", text)
         # No master or worker service on a driver host.
         self.assertNotIn("master = {", text)
 
@@ -937,3 +924,4 @@ class KubernetesNode(Kubernetes):
         node = self.node()
         self.assertEqual((node["manager"], node["kubernetes"]), ("standalone", {}))
         self.assertIn('echo "spark.authenticate.secret $_SPARK_AUTH_SECRET"', self.render())
+        self.assertNotIn("ipv4.routes", self.render())

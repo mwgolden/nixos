@@ -79,23 +79,21 @@
       driver ports
   when: spark_client_can_run | bool
 
-# On Kubernetes: the executors, on their nodes' addresses and the
-# driver's executor ports, as nixlab-executors listed them (with the
-# driver's own block manager, on this host).
-- name: Require the job's executors on the k3s cluster's nodes
+# On Kubernetes: the executors, as nixlab-executors listed them beside
+# the driver's own block manager, on pods' addresses: neither this host's
+# nor a node's (decision 11).
+- name: Require the job's executors in the k3s cluster's pods
   ansible.builtin.assert:
     that:
       - spark_client_executors | length > 0
     fail_msg: >-
-      The job came back, but none of its executors ran on {{ spark.kubernetes.first_name }}'s
-      cluster's nodes ({{ spark.kubernetes.nodes | join(', ') }}) on their executor ports
-      ({{ spark.kubernetes.executor_port }} on): {{ spark_client_job.stdout_lines
-      | select('match', '^nixlab-executors') | join(' ') }}.
+      The job came back, but none of its executors ran in a pod of {{ spark.kubernetes.first_name }}'s
+      cluster: {{ spark_client_job.stdout_lines | select('match', '^nixlab-executors') | join(' ') }}.
     quiet: true
   vars:
     spark_client_executors: >-
       {{ (spark_client_job.stdout_lines | select('match', '^nixlab-executors') | first | default(''))
-         | regex_findall('([0-9.]+):([0-9]+)') | selectattr(0, 'in', spark.kubernetes.nodes) | list }}
+         | regex_findall('([0-9.]+):[0-9]+') | reject('in', spark.kubernetes.nodes + [spark.node_ip]) | list }}
   when: spark_client_can_run | bool and spark.manager | default('standalone') == 'kubernetes'
 
 - name: Look for the job on {{ spark.first_name }}
