@@ -1,4 +1,4 @@
-"""Tests for jupyter hosts in network files (docs/plans/JUPYTER.md, story 1.1).
+"""Tests for jupyter hosts in network files (docs/plans/completed/JUPYTER.md, story 1.1).
 
     .venv/bin/python -m unittest discover -s tests -p test_jupyter.py
 """

@@ -1,5 +1,5 @@
 """A host's move to another network, made to the files' texts
-(docs/plans/MOVE-HOST.md, 3.1): the plan from plugins/filter/network_move.py
+(docs/plans/completed/MOVE-HOST.md, 3.1): the plan from plugins/filter/network_move.py
 applied through the editor, so the files keep their comments and layout,
 and checked as a whole with every network file and the application
 settings. Nothing is written here: the web UI's move endpoint and

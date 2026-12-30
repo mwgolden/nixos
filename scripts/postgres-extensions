@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Makes roles/postgres/extensions.<release>.json, the catalogue of the
 # PostgreSQL extension packages a template's pinned nixpkgs has, for each
-# major version the postgres schema allows (docs/plans/PG-EXTENSIONS.md,
+# major version the postgres schema allows (docs/plans/completed/PG-EXTENSIONS.md,
 # 3.6). Validation and the web UI read it; deploys don't need it.
 #
 #   scripts/postgres-extensions [--template <name>]

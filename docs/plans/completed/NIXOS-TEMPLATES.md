@@ -673,7 +673,7 @@ It can always be undone in two ways. One is the NixOS generation before the move
 
 ### 4.2 The file change
 
-Set `template:` on the host, or on its network, and commit. As with every other change, **the files say where the host should be, and a run makes the VM match** ([MOVE-HOST.md](../MOVE-HOST.md#3-design)). Until the run, plain deploys of the host stop with the "template move pending" message (section 3.6), so nothing upgrades by accident.
+Set `template:` on the host, or on its network, and commit. As with every other change, **the files say where the host should be, and a run makes the VM match** ([MOVE-HOST.md](MOVE-HOST.md#3-design)). Until the run, plain deploys of the host stop with the "template move pending" message (section 3.6), so nothing upgrades by accident.
 
 ### 4.3 `move-template.yaml -e network=<n> -e host=<h>`
 

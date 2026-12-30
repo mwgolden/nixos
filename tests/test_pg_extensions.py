@@ -1,5 +1,5 @@
 """Tests for PostgreSQL extensions on postgres hosts
-(docs/plans/PG-EXTENSIONS.md): settings.extensions, settings.create_extensions,
+(docs/plans/completed/PG-EXTENSIONS.md): settings.extensions, settings.create_extensions,
 preloading, unfree packages, the catalogue checks and the removal guard.
 
     .venv/bin/python -m unittest discover -s tests

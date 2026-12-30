@@ -1,5 +1,5 @@
 """What a RabbitMQ host needs, from the network files and its secrets
-(docs/plans/RABBITMQ.md). Used by roles/rabbitmq and its tests.
+(docs/plans/completed/RABBITMQ.md). Used by roles/rabbitmq and its tests.
 
 rabbitmq_node gives the node's name, ports and TLS from the inventory;
 rabbitmq_definitions the definitions file the role writes root-only and

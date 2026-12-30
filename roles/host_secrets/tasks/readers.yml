@@ -1,6 +1,6 @@
 # Says which hosts to redeploy after a host's secrets changed: those whose
 # deploys read them (the host_secrets_readers filter,
-# docs/plans/HOST-SECRETS-SHARING.md, story 1). A role includes it after
+# docs/plans/completed/HOST-SECRETS-SHARING.md, story 1). A role includes it after
 # writing its secrets to its VM, with host_secrets_readers_changed true when
 # they changed there and weren't new. It changes nothing itself.
 

@@ -73,7 +73,7 @@ def host_secrets_generate(spec, existing, host="", network=""):
         rule = rule or {}
         if "hand" in rule:
             # Put in by hand, never made: host_secrets_hand_missing says
-            # which are still missing (docs/plans/HOST-SECRETS-SHARING.md, story 3).
+            # which are still missing (docs/plans/completed/HOST-SECRETS-SHARING.md, story 3).
             continue
         if "default" in rule:
             values[key] = str(rule["default"]).replace("{host}", host).replace("{network}", network)
@@ -106,7 +106,7 @@ def host_secrets_appended(existing, values, kind=""):
 
 
 def host_secrets_key(prefix, name, suffix="PASSWORD"):
-    """The secret key for one declared entry (docs/plans/HOST-SECRETS-SHARING.md,
+    """The secret key for one declared entry (docs/plans/completed/HOST-SECRETS-SHARING.md,
     story 2): <PREFIX>_<NAME>_<SUFFIX>, the name upper-cased with anything
     but letters and digits as '_'."""
     return "_".join(part for part in (prefix, re.sub(r"[^A-Z0-9]", "_", str(name).upper()), suffix) if part)

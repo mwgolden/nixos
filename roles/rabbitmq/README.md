@@ -2,7 +2,7 @@
 
 A NixOS VM running [RabbitMQ](https://www.rabbitmq.com/) 4: an AMQP message broker, with its metadata, quorum queues and streams on a data disk, the management UI, and Prometheus metrics.
 
-**Being built** ([docs/plans/RABBITMQ.md](../../docs/plans/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phases 1 and 2 were checked live. Single nodes and clusters deploy, one node at a time, with application settings, declared users and vhosts, plugins and LDAP logins, and `destroy-host` takes a node out of its cluster; the `amqp` contract comes with the plan's later stories.
+**Being built** ([docs/plans/completed/RABBITMQ.md](../../docs/plans/completed/RABBITMQ.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)); phases 1 and 2 were checked live. Single nodes and clusters deploy, one node at a time, with application settings, declared users and vhosts, plugins and LDAP logins, and `destroy-host` takes a node out of its cluster; the `amqp` contract comes with the plan's later stories.
 
 ```yaml
 hosts:

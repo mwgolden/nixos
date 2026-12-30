@@ -1,5 +1,5 @@
 # An image for the k3s cluster, built with nixpkgs' dockerTools from the same
-# nixpkgs revision as the cluster's nodes (docs/plans/K3S.md, story 4.2):
+# nixpkgs revision as the cluster's nodes (docs/plans/completed/K3S.md, story 4.2):
 # the template's pin in site/templates.yaml (nixos-2605 here). Built and
 # pushed to the gitea registry by .gitea/workflows/image.yaml.
 #

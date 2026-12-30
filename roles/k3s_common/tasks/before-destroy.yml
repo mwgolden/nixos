@@ -1,5 +1,5 @@
 # Takes a k3s node out of its cluster before destroy-host deletes its VM
-# (docs/plans/K3S.md, story 2.3; docs/plans/NEW-ROLES-DEVELOPMENT.md, F5):
+# (docs/plans/completed/K3S.md, story 2.3; docs/plans/NEW-ROLES-DEVELOPMENT.md, F5):
 # drains it, so its pods are rescheduled elsewhere, then deletes it from
 # Kubernetes. For a server, k3s removes its etcd member as the node is
 # deleted. Runs on localhost, from roles/k3s_server's and

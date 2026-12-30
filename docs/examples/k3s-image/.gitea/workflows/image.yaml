@@ -1,5 +1,5 @@
 # Builds the flake's image and pushes it to this Gitea's container registry
-# (docs/plans/K3S.md, story 4.2). Runs in a Nix container: give the
+# (docs/plans/completed/K3S.md, story 4.2). Runs in a Nix container: give the
 # gitea_runner a label for it, such as
 #   nix:docker://nixpkgs/nix-flakes:latest
 # (its settings.labels, with docker: true). The runner starts job containers

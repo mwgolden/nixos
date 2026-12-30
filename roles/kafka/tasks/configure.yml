@@ -436,7 +436,7 @@
         fail_msg: >-
           The quorum's voters ({{ kafka_voter_ids | join(', ') }}) aren't the node IDs of the controllers in
           the network file ({{ kafka.controller_ids | join(', ') }}). A running cluster's controllers can't
-          change without reformatting them (docs/plans/KAFKA.md, decision 2).
+          change without reformatting them (docs/plans/completed/KAFKA.md, decision 2).
         quiet: true
 
     - name: List the brokers that have registered

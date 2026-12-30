@@ -641,7 +641,7 @@ export function templateSpec(schemas: Schemas, fallback: string | null | undefin
 
 /** Names for a postgres host's x-suggest fields, from the catalogue of its
  * template's release (else the newest) and its major version
- * (docs/plans/PG-EXTENSIONS.md, 3.7). The SQL names are contrib's and
+ * (docs/plans/completed/PG-EXTENSIONS.md, 3.7). The SQL names are contrib's and
  * those of the packages it lists. */
 export function pgSuggestions(schemas: Schemas, settings: Json, props: Record<string, SchemaProp>,
                               template?: string): Record<string, string[]> {

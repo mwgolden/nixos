@@ -5,7 +5,7 @@
 # From secrets/<network>/<host>.env, or the network's OpenBao host; see
 # roles/host_secrets. The first deploy makes them. A node that joins a
 # cluster uses its first node's: one cookie and one set of users for the
-# whole cluster (docs/plans/HOST-SECRETS-SHARING.md, story 1).
+# whole cluster (docs/plans/completed/HOST-SECRETS-SHARING.md, story 1).
 - name: Read RabbitMQ's secrets
   ansible.builtin.include_role:
     name: host_secrets
@@ -52,10 +52,10 @@
     quiet: true
   no_log: true
 
-# Declared users (docs/plans/RABBITMQ.md, 3.1): one password each, as
+# Declared users (docs/plans/completed/RABBITMQ.md, 3.1): one password each, as
 # RABBITMQ_USER_<NAME>_PASSWORD at <first node>-users, which the first
 # node's deploy makes for a user it doesn't have yet. The other nodes read
-# them (docs/plans/HOST-SECRETS-SHARING.md, story 2).
+# them (docs/plans/completed/HOST-SECRETS-SHARING.md, story 2).
 - name: Read the declared users' passwords
   ansible.builtin.include_role:
     name: host_secrets

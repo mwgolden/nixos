@@ -1,4 +1,4 @@
-# Waits until this node may restart (docs/plans/KAFKA.md, decision 7;
+# Waits until this node may restart (docs/plans/completed/KAFKA.md, decision 7;
 # NEW-ROLES-DEVELOPMENT.md, F4): the controller quorum has a leader and
 # every voter is caught up, and, on a broker, no partition is
 # under-replicated, and none has this broker as its only in-sync replica.

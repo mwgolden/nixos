@@ -76,7 +76,7 @@
                       + nixlab.hosts[network ~ '.' ~ host].deploy_blocked }}"
         quiet: true
 
-    # A VM tagged for another network is a move (docs/plans/MOVE-HOST.md,
+    # A VM tagged for another network is a move (docs/plans/completed/MOVE-HOST.md,
     # 3.3, decision 6). This deploy still makes it, as docs/MOVING-HOSTS.md
     # says, but move-host.yaml would check it first and copy its secrets.
     - name: Say when this is a move

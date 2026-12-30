@@ -60,7 +60,7 @@ def tls_cert_names(vm):
     ips = [vm["ip"], vm["attach"]["ip"]] + ([LOOPBACK] if vm["type"] == "openbao" else [])
     # A Kafka broker's EXTERNAL listener advertises the router's address,
     # which clients outside the network check the certificate against
-    # (docs/plans/KAFKA.md); validation lets a kafka host forward no other port.
+    # (docs/plans/completed/KAFKA.md); validation lets a kafka host forward no other port.
     if vm["type"] == "kafka" and vm.get("expose") and net.get("router_wan_ip"):
         ips.append(net["router_wan_ip"])
     dns, ips = list(dict.fromkeys(dns)), list(dict.fromkeys(ips))

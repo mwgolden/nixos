@@ -1,4 +1,4 @@
-# Defaults for k3s_server hosts (docs/plans/K3S.md). Set any of
+# Defaults for k3s_server hosts (docs/plans/completed/K3S.md). Set any of
 # k3s_server_settings_defaults under the host's settings: in its network
 # file. The first server of a cluster sets its cluster-wide settings.
 

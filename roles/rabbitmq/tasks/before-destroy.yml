@@ -1,5 +1,5 @@
 # Takes a RabbitMQ node out of its cluster before destroy-host deletes its
-# VM (docs/plans/RABBITMQ.md, story 2.3; docs/plans/NEW-ROLES-DEVELOPMENT.md,
+# VM (docs/plans/completed/RABBITMQ.md, story 2.3; docs/plans/NEW-ROLES-DEVELOPMENT.md,
 # F5): removes its replicas from the quorum queues and streams, stops it,
 # and has the first node forget it. Runs on localhost, with the commands
 # run on the VM and on the cluster's first node, which destroy-host adds to

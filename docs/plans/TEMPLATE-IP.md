@@ -114,7 +114,7 @@ New role variables: `proxmox_vm_cloudinit` (`{ip, prefix_length, gateway, namese
 
 An **interrupted first deploy** needs nothing new. The VM is already on its attach bridge at its attach address, which is a candidate for every existing VM today (`attach["bridge"] == current_bridge`). The `(template_ip, current_bridge, 0, 20)` candidate stays only for clones made by the old template (decision 4).
 
-[switch.yml](../../roles/nixos_base/tasks/switch.yml) doesn't change. For a new clone `connect.ip == final.ip`, so it takes the plain switch, which runs the application-settings health check, instead of the background switch and move. The move path stays for moving existing VMs between networks ([MOVE-HOST.md](MOVE-HOST.md)).
+[switch.yml](../../roles/nixos_base/tasks/switch.yml) doesn't change. For a new clone `connect.ip == final.ip`, so it takes the plain switch, which runs the application-settings health check, instead of the background switch and move. The move path stays for moving existing VMs between networks ([MOVE-HOST.md](completed/MOVE-HOST.md)).
 
 [placement.yml](../../roles/nixos_base/tasks/placement.yml): "Forget the last clone's host key for `template_ip`" goes. "Forget old SSH host key for `final.ip`" on a new clone stays, because the new clone arrives at that address with the template's host key.
 

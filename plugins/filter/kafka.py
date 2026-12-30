@@ -1,4 +1,4 @@
-"""What a Kafka host needs, from the network files (docs/plans/KAFKA.md).
+"""What a Kafka host needs, from the network files (docs/plans/completed/KAFKA.md).
 Used by roles/kafka and its tests.
 
 kafka_node gives the node's roles, listeners, the addresses it advertises,
@@ -157,7 +157,7 @@ def kafka_reassignment(describe, leaving, remaining):
     """The reassignment that takes broker `leaving` out of every partition
     it has a replica of, from `kafka-topics.sh --describe`: each such
     replica moves to the remaining broker with the fewest replicas so far
-    that isn't one of the partition's already (docs/plans/KAFKA.md, 2.5).
+    that isn't one of the partition's already (docs/plans/completed/KAFKA.md, 2.5).
     Only those partitions move, unlike --generate, which reshuffles every
     partition of the topics it's given. Returns kafka-reassign-partitions'
     JSON as a dict, with no partitions when there's nothing to move.
@@ -214,7 +214,7 @@ def _config_text(value):
 
 
 def kafka_topic_plan(state, declared):
-    """What the deploy does to the cluster's topics (docs/plans/KAFKA.md,
+    """What the deploy does to the cluster's topics (docs/plans/completed/KAFKA.md,
     3.2), from kafka_topic_state and the file's topics: {create: [topic],
     grow: [{name, partitions}], configure: [{name, config}] (the configs
     that differ), shrink: [{name, have, want}] and replicas: [{name, have,
@@ -287,7 +287,7 @@ def _acl(resource, name, pattern, user, operation):
 
 
 def kafka_acls_wanted(acls, app_user, acls_set):
-    """The ACLs the cluster should have (docs/plans/KAFKA.md, 3.1): the
+    """The ACLs the cluster should have (docs/plans/completed/KAFKA.md, 3.1): the
     first node's acls (kafka_acls), and the app user's: every topic, group
     and transactional ID until acls is set, then only what the deploy's own
     check uses (the nixlab-verify topic and nixlab-verify- groups)."""

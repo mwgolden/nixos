@@ -1,5 +1,5 @@
 """Tests for a host's move made to the files' texts (ui/server/move.py) and
-scripts/move-host (docs/plans/MOVE-HOST.md, 3.1).
+scripts/move-host (docs/plans/completed/MOVE-HOST.md, 3.1).
 
     .venv/bin/python -m unittest discover -s tests -p test_ui_move.py
 """

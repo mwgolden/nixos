@@ -94,11 +94,11 @@ Destroying the openbao host deletes every secret in it: any host whose `.env` fi
 
 ## Secrets per declared entry
 
-Hosts that declare users in their settings keep one password per user in a second set, `<host>-users` (`secrets/<network>/<host>-users.env`, or `<network>/<host>-users` in OpenBao), made random by the first deploy that declares the user and kept after: postgres's users (filled by hand), and those of later types ([docs/plans/HOST-SECRETS-SHARING.md](../docs/plans/HOST-SECRETS-SHARING.md), story 2). A removed user's password stays there until you delete it.
+Hosts that declare users in their settings keep one password per user in a second set, `<host>-users` (`secrets/<network>/<host>-users.env`, or `<network>/<host>-users` in OpenBao), made random by the first deploy that declares the user and kept after: postgres's users (filled by hand), and those of later types ([docs/plans/completed/HOST-SECRETS-SHARING.md](../docs/plans/completed/HOST-SECRETS-SHARING.md), story 2). A removed user's password stays there until you delete it.
 
 ## Secrets another host reads
 
-Some hosts' deploys read another host's secrets, on the same network, because their network file ties them together ([docs/plans/HOST-SECRETS-SHARING.md](../docs/plans/HOST-SECRETS-SHARING.md)):
+Some hosts' deploys read another host's secrets, on the same network, because their network file ties them together ([docs/plans/completed/HOST-SECRETS-SHARING.md](../docs/plans/completed/HOST-SECRETS-SHARING.md)):
 
 | Host | Reads | Why |
 |---|---|---|

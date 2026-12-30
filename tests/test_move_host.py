@@ -1,4 +1,4 @@
-"""Tests for moving a host to another network (docs/plans/MOVE-HOST.md):
+"""Tests for moving a host to another network (docs/plans/completed/MOVE-HOST.md):
 the change to the network files in plugins/filter/network_move.py.
 (test_move.py is the template move's.)
 

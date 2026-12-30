@@ -2,7 +2,7 @@
 
 A NixOS VM running a [k3s](https://k3s.io/) Kubernetes agent, which runs pods for a cluster. `settings.cluster` names the cluster's first server, a [k3s_server](../k3s_server/README.md) host on the same network.
 
-**Being built** ([docs/plans/K3S.md](../../docs/plans/K3S.md)). The Nix it shares with servers is in [k3s_common](../k3s_common/README.md).
+**Being built** ([docs/plans/completed/K3S.md](../../docs/plans/completed/K3S.md)). The Nix it shares with servers is in [k3s_common](../k3s_common/README.md).
 
 ```yaml
 hosts:

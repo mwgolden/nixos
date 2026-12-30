@@ -1,5 +1,5 @@
 # Writes /etc/rancher/k3s/registries.yaml, where k3s looks for registries:
-# the cluster's registry (docs/plans/K3S.md, story 4.1), with its login when
+# the cluster's registry (docs/plans/completed/K3S.md, story 4.1), with its login when
 # it's private, root-only and outside the Nix store. Runs on the VM before
 # the switch, from both k3s roles' configure.yml, and restarts k3s after it
 # when the file changed on a node that already runs it. Needs k3s (the

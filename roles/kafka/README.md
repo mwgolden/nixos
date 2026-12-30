@@ -2,7 +2,7 @@
 
 A NixOS VM running [Apache Kafka](https://kafka.apache.org/) 4 in KRaft mode (no ZooKeeper): a broker and a controller in one node, with its logs on a data disk. Clients log in with SASL/SCRAM-SHA-512, over TLS where the network has an OpenBao PKI. Kafka is for logs that are kept and replayed: event streams, change data capture, and feeds for Spark.
 
-It runs alone or as a cluster ([Clusters](#clusters)). Declared users, ACLs and topics come with the plan's later phases ([docs/plans/KAFKA.md](../../docs/plans/KAFKA.md)).
+It runs alone or as a cluster ([Clusters](#clusters)). Declared users, ACLs and topics come with the plan's later phases ([docs/plans/completed/KAFKA.md](../../docs/plans/completed/KAFKA.md)).
 
 ```yaml
 hosts:

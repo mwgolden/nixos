@@ -1,4 +1,4 @@
-# Defaults for k3s_agent hosts (docs/plans/K3S.md). settings.cluster names
+# Defaults for k3s_agent hosts (docs/plans/completed/K3S.md). settings.cluster names
 # the cluster's first server, a k3s_server host on the same network.
 
 k3s_agent_settings_defaults:

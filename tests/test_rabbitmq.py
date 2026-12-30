@@ -1,4 +1,4 @@
-"""Tests for rabbitmq hosts in network files (docs/plans/RABBITMQ.md,
+"""Tests for rabbitmq hosts in network files (docs/plans/completed/RABBITMQ.md,
 story 1.1): the type, its schema, and the rules of a single node.
 
     .venv/bin/python -m unittest discover -s tests

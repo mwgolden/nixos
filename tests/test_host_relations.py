@@ -177,7 +177,7 @@ class SecretTypes(unittest.TestCase):
     def test_matches_the_roles(self):
         # The types whose prepare.yml reads secrets, but openbao, which
         # makes its own, and gitea_runner and k3s_agent, which read their
-        # gitea's and first server's (docs/plans/HOST-SECRETS-SHARING.md).
+        # gitea's and first server's (docs/plans/completed/HOST-SECRETS-SHARING.md).
         readers = {p.parent.parent.name for p in (ROOT / "roles").glob("*/tasks/prepare.yml")
                    if "host_secrets" in p.read_text()}
         self.assertEqual(set(nc.SECRET_TYPES), readers - {"openbao", "gitea_runner", "k3s_agent"})

@@ -7,17 +7,17 @@ Two new host types run a [k3s](https://k3s.io/) Kubernetes cluster on the projec
 - Its images come from the gitea container registry.
 - What it listens on is known, so `verify-network` can check it.
 
-The first user is the [Spark plan](SPARK.md)'s phase 5 (`manager: kubernetes`). Nothing here is Spark-specific.
+The first user is the [Spark plan](../SPARK.md)'s phase 5 (`manager: kubernetes`). Nothing here is Spark-specific.
 
 ## Progress
 
-Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
+Being built: see [NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
 
 Done so far: phases 1 to 4.
 
 4.4, live on the test network (2026-12-24): test-router, test-proxy, test-gitea (a route `git`, external), test-runner (a `gitea_runner` with `docker: true` and a `nix` label), test-k3s-1 (`registry: {host: test-gitea}`) and test-k3s-a1. Checked:
   - `registries.yaml` on both nodes named `https://git.test.home.arpa`, with the proxy's current CA.
-  - [docs/examples/k3s-image](../examples/k3s-image/), pushed to a repository on test-gitea, ran its workflow on test-runner: it built the image from the pin and pushed it to the gitea registry, after the fixes below.
+  - [docs/examples/k3s-image](../../examples/k3s-image/), pushed to a repository on test-gitea, ran its workflow on test-runner: it built the image from the pin and pushed it to the gitea registry, after the fixes below.
   - A deployment of that image pulled it through the route and ran on test-k3s-a1, and answered with the page built into it.
   - A file written to a `PersistentVolumeClaim` (local-path, on the agent's data disk under `/var/lib/rancher`) was still there after the pod using it was replaced.
   - `verify-network` passed. The network was destroyed after.
@@ -54,14 +54,14 @@ Done so far: phases 1 to 4.
   - The network was destroyed, bridge included, and its file, application settings, secrets file and kubeconfig deleted.
 
   Fixed while doing it:
-  - The node registered under the template's host name, `nixos`: a switch leaves the running host name as the template's until a reboot. Nodes now get `nodeName` from the network file, and the running host name itself is [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md)'s F9.
+  - The node registered under the template's host name, `nixos`: a switch leaves the running host name as the template's until a reboot. Nodes now get `nodeName` from the network file, and the running host name itself is [NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md)'s F9.
   - The readiness checks' jsonpath lost its quotes in Ansible's command splitting; it's quoted now.
   - A service that won't start with new application settings fails the switch itself (rc 4), which stopped the deploy before the health check could roll back, leaving the VM on the broken generation. `nixos_base`'s switch now hands that case to the health check, which rolls back as for a failed check (`tests/test_app_settings.py`, `test_failed_switch_rolls_back`). This affected any type whose service is `Type=notify`, not only k3s. 1.2's ports list, and 1.3's pod-to-pod check across nodes, are confirmed by 1.6's live deploy. `join:` is in `k3s_server`'s schema from 1.1, since the cluster model (F1) checks it; the role's side of it is 2.1.
 
-- [ ] Phase 1: one server, agents, API access
-- [ ] Phase 2: high availability, and removing nodes safely
-- [ ] Phase 3: ingress and services
-- [ ] Phase 4: registry and storage
+- [x] Phase 1: one server, agents, API access
+- [x] Phase 2: high availability, and removing nodes safely
+- [x] Phase 3: ingress and services
+- [x] Phase 4: registry and storage
 
 ## 1. Target
 
@@ -131,7 +131,7 @@ A cluster is named by its first server, the one without `join:`. Other servers n
 | TCP `node_ports` | every node running workloads | the network, `expose:` |
 | Everything else k3s opens, such as kube-proxy's healthz (10256) and the embedded registry (5001, off) | | bound to loopback where k3s allows it, otherwise listed and opened only to the cluster: story 1.2 decides each one |
 
-The cluster's ports are opened only to the cluster's own addresses, by source in the firewall ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md), F2). Pod and service traffic arrives on `cni0` and `flannel.1`, which the template trusts, so the NixOS firewall doesn't drop it.
+The cluster's ports are opened only to the cluster's own addresses, by source in the firewall ([NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md), F2). Pod and service traffic arrives on `cni0` and `flannel.1`, which the template trusts, so the NixOS firewall doesn't drop it.
 
 ### Validation
 
@@ -220,7 +220,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 
 ### Phase 2: high availability, and removing nodes safely
 
-- **2.1 Joining servers.** `join:` and `cluster_init: true`, etcd ports opened between servers only, the rule refusing two servers, and the warning in decision 2. Deploy order: joining servers after the first, agents after their server. Servers restart **one at a time** ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md), F4): `tasks/safe-to-restart.yml` waits until etcd stays healthy without the node, so a `deploy-network` never takes two servers down at once. `verify.yml` checks etcd's member list matches the servers in the file.
+- **2.1 Joining servers.** `join:` and `cluster_init: true`, etcd ports opened between servers only, the rule refusing two servers, and the warning in decision 2. Deploy order: joining servers after the first, agents after their server. Servers restart **one at a time** ([NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md), F4): `tasks/safe-to-restart.yml` waits until etcd stays healthy without the node, so a `deploy-network` never takes two servers down at once. `verify.yml` checks etcd's member list matches the servers in the file.
 - **2.2 Agents' server address.** With several servers, an agent should survive the first one going down. k3s agents keep a client-side load balancer of every server they've seen, so `serverAddr` naming the first server is enough after the first join. Check that it is. If it isn't, give agents every server's address.
 - **2.3 Removing nodes.**
   - `destroy-host` on an agent drains it (`kubectl drain --ignore-daemonsets --delete-emptydir-data`, with a timeout) and deletes the node.
@@ -245,7 +245,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 
 - **4.1 The gitea registry.**
   - gitea's `offers.yml` gains `oci-registry` (its HTTPS name and port, the network's CA, `hand` login).
-  - `registry: {host: gitea}` on the first server names any host offering `oci-registry`. It gives a `host_relations` edge, and `registries.yaml` from the host's contract (`service_endpoint`, [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)), never from gitea's settings.
+  - `registry: {host: gitea}` on the first server names any host offering `oci-registry`. It gives a `host_relations` edge, and `registries.yaml` from the host's contract (`service_endpoint`, [NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)), never from gitea's settings.
   - Pull credentials for private images (a gitea token, made by hand and kept in the first server's `secrets.yaml`), copied to each node's `registries.yaml`, root-only.
   - `verify.yml` pulls a small image the README says how to push.
 - **4.2 Building images in gitea.** A documented `gitea_runner` workflow that builds an image with `dockerTools` from the same nixpkgs pin and pushes it. The Spark plan's phase 5 relies on this: an image whose Spark and Python versions are the cluster's.
@@ -254,7 +254,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 
 ## 5. What the Spark plan gets
 
-Once phase 1 is done, and phase 4 for images, the [Spark plan](SPARK.md)'s phase 5 becomes:
+Once phase 1 is done, and phase 4 for images, the [Spark plan](../SPARK.md)'s phase 5 becomes:
 
 - **Where the cluster comes from.** `manager: kubernetes` on a `spark_driver` whose `cluster:` names a host offering `kubernetes-api`, instead of an `api:` URL. The first k3s server publishes that contract (address, 6443, k3s's CA). It gives a `host_relations` edge, and a service account token in the driver's secrets.
 - **Spark's namespace and permissions.** The `spark` namespace, its service account and RBAC, shipped by the k3s first server's `manifests` when a Spark driver names the cluster (decision 6).

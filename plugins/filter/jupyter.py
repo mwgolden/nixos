@@ -1,12 +1,12 @@
 """A jupyter host's kernel connections, from the network files
-(docs/plans/JUPYTER.md, story 3.1).
+(docs/plans/completed/JUPYTER.md, story 3.1).
 
 Used by roles/jupyter. Each connection comes from a kernel's
 connections: and the target's contract (offers.yml, service_endpoint in
 network_config.py, docs/plans/NEW-ROLES-DEVELOPMENT.md F8): never from the
 target's role. A login on the hub's network is read from the target's
 secrets; one on another network is a hand: key in the hub's own
-(docs/plans/HOST-SECRETS-SHARING.md, stories 1 and 3).
+(docs/plans/completed/HOST-SECRETS-SHARING.md, stories 1 and 3).
 """
 
 import importlib.util

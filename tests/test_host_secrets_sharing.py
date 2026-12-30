@@ -1,5 +1,5 @@
 """Secrets one host's deploy reads from another host on its network
-(docs/plans/HOST-SECRETS-SHARING.md, story 1): the host_secrets_readers
+(docs/plans/completed/HOST-SECRETS-SHARING.md, story 1): the host_secrets_readers
 filter, and which secrets the roles read.
 
     .venv/bin/python -m unittest discover -s tests -p test_host_secrets_sharing.py

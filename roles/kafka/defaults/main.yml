@@ -1,4 +1,4 @@
-# Defaults for kafka hosts (docs/plans/KAFKA.md). The schema,
+# Defaults for kafka hosts (docs/plans/completed/KAFKA.md). The schema,
 # networks/schema/kafka.json, describes each setting.
 
 kafka_settings_defaults:
