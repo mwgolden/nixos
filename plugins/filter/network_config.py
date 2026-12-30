@@ -184,7 +184,7 @@ DATA_DISK_TYPES = ("postgres", "gitea", "garage", "nats", "openbao", "monitoring
                    "jupyter", "spark_worker", "rabbitmq", "kafka")
 
 # Where each type that keeps its data on a disk has its first disk
-# (docs/plans/DATA-DISK.md, 3.1): the default mount, and the path the
+# (docs/plans/completed/DATA-DISK.md, 3.1): the default mount, and the path the
 # service uses, which a different mount is bind-mounted onto. The types of
 # DATA_DISK_TYPES, and gitea_runner, whose disk is optional.
 DATA_DISK_MOUNTS = {
@@ -247,7 +247,7 @@ def data_disk_device(disk):
 
 def data_disk_mounts(disks, owner=""):
     """The mounts data-disk.nix sets for vm.data_disks, in order, and that
-    the deploy checks after its switch (docs/plans/DATA-DISK.md, 3.4, 3.5):
+    the deploy checks after its switch (docs/plans/completed/DATA-DISK.md, 3.4, 3.5):
     each {slot, mount, device, fs_type, options, source, owner,
     description}. source is what findmnt shows as the mount's source.
     Disks marked remove are left out.
@@ -921,7 +921,7 @@ class _Checker:
         self.warnings.append(f"{where}: {message}")
 
     def check_data_disks(self, where, host, kind):
-        """data_disk: or data_disks: (docs/plans/DATA-DISK.md, 3.7)."""
+        """data_disk: or data_disks: (docs/plans/completed/DATA-DISK.md, 3.7)."""
         if "data_disk" in host and "data_disks" in host:
             self.error(where, "has both data_disk and data_disks; use data_disk for one disk, "
                               "or data_disks for a list.")
@@ -3990,7 +3990,7 @@ def _proxmox_disk_serial(value):
 
 def proxmox_data_disk_slots(config, disks, host=""):
     """Why the data disks can't go on a VM whose Proxmox configuration is
-    config, or [] (docs/plans/DATA-DISK.md, 3.3). disks are vm.data_disks
+    config, or [] (docs/plans/completed/DATA-DISK.md, 3.3). disks are vm.data_disks
     (slot, serial, remove). Only scsi1 to scsi8 are read: never scsi0, the
     OS disk. Problems: a listed slot holding another disk (the template's,
     say), a slot past the list holding a data disk the file no longer lists,
@@ -4025,7 +4025,7 @@ def proxmox_data_disk_slots(config, disks, host=""):
 
 def proxmox_data_disk_removable(config, disks, tags=(), required_tags=()):
     """What playbooks/remove-data-disk.yaml may remove from a VM whose
-    Proxmox configuration is config (docs/plans/DATA-DISK.md, 3.10):
+    Proxmox configuration is config (docs/plans/completed/DATA-DISK.md, 3.10):
     {problems, disks}. disks are the entries of vm.data_disks marked remove
     whose slot still holds a disk; problems, when there are any, mean
     nothing may be removed. tags are the VM's, required_tags the ones it
@@ -4800,7 +4800,7 @@ def recorded_move(description):
 
 
 # Where each data disk was mounted, as a deploy records it after its check
-# (docs/plans/DATA-DISK.md, 3.6): "scsi1=/var/lib/postgresql scsi2=/srv/b".
+# (docs/plans/completed/DATA-DISK.md, 3.6): "scsi1=/var/lib/postgresql scsi2=/srv/b".
 DATA_DISKS_RE = re.compile(r"^nixlab-data-disks: ?(.*)$", re.M)
 
 

@@ -57,7 +57,7 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
   const [width, setWidth] = useState(() => Number(localStorage.getItem(WIDTH_KEY)) || 420);
   const node = model.nodes.find((n) => n.host === hostId);
   const state = node ? stateOf(node, host, known) : "unknown";
-  // Its data disks as the file sets them (docs/plans/DATA-DISK.md).
+  // Its data disks as the file sets them (docs/plans/completed/DATA-DISK.md).
   const disks = node?.hardware?.data_disks ?? [];
   const marked = disks.some((disk) => disk.remove);
   const { armed } = useContext(DestroyArmed);

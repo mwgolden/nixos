@@ -31,7 +31,7 @@ describe("postgres extension suggestions", () => {
   });
 });
 
-describe("data disk edits (docs/plans/DATA-DISK.md)", () => {
+describe("data disk edits (docs/plans/completed/DATA-DISK.md)", () => {
   const path = ["hosts", 2];
   const one = { size_gb: 20, storage: "local-lvm" };
   const two = { size_gb: 50, storage: "bulk", mount: "/archive" };

@@ -10,6 +10,8 @@ This plan makes five changes:
 - **Types that already use a disk** keep today's path as the default for their first disk, so their network files and deployed VMs don't change.
 - **A data disk can be removed** by marking it in the network file and running a playbook that asks for confirmation. The OS disk, which a linked clone shares with its template, can never be removed this way, and neither can the disk a service keeps its data on.
 
+**Done (2026-12-29) and moved to completed.** Every story is built, and the live check (D5.1) passed on a throwaway network. Every decision in section 5 was taken on 2026-12-29.
+
 ## Progress
 
 - D1.1 (2026-12-29): `data_disks:` and `mount` in the model and checks; `vm.data_disks`, with `vm.data_disk` as the first disk. Tests in `tests/test_data_disk.py`.
@@ -39,12 +41,12 @@ This plan makes five changes:
 
 | Area | Today | Gap |
 |---|---|---|
-| Network file | `data_disk: {size_gb, storage}`. Required for the types in `DATA_DISK_TYPES` ([network_config.py:183](../../plugins/filter/network_config.py#L183)). Accepted, and only shape-checked, on any other type. | One disk. No `mount`. Accepted on types that ignore it. |
-| VM model | `vm.data_disk = {serial: "<type>-data", size_gb, storage}` ([network_config.py:4132](../../plugins/filter/network_config.py#L4132)). Read for sizes by the postgres, nats and garage defaults, and by the gitea_runner tasks. | One disk. No mount path. |
-| [proxmox_vm](../../roles/proxmox_vm/tasks/data-disk.yml) | `proxmox_vm_data_disk` is attached as `scsi1` with that serial, and grown but never shrunk. The UI host's playbook uses it too ([ui-host.yaml:259](../../playbooks/ui-host.yaml#L259)). `scsi0` is the OS disk cloned from the template. A linked clone (`full_clone: false`) shares its base image. | Only `scsi1`. A data disk can't be removed except by destroying the VM ([destroy-host.yaml](../../playbooks/destroy-host.yaml)). |
-| [nixos_base](../../roles/nixos_base/tasks/main.yml) | Formats the disk as ext4 when a role passes `nixos_base_data_disk_serial`. | Only roles that pass the serial get a formatted disk. Only one disk. |
+| Network file | `data_disk: {size_gb, storage}`. Required for the types in `DATA_DISK_TYPES` ([network_config.py:183](../../../plugins/filter/network_config.py#L183)). Accepted, and only shape-checked, on any other type. | One disk. No `mount`. Accepted on types that ignore it. |
+| VM model | `vm.data_disk = {serial: "<type>-data", size_gb, storage}` ([network_config.py:4132](../../../plugins/filter/network_config.py#L4132)). Read for sizes by the postgres, nats and garage defaults, and by the gitea_runner tasks. | One disk. No mount path. |
+| [proxmox_vm](../../../roles/proxmox_vm/tasks/data-disk.yml) | `proxmox_vm_data_disk` is attached as `scsi1` with that serial, and grown but never shrunk. The UI host's playbook uses it too ([ui-host.yaml:259](../../../playbooks/ui-host.yaml#L259)). `scsi0` is the OS disk cloned from the template. A linked clone (`full_clone: false`) shares its base image. | Only `scsi1`. A data disk can't be removed except by destroying the VM ([destroy-host.yaml](../../../playbooks/destroy-host.yaml)). |
+| [nixos_base](../../../roles/nixos_base/tasks/main.yml) | Formats the disk as ext4 when a role passes `nixos_base_data_disk_serial`. | Only roles that pass the serial get a formatted disk. Only one disk. |
 | Each role's Nix | `fileSystems."<path>"` with `nofail`. The service `requires` the `var-lib-….mount` unit, or uses `RequiresMountsFor`. | The path is hard-coded, once per role. |
-| Web UI | `data_disk.size_gb` and `data_disk.storage` in the host form ([forms.tsx:614](../../ui/web/src/forms.tsx#L614)). The palette asks for a disk only for `data_disk_types`. Cards show `data N GB` (`data_disk_gb`). | One disk. No mount field. No disk offered on other types. |
+| Web UI | `data_disk.size_gb` and `data_disk.storage` in the host form ([forms.tsx:614](../../../ui/web/src/forms.tsx#L614)). The palette asks for a disk only for `data_disk_types`. Cards show `data N GB` (`data_disk_gb`). | One disk. No mount field. No disk offered on other types. |
 | Diagram docs | `network_diagram.py` writes the column "N GB on storage". | One disk. No mount shown. |
 | Other readers of `data_disk` | `network_move.py` copies it when a host moves. `install/home_core.py` sets its storage. `ui_host.py` has its own `data_disk` for the UI machine. | They know only `data_disk`. |
 
@@ -268,12 +270,12 @@ If it stops after step 3, the disk is still attached and simply no longer mounte
 
 ## 4. Docs
 
-- [networks/README.md](../../networks/README.md):
+- [networks/README.md](../../../networks/README.md):
   - the `data_disk` and `data_disks` rows: every type, `mount` and its defaults, 8 at most, append only;
   - a short "Data disks" section with the examples from section 2, the move flag, and removing a disk: `remove: true`, the playbook, `keep_volume`, placeholders, and which disks can't be removed.
 - `playbooks/remove-data-disk.yaml`: a header comment like `destroy-host.yaml`'s. The root `README.md` lists it with the other playbooks.
-- [roles/README.md](../../roles/README.md#data-disk): the Data disk section. A new type adds itself to `DATA_DISK_MOUNTS` instead of mounting the disk itself, and `vm.data_disk` is the service's disk.
-- [roles/proxmox_vm](../../roles/proxmox_vm/) defaults and README: `proxmox_vm_data_disks` and the slot checks.
+- [roles/README.md](../../../roles/README.md#data-disk): the Data disk section. A new type adds itself to `DATA_DISK_MOUNTS` instead of mounting the disk itself, and `vm.data_disk` is the service's disk.
+- [roles/proxmox_vm](../../../roles/proxmox_vm/) defaults and README: `proxmox_vm_data_disks` and the slot checks.
 - Each role README in the table: the first disk's default path, that `mount` can change it, that it can grow but can't be removed, and that more disks are possible. The workstation README: disks at `/data` and elsewhere, owned by its user.
 - The `host-types` and `nixos-module` skills, and `docs/ARCHITECTURE.md`.
 

@@ -369,7 +369,7 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                              [name, history.data, diagram.data]);
   const { start, error: startError, starting, clear } = useStartRun();
   const [restart, setRestart] = useState(false);
-  // Deploys may move a data disk's mount, restarting the VM (-e nixos_base_data_disk_move=true, docs/plans/DATA-DISK.md 3.6).
+  // Deploys may move a data disk's mount, restarting the VM (-e nixos_base_data_disk_move=true, docs/plans/completed/DATA-DISK.md 3.6).
   const [moveDisks, setMoveDisks] = useState(false);
   // remove-data-disk: keep the volumes as unused disks instead of deleting them.
   const [keepVolume, setKeepVolume] = useState(false);
@@ -407,7 +407,7 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
   const deployOrReview = (t: DeployTarget) => (draft.dirty ? setReview({ focus: t }) : deploy(t));
   const deployHost = (host: string) => deployOrReview({ kind: "host", host });
   const removeDisks = canDestroy ? (host: string) => { clear(); setConfirm({ kind: "disks", host }); } : undefined;
-  // The saved file's disks marked remove: true, from the diagram model (docs/plans/DATA-DISK.md, 3.10).
+  // The saved file's disks marked remove: true, from the diagram model (docs/plans/completed/DATA-DISK.md, 3.10).
   const disksToRemove = (hostId: string) =>
     (diagram.data?.model.nodes.find((n) => n.host === hostId)?.hardware?.data_disks ?? [])
       .map((disk, i) => ({ ...disk, slot: `scsi${i + 1}` })).filter((disk) => disk.remove);

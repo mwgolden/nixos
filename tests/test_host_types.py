@@ -58,7 +58,7 @@ class Role(unittest.TestCase):
     def test_data_disk(self):
         """A type that must have a data disk has its path in DATA_DISK_MOUNTS,
         where nixos_base mounts it (data-disk.nix), and its service requires
-        that mount. The role doesn't mount it (docs/plans/DATA-DISK.md)."""
+        that mount. The role doesn't mount it (docs/plans/completed/DATA-DISK.md)."""
         for kind in nc.DATA_DISK_TYPES:
             with self.subTest(type=kind):
                 path = nc.DATA_DISK_MOUNTS[kind]

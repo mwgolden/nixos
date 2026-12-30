@@ -36,7 +36,7 @@
 # A data disk's mount that moves (-e nixos_base_data_disk_move=true; see
 # roles/proxmox_vm): the new system is set for the next boot and the VM
 # restarts onto it, so nothing is unmounted under a running service
-# (docs/plans/DATA-DISK.md, 3.6).
+# (docs/plans/completed/DATA-DISK.md, 3.6).
 - name: Note whether a data disk's mount moves
   ansible.builtin.set_fact:
     nixos_base_data_disk_moving: "{{ (proxmox_vm_data_disk_changes | default([])) | length > 0 }}"
@@ -339,7 +339,7 @@
       description: "{{ notes_new }}"
     notes_old: "{{ proxmox_vm_config.description | default('') }}"
     # And where each data disk is mounted, once the check above passed
-    # (docs/plans/DATA-DISK.md, 3.6).
+    # (docs/plans/completed/DATA-DISK.md, 3.6).
     notes_new: >-
       {{ notes_old | record_address(final.ip, final.bridge, vm.dns_name)
          | record_data_disks(vm.data_disks | default([])) }}

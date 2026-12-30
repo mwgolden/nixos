@@ -18,7 +18,7 @@
 
   # containerd's images, the datastore and local volumes live on the data
   # disk, which nixos_base formats and mounts here (data-disk.nix, from
-  # vm.data_disks; docs/plans/DATA-DISK.md). The mount has nofail: the VM
+  # vm.data_disks; docs/plans/completed/DATA-DISK.md). The mount has nofail: the VM
   # boots without the disk, and k3s then refuses to start instead of
   # writing to the root disk.
 }

@@ -10,7 +10,7 @@
   ansible.builtin.wait_for_connection:
     timeout: 120
 
-# Each disk of vm.data_disks not marked remove (docs/plans/DATA-DISK.md,
+# Each disk of vm.data_disks not marked remove (docs/plans/completed/DATA-DISK.md,
 # 3.4). Only a disk with no filesystem is formatted, so existing data is
 # never wiped. On a disk that was grown, the filesystem grows to match.
 - name: Note the data disks

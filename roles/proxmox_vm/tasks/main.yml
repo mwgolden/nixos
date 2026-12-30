@@ -168,7 +168,7 @@
         quiet: true
 
     # Where each disk was mounted, from the VM's notes, against where the
-    # network file mounts it now (docs/plans/DATA-DISK.md, 3.6). A move
+    # network file mounts it now (docs/plans/completed/DATA-DISK.md, 3.6). A move
     # needs -e nixos_base_data_disk_move=true, and then nixos_base switches
     # at boot and restarts the VM. Checked before any disk is added or
     # grown, so a reordered list never grows the wrong disk.

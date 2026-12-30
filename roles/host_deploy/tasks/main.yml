@@ -39,7 +39,7 @@
     # A new VM is cloned from it; an existing one is never recloned.
     proxmox_vm_template: "{{ host_deploy_template }}"
     proxmox_vm_full_clone: "{{ vm.full_clone }}"
-    # Each disk on its slot (docs/plans/DATA-DISK.md, 3.3).
+    # Each disk on its slot (docs/plans/completed/DATA-DISK.md, 3.3).
     proxmox_vm_data_disks: "{{ vm.data_disks }}"
     proxmox_vm_data_disk_where: "{{ vm.name }} in networks/{{ vm.network.name }}.yaml"
     proxmox_vm_nics: "{{ vm.nics }}"

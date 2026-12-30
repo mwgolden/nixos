@@ -1,4 +1,4 @@
-"""Tests for data disks (docs/plans/DATA-DISK.md): the data_disk and
+"""Tests for data disks (docs/plans/completed/DATA-DISK.md): the data_disk and
 data_disks forms, their mounts and defaults, slots and serials, and the
 checks in section 3.7.
 

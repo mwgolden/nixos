@@ -47,7 +47,7 @@ hosts:
     vm_id: 9904
     ip: 10.99.0.12
     # The service's disk mounted at /srv/pg and bound onto
-    # /var/lib/postgresql (docs/plans/DATA-DISK.md, 3.4), and a disk no
+    # /var/lib/postgresql (docs/plans/completed/DATA-DISK.md, 3.4), and a disk no
     # service uses (3.5).
     data_disks:
       - {size_gb: 10, storage: local-lvm, mount: /srv/pg}
@@ -106,7 +106,7 @@ hosts:
     type: workstation
     vm_id: 9912
     ip: 10.99.0.20
-    # Owned by the workstation's user (docs/plans/DATA-DISK.md, 3.5).
+    # Owned by the workstation's user (docs/plans/completed/DATA-DISK.md, 3.5).
     data_disks:
       - {size_gb: 10, storage: local-lvm, mount: /data}
       - {size_gb: 10, storage: local-lvm, mount: /archive}

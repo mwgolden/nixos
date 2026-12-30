@@ -260,7 +260,7 @@ class Arguments(RunsTestCase):
         self.assertEqual(extra, {"network": "lab", "host": "postgres", "confirm_destroy": "postgres"})
 
     def test_remove_data_disk(self):
-        # docs/plans/DATA-DISK.md, 3.10: the typed host name goes to the
+        # docs/plans/completed/DATA-DISK.md, 3.10: the typed host name goes to the
         # playbook as confirm_remove, so it doesn't prompt.
         _, extra, _ = self.runs.check("remove-data-disk", network="lab", host="postgres", confirm="postgres",
                                       options={"keep_volume": True})

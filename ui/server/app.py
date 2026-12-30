@@ -581,7 +581,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     def schema():
         """Each host type's settings, for the editor's forms."""
         return {"host_types": networks.nc.HOST_TYPES, "data_disk_types": networks.nc.DATA_DISK_TYPES,
-                # Data disks' mounts (docs/plans/DATA-DISK.md): each type's
+                # Data disks' mounts (docs/plans/completed/DATA-DISK.md): each type's
                 # path for its first disk, the default for other types, and
                 # how many a host may have.
                 "data_disk_mounts": networks.nc.DATA_DISK_MOUNTS,

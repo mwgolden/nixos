@@ -198,7 +198,7 @@ class EditorApi(UiTestCase):
         self.assertNotIn("plv8", seventeen["packages"])  # unavailable there
         self.assertIn("pg_stat_statements", seventeen["contrib"])
         self.assertEqual(seventeen["sql"]["pgvector"], ["vector"])
-        # Data disks (docs/plans/DATA-DISK.md, 3.9).
+        # Data disks (docs/plans/completed/DATA-DISK.md, 3.9).
         self.assertEqual(data["data_disk_mounts"]["postgres"], "/var/lib/postgresql")
         self.assertEqual(data["data_disk_default_mount"], "/data")
         self.assertEqual(data["data_disks_max"], 8)

@@ -55,7 +55,7 @@
 
   # Docker's images, containers and volumes live on the data disk, which
   # nixos_base formats and mounts at /var/lib/docker (data-disk.nix, from
-  # vm.data_disks; docs/plans/DATA-DISK.md). The mount has nofail: the VM
+  # vm.data_disks; docs/plans/completed/DATA-DISK.md). The mount has nofail: the VM
   # boots without the disk, and Docker then refuses to start instead of
   # filling the root disk.
   systemd.services.docker = {

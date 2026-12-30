@@ -24,7 +24,7 @@ in
   # was first installed with, written once by the template's install or the
   # first deploy (roles/nixos_base/tasks/state-version.yml) and never changed.
   # data-disk.nix mounts the host's data disks ({ } without any;
-  # docs/plans/DATA-DISK.md).
+  # docs/plans/completed/DATA-DISK.md).
   imports = [ ./ssh-trust.nix ./openbao-client.nix ./pki-trust.nix ./app-settings.nix ./state-version.nix
               ./data-disk.nix ];
 

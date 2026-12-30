@@ -18,7 +18,7 @@
 
   # Spark's work folder (executors' files, shuffle and spill) lives on the
   # data disk, which nixos_base formats and mounts here (data-disk.nix,
-  # from vm.data_disks; docs/plans/DATA-DISK.md). The mount has nofail:
+  # from vm.data_disks; docs/plans/completed/DATA-DISK.md). The mount has nofail:
   # the VM boots without the disk, and the worker then refuses to start
   # instead of writing to the root disk.
 }

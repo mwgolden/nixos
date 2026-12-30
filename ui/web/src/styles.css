@@ -385,7 +385,7 @@ fieldset.subform > legend { padding: 0 4px; }
 .subcard { border: 1px dashed var(--border); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
 .subcard-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .subcard-head .actions { margin: 0; gap: 4px; }
-/* A data disk's row in the host form; one marked remove: true is struck through (docs/plans/DATA-DISK.md). */
+/* A data disk's row in the host form; one marked remove: true is struck through (docs/plans/completed/DATA-DISK.md). */
 .disk-title { display: flex; align-items: center; gap: 8px; }
 .subcard.removing .disk-title strong { text-decoration: line-through; color: var(--muted); }
 .kv { display: flex; flex-direction: column; gap: 6px; }

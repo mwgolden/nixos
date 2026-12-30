@@ -196,7 +196,7 @@ in
 
   # Prometheus's samples, Grafana's database and Loki's logs live on the
   # data disk, which nixos_base formats and mounts here (data-disk.nix,
-  # from vm.data_disks; docs/plans/DATA-DISK.md). The mount has nofail:
+  # from vm.data_disks; docs/plans/completed/DATA-DISK.md). The mount has nofail:
   # the VM boots without the disk, and the services then refuse to start
   # instead of writing to the root disk.
 

@@ -187,7 +187,7 @@ A host may read another host's secrets on its own network, when its network file
 
 ### Data disk
 
-A type that keeps data on its own disk gets one when its host has `data_disk:`. Give the type its path in `DATA_DISK_MOUNTS` in `plugins/filter/network_config.py`, such as `/var/lib/<type>`, and add it to `DATA_DISK_TYPES` if it can't run without the disk. `nixos_base` formats the disk and mounts it there with `nofail`, in `/etc/nixos/data-disk.nix`; the role doesn't mount it. The role's service requires the mount unit (`var-lib-<type>.mount`, or `RequiresMountsFor`), so it fails rather than writing to the root disk. `vm.data_disk` is that disk (`slot`, `serial`, `size_gb`, `storage`, `mount`); the VM sees it as `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<type>-data` ([docs/plans/DATA-DISK.md](../docs/plans/DATA-DISK.md)).
+A type that keeps data on its own disk gets one when its host has `data_disk:`. Give the type its path in `DATA_DISK_MOUNTS` in `plugins/filter/network_config.py`, such as `/var/lib/<type>`, and add it to `DATA_DISK_TYPES` if it can't run without the disk. `nixos_base` formats the disk and mounts it there with `nofail`, in `/etc/nixos/data-disk.nix`; the role doesn't mount it. The role's service requires the mount unit (`var-lib-<type>.mount`, or `RequiresMountsFor`), so it fails rather than writing to the root disk. `vm.data_disk` is that disk (`slot`, `serial`, `size_gb`, `storage`, `mount`); the VM sees it as `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<type>-data` ([docs/plans/completed/DATA-DISK.md](../docs/plans/completed/DATA-DISK.md)).
 
 ### What the tasks can use
 

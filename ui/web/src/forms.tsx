@@ -492,7 +492,7 @@ export function deleteLastDiskChanges(host: Json, path: Path): Change[] {
 }
 
 /**
- * A host's data disks (docs/plans/DATA-DISK.md): data_disk: while there is one, data_disks: once there are more. A disk's
+ * A host's data disks (docs/plans/completed/DATA-DISK.md): data_disk: while there is one, data_disks: once there are more. A disk's
  * slot is its place in the list, so a disk is marked remove: true rather than taken out; only the last entry can be deleted.
  */
 export function DataDisks({ host, path, type, schemas, onChange, problems }: {

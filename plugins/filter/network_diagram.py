@@ -221,7 +221,7 @@ def _hardware(h):
     return {"cpu": h.get("cpu") or None, "cores": int(h.get("cores") or 0) or None,
             "memory_mb": int(h.get("memory_mb") or 0) or None,
             # Each data disk, in slot order, with where it is mounted and
-            # whether it is marked for removal (docs/plans/DATA-DISK.md).
+            # whether it is marked for removal (docs/plans/completed/DATA-DISK.md).
             "data_disks": [{"size_gb": d["size_gb"], "mount": d["mount"], "default": d["mount"] == (
                 d["service_path"] or ("/data" if d["slot"] == "scsi1" else None)), "remove": d["remove"]}
                 for d in h.get("data_disks") or []],

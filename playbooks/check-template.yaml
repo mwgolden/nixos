@@ -252,7 +252,7 @@
             mode: "0644"
 
         # common.nix imports it; a template built before data disks had
-        # their own file has none (docs/plans/DATA-DISK.md).
+        # their own file has none (docs/plans/completed/DATA-DISK.md).
         - name: Write data-disk.nix as a first deploy would
           ansible.builtin.copy:
             dest: /etc/nixos/data-disk.nix

@@ -1,6 +1,6 @@
 # Removes the data disks a host's network file marks remove: true, and
 # deletes what is on them. Asks you to type the host name to confirm
-# (docs/plans/DATA-DISK.md, 3.10).
+# (docs/plans/completed/DATA-DISK.md, 3.10).
 #
 #   source proxmox/.env
 #   ansible-playbook playbooks/remove-data-disk.yaml -e network=lab -e host=ws

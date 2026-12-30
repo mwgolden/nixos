@@ -1,5 +1,5 @@
 # Checks every mount data-disk.nix sets is in place: the disk, by its
-# serial, at its path (docs/plans/DATA-DISK.md, 3.6). Included by
+# serial, at its path (docs/plans/completed/DATA-DISK.md, 3.6). Included by
 # switch.yml after the switch, and by playbooks/remove-data-disk.yaml.
 # Uses vm.data_disks.
 

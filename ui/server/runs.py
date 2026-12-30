@@ -94,7 +94,7 @@ ACTIONS = {
     "move-host": ("playbooks/move-host.yaml", ("network", "host", "from"),
                   {"restart": "proxmox_vm_restart", "follow_ups": "follow_ups"}, "network"),
     "destroy-host": ("playbooks/destroy-host.yaml", ("network", "host", "confirm"), {}, "network"),
-    # The data disks a host's file marks remove: true (docs/plans/DATA-DISK.md,
+    # The data disks a host's file marks remove: true (docs/plans/completed/DATA-DISK.md,
     # 3.10). Typed: the host's name. keep_volume detaches without deleting.
     "remove-data-disk": ("playbooks/remove-data-disk.yaml", ("network", "host", "confirm-remove"),
                          {"keep_volume": "keep_volume"}, "network"),

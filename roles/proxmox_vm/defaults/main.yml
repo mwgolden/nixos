@@ -21,7 +21,7 @@ proxmox_vm_required_env:
   - NIXOS_DEPLOYMENT_PUBLIC_KEY
   - NIXOS_DEPLOYMENT_PRIVATE_KEY
 
-# Data disks, one per slot (docs/plans/DATA-DISK.md, 3.3): vm.data_disks.
+# Data disks, one per slot (docs/plans/completed/DATA-DISK.md, 3.3): vm.data_disks.
 # Each is:
 #   slot     scsi1 to scsi8
 #   serial   disk serial; the VM sees /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<serial>
