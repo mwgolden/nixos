@@ -1,6 +1,6 @@
 # Spark driver
 
-A NixOS VM to run Spark applications from: `pyspark` and `spark-submit`, pointed at the cluster its master ([spark_master](../spark_master/README.md)) runs, with port ranges for several applications at once, and optionally a Spark Connect server for clients the project doesn't manage.
+A NixOS VM to run Spark applications from: `pyspark` and `spark-submit`, pointed at the cluster its master ([spark_master](../spark_master/README.md)) runs, with port ranges for several applications at once, and optionally a Spark Connect server for clients the project doesn't manage. With `manager: kubernetes`, its executors run as pods on a k3s cluster instead, and there's no master ([Executors on Kubernetes](#executors-on-kubernetes)).
 
 ```yaml
 hosts:
@@ -17,7 +17,10 @@ hosts:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `cluster` | required | The cluster's master, a spark_master host on this network. |
+| `manager` | `standalone` | Where its applications' executors run: `standalone`, on the workers of the master `cluster` names; `kubernetes`, as pods on the k3s cluster whose first server `cluster` names. |
+| `cluster` | required | The cluster's master, a spark_master host on this network; with `manager: kubernetes`, a k3s cluster's first server on this network. |
+| `version` | `4.0` | Only with `manager: kubernetes`: the Spark version its applications run, `4.0` or `3.5`. A standalone driver runs its master's. |
+| `kubernetes.executor_port`, `kubernetes.max_executors` | 7079, 4 | Only with `manager: kubernetes`: the ports its executors listen on, on the node each runs on, and how many at once on one node. |
 | `driver_port`, `block_manager_port` | 7100, 7200 | Each application at once takes one port of each, from these on. Opened to the cluster's workers only. |
 | `ui_port` | 4040 | Each application's web UI, one port each from here. |
 | `max_apps` | 4 | How many applications at once, so how many ports of each range. |
@@ -79,6 +82,36 @@ The Connect port is open to the network. From further away, the usual ways in wo
       # ... one per executor port of each worker
 ```
 
+## Executors on Kubernetes
+
+```yaml
+hosts:
+  - name: k3s-1
+    type: k3s_server
+    # ...
+  - name: batch
+    type: spark_driver
+    vm_id: 142
+    ip: 10.1.0.42
+    settings:
+      manager: kubernetes
+      cluster: k3s-1                # the k3s cluster's first server
+      version: "4.0"
+      connect: {port: 15002}        # optional, as above
+```
+
+With `manager: kubernetes` ([docs/plans/SPARK.md](../../docs/plans/SPARK.md), phase 5), the applications run here as before, in client mode, but their executors are pods on a [k3s](../k3s_server/README.md) cluster, in its `spark` namespace. There's no master or worker VM, and no cluster secret: Spark makes a secret for each application on Kubernetes and hands it to its executors. `pyspark`, `spark-submit`, the deploy's check and a Spark Connect server all work as they do on a standalone cluster.
+
+- **The cluster ships what the driver needs.** Every k3s node that runs pods builds the image `nixlab/spark:<Spark version>` from its own nixpkgs, and k3s loads it; pods use it without pulling (`imagePullPolicy: Never`), so no registry is needed. The first server's deploy makes the `spark` namespace and this host's service account, `nixlab-<host>`, with a token. So when a driver is added, deploy the cluster before it: `deploy-network` does, in order. A driver's deploy stops if its account isn't there yet.
+- **The token.** This host's deploy reads its account's token and the cluster's CA from the first server, over SSH. The CA goes to `/etc/spark-kubernetes/ca.crt`. The token is added to `/run/spark-client/spark-defaults.conf` at boot, as a standalone driver's cluster secret is, readable by the `spark` group only. It isn't kept in a secrets store: the cluster is where it lives. Once this host is gone from the network file, the first server's next deploy deletes its account, and the token stops working.
+- **Executors use their node's network.** This host can't reach pods' own addresses, and Spark's driver connects to its executors as well as they to it. So the executors' pods have `hostNetwork: true`: each listens on its node's address, on `kubernetes.executor_port` and the ports after it, up to `kubernetes.max_executors` at once on a node. Every node that runs pods opens those ports to this host and the cluster's other nodes. This host's driver ports are open to the cluster's nodes, which executors connect from.
+- **One network, one zone, one release.** The k3s cluster is on this host's network, in its zone, and on its template release, which gives the image the driver's Spark and Python. Validation refuses anything else, and executor ports that meet k3s's own (the API's, 10250, 2379-2380, the NodePorts).
+- **Sizes.** Executors ask for what `spark.executor.memory` and `spark.executor.cores` say (1 GB and one core by default, plus Spark's memory overhead); `spark.executor.instances` (2 by default) is how many an application gets. Set them in this host's application settings. A Connect server is an application that never ends, and holds its executors: with Connect, consider `spark.dynamicAllocation.enabled: true` and `spark.dynamicAllocation.shuffleTracking.enabled: true`.
+
+The deploy's check job runs with two executors on the cluster, and checks that they ran on its nodes' addresses.
+
+`spark-submit --deploy-mode cluster` also works, with the driver in a pod under the `spark` account, but only for an application already in the image, as `local:///...`: there's nowhere to upload one to, as S3 isn't set up for Kubernetes drivers yet.
+
 ## Application settings
 
 Keys of `spark-defaults.conf`, flat, in `app-settings/<network>/<host>.yaml` ([app-settings.yml](app-settings.yml)), for the applications run here and their executors: `spark.cores.max`, `spark.executor.memory`, `spark.executor.cores`, `spark.sql.*`. The same keys as on the master are refused. A bad value only shows when an application runs, which the deploy's job does.
@@ -91,7 +124,7 @@ spark.executor.memory: 2g
 
 ## Secrets
 
-`SPARK_CONNECT_TOKEN`, its own, made by its first deploy whether or not `connect:` is on. Its deploy also reads its master's `SPARK_AUTH_SECRET`; deploy the master first.
+`SPARK_CONNECT_TOKEN`, its own, made by its first deploy whether or not `connect:` is on. Its deploy also reads its master's `SPARK_AUTH_SECRET`; deploy the master first. With `manager: kubernetes` it reads its service account's token from the k3s cluster instead ([above](#executors-on-kubernetes)).
 
 ## Files
 
@@ -102,4 +135,4 @@ spark.executor.memory: 2g
 | `app-settings.yml` | How it takes application settings |
 | `offers.yml` | What it offers other hosts: `spark-connect` |
 | `secrets.yaml`, `env.example` | Its Connect token |
-| `tasks/` | prepare, configure, verify, ports |
+| `tasks/` | prepare, configure, verify, ports, and `kubernetes-token.yml` (the token from the k3s cluster) |

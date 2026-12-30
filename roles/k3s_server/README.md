@@ -145,6 +145,16 @@ Images then go by the registry's name, such as `git.lab.home.arpa/<owner>/<image
 
 k3s's local-path provisioner is the default StorageClass: a `PersistentVolumeClaim` gets a folder in `/var/lib/rancher/k3s/storage` on the data disk of the node its pod first runs on, and the deploy checks it's the default. Such a volume lives on that one node: its pod stays there, and the volume goes when the node is destroyed. Size the nodes' data disks for it. Volumes that follow pods between nodes (Longhorn, NFS) aren't set up here.
 
+## Spark drivers
+
+A [Spark driver](../spark_driver/README.md) with `manager: kubernetes` and `cluster:` naming the first server runs its applications' executors on the cluster ([docs/plans/SPARK.md](../../docs/plans/SPARK.md), phase 5). The cluster then ships what they need, with nothing to set here:
+
+- **The image.** Every node that runs pods builds `nixlab/spark:<Spark version>` for each version its drivers run, from the node's own nixpkgs: Spark's jars, Python and scripts (without R), the part of Hadoop on Spark's classpath, Java and the template's Python, as user 185 with Spark's own entrypoint. k3s loads it from its images folder when it starts, so a node given a new image restarts k3s after the switch. It is about 1.2 GB per version, in the node's Nix store and again in containerd on the data disk. An image no driver uses any more is removed from the images folder.
+- **The accounts.** The first server's manifests make the `spark` namespace, a `spark` Role (pods, services, configmaps and volume claims there), the `spark` service account that driver pods use, and for each driver a service account `nixlab-<driver>` bound to the Role, with a token Secret. Its deploy waits until Kubernetes has filled each token, which the driver's deploy reads, and deletes the accounts of drivers no longer in the network file. With no driver left, it removes the manifest; the namespace and Role stay.
+- **The executors' ports.** Executors run on their node's network, so each node that runs pods opens the drivers' executor ports (`kubernetes.executor_port` and the next `max_executors`, 7079-7082 by default) to the drivers and the cluster's other nodes, and `verify-network` expects them.
+
+So after adding a driver, deploy the cluster's nodes before the driver (`deploy-network` does, in order); after removing one, redeploy the first server to delete its account.
+
 ## Using the cluster
 
 [playbooks/k3s-kubeconfig.yaml](../../playbooks/k3s-kubeconfig.yaml) fetches the admin kubeconfig to this machine, to `~/.kube/<network>-<first server>.yaml`, readable only by you:
@@ -189,7 +199,8 @@ Its data disk is mounted at `/var/lib/rancher`, where it keeps its data. It can 
 | File | What it is |
 |---|---|
 | [defaults/main.yml](defaults/main.yml) | Settings and their defaults |
+| [offers.yml](offers.yml) | What it offers other hosts: `kubernetes-api`, which Spark drivers use |
 | [app-settings.yml](app-settings.yml) | How it takes application settings |
 | [files/configuration.nix](files/configuration.nix) | The VM's NixOS configuration |
 | [secrets.yaml](secrets.yaml), [env.example](env.example) | The join tokens |
-| [tasks/](tasks/) | prepare, configure, verify and ports |
+| [tasks/](tasks/) | prepare, configure, verify, ports, and `spark.yml` (Spark drivers' accounts) |

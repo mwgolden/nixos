@@ -395,7 +395,7 @@ The target layout, reached in stages (see [PLAN.md](plans/completed/PLAN.md)):
 │   ├── k3s_server/, k3s_agent/  # a k3s Kubernetes cluster (types: k3s_server, k3s_agent)
 │   ├── k3s_common/              # the Nix both k3s types render (a family role, no type)
 │   ├── jupyter/                 # JupyterHub and JupyterLab (type: jupyter)
-│   ├── spark_master/, spark_worker/, spark_driver/  # a Spark cluster for PySpark (being built)
+│   ├── spark_master/, spark_worker/, spark_driver/  # a Spark cluster for PySpark; a driver's executors may run on k3s
 │   ├── spark_common/            # the Nix the Spark types render (a family role, no type)
 │   ├── rabbitmq/                # RabbitMQ message broker
 │   ├── kafka/                   # Apache Kafka, KRaft
