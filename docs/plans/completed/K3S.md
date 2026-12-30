@@ -11,9 +11,7 @@ The first user is the [Spark plan](../SPARK.md)'s phase 5 (`manager: kubernetes`
 
 ## Progress
 
-Being built: see [NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
-
-Done so far: phases 1 to 4.
+Done (2026-12-24): phases 1 to 4 are built and were checked live, in [NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#progress)'s M1, M2 and M5. Each story was committed and pushed on its own.
 
 4.4, live on the test network (2026-12-24): test-router, test-proxy, test-gitea (a route `git`, external), test-runner (a `gitea_runner` with `docker: true` and a `nix` label), test-k3s-1 (`registry: {host: test-gitea}`) and test-k3s-a1. Checked:
   - `registries.yaml` on both nodes named `https://git.test.home.arpa`, with the proxy's current CA.

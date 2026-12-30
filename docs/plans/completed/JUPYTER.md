@@ -6,9 +6,7 @@ The hub is useful on its own, for Python against the network's postgres, garage,
 
 ## Progress
 
-Being built: see [NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#progress). Each story is committed and pushed on its own.
-
-Done so far: phases 1 to 3, the Spark kernel (2.2) included.
+Done (2026-12-25): phases 1 to 3 are built and were checked live, the Spark kernel (2.2) included, in [NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#progress)'s M3, M4 and M7. Each story was committed and pushed on its own.
 
 2.3's Spark checks, live on the test network (2026-12-25): test-router, test-vault (the network's PKI and secrets), test-proxy, the Spark master test-spark, the worker test-spark-w1, the Connect driver test-connect (the default `auth: token`, behind TLS) and test-jupyter with a `spark` kernel (`spark: {connect: test-connect}`). Checked:
   - Every host deployed; the hub's deploy ran a count in the `spark` kernel (1000, Spark 4.0.1).

@@ -6,7 +6,7 @@ It sits beside `nats`. Use nats for lightweight subjects and JetStream. Use Rabb
 
 ## Progress
 
-Being built: see [NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
+Done (2026-12-25): every phase is built and was checked live, in [NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#progress)'s M8. Each story was committed and pushed on its own.
 
 Settled while building:
   - **Node names** (1.2): `rabbit@<address>` with long names, not `rabbit@<name>.<domain>` (decision 2). RabbitMQ keeps a node's data under its name, so the name must hold from the first deploy, and on the VM the host's own name resolves to loopback. Phase 2's `cluster_formation.classic_config.nodes` lists the same names. epmd and distribution listen on the address, closed in the firewall until phase 2 opens them to the cluster's nodes by source (F2).

@@ -6,7 +6,7 @@ It sits beside `nats` and `rabbitmq` ([RABBITMQ.md](RABBITMQ.md)). Kafka is for 
 
 ## Progress
 
-Being built: see [NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
+Done (2026-12-26): every phase is built and was checked live, in [NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#progress)'s M9. Each story was committed and pushed on its own.
 
 Settled while building:
   - **The cluster ID** (1.1): `kafka_cluster_id` is a UUID 5 (the DNS namespace) of `<network>.<first node>`, in Kafka's URL-safe base64 without padding. Kafka's own IDs never start with `-`, which its tools would read as a flag, so such a name is hashed again with a counter.
