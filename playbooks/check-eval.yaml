@@ -86,7 +86,11 @@
     ansible_connection: local
     ansible_python_interpreter: "{{ ansible_playbook_python }}"
     eval_template: "{{ hostvars.localhost.eval_template }}"
-    eval_out: "{{ hostvars.localhost.eval_dir }}/{{ vm.type }}"
+    # A folder per type; a second stub of a type (a Spark driver on
+    # Kubernetes) gets its own, <type>-<host>.
+    eval_out: >-
+      {{ hostvars.localhost.eval_dir }}/{{ vm.type }}{{ '' if (hostvars.localhost.eval_stubs
+         | selectattr('type', 'equalto', vm.type) | first).id == vm.id else '-' ~ vm.name }}
     eval_code: "{{ playbook_dir }}/.."
   tasks:
     - ansible.builtin.import_tasks: tasks/settings.yml

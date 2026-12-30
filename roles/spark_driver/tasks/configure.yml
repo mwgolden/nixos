@@ -28,6 +28,25 @@
     name: spark_common
     tasks_from: install-secret
 
+- name: Create the folder for the k3s cluster's CA
+  ansible.builtin.file:
+    path: "{{ spark.kubernetes.ca_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: spark.manager == 'kubernetes'
+
+# Not a secret: what spark-submit checks the API's certificate against.
+- name: Install the k3s cluster's CA
+  ansible.builtin.copy:
+    dest: "{{ spark.kubernetes.ca_file }}"
+    content: "{{ spark_kubernetes_ca }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: spark.manager == 'kubernetes'
+
 - name: Install the Spark configuration
   ansible.builtin.template:
     src: "{{ spark_common_template }}"

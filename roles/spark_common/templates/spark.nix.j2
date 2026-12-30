@@ -39,6 +39,21 @@ let
     "spark.executor.extraClassPath" = "${s3aJars}/*";
   };
   settings = roleSettings // s3aSettings // config.nixlab.spark.settings;
+{% elif spark.manager == 'kubernetes' %}
+  # Executors on a k3s cluster (docs/plans/SPARK.md, phase 5): its nodes
+  # build the image from their own pin, tagged with Spark's version, and
+  # executors use their node's network (decision 11), so this host, which
+  # can't reach pods' addresses, reaches them on the node's.
+  executorPodTemplate = pkgs.writeText "spark-executor-pod.json" (builtins.toJSON {
+    apiVersion = "v1";
+    kind = "Pod";
+    spec = { hostNetwork = true; dnsPolicy = "ClusterFirstWithHostNet"; };
+  });
+  kubernetesSettings = {
+    "spark.kubernetes.container.image" = "{{ spark.kubernetes.image }}:${package.version}";
+    "spark.kubernetes.executor.podTemplateFile" = "${executorPodTemplate}";
+  };
+  settings = roleSettings // kubernetesSettings // config.nixlab.spark.settings;
 {% else %}
   settings = roleSettings // config.nixlab.spark.settings;
 {% endif %}
@@ -47,7 +62,8 @@ let
     (lib.concatStrings (lib.mapAttrsToList (k: v: "${k} ${value v}\n") settings));
   # Spark takes the secret from _SPARK_AUTH_SECRET in its environment
   # (a secret file is only honoured on Kubernetes). Written by the role,
-  # root-only, outside the Nix store; systemd reads it.
+  # root-only, outside the Nix store; systemd reads it. On Kubernetes it
+  # holds the driver's service account token instead.
   authEnvironment = "{{ spark.auth_env_file }}";
   # The address the daemons give for themselves: the host's own, not the
   # 127.0.0.2 its name resolves to on the host.
@@ -65,12 +81,15 @@ let
     export SPARK_CONF_DIR=${clientConfDir}
     exec ${package}/bin/${name} "$@"
   '');
-  # The deploy's check: a tiny job, which must come back with its count.
+  # The deploy's check: a tiny job, which must come back with its count,
+  # and the executors it ran on.
   checkJob = pkgs.writeText "nixlab-spark-check.py" ''
     import sys
     from pyspark.sql import SparkSession
     spark = SparkSession.builder.appName(sys.argv[1]).getOrCreate()
     print("nixlab-count", spark.range(1000).count())
+    executors = spark.sparkContext._jsc.sc().getExecutorMemoryStatus().keySet().toString()
+    print("nixlab-executors", executors)
     # With the cluster's S3 storage: a small Parquet file there and back.
     if len(sys.argv) > 2:
         spark.range(100).write.mode("overwrite").parquet(sys.argv[2])
@@ -134,7 +153,14 @@ in
         umask 0027
         {
           cat ${confDir}/spark-defaults.conf
+{% if spark.manager == 'kubernetes' %}
+          # Its service account's token, for the API: as the driver
+          # (client mode), and to submit a driver pod (cluster mode).
+          echo "spark.kubernetes.authenticate.oauthToken $SPARK_KUBERNETES_TOKEN"
+          echo "spark.kubernetes.authenticate.submission.oauthToken $SPARK_KUBERNETES_TOKEN"
+{% else %}
           echo "spark.authenticate.secret $_SPARK_AUTH_SECRET"
+{% endif %}
 {% if spark.s3 %}
           # The cluster's S3 key: executors take it from their driver.
           echo "spark.hadoop.fs.s3a.access.key $S3_ACCESS_KEY_ID"

@@ -5451,6 +5451,10 @@ SPARK_KUBERNETES_DEFAULTS = {"executor_port": 7079, "max_executors": 4}
 # Each such driver's service account on the cluster is this and its name
 # (plugins/filter/k3s.py), which Kubernetes takes up to 63 characters.
 SPARK_KUBERNETES_ACCOUNT_PREFIX = "nixlab-"
+# The namespace such drivers' executors run in, and their image's name,
+# which the cluster's nodes build (plugins/filter/k3s.py, decision 12).
+SPARK_KUBERNETES_NAMESPACE = "spark"
+SPARK_KUBERNETES_IMAGE = "nixlab/spark"
 # k3s's own ports on every node, which executors' ports mustn't meet; the
 # API's is the cluster's setting.
 K3S_NODE_PORTS = ((22, 22, "SSH"), (10250, 10250, "the kubelet's port"), (2379, 2380, "etcd's ports"),

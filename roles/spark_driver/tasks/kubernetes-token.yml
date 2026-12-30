@@ -1,0 +1,53 @@
+# A driver whose executors run on a k3s cluster (docs/plans/SPARK.md,
+# phase 5, decision 13): its service account's token and the cluster's
+# CA, read from the cluster's first server, whose manifests make the
+# account. On the same network only (validation sees to it); nothing is
+# kept in a secrets store, as the cluster is where they live. Runs on
+# localhost from prepare.yml; sets spark_kubernetes_token and
+# spark_kubernetes_ca.
+
+# On an isolated network the first server is reached over SSH through the
+# router, as playbooks/k3s-kubeconfig.yaml reaches it.
+- name: Add {{ spark.kubernetes.first_name }} to the inventory to read the token there
+  ansible.builtin.add_host:
+    name: "spark-token-from-{{ spark.kubernetes.first_id }}"
+    ansible_host: "{{ nixlab.hosts[spark.kubernetes.first_id].ip }}"
+    ansible_user: admin
+    ansible_ssh_private_key_file: "{{ key }}"
+    ansible_ssh_common_args: "{{ router_wan | nixlab_ssh_args(key) }}"
+    ansible_python_interpreter: /run/current-system/sw/bin/python3
+  vars:
+    router_wan: >-
+      {{ nixlab.networks[vm.network.name].router_wan_ip if vm.network.type == 'isolated' else '' }}
+    key: "{{ lookup('env', 'NIXOS_DEPLOYMENT_PRIVATE_KEY') }}"
+  changed_when: false
+
+- name: Read the driver's token and the cluster's CA from {{ spark.kubernetes.first_name }}
+  ansible.builtin.command:
+    argv: [k3s, kubectl, -n, "{{ spark.kubernetes.namespace }}", get, secret, "{{ spark.kubernetes.token_secret }}",
+           -o, "jsonpath={.data.token} {.data.ca\\.crt}"]
+  register: spark_kubernetes_secret
+  delegate_to: "spark-token-from-{{ spark.kubernetes.first_id }}"
+  become: true
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Require the driver's token
+  ansible.builtin.assert:
+    that:
+      - spark_kubernetes_secret.rc == 0
+      - spark_kubernetes_secret.stdout.split() | length == 2
+    fail_msg: >-
+      {{ spark.kubernetes.first_name }}'s cluster has no token for {{ vm.name }} yet
+      ({{ spark.kubernetes.namespace }}/{{ spark.kubernetes.token_secret }}:
+      {{ (spark_kubernetes_secret.stderr | default('')) | truncate(200) }}). Its deploy makes the
+      service account of every Spark driver that names it: deploy {{ spark.kubernetes.first_name }}
+      first (deploy-network does it in order), then this host.
+    quiet: true
+
+- name: Note the driver's token and the cluster's CA
+  ansible.builtin.set_fact:
+    spark_kubernetes_token: "{{ spark_kubernetes_secret.stdout.split()[0] | b64decode }}"
+    spark_kubernetes_ca: "{{ spark_kubernetes_secret.stdout.split()[1] | b64decode }}"
+  no_log: true

@@ -2,17 +2,6 @@
 # from roles/host_deploy. Facts it sets land on the VM's inventory entry,
 # where configure.yml and verify.yml use them.
 
-# Executors on a k3s cluster (docs/plans/SPARK.md, phase 5) are being
-# built: until story 5.3, such a driver isn't deployed.
-- name: Refuse a driver whose executors run on Kubernetes, for now
-  ansible.builtin.assert:
-    that:
-      - (vm.settings | default({}, true)).manager | default('standalone') == 'standalone'
-    fail_msg: >-
-      {{ vm.name }} has manager: kubernetes, which isn't built yet
-      (docs/plans/SPARK.md, phase 5, story 5.3). Use manager: standalone with a spark_master.
-    quiet: true
-
 # Its own: the Spark Connect token, made on its first deploy whether or not
 # connect is on, so turning it on later needs nothing by hand.
 - name: Read the host's Connect token
@@ -38,7 +27,15 @@
     quiet: true
   no_log: true
 
+# A standalone cluster's shared secret, from its master.
 - name: Read the cluster's secret
   ansible.builtin.include_role:
     name: spark_common
     tasks_from: read-secret
+  when: spark.manager == 'standalone'
+
+# On Kubernetes, Spark makes a secret for each application; the driver
+# needs its service account's token instead (docs/plans/SPARK.md, phase 5).
+- name: Read the driver's token from its k3s cluster
+  ansible.builtin.include_tasks: kubernetes-token.yml
+  when: spark.manager == 'kubernetes'

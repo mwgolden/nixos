@@ -29,12 +29,9 @@ def _nc():
 KUBELET_PORT = 10250
 FLANNEL_VXLAN_PORT = 8472
 ETCD_PORTS = "2379-2380"
-# Spark on the cluster (docs/plans/SPARK.md, phase 5): the namespace its
-# drivers' executors run in, and the image's name, built on the nodes
-# (decision 12). Each driver's service account is
-# network_config's SPARK_KUBERNETES_ACCOUNT_PREFIX and its name.
-SPARK_NAMESPACE = "spark"
-SPARK_IMAGE = "nixlab/spark"
+# Spark on the cluster (docs/plans/SPARK.md, phase 5): the namespace, the
+# image's name and each driver's service account's prefix are
+# network_config's SPARK_KUBERNETES_*, which the Spark roles share.
 # What's labelled as the project's, so the first server's deploy can find
 # the accounts of drivers no longer in the file.
 SPARK_DRIVER_LABEL = "nixlab.io/spark-driver"
@@ -51,14 +48,14 @@ def spark_manifests(drivers):
     for driver pods (cluster mode), and for each driver its own service
     account, bound to the Role, with a token Secret Kubernetes fills."""
     managed = {"app.kubernetes.io/managed-by": "nixlab"}
-    meta = lambda name, labels=None: {"name": name, "namespace": SPARK_NAMESPACE, "labels": dict(managed, **(labels or {}))}
+    meta = lambda name, labels=None: {"name": name, "namespace": _nc().SPARK_KUBERNETES_NAMESPACE, "labels": dict(managed, **(labels or {}))}
 
     def binding(name, account, labels=None):
         return {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "metadata": meta(name, labels),
                 "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "spark"},
-                "subjects": [{"kind": "ServiceAccount", "name": account, "namespace": SPARK_NAMESPACE}]}
+                "subjects": [{"kind": "ServiceAccount", "name": account, "namespace": _nc().SPARK_KUBERNETES_NAMESPACE}]}
 
-    out = [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": SPARK_NAMESPACE, "labels": managed}},
+    out = [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": _nc().SPARK_KUBERNETES_NAMESPACE, "labels": managed}},
            {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": meta("spark"),
             "rules": SPARK_ROLE_RULES},
            {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta("spark")},
@@ -184,8 +181,8 @@ def k3s_node(inventory, hid):
             else:
                 executor_ports.append([first_port, last_port])
     spark = {
-        "namespace": SPARK_NAMESPACE,
-        "image": SPARK_IMAGE,
+        "namespace": _nc().SPARK_KUBERNETES_NAMESPACE,
+        "image": _nc().SPARK_KUBERNETES_IMAGE,
         "drivers": spark_drivers,
         "images": sorted(({"version": d["version"], "package": d["package"]} for d in spark_drivers),
                          key=lambda i: i["version"]) if workloads else [],

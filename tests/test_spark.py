@@ -844,3 +844,96 @@ class Kubernetes(Base):
         self.k3s()
         self.add("b" * 57, "spark_driver", 942, "10.1.0.42", settings={"manager": "kubernetes", "cluster": "k3s-1"})
         self.assertError("its name is 57 characters, and its service account on the k3s cluster")
+
+
+class KubernetesNode(Kubernetes):
+    """spark_node and the template for a driver on Kubernetes (story 5.3)."""
+
+    def node(self, hid="lab.batch"):
+        return spark_filter.spark_node(nc.network_config_inventory(self.configs), hid)
+
+    def render(self, hid="lab.batch"):
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(pathlib.Path(ROOT) / "roles" / "spark_common" / "templates")),
+                                 trim_blocks=True, keep_trailing_newline=True)
+        env.filters["to_json"] = __import__("json").dumps
+        return env.get_template("spark.nix.j2").render(spark=self.node(hid), nixos_base_tls_dir="/etc/nixlab/tls")
+
+    def test_node(self):
+        self.k3s()
+        self.driver()
+        node = self.node()
+        self.assertEqual((node["kind"], node["manager"], node["first_name"], node["version"], node["package"]),
+                         ("driver", "kubernetes", "k3s-1", "4.0", "spark_4_0"))
+        self.assertEqual(node["master_url"], "k8s://https://10.1.0.50:6443")
+        conf = node["settings"]
+        for key, value in {"spark.master": "k8s://https://10.1.0.50:6443", "spark.kubernetes.namespace": "spark",
+                           "spark.kubernetes.container.image.pullPolicy": "Never",
+                           "spark.kubernetes.authenticate.driver.serviceAccountName": "spark",
+                           "spark.kubernetes.authenticate.caCertFile": "/etc/spark-kubernetes/ca.crt",
+                           "spark.driver.host": "10.1.0.42", "spark.driver.port": 7100,
+                           "spark.blockManager.port": 7079, "spark.port.maxRetries": 4,
+                           "spark.authenticate": True, "spark.network.crypto.enabled": True}.items():
+            self.assertEqual(conf[key], value, key)
+        self.assertNotIn("spark.shuffle.service.enabled", conf)
+        k8s = node["kubernetes"]
+        self.assertEqual((k8s["account"], k8s["token_secret"], k8s["first_id"], k8s["nodes"]),
+                         ("nixlab-batch", "nixlab-batch-token", "lab.k3s-1", ["10.1.0.50", "10.1.0.51"]))
+        # The token reaches the client configuration at boot, never the store.
+        self.assertFalse(any("oauthToken" in key for key in conf))
+
+    def test_executors_connect_back_from_the_nodes(self):
+        self.k3s()
+        self.driver()
+        self.assertEqual(self.node()["firewall"], [{"name": "spark-driver", "ports": ["7100-7103", "7200-7203"],
+                                                     "sources": ["10.1.0.50", "10.1.0.51"]}])
+        self.assertEqual(self.node()["open_port_ranges"], [{"from": 4040, "to": 4043}])
+
+    def test_its_executor_ports(self):
+        self.k3s()
+        self.driver(max_apps=2, kubernetes={"executor_port": 7300, "max_executors": 6})
+        conf = self.node()["settings"]
+        self.assertEqual((conf["spark.blockManager.port"], conf["spark.port.maxRetries"]), (7300, 6))
+
+    def test_its_own_version(self):
+        self.k3s()
+        self.driver(version="3.5")
+        self.assertEqual(self.node()["package"], "spark_3_5")
+
+    def test_connect(self):
+        self.k3s()
+        self.driver(connect={"port": 15002, "auth": "none"})
+        node = self.node()
+        self.assertEqual(node["connect"]["url"], "sc://batch.lab.home.arpa:15002/")
+        self.assertEqual(node["open_ports"], [15002])
+        self.assertEqual(node["settings"]["spark.connect.grpc.binding.port"], 15002)
+
+    def test_template(self):
+        self.k3s()
+        self.driver()
+        text = self.render()
+        for line in ('"spark.kubernetes.container.image" = "nixlab/spark:${package.version}";',
+                     'spec = { hostNetwork = true; dnsPolicy = "ClusterFirstWithHostNet"; };',
+                     'echo "spark.kubernetes.authenticate.oauthToken $SPARK_KUBERNETES_TOKEN"',
+                     'echo "spark.kubernetes.authenticate.submission.oauthToken $SPARK_KUBERNETES_TOKEN"',
+                     "settings = roleSettings // kubernetesSettings // config.nixlab.spark.settings;"):
+            self.assertIn(line, text)
+        self.assertNotIn("spark.authenticate.secret $_SPARK_AUTH_SECRET", text)
+        # No master or worker service on a driver host.
+        self.assertNotIn("master = {", text)
+
+    def test_the_cluster_ships_what_the_driver_names(self):
+        # The driver's account, image and namespace are the cluster's (k3s.py).
+        import k3s as k3s_filter
+        self.k3s()
+        self.driver()
+        inv = nc.network_config_inventory(self.configs)
+        shipped = k3s_filter.k3s_node(inv, "lab.k3s-1")["spark"]
+        node = self.node()["kubernetes"]
+        self.assertEqual((shipped["drivers"][0]["account"], shipped["drivers"][0]["token"], shipped["namespace"],
+                          shipped["image"]), (node["account"], node["token_secret"], node["namespace"], node["image"]))
+
+    def test_a_standalone_driver_is_unchanged(self):
+        self.cluster()
+        node = self.node()
+        self.assertEqual((node["manager"], node["kubernetes"]), ("standalone", {}))
+        self.assertIn('echo "spark.authenticate.secret $_SPARK_AUTH_SECRET"', self.render())

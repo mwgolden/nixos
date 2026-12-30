@@ -32,8 +32,14 @@ class StubNetwork(unittest.TestCase):
         # it can be on.
         types = [h["type"] for f in stub_files() if f["file"] in ("eval", "eval-transit")
                  for h in f["config"]["hosts"]]
-        self.assertEqual(sorted(types), sorted(nc.HOST_TYPES))
-        self.assertEqual(len(types), len(set(types)))
+        self.assertEqual(sorted(set(types)), sorted(nc.HOST_TYPES))
+        # A second stub of a type, for what only it renders (a Spark driver
+        # on Kubernetes, docs/plans/SPARK.md phase 5), gets its own folder.
+        seconds = sorted({t for t in types if types.count(t) > 1})
+        self.assertEqual(seconds, ["spark_driver"])
+        self.assertTrue(all(types.count(t) == 2 for t in seconds))
+        playbook = (ROOT / "playbooks" / "check-eval.yaml").read_text()
+        self.assertIn("else '-' ~ vm.name", playbook)
 
     def test_check_eval_copies_every_stub_file(self):
         script = (ROOT / "scripts" / "check-eval.sh").read_text()

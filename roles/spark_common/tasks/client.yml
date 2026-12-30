@@ -4,7 +4,10 @@
 # come back with its count and show up on the master. Runs on the VM.
 # The job needs a worker: a master deploys before its workers, and a
 # driver host alongside them, so it waits a while for the master to list
-# one alive, and says so and skips the job when none is.
+# one alive, and says so and skips the job when none is. A driver on
+# Kubernetes (docs/plans/SPARK.md, phase 5) has no master: its job's
+# executors are pods on the k3s cluster, and must have run on its nodes'
+# addresses (decision 11).
 
 # A new secret doesn't change the unit, so the switch doesn't remake it.
 - name: Make the client configuration again for a new secret
@@ -24,11 +27,13 @@
   until: >-
     (spark_client_workers.json | default({})).workers | default([])
     | selectattr('state', 'equalto', 'ALIVE') | list | length > 0
+  when: spark.manager | default('standalone') == 'standalone'
 
 - name: Note whether a worker can run the job
   ansible.builtin.set_fact:
     spark_client_can_run: >-
-      {{ (spark_client_workers.json | default({})).workers | default([])
+      {{ spark.manager | default('standalone') == 'kubernetes'
+         or (spark_client_workers.json | default({})).workers | default([])
          | selectattr('state', 'equalto', 'ALIVE') | list | length > 0 }}
 
 - name: Run a small job on the cluster
@@ -37,8 +42,10 @@
     argv: >-
       {{ ['runuser', '-u', 'spark', '--', 'timeout', '300', '/run/current-system/sw/bin/spark-submit',
           '--conf', 'spark.cores.max=1', '--conf', 'spark.executor.cores=1',
-          '--conf', 'spark.executor.memory=512m',
-          '/etc/spark/nixlab-check.py', 'nixlab-check-' ~ vm.name]
+          '--conf', 'spark.executor.memory=512m']
+         + (['--conf', 'spark.executor.instances=2', '--conf', 'spark.kubernetes.executor.request.cores=100m']
+            if spark.manager | default('standalone') == 'kubernetes' else [])
+         + ['/etc/spark/nixlab-check.py', 'nixlab-check-' ~ vm.name]
          + (['s3a://' ~ spark.s3.bucket ~ '/nixlab-verify/' ~ vm.name] if spark.s3 else []) }}
   register: spark_client_job
   changed_when: false
@@ -54,20 +61,49 @@
       A small job from {{ vm.name }} on {{ spark.first_name }}'s cluster didn't come back
       with its count (rc {{ spark_client_job.rc }}):
       {{ (spark_client_job.stderr | default('')).splitlines()[-15:] | join(' / ') }}.
-      Check the cluster's workers are up, and that they reach this host's driver ports{{
+      {{ spark_client_hint }}{{
       (', and that s3a://' ~ spark.s3.bucket ~ ' at ' ~ spark.s3.endpoint ~ ' takes the S3 key in '
        ~ spark.first_name ~ '\'s secrets') if spark.s3 else '' }}. With a
       Spark Connect server here, set spark.cores.max in the host's application settings: the
       server is an application too, and without a cap it holds every core.
     quiet: true
+  vars:
+    spark_client_hint: >-
+      {{ spark_client_hint_kubernetes if spark.manager | default('standalone') == 'kubernetes'
+         else spark_client_hint_standalone }}
+    spark_client_hint_standalone: Check the cluster's workers are up, and that they reach this host's driver ports
+    spark_client_hint_kubernetes: >-
+      Check the k3s cluster runs the executor pods ({{ 'k3s kubectl -n ' ~ spark.kubernetes.namespace | default('')
+      ~ ' get pods,events' }} on {{ spark.kubernetes.first_name | default('') }}), that its nodes were deployed after
+      this driver was added (they build its image and open its executors' ports), and that they reach this host's
+      driver ports
   when: spark_client_can_run | bool
+
+# On Kubernetes: the executors, on their nodes' addresses and the
+# driver's executor ports, as nixlab-executors listed them (with the
+# driver's own block manager, on this host).
+- name: Require the job's executors on the k3s cluster's nodes
+  ansible.builtin.assert:
+    that:
+      - spark_client_executors | length > 0
+    fail_msg: >-
+      The job came back, but none of its executors ran on {{ spark.kubernetes.first_name }}'s
+      cluster's nodes ({{ spark.kubernetes.nodes | join(', ') }}) on their executor ports
+      ({{ spark.kubernetes.executor_port }} on): {{ spark_client_job.stdout_lines
+      | select('match', '^nixlab-executors') | join(' ') }}.
+    quiet: true
+  vars:
+    spark_client_executors: >-
+      {{ (spark_client_job.stdout_lines | select('match', '^nixlab-executors') | first | default(''))
+         | regex_findall('([0-9.]+):([0-9]+)') | selectattr(0, 'in', spark.kubernetes.nodes) | list }}
+  when: spark_client_can_run | bool and spark.manager | default('standalone') == 'kubernetes'
 
 - name: Look for the job on {{ spark.first_name }}
   ansible.builtin.uri:
     url: "http://{{ spark.master_address }}:{{ spark.master_ui_port }}/json/"
     return_content: true
   register: spark_client_master
-  when: spark_client_can_run | bool
+  when: spark_client_can_run | bool and spark.manager | default('standalone') == 'standalone'
 
 - name: Require the master to have run it
   ansible.builtin.assert:
@@ -79,7 +115,7 @@
       The job came back, but {{ spark.first_name }} doesn't list an application called
       nixlab-check-{{ vm.name }} as completed: it ran somewhere else.
     quiet: true
-  when: spark_client_can_run | bool
+  when: spark_client_can_run | bool and spark.manager | default('standalone') == 'standalone'
 
 - name: Say there's no worker to run the check on
   ansible.builtin.debug:
