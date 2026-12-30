@@ -839,3 +839,8 @@ class Kubernetes(Base):
         self.assertEqual(props["manager"]["default"], "standalone")
         self.assertEqual({k: v["default"] for k, v in props["kubernetes"]["properties"].items()},
                          nc.SPARK_KUBERNETES_DEFAULTS)
+
+    def test_a_name_that_fits_an_account(self):
+        self.k3s()
+        self.add("b" * 57, "spark_driver", 942, "10.1.0.42", settings={"manager": "kubernetes", "cluster": "k3s-1"})
+        self.assertError("its name is 57 characters, and its service account on the k3s cluster")

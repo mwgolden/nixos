@@ -37,6 +37,11 @@
     name: k3s_common
     tasks_from: registry
 
+- name: Note the Spark images k3s is given
+  ansible.builtin.include_role:
+    name: k3s_common
+    tasks_from: spark-images-before
+
 - name: Install the ports only the cluster's nodes may use
   ansible.builtin.include_role:
     name: nixos_base
@@ -58,7 +63,12 @@
     # Rolls back a deploy whose application settings stop the kubelet answering.
     nixos_base_app_settings_health: "tcp://127.0.0.1:10250"
 
-- name: Restart k3s for a change of registries
+- name: Remove Spark images no longer used
+  ansible.builtin.include_role:
+    name: k3s_common
+    tasks_from: spark-images
+
+- name: Restart k3s for a change of registries or a new Spark image
   ansible.builtin.include_role:
     name: k3s_common
     tasks_from: registry-restart

@@ -537,3 +537,130 @@ class ApiAccess(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Spark(Base):
+    """What a k3s cluster ships for Spark drivers that name it
+    (docs/plans/SPARK.md, phase 5, story 5.2)."""
+
+    def driver(self, name="batch", ip="10.1.0.42", network="lab", **settings):
+        entry = {"name": name, "type": "spark_driver", "vm_id": 900 + int(ip.rsplit(".", 1)[1]), "ip": ip,
+                 "settings": {"manager": "kubernetes", "cluster": "k3s-1", **settings}}
+        self.configs[network]["hosts"].append(entry)
+        return entry
+
+    def node(self, hid):
+        return k3s_filter.k3s_node(nc.network_config_inventory(self.configs), hid)["spark"]
+
+    def render(self, hid):
+        node = k3s_filter.k3s_node(nc.network_config_inventory(self.configs), hid)
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(pathlib.Path(ROOT) / "roles" / "k3s_common" / "templates")),
+                                 trim_blocks=True, keep_trailing_newline=True)
+        env.filters["to_json"] = __import__("json").dumps
+        return env.get_template("k3s.nix.j2").render(k3s=node, k3s_token_file="/etc/nixlab/k3s/token",
+                                                     k3s_agent_token_file="/etc/nixlab/k3s/agent-token")
+
+    def firewall(self, hid):
+        return k3s_filter.k3s_node(nc.network_config_inventory(self.configs), hid)["firewall"]
+
+    def test_no_driver(self):
+        self.cluster()
+        for hid in ("lab.k3s-1", "lab.k3s-a1"):
+            spark = self.node(hid)
+            self.assertEqual((spark["drivers"], spark["images"], spark["executor_ports"], spark["manifests"]),
+                             ([], [], [], []))
+            self.assertNotIn("spark-executors", [r["name"] for r in self.firewall(hid)])
+        text = self.render("lab.k3s-1")
+        self.assertNotIn("sparkImage", text)
+        self.assertNotIn("nixlab-spark", text)
+
+    def test_a_driver(self):
+        self.cluster()
+        self.driver()
+        self.assertEqual(self.errors(), [])
+        spark = self.node("lab.k3s-1")
+        self.assertEqual(spark["drivers"], [{"name": "batch", "ip": "10.1.0.42", "account": "nixlab-batch",
+                                             "token": "nixlab-batch-token", "version": "4.0", "package": "spark_4_0"}])
+        self.assertEqual(spark["images"], [{"version": "4.0", "package": "spark_4_0"}])
+        self.assertEqual(spark["executor_ports"], [[7079, 7082]])
+        self.assertEqual(spark["listen_ports"], [7079, 7080, 7081, 7082])
+        # The executors' ports, from the driver and the cluster's other nodes.
+        rule = next(r for r in self.firewall("lab.k3s-1") if r["name"] == "spark-executors")
+        self.assertEqual(rule, {"name": "spark-executors", "ports": ["7079-7082"], "sources": ["10.1.0.31", "10.1.0.42"]})
+        self.assertIn("7079:7082", "\n".join(source_firewall.source_firewall_lines(self.firewall("lab.k3s-1"))))
+
+    def test_agents_run_executors_too(self):
+        self.cluster()
+        self.driver()
+        spark = self.node("lab.k3s-a1")
+        self.assertEqual(spark["images"], [{"version": "4.0", "package": "spark_4_0"}])
+        self.assertEqual(spark["executor_ports"], [[7079, 7082]])
+        self.assertEqual(spark["manifests"], [], "only the first server ships the accounts")
+        rule = next(r for r in self.firewall("lab.k3s-a1") if r["name"] == "spark-executors")
+        self.assertEqual(rule["sources"], ["10.1.0.30", "10.1.0.42"])
+
+    def test_a_server_without_pods_runs_none(self):
+        self.cluster(server_settings={"workloads": False})
+        self.driver()
+        spark = self.node("lab.k3s-1")
+        self.assertEqual((spark["images"], spark["executor_ports"]), ([], []))
+        self.assertNotEqual(spark["manifests"], [], "it still ships the accounts")
+        self.assertNotIn("spark-executors", [r["name"] for r in self.firewall("lab.k3s-1")])
+
+    def test_drivers_share_the_ports_and_versions(self):
+        self.cluster()
+        self.driver()
+        self.driver("adhoc", "10.1.0.43", kubernetes={"executor_port": 7083, "max_executors": 2})
+        self.driver("old", "10.1.0.44", version="3.5", kubernetes={"executor_port": 7300, "max_executors": 1})
+        spark = self.node("lab.k3s-a1")
+        self.assertEqual([d["name"] for d in spark["drivers"]], ["adhoc", "batch", "old"])
+        self.assertEqual(spark["images"], [{"version": "3.5", "package": "spark_3_5"},
+                                           {"version": "4.0", "package": "spark_4_0"}])
+        # Ranges that meet are one.
+        self.assertEqual(spark["executor_ports"], [[7079, 7084], [7300, 7300]])
+        rule = next(r for r in self.firewall("lab.k3s-a1") if r["name"] == "spark-executors")
+        self.assertEqual(rule["ports"], ["7079-7084", 7300])
+
+    def test_only_its_own_drivers(self):
+        self.cluster()
+        self.add("lab", "k3s-x", "k3s_server", 932, "10.1.0.32")
+        self.driver(cluster="k3s-x")
+        self.assertEqual(self.node("lab.k3s-1")["drivers"], [])
+        self.assertEqual([d["name"] for d in self.node("lab.k3s-x")["drivers"]], ["batch"])
+
+    def test_the_accounts(self):
+        self.cluster()
+        self.driver()
+        manifests = self.node("lab.k3s-1")["manifests"]
+        kinds = [(m["kind"], m["metadata"]["name"]) for m in manifests]
+        self.assertEqual(kinds, [("Namespace", "spark"), ("Role", "spark"), ("ServiceAccount", "spark"),
+                                 ("RoleBinding", "spark"), ("ServiceAccount", "nixlab-batch"),
+                                 ("Secret", "nixlab-batch-token"), ("RoleBinding", "nixlab-batch")])
+        secret = manifests[5]
+        self.assertEqual(secret["type"], "kubernetes.io/service-account-token")
+        self.assertEqual(secret["metadata"]["annotations"], {"kubernetes.io/service-account.name": "nixlab-batch"})
+        # The deploy finds a driver's objects by this label.
+        for m in manifests[4:]:
+            self.assertEqual(m["metadata"]["labels"]["nixlab.io/spark-driver"], "batch")
+            self.assertEqual(m["metadata"]["namespace"], "spark")
+        self.assertEqual(manifests[6]["subjects"], [{"kind": "ServiceAccount", "name": "nixlab-batch",
+                                                    "namespace": "spark"}])
+        self.assertEqual(manifests[1]["rules"][0]["resources"],
+                         ["pods", "pods/log", "services", "configmaps", "persistentvolumeclaims"])
+
+    def test_template(self):
+        self.cluster()
+        self.driver()
+        server = self.render("lab.k3s-1")
+        self.assertIn("services.k3s.images = [ (sparkImage pkgs.spark_4_0) ];", server)
+        self.assertIn('name = "nixlab/spark";', server)
+        self.assertIn("services.k3s.manifests.nixlab-spark.content =", server)
+        self.assertIn('"kubernetes.io/service-account.name": "nixlab-batch"', server)
+        agent = self.render("lab.k3s-a1")
+        self.assertIn("services.k3s.images = [ (sparkImage pkgs.spark_4_0) ];", agent)
+        self.assertNotIn("nixlab-spark.content", agent)
+
+    def test_ports_for_network_verify(self):
+        self.cluster()
+        self.driver(kubernetes={"max_executors": 2})
+        self.assertEqual(self.node("lab.k3s-a1")["listen_ports"], [7079, 7080])

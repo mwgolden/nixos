@@ -1,0 +1,40 @@
+# After the switch, on every node: the images of Spark drivers' executors
+# (docs/plans/SPARK.md, phase 5, decision 12). The NixOS module links each
+# image this configuration gives into k3s's images folder, and never
+# removes one it no longer gives: those are removed here. k3s imports the
+# folder only when it starts, so a node that ran k3s before restarts it
+# for an image it hasn't had (registry-restart.yml does, with a change of
+# registries). Runs on the VM; needs spark-images-before.yml and
+# registry.yml's k3s_registry_running.
+
+- name: Read the Spark images this configuration gives
+  ansible.builtin.command:
+    argv: [grep, -o, "/var/lib/rancher/k3s/agent/images/nixlab-spark-[^ ]*", /etc/tmpfiles.d/10-k3s.conf]
+  register: k3s_spark_images_given
+  changed_when: false
+  failed_when: false
+
+- name: Find the Spark images in k3s's images folder
+  ansible.builtin.find:
+    paths: /var/lib/rancher/k3s/agent/images
+    patterns: "nixlab-spark-*"
+    file_type: link
+  register: k3s_spark_images_found
+
+- name: Remove Spark images no Spark driver of the cluster runs any more
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ k3s_spark_images_found.files | map(attribute='path') | reject('in', k3s_spark_images_given.stdout_lines) | list }}"
+
+- name: Note the Spark images k3s is given after the switch
+  ansible.builtin.command:
+    argv: [find, /var/lib/rancher/k3s/agent/images, -maxdepth, "1", -name, "nixlab-spark-*", -printf, "%f %l\n"]
+  register: k3s_spark_images_after
+  changed_when: false
+  failed_when: false
+
+- name: Note whether k3s has an image to import
+  ansible.builtin.set_fact:
+    k3s_spark_images_new: >-
+      {{ k3s_spark_images_after.stdout_lines | difference(k3s_spark_images_before.stdout_lines) | length > 0 }}

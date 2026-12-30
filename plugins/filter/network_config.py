@@ -2857,6 +2857,11 @@ class _Checker:
                 self.error(where, "settings.kubernetes is only for manager: kubernetes. A standalone driver's "
                                   "executors run on its master's workers, on the master's executor_port.")
             return
+        name = str(host.get("name") or "")
+        if len(name) > 63 - len(SPARK_KUBERNETES_ACCOUNT_PREFIX):
+            self.error(where, f"its name is {len(name)} characters, and its service account on the k3s cluster, "
+                              f"{SPARK_KUBERNETES_ACCOUNT_PREFIX}{name}, may be 63 at most: give it a name of "
+                              f"{63 - len(SPARK_KUBERNETES_ACCOUNT_PREFIX)} or fewer.")
         ref = settings.get("cluster")
         if ref is None:
             self.error(where, "settings.cluster must name the first server of the k3s cluster its executors run "
@@ -5443,6 +5448,9 @@ SPARK_CONNECT_VERSIONS = ("4.0",)
 # k3s cluster, on their nodes' network (decision 11), each node taking up to
 # max_executors of them, on the ports from executor_port.
 SPARK_KUBERNETES_DEFAULTS = {"executor_port": 7079, "max_executors": 4}
+# Each such driver's service account on the cluster is this and its name
+# (plugins/filter/k3s.py), which Kubernetes takes up to 63 characters.
+SPARK_KUBERNETES_ACCOUNT_PREFIX = "nixlab-"
 # k3s's own ports on every node, which executors' ports mustn't meet; the
 # API's is the cluster's setting.
 K3S_NODE_PORTS = ((22, 22, "SSH"), (10250, 10250, "the kubelet's port"), (2379, 2380, "etcd's ports"),
