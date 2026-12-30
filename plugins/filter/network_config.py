@@ -2131,13 +2131,15 @@ class _Checker:
         firsts = {}  # first node's name -> [nodes that name it]
         for host in hosts:
             kind = host.get("type")
-            peer_of, member_of = _cluster_roles(kind)
+            peer_of, member_of = _cluster_roles(kind, host)
             if not peer_of and not member_of:
                 continue
             where = f"host {host.get('name')} (network {net['name']})"
             settings = _cluster_settings(host)
             if member_of:
-                target = self.cluster_target(net, where, "cluster", settings.get("cluster"), member_of, by_name)
+                target = self.cluster_target(net, where, "cluster", settings.get("cluster"), member_of, by_name,
+                                             CLUSTER_TARGET_HINTS.get((kind, (by_name.get(settings.get("cluster")) or {})
+                                                                       .get("type"))))
                 if settings.get("cluster") is None:
                     self.error(where, f"settings.cluster must name the first node of the cluster it attaches to: "
                                       f"a host of type {' or '.join(member_of)} on this network.")
@@ -2152,8 +2154,9 @@ class _Checker:
             first = by_name[name]
             self.check_cluster(net, first, nodes)
 
-    def cluster_target(self, net, where, key, value, kinds, by_name):
-        """The first node a join: or cluster: names, or None after an error."""
+    def cluster_target(self, net, where, key, value, kinds, by_name, hint=None):
+        """The first node a join: or cluster: names, or None after an error.
+        hint is added to the message for a host of the wrong type."""
         if not isinstance(value, str) or not value:
             if value is not None:
                 self.error(where, f"settings.{key} must be a host's name, not {value!r}.")
@@ -2169,7 +2172,7 @@ class _Checker:
             return None
         if target.get("type") not in kinds:
             self.error(where, f"settings.{key} is '{value}', a {target.get('type')} host; it must name a host of "
-                              f"type {' or '.join(kinds)}.")
+                              f"type {' or '.join(kinds)}." + (f" {hint}" if hint else ""))
             return None
         if _cluster_settings(target).get("join") is not None:
             self.error(where, f"settings.{key} is '{value}', which itself joins "
@@ -2285,8 +2288,11 @@ class _Checker:
                                           f"({span(o_first, o_last)}). Spark tries the ports after each one for "
                                           "more executors or applications, so their ranges mustn't meet.")
             settings = _cluster_settings(host)
+            if kind == "spark_driver":
+                self.check_spark_kubernetes(net, where, host, by_name)
             if kind == "spark_driver" and isinstance(settings.get("connect"), dict):
-                self.check_spark_connect(net, where, host, by_name.get(settings.get("cluster")), hosts)
+                self.check_spark_connect(net, where, host, None if spark_on_kubernetes(host)
+                                         else by_name.get(settings.get("cluster")), hosts)
             elif kind == "spark_driver" and host.get("expose"):
                 # Executors connect back to a classic driver on many ports:
                 # only a Connect server, on one port, is for outside clients.
@@ -2784,7 +2790,13 @@ class _Checker:
 
     def check_spark_connect(self, net, where, host, master, hosts):
         """A driver host's Spark Connect server (docs/plans/SPARK.md, 2.1):
-        a version that ships it, and TLS for a token."""
+        a version that ships it, and TLS for a token. master is None for a
+        driver on Kubernetes, whose version is its own."""
+        if spark_on_kubernetes(host):
+            version = str(_cluster_settings(host).get("version", SPARK_DEFAULTS["spark_master"]["version"]))
+            if version not in SPARK_CONNECT_VERSIONS:
+                self.error(where, f"settings.connect needs Spark {' or '.join(SPARK_CONNECT_VERSIONS)}, but its "
+                                  f"settings.version is {version}: Spark {version}'s package has no Connect server.")
         version = str(_cluster_settings(master or {}).get("version", SPARK_DEFAULTS["spark_master"]["version"]))
         if master is not None and version not in SPARK_CONNECT_VERSIONS:
             self.error(where, f"settings.connect needs Spark {' or '.join(SPARK_CONNECT_VERSIONS)}, but its cluster "
@@ -2829,6 +2841,59 @@ class _Checker:
                              f"{master.get('name')} in {master.get('zone', 'lan')}: it reaches the master and each "
                              "worker's executors through the router, so its jobs hang without a reach: entry for "
                              f"each, and its deploy asks the master's UI for workers. Add to its reach: {listed}.")
+
+    def check_spark_kubernetes(self, net, where, host, by_name):
+        """A Spark driver's manager (docs/plans/SPARK.md, phase 5): with
+        kubernetes, the first server of a k3s cluster on this network, in
+        its zone and release, and executors' ports that meet none of its
+        nodes'; without, none of the settings only Kubernetes has. Whether
+        cluster: names a host offering kubernetes-api is check_services'."""
+        settings = _cluster_settings(host)
+        if not spark_on_kubernetes(host):
+            if "version" in settings:
+                self.error(where, "settings.version is only for manager: kubernetes. A standalone driver runs its "
+                                  "master's settings.version: remove it here.")
+            if "kubernetes" in settings:
+                self.error(where, "settings.kubernetes is only for manager: kubernetes. A standalone driver's "
+                                  "executors run on its master's workers, on the master's executor_port.")
+            return
+        ref = settings.get("cluster")
+        if ref is None:
+            self.error(where, "settings.cluster must name the first server of the k3s cluster its executors run "
+                              f"on: a k3s_server on network {net['name']}.")
+        elif isinstance(ref, str) and "." in ref:
+            self.error(where, f"settings.cluster is '{ref}': a driver's k3s cluster is on its own network, as its "
+                              "deploy reads its service account's token there and its executors connect back to "
+                              f"it on many ports. Name a k3s_server of network {net['name']} by its bare name.")
+        target = by_name.get(ref) if isinstance(ref, str) else None
+        api_port = K3S_DEFAULTS["api_port"]
+        if target is not None and target.get("type") == "k3s_server":
+            first_name = _cluster_settings(target).get("join")
+            first = by_name.get(first_name) if first_name else target
+            if first_name:
+                self.error(where, f"settings.cluster is '{ref}', which joins {first_name}. Name the cluster's "
+                                  "first server instead: it ships Spark's namespace and service accounts.")
+            if first is not None:
+                api_port = _int(_cluster_settings(first).get("api_port", K3S_DEFAULTS["api_port"])) or api_port
+                if host.get("zone", "lan") != first.get("zone", "lan"):
+                    self.error(where, f"it is in zone {host.get('zone', 'lan')}, but its k3s cluster's first server "
+                                      f"{first.get('name')} is in zone {first.get('zone', 'lan')}. Its executors and "
+                                      "it connect to each other on many ports, which zones don't let through.")
+                release, theirs = self.host_release(net["name"], host), self.host_release(net["name"], first)
+                if release and theirs and release != theirs:
+                    self.error(where, f"its template is release {release}, but its k3s cluster's first server "
+                                      f"{first.get('name')} is on {theirs}. Its executors' image is built on the "
+                                      "cluster's nodes from their release, and must run the driver's Spark and "
+                                      "Python: move them to one release.")
+        first, last = spark_kubernetes_ports(host)
+        if last > 65535:
+            self.error(where, "settings.kubernetes: its executors' ports run past 65535.")
+            return
+        for o_first, o_last, what in ((api_port, api_port, "the Kubernetes API's port"),) + K3S_NODE_PORTS:
+            if first <= o_last and o_first <= last:
+                span = lambda a, b: str(a) if a == b else f"{a}-{b}"
+                self.error(where, f"settings.kubernetes: its executors' ports ({span(first, last)}) overlap "
+                                  f"{what} ({span(o_first, o_last)}) on the cluster's nodes, where executors listen.")
 
     def check_jupyter(self, net, hosts):
         """jupyter hosts (docs/plans/completed/JUPYTER.md): kernels with unique names
@@ -2979,8 +3044,10 @@ class _Checker:
         decides both its Python and the cluster's (docs/plans/SPARK.md,
         decision 10)."""
         release = self.host_release(net["name"], host)
-        master = next((h for h in self.hosts_by_network.get(network, [])
-                       if h.get("name") == _cluster_settings(driver).get("cluster")), None)
+        # A driver on Kubernetes has no master: its release is the cluster's.
+        master = None if spark_on_kubernetes(driver) else next(
+            (h for h in self.hosts_by_network.get(network, [])
+             if h.get("name") == _cluster_settings(driver).get("cluster")), None)
         theirs = self.host_release(network, master or driver)
         if release and theirs and release != theirs:
             self.error(where, f"settings.{use['setting']} is a Spark cluster on release {theirs}, but this host's "
@@ -5093,6 +5160,12 @@ CLUSTER_RULES["k3s_server"] = {
     "rolling": "peers",
 }
 
+# What cluster: means when it names a host of another type than its rule
+# takes: (the host's type, the named host's type) -> a hint.
+CLUSTER_TARGET_HINTS = {
+    ("spark_driver", "k3s_server"): "To run its executors on that k3s cluster, set manager: kubernetes.",
+}
+
 # RabbitMQ (docs/plans/completed/RABBITMQ.md). Plain AMQP on port, AMQPS on tls_port
 # where the network has an OpenBao PKI; 0 turns either off. Erlang's port
 # mapper and distribution are fixed, and only for a cluster's own nodes.
@@ -5366,6 +5439,31 @@ SPARK_CONNECT_DEFAULT_PORT = 15002
 SPARK_S3_BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
 SPARK_S3_ENDPOINT_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$")
 SPARK_CONNECT_VERSIONS = ("4.0",)
+# Spark on Kubernetes (phase 5): a driver whose executors run as pods on a
+# k3s cluster, on their nodes' network (decision 11), each node taking up to
+# max_executors of them, on the ports from executor_port.
+SPARK_KUBERNETES_DEFAULTS = {"executor_port": 7079, "max_executors": 4}
+# k3s's own ports on every node, which executors' ports mustn't meet; the
+# API's is the cluster's setting.
+K3S_NODE_PORTS = ((22, 22, "SSH"), (10250, 10250, "the kubelet's port"), (2379, 2380, "etcd's ports"),
+                  (30000, 32767, "Kubernetes' NodePorts"))
+
+
+def spark_on_kubernetes(host):
+    """Whether a host is a Spark driver whose executors run on a k3s cluster
+    (manager: kubernetes): it isn't in a Spark cluster then, but uses the
+    cluster's kubernetes-api."""
+    return host.get("type") == "spark_driver" and _cluster_settings(host).get("manager") == "kubernetes"
+
+
+def spark_kubernetes_ports(host):
+    """A Kubernetes driver's executors' ports on each node, (first, last)."""
+    given = _cluster_settings(host).get("kubernetes")
+    given = given if isinstance(given, dict) else {}
+    first = _int(given.get("executor_port", SPARK_KUBERNETES_DEFAULTS["executor_port"]))
+    count = _int(given.get("max_executors", SPARK_KUBERNETES_DEFAULTS["max_executors"]))
+    first = first if first is not None else SPARK_KUBERNETES_DEFAULTS["executor_port"]
+    return first, first + (count if count and count > 0 else 1) - 1
 
 
 def spark_connect_auth(host, pki_provider):
@@ -5391,6 +5489,9 @@ CLUSTER_RULES["spark_master"] = {
     "cluster_wide": ("manager", "version", "s3", "executor_port", "shuffle_service"),
     "same_zone": _spark_same_zone,
     "why": "its Spark cluster's master",
+    # A driver with manager: kubernetes names a k3s cluster instead, as a
+    # service (kubernetes-api), not a Spark cluster's master.
+    "members_unless": spark_on_kubernetes,
     # A driver's executors run on the workers, and it fetches their blocks.
     "member_uses": {"spark_driver": (("spark_worker",), "runs its executors there")},
     "port": ("port", SPARK_DEFAULTS["spark_master"]["port"]),
@@ -5442,11 +5543,14 @@ def _cluster_settings(host):
     return host.get("settings") if isinstance(host.get("settings"), dict) else {}
 
 
-def _cluster_roles(kind):
+def _cluster_roles(kind, host=None):
     """How a host type takes part in clusters: (first-node types it may
-    join as a peer, first-node types it may attach to as a member)."""
+    join as a peer, first-node types it may attach to as a member). With
+    host, a rule's members_unless leaves out a member it says isn't one (a
+    Spark driver on Kubernetes)."""
     peer_of = [first for first, rule in CLUSTER_RULES.items() if kind in rule.get("peers", (first,))]
-    member_of = [first for first, rule in CLUSTER_RULES.items() if kind in rule.get("members", ())]
+    member_of = [first for first, rule in CLUSTER_RULES.items() if kind in rule.get("members", ())
+                 and not (host is not None and rule.get("members_unless", lambda _h: False)(host))]
     return peer_of, member_of
 
 
@@ -5455,7 +5559,7 @@ def _cluster_first_name(host):
     host's own name when it is a first node, or None when it is in no
     cluster. No checks: validation has made sure the names are right."""
     kind = host.get("type")
-    peer_of, member_of = _cluster_roles(kind)
+    peer_of, member_of = _cluster_roles(kind, host)
     settings = _cluster_settings(host)
     if member_of:
         return settings.get("cluster")
@@ -5497,7 +5601,8 @@ def host_cluster(inventory, hid):
 #   port    the setting holding its port; the default is the schema's
 #   tls     none; pki: served with the network's certificate when it has
 #           a PKI from OpenBao; pki_on_home: the same, on a home network only
-#           (an isolated network's proxy serves it instead)
+#           (an isolated network's proxy serves it instead); own: always
+#           TLS, under a CA of the service's own (k3s's API)
 #   tls_port  with tls pki, the setting holding the TLS port, when TLS is
 #           on another port than port's: clients use it where the network
 #           has an OpenBao PKI (and it isn't 0), else port without TLS
@@ -5642,7 +5747,7 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
             port = tls_port
         else:
             serves_https = False
-    tls = "pki" if serves_https else "none"
+    tls = "pki" if serves_https else ("own" if offer.get("tls") == "own" and not plain else "none")
     # The proxy routes to the service, for a consumer that wants its HTTPS name.
     routes = [{"fqdn": r["fqdn"], "external": r["external"]} for r in h["network"].get("proxy_routes") or []
               if r["host"] == h["name"] and r["port"] == port]
@@ -5712,7 +5817,17 @@ def _spark_master_uses(host):
     return []
 
 
+# A Spark driver with manager: kubernetes (docs/plans/SPARK.md, phase 5):
+# its executors run on the k3s cluster, which goes first.
+def _spark_driver_uses(host):
+    cluster = _cluster_settings(host).get("cluster")
+    if spark_on_kubernetes(host) and cluster is not None:
+        return [{"ref": cluster, "service": "kubernetes-api", "setting": "cluster", "why": "runs its executors there"}]
+    return []
+
+
 SERVICE_USES = {"jupyter": _jupyter_uses, "k3s_server": _k3s_uses, "spark_master": _spark_master_uses,
+                "spark_driver": _spark_driver_uses,
                 "rabbitmq": _rabbitmq_uses}
 
 

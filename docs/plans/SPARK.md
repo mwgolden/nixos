@@ -2,17 +2,18 @@
 
 Three new host types run a Spark cluster that PySpark jobs use: `spark_master`, `spark_worker` and `spark_driver`. The cluster manager, where drivers run, how users reach them, and how several drivers share a cluster are all set in the network file, not fixed by the roles.
 
-This plan does **phases 1–3**:
+This plan does **phases 1–3**, and **phase 5** after them:
 
 1. a standalone cluster with classic drivers;
 2. Spark Connect, so machines the project doesn't manage can be drivers;
-3. S3 storage, through Garage or any other endpoint.
+3. S3 storage, through Garage or any other endpoint;
+5. executors on a k3s cluster (`manager: kubernetes` on a driver).
 
-YARN and Kubernetes come later ([section 5](#5-later-phases)). The settings that choose them (`manager`, `cluster`) exist from phase 1, so adding them later needs no renames and no changes to existing network files.
+YARN comes later ([section 5](#5-later-phases)). The settings that choose them (`manager`, `cluster`) exist from phase 1, so adding them later needs no renames and no changes to existing network files.
 
 ## Progress
 
-Phases 1 to 3 are done ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress)); YARN and Kubernetes ([section 5](#5-later-phases)) are later work. Each story was committed and pushed on its own.
+Phases 1 to 3 are done ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress)). Phase 5, Kubernetes, is being built: its stories are in [Phase 5](#phase-5-executors-on-kubernetes), and M10 in NEW-ROLES-DEVELOPMENT.md tracks them. YARN ([section 5](#5-later-phases)) is later work. Each story is committed and pushed on its own.
 
 Settled while building:
   - **Decision 3** (1.2): the secret reaches every JVM as `_SPARK_AUTH_SECRET` in its environment, from a root-only `/etc/nixlab/spark/auth.env` that systemd reads (`EnvironmentFile`). `spark.authenticate.secret.file` is refused outside Kubernetes ("Secret keys provided via files is only allowed in Kubernetes mode"), and `spark.authenticate.secret` in `spark-defaults.conf` would put it in the Nix store. A worker hands the secret on to the executors it starts.
@@ -277,16 +278,47 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
   - On the test network, with a garage host: a PySpark job writes and reads `s3a://`.
   - Then point `s3` at the same garage by `endpoint:` instead of `host:` and redeploy; it still works.
 
+### Phase 5: executors on Kubernetes
+
+A `spark_driver` with `manager: kubernetes` runs its applications' executors as pods on a k3s cluster ([K3S.md](completed/K3S.md), section 5), instead of on a standalone master's workers. There is no master or worker VM. Everything else about the driver stays as phases 1 to 3 built it: classic `pyspark` and `spark-submit` on the host, a Spark Connect server with its token and TLS, and Jupyter kernels connected to it.
+
+```yaml
+hosts:
+  - name: k3s-1
+    type: k3s_server
+  - name: k3s-a1
+    type: k3s_agent
+    settings: {cluster: k3s-1}
+  - name: batch
+    type: spark_driver
+    settings:
+      manager: kubernetes
+      cluster: k3s-1              # the k3s cluster's first server, on this network
+      version: "4.0"              # the driver's own: there's no master to follow
+      connect: {port: 15002}      # optional, as in phase 2
+      kubernetes: {executor_port: 7079, max_executors: 4}   # per node, the defaults
+```
+
+Decisions, made while writing these stories (2026-12-30):
+
+11. **Executors use their node's network.** In client mode the driver is the VM, and it connects to its executors as well as they to it: for task results over 1 MB and blocks it fetches. A VM can't route to the pods' addresses (10.42.0.0/16, behind flannel), so executors in pod networking would hang or fail on those. So the executor pods' template sets `hostNetwork: true`: each executor listens on its node's address, on a fixed range of ports (`kubernetes.executor_port`, `max_executors` at once on a node), which every node that runs pods opens to the cluster's drivers and nodes by source (F2), as a standalone worker does. Executors reach the driver from their node's address, which the driver opens its ports to. The plan's other ways, the driver in the cluster (`--deploy-mode cluster`) or a Connect server as a pod, would leave behind phase 2's Connect server, TLS and token, and the Jupyter kernels; cluster mode works with this too, for applications in the image (`local://`), and is documented, not checked.
+12. **The image is built on each node, from the node's own pin.** Every k3s node that runs pods, when a driver names its cluster, builds `nixlab/spark:<Spark version>` with `dockerTools` from the pin's `pkgs.spark_<version>` (without R) and its `python3`, and k3s imports it at start (`services.k3s.images`). Pods use it with `imagePullPolicy: Never`. No registry, runner or workflow is needed, which pushing to gitea would have needed in every network with Spark, and the executors run the driver's Spark and Python by construction: the cluster and the driver must be on one template release (decision 14), and a Spark version that differs shows as an image the node doesn't have.
+13. **Credentials.** The k3s first server ships, through its manifests (K3S.md decision 6), the `spark` namespace, a `spark` Role (pods, services, configmaps and volume claims in that namespace), and for each driver that names the cluster a service account `nixlab-<driver>` bound to it, with a token Secret. Its deploy deletes the accounts of drivers the file no longer has. The driver's deploy reads its token and the cluster's CA from the first server over SSH, on the same network, and installs them root-only; they're never kept in a secrets store, as the cluster is where they live, and a secret never crosses networks. Spark's own `spark.authenticate` needs no shared secret here: on Kubernetes, Spark makes one for each application.
+14. **One network, one zone, one release.** A driver names its cluster's first server on its own network (the token is read there), in the same zone (executors and the driver connect both ways on many ports), on the same template release as every node of the cluster (decision 4). `kubernetes-api`, in k3s_server's `offers.yml`, is the contract: the API's address and port, and that its CA is k3s's own.
+15. **S3 isn't in this phase.** `s3:` is the master's setting, for the cluster; a Kubernetes driver has no master. It is a follow-up: the driver's own `s3:`, with the S3A jars at a fixed path in the image.
+
+- **5.1 Settings, contract and validation.** `manager` (`standalone` or `kubernetes`), `version` and `kubernetes: {executor_port, max_executors}` in `spark_driver.json`, and `cluster`'s host reference taking a k3s_server too (the web UI's forms take a list of types). A Kubernetes driver isn't a member of a Spark cluster (`CLUSTER_RULES` gains `members_unless`). `kubernetes-api` in `roles/k3s_server/offers.yml`, the driver's use of it in `SERVICE_USES` (the edge that deploys the cluster first). `check_spark_kubernetes`: the first server (not a joining one) of a k3s cluster on this network, in the same zone and release as its nodes, a cluster with a node that runs pods, executor ports that meet none of k3s's (6443 or the API's port, 10250, 2379-2380, NodePorts 30000-32767) or the node's other ports, `version` only with `kubernetes`, and Connect's 4.0. Connect drivers in the DMZ are refused with `kubernetes`. Tests. The driver's role refuses to deploy with `kubernetes` until 5.3.
+- **5.2 What the cluster ships.** In `k3s_node`: the drivers that name the cluster, their Spark versions and executor ranges. On every node that runs pods: the image for each version (decision 12), the executors' ports open to the drivers and the cluster's nodes, and in `ports.yml`. On the first server: the namespace, Role, service accounts and tokens as manifests (decision 13); its deploy waits for each token, and deletes the accounts of drivers no longer in the file. `scripts/check-eval` gets a Kubernetes driver, so the image and manifests evaluate on both templates; the image is built once by hand and its entrypoint run. Tests.
+- **5.3 The driver on Kubernetes.** `spark_node` for a Kubernetes driver: `k8s://https://<first server>:<api port>`, the namespace, the image and `Never`, the executors' pod template (`hostNetwork`, `ClusterFirstWithHostNet`), the block manager and driver ports, the token and CA files, no master secret. `prepare.yml` reads the token and CA from the first server (5.2's account, which must exist: "deploy the cluster's first server"); `configure.yml` installs them; the client configuration adds them. The check job runs in client mode with two executors on the cluster, and the master check becomes a check that the executor pods were made in `spark`. Connect works unchanged, its executors on the cluster. Evaluates on both templates. Tests.
+- **5.4 Docs.** The roles' READMEs (spark_driver, spark_common, k3s_server, k3s_common), the root README, networks/README.md's Spark section, docs/ARCHITECTURE.md, and K3S.md's section 5 pointing here.
+- **5.5 Live, on the test network.** test-router, test-k3s-1 and test-k3s-a1, and test-batch, a Kubernetes driver with Connect. Deploy twice; `verify-network`. A job from test-batch with executors on both nodes and a shuffle between them, and one with a result over 1 MB; a count over Connect from the workstation, through a forward limited to it; a second driver added, then removed from the file, its account gone after the first server's redeploy. Destroy the network afterwards. Never use agent-developer or VMs 301–310.
+
 ## 5. Later phases
 
 These aren't part of this plan. The settings above leave room for them.
 
 4. **`manager: yarn`.** The ResourceManager on `spark_master` and NodeManagers on `spark_worker`, using the nixpkgs Hadoop modules, with the YARN shuffle service. `spark.yarn.stagingDir` would be on S3 (phase 3) instead of HDFS, if Hadoop 3.4's S3A allows it; otherwise this needs an `hdfs` type. Queues come from a second application-settings file (`capacity-scheduler.xml`).
-5. **`manager: kubernetes`.** Needs the [k3s plan](completed/K3S.md)'s phase 1, and its phase 4 for images; [section 5](completed/K3S.md#5-what-the-spark-plan-gets) there describes the shape:
-   - No master or worker VMs: a `spark_driver` with `manager: kubernetes` and `cluster:` naming a host that offers `kubernetes-api` (a k3s first server).
-   - The `spark` namespace and RBAC are shipped by the k3s server.
-   - Drivers run inside the cluster: `--deploy-mode cluster`, which PySpark supports on Kubernetes, or a Connect server pod. No routing from pods back to a VM is needed.
-   - Images are built from the pin's `pkgs.spark` and pushed to gitea.
+5. **`manager: kubernetes`.** Now [phase 5](#phase-5-executors-on-kubernetes), above.
 
 ## 6. Out of scope
 

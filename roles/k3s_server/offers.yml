@@ -1,0 +1,15 @@
+# What a k3s_server host offers other hosts (docs/plans/NEW-ROLES-DEVELOPMENT.md,
+# F8): the cluster's Kubernetes API. Other roles learn about it only from
+# this file, through the service_endpoint filter.
+#
+# A Spark driver with manager: kubernetes uses it (docs/plans/SPARK.md,
+# phase 5), naming the cluster's first server. TLS is k3s's own CA, not
+# the network's PKI (docs/plans/completed/K3S.md, decision 4). The login is
+# a service account's token, which the first server's manifests make in
+# the cluster and the consumer's deploy reads from it there: nothing is
+# read from a secrets store.
+services:
+  kubernetes-api:
+    port: api_port
+    tls: own
+    login: none

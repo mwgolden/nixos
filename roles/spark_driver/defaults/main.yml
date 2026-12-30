@@ -2,6 +2,9 @@
 # networks/schema/spark_driver.json, describes each setting.
 
 spark_driver_settings_defaults:
+  # standalone: a spark_master's cluster; kubernetes: a k3s cluster's
+  # (docs/plans/SPARK.md, phase 5).
+  manager: standalone
   cluster: ""
   driver_port: 7100
   block_manager_port: 7200

@@ -51,7 +51,9 @@ class SchemaFiles(unittest.TestCase):
                     self.assertIn(other, props, f"{at}: x-visible-if names {other}")
                     self.assertTrue(isinstance(value, bool) or value in (props[other].get("enum") or [value]), at)
                 if "x-host-ref" in prop:
-                    self.assertIn(prop["x-host-ref"], nc.HOST_TYPES, at)
+                    ref = prop["x-host-ref"]
+                    for kind in ref if isinstance(ref, list) else [ref]:
+                        self.assertIn(kind, nc.HOST_TYPES, at)
                 if prop.get("x-format") == "duration":
                     units = prop.get("x-units")
                     self.assertTrue(units, f"{at}: a duration needs x-units")

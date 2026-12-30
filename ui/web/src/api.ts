@@ -116,7 +116,7 @@ export interface SchemaProp {
   "x-visible-if"?: Record<string, unknown>; // shown only when these settings have these values
   "x-format"?: "duration"; // a number and a unit, such as 30d
   "x-units"?: string[];
-  "x-host-ref"?: string; // the name of a host of this type on the network
+  "x-host-ref"?: string | string[]; // the name of a host of this type (or of one of these) on the network
   "x-suggest"?: "postgres-packages" | "postgres-sql"; // a list of names, with suggestions from a catalogue
 }
 

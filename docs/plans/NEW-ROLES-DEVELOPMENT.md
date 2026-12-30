@@ -102,7 +102,13 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] Q3.3 metrics: `prometheus: {enabled, port}` (on, 9404) runs nixpkgs' JMX exporter agent with rules after its Kafka example, on the node's address; its port in the firewall, `ports.yml` and the port checks; the deploy checks it answers; the README's scrape job. Checked live in Q3.5
   - [x] Q3.4 the `kafka` contract: `roles/kafka/offers.yml` (CLIENT, TLS with the PKI, the app login or a declared user from the first node), and F8's `outside:` (an upstream consumer gets EXTERNAL through the router's forward); Jupyter's `nixlab.kafka()`, a `confluent-kafka` configuration. Checked live in Q3.5
   - [x] Q3.5 docs and live: the README's users, ACLs, topics, monitoring and contract sections. Live: a user writing one topic and refused another, a declared topic given more partitions, a hand-made topic warned about and left alone, a hand-made user and ACL removed, a Jupyter cell producing and consuming, the metrics in Grafana ([KAFKA.md](completed/KAFKA.md#progress)). Fixed there: the topic warnings' text
-- [ ] Later: Spark on k3s (Spark phase 5), Spark on YARN (phase 4)
+- [ ] M10 Spark on k3s ([SPARK.md](SPARK.md#phase-5-executors-on-kubernetes), phase 5)
+  - [x] S5.1 settings, contract and validation: `manager`, `version` and `kubernetes: {executor_port, max_executors}` on `spark_driver` (its `cluster` reference takes a `k3s_server` too: `x-host-ref` may be a list, in the forms); `CLUSTER_RULES`' `members_unless` takes a Kubernetes driver out of the Spark cluster model; `kubernetes-api` in `roles/k3s_server/offers.yml` (contracts gained `tls: own`) and the driver's use of it, the edge that deploys the cluster first; `check_spark_kubernetes` (the first server on this network, its zone and release, executor ports clear of k3s's, the Kubernetes settings only with `kubernetes`, Connect's 4.0 from the driver's own `version`); a standalone driver naming a k3s server gets a hint. The role refuses to deploy with `kubernetes` until S5.3 ([tests/test_spark.py](../../tests/test_spark.py), `Kubernetes`)
+  - [ ] S5.2 what the cluster ships: the image on each node, the namespace, RBAC and service accounts, the executors' ports
+  - [ ] S5.3 the driver on Kubernetes: its configuration, its token from the first server, the check job and Connect
+  - [ ] S5.4 docs
+  - [ ] S5.5 live on the test network
+- [ ] Later: Spark on YARN (Spark phase 4)
 
 ## 1. Where the plans overlap
 

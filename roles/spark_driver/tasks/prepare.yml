@@ -2,6 +2,17 @@
 # from roles/host_deploy. Facts it sets land on the VM's inventory entry,
 # where configure.yml and verify.yml use them.
 
+# Executors on a k3s cluster (docs/plans/SPARK.md, phase 5) are being
+# built: until story 5.3, such a driver isn't deployed.
+- name: Refuse a driver whose executors run on Kubernetes, for now
+  ansible.builtin.assert:
+    that:
+      - (vm.settings | default({}, true)).manager | default('standalone') == 'standalone'
+    fail_msg: >-
+      {{ vm.name }} has manager: kubernetes, which isn't built yet
+      (docs/plans/SPARK.md, phase 5, story 5.3). Use manager: standalone with a spark_master.
+    quiet: true
+
 # Its own: the Spark Connect token, made on its first deploy whether or not
 # connect is on, so turning it on later needs nothing by hand.
 - name: Read the host's Connect token

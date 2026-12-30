@@ -710,3 +710,132 @@ class S3(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+TEMPLATES = {"default": "old",
+             "templates": {"old": {"vm_id": TEMPLATE_VM_ID, "release": "26.05"},
+                           "new": {"vm_id": 112, "release": "26.11"}}}
+
+
+class Kubernetes(Base):
+    """A driver whose executors run on a k3s cluster (docs/plans/SPARK.md,
+    phase 5, story 5.1)."""
+
+    def k3s(self, network="lab", **server):
+        self.add("k3s-1", "k3s_server", 950, "10.1.0.50", network, data_disk=dict(DISK), **server)
+        self.add("k3s-a1", "k3s_agent", 951, "10.1.0.51", network, data_disk=dict(DISK), settings={"cluster": "k3s-1"})
+
+    def driver(self, **settings):
+        return self.add("batch", "spark_driver", 942, "10.1.0.42",
+                        settings={"manager": "kubernetes", "cluster": "k3s-1", **settings})
+
+    def test_valid(self):
+        self.k3s()
+        self.driver()
+        self.assertEqual(self.errors(), [])
+
+    def test_with_connect_and_its_ports(self):
+        self.k3s()
+        self.driver(version="4.0", connect={"port": 15002, "auth": "none"},
+                    kubernetes={"executor_port": 7300, "max_executors": 8})
+        self.assertEqual(self.errors(), [])
+
+    def test_not_in_a_spark_cluster(self):
+        self.k3s()
+        self.driver()
+        inv = nc.network_config_inventory(self.configs)
+        self.assertIsNone(nc.host_cluster(inv, "lab.batch"))
+        # Nor in the k3s cluster: it isn't one of its nodes.
+        self.assertNotIn("lab.batch", nc.host_cluster(inv, "lab.k3s-1")["nodes"])
+
+    def test_it_uses_the_api(self):
+        self.k3s()
+        self.driver()
+        inv = nc.network_config_inventory(self.configs)
+        edges = {(e["from"], e["to"], e["source"], e["port"]) for e in nc.host_relations(inv)}
+        self.assertIn(("lab.batch", "lab.k3s-1", "service", 6443), edges)
+        e = nc.service_endpoint(inv, "lab.k3s-1", "kubernetes-api", "lab.batch")
+        self.assertEqual((e["address"], e["port"], e["tls"], e["login"]["kind"]), ("10.1.0.50", 6443, "own", "none"))
+
+    def test_the_api_port_follows_the_server(self):
+        self.k3s(settings={"api_port": 7443})
+        self.driver()
+        inv = nc.network_config_inventory(self.configs)
+        self.assertEqual(nc.service_endpoint(inv, "lab.k3s-1", "kubernetes-api", "lab.batch")["port"], 7443)
+
+    def test_a_standalone_driver_naming_k3s(self):
+        self.k3s()
+        self.add("batch", "spark_driver", 942, "10.1.0.42", settings={"cluster": "k3s-1"})
+        self.assertError("settings.cluster is 'k3s-1', a k3s_server host; it must name a host of type spark_master. "
+                         "To run its executors on that k3s cluster, set manager: kubernetes.")
+
+    def test_kubernetes_naming_a_master(self):
+        self.cluster()
+        self.host("batch")["settings"]["manager"] = "kubernetes"
+        self.assertError("settings.cluster is 'spark', which doesn't offer kubernetes-api")
+
+    def test_needs_a_cluster(self):
+        self.add("batch", "spark_driver", 942, "10.1.0.42", settings={"manager": "kubernetes"})
+        self.assertError("settings.cluster must name the first server of the k3s cluster its executors run on")
+
+    def test_a_cluster_on_its_own_network(self):
+        self.k3s()
+        self.driver(cluster="home.k3s-1")
+        self.assertError("a driver's k3s cluster is on its own network")
+
+    def test_the_first_server(self):
+        self.k3s()
+        self.add("k3s-2", "k3s_server", 952, "10.1.0.52", data_disk=dict(DISK), settings={"join": "k3s-1"})
+        self.driver(cluster="k3s-2")
+        self.assertError("settings.cluster is 'k3s-2', which joins k3s-1. Name the cluster's first server instead")
+
+    def test_one_zone(self):
+        self.configs["lab"]["network"]["dmz"] = dict(DMZ)
+        self.k3s()
+        self.driver(connect={"port": 15002, "auth": "none"}).update(zone="dmz", ip="10.1.1.42")
+        self.assertError("it is in zone dmz, but its k3s cluster's first server k3s-1 is in zone lan")
+
+    def test_one_release(self):
+        self.k3s()
+        self.driver()["template"] = "new"
+        found = nc.network_config_errors(self.files, TEMPLATES, TEMPLATE_IP, app_settings=self.app_settings)
+        self.assertTrue(any("its template is release 26.11, but its k3s cluster's first server k3s-1 is on 26.05"
+                            in e for e in found), found)
+
+    def test_executor_ports_meet_none_of_k3s(self):
+        self.k3s()
+        self.driver(kubernetes={"executor_port": 10248, "max_executors": 4})
+        self.assertError("its executors' ports (10248-10251) overlap the kubelet's port (10250)")
+
+    def test_executor_ports_meet_not_the_api(self):
+        self.k3s()
+        self.driver(kubernetes={"executor_port": 6440, "max_executors": 4})
+        self.assertError("overlap the Kubernetes API's port (6443)")
+
+    def test_executor_ports_end_by_65535(self):
+        self.k3s()
+        self.driver(kubernetes={"executor_port": 65534, "max_executors": 4})
+        self.assertError("settings.kubernetes: its executors' ports run past 65535.")
+
+    def test_only_kubernetes_has_its_settings(self):
+        self.cluster(driver={"version": "4.0", "kubernetes": {"max_executors": 2}})
+        self.assertError("settings.version is only for manager: kubernetes")
+        self.assertError("settings.kubernetes is only for manager: kubernetes")
+
+    def test_connect_needs_spark_4(self):
+        self.k3s()
+        self.driver(version="3.5", connect={"port": 15002, "auth": "none"})
+        self.assertError("settings.connect needs Spark 4.0, but its settings.version is 3.5")
+
+    def test_a_kernel_follows_the_drivers_version(self):
+        self.k3s()
+        self.driver(version="4.0", connect={"port": 15002, "auth": "none"})
+        inv = nc.network_config_inventory(self.configs)
+        e = nc.service_endpoint(inv, "lab.batch", "spark-connect")
+        self.assertEqual(e["extras"]["version"], "4.0")
+
+    def test_the_schema_defaults_match(self):
+        props = nc.settings_schema("spark_driver")["properties"]
+        self.assertEqual(props["manager"]["default"], "standalone")
+        self.assertEqual({k: v["default"] for k, v in props["kubernetes"]["properties"].items()},
+                         nc.SPARK_KUBERNETES_DEFAULTS)
