@@ -93,6 +93,8 @@ ACTIONS = {
     "sealed": ("playbooks/sealed.yaml", (), {}, None),
     "slow": ("playbooks/slow.yaml", (), {}, None),
     "destroy-host": ("playbooks/quick.yaml", ("network", "host", "confirm"), {}, "network"),
+    "remove-data-disk": ("playbooks/quick.yaml", ("network", "host", "confirm-remove"),
+                         {"keep_volume": "keep_volume"}, "network"),
     "destroy-network": ("playbooks/quick.yaml", ("network", "confirm"), {"remove_bridge": "remove_bridge"}, "network"),
 }
 
@@ -256,6 +258,22 @@ class Arguments(RunsTestCase):
     def test_confirmed_destroy(self):
         _, extra, _ = self.runs.check("destroy-host", network="lab", host="postgres", confirm="postgres")
         self.assertEqual(extra, {"network": "lab", "host": "postgres", "confirm_destroy": "postgres"})
+
+    def test_remove_data_disk(self):
+        # docs/plans/completed/DATA-DISK.md, 3.10: the typed host name goes to the
+        # playbook as confirm_remove, so it doesn't prompt.
+        _, extra, _ = self.runs.check("remove-data-disk", network="lab", host="postgres", confirm="postgres",
+                                      options={"keep_volume": True})
+        self.assertEqual(extra, {"network": "lab", "host": "postgres", "confirm_remove": "postgres",
+                                 "keep_volume": "true"})
+        with self.assertRaises(RunError) as caught:
+            self.runs.check("remove-data-disk", network="lab", host="postgres", confirm="lab")
+        self.assertIn("Type 'postgres'", str(caught.exception))
+        from ui.server.runs import ACTIONS as REAL
+        self.assertEqual(REAL["remove-data-disk"][:2], ("playbooks/remove-data-disk.yaml",
+                                                        ("network", "host", "confirm-remove")))
+        self.assertEqual(REAL["deploy-host"][2]["move_disks"], "nixos_base_data_disk_move")
+        self.assertEqual(REAL["deploy-network"][2]["move_disks"], "nixos_base_data_disk_move")
 
     def test_number_option(self):
         _, extra, _ = self.runs.check("quick", network="lab", options={"parallel": 3, "restart": True})

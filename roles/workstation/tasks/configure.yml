@@ -9,6 +9,7 @@
   vars:
     nixos_base_hostname: "{{ vm.name }}"
     nixos_base_operator_user: "{{ workstation_user }}"
+    nixos_base_data_disk_owner: "{{ workstation_user }}"
 
 - name: Create the folder for the password hash
   ansible.builtin.file:

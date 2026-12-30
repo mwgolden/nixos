@@ -171,7 +171,7 @@ class Content(unittest.TestCase):
         text = nd.network_diagram(self.inv, "lab", [h for h in self.all if h != "lab.forge"])
         self.assertIn("not deployed", text)
         self.assertIn("    class h_forge pending", text)
-        self.assertIn("| forge | gitea | 140 | lan | 10.1.0.14 | tcp 3000 | 40 GB on local-lvm | no |", text)
+        self.assertIn("| forge | gitea | 140 | lan | 10.1.0.14 | tcp 3000 | 40 GB on local-lvm at /var/lib/gitea | no |", text)
         self.assertIn("4 of 5 hosts deployed", text)
 
     def test_router_not_deployed_on_home(self):
@@ -407,13 +407,14 @@ class ServicesAndHardware(unittest.TestCase):
         _, nodes = self.nodes(sized)
         hw = nodes["h_postgres"]["hardware"]
         self.assertEqual((hw["cores"], hw["memory_mb"], hw["cpu"]), (4, 8192, "host"))
-        self.assertEqual(hw["data_disk_gb"], 20)
+        self.assertEqual(hw["data_disks"], [{"size_gb": 20, "mount": "/var/lib/postgresql", "default": True,
+                                              "remove": False}])
 
     def test_hardware_defaults_are_unknown(self):
         # Not set in the file: the VM keeps its own, which the files don't know.
         _, nodes = self.nodes()
         hw = nodes["h_proxy"]["hardware"]
-        self.assertEqual((hw["cores"], hw["memory_mb"], hw["cpu"], hw["data_disk_gb"]), (None, None, None, None))
+        self.assertEqual((hw["cores"], hw["memory_mb"], hw["cpu"], hw["data_disks"]), (None, None, None, []))
 
     def test_no_services(self):
         _, nodes = self.nodes()

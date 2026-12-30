@@ -196,6 +196,9 @@ JetStream keeps streams, key-value buckets and object stores in `/var/lib/nats/j
 - **Growing:** raise `data_disk.size_gb` and redeploy. The filesystem grows while NATS keeps running. Unless `jetstream.max_file` is set, JetStream's limit grows with it.
 - **Shrinking isn't possible.** The deploy stops if the size is smaller than the current disk.
 - **Redeploys never wipe it.** It is only formatted if it has no filesystem yet.
+- **Removing it isn't possible** either: it goes only with the host.
+- **Somewhere else:** give it a `mount`. It is mounted there and bound onto `/var/lib/nats`, so nothing else changes. Moving a deployed disk's mount needs a restart ([Moving a mount](../../networks/README.md#moving-a-mount)).
+- **More disks** go under `data_disks:`, each mounted where it says ([Data disks](../../networks/README.md#data-disks)).
 
 If the disk is missing at boot, the VM still starts, but NATS doesn't. That stops it starting over with empty streams on the system disk.
 

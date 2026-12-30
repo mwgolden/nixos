@@ -369,11 +369,15 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                              [name, history.data, diagram.data]);
   const { start, error: startError, starting, clear } = useStartRun();
   const [restart, setRestart] = useState(false);
+  // Deploys may move a data disk's mount, restarting the VM (-e nixos_base_data_disk_move=true, docs/plans/completed/DATA-DISK.md 3.6).
+  const [moveDisks, setMoveDisks] = useState(false);
+  // remove-data-disk: keep the volumes as unused disks instead of deleting them.
+  const [keepVolume, setKeepVolume] = useState(false);
   // Hosts deploy-network deploys at the same time (deploy_parallel, docs/plans/completed/PARALLEL-DEPLOY.md).
   const [parallel, setParallel] = useState(DEPLOY_PARALLEL_DEFAULT);
   // On a transit network: also redeploy the attached networks' routers (deploy-network -e transit_routers=true).
   const [transitRouters, setTransitRouters] = useState(false);
-  const [confirm, setConfirm] = useState<null | { kind: "network" } | { kind: "host"; host: string }>(null);
+  const [confirm, setConfirm] = useState<null | { kind: "network" } | { kind: "host"; host: string } | { kind: "disks"; host: string }>(null);
   // Isolated networks whose upstream rules name a host, from the diagram model.
   const reachedFrom = (host: string) =>
     diagram.data?.model.nodes.find((n) => n.host === `${name}.${host}`)?.reached_from ?? [];
@@ -397,11 +401,16 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
   const attachedNetworks = (d?.model.nodes ?? []).filter((n) => n.kind === "attachment").map((n) => n.network!);
   const deploy = (t: DeployTarget) => start(t.kind === "network"
     ? { action: "deploy-network", network: name,
-        options: { restart, parallel, ...(isTransit && transitRouters ? { transit_routers: true } : {}) } }
-    : { action: "deploy-host", network: name, host: t.host, options: { restart } });
+        options: { restart, move_disks: moveDisks, parallel, ...(isTransit && transitRouters ? { transit_routers: true } : {}) } }
+    : { action: "deploy-host", network: name, host: t.host, options: { restart, move_disks: moveDisks } });
   // With unsaved edits a deploy goes through the review: save first, then deploy.
   const deployOrReview = (t: DeployTarget) => (draft.dirty ? setReview({ focus: t }) : deploy(t));
   const deployHost = (host: string) => deployOrReview({ kind: "host", host });
+  const removeDisks = canDestroy ? (host: string) => { clear(); setConfirm({ kind: "disks", host }); } : undefined;
+  // The saved file's disks marked remove: true, from the diagram model (docs/plans/completed/DATA-DISK.md, 3.10).
+  const disksToRemove = (hostId: string) =>
+    (diagram.data?.model.nodes.find((n) => n.host === hostId)?.hardware?.data_disks ?? [])
+      .map((disk, i) => ({ ...disk, slot: `scsi${i + 1}` })).filter((disk) => disk.remove);
   const menuFor = (hostId: string): MenuItem[] => {
     const host = hostId.slice(name.length + 1);
     const items: MenuItem[] = [{ label: "Show its settings", onSelect: () => setSelected(hostId) }];
@@ -415,6 +424,11 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
     items.push({ label: "Open in editor", onSelect: () => { window.location.hash = `#/networks/${name}/edit/${encodeURIComponent(host)}`; } });
     if (canDestroy) {
       const state = d?.hosts.find((h) => h.id === hostId);
+      if (disksToRemove(hostId).length > 0) {
+        items.push({ label: "Remove data disks…", danger: true, onSelect: () => { clear(); setConfirm({ kind: "disks", host }); },
+                     disabled: !canRun || !armed || state?.deployed === false,
+                     title: !armed ? DESTROY_OFF_TITLE : state?.deployed === false ? "Its VM doesn't exist yet" : undefined });
+      }
       items.push({ label: "Destroy host…", danger: true, onSelect: () => { clear(); setConfirm({ kind: "host", host }); },
                    disabled: !canRun || !armed || state?.deployed === false, title: armed ? undefined : DESTROY_OFF_TITLE });
     }
@@ -498,6 +512,10 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
             <input type="checkbox" checked={restart} onChange={(e) => setRestart(e.target.checked)} />
             Restart VMs whose CPU or memory changed
           </label>
+          <label className="check small" title="A deploy stops when a deployed data disk's mount changed. With this, it switches at boot and restarts those VMs.">
+            <input type="checkbox" checked={moveDisks} onChange={(e) => setMoveDisks(e.target.checked)} />
+            Move data disk mounts
+          </label>
           {isTransit && attachedNetworks.length > 0 && (
             <label className="check small" title="For an attachment added or removed. A route table change needs only the gateway.">
               <input type="checkbox" checked={transitRouters} onChange={(e) => setTransitRouters(e.target.checked)} />
@@ -580,6 +598,37 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
         </ConfirmDialog>
       )}
 
+      {confirm?.kind === "disks" && (
+        <ConfirmDialog
+          title={`Remove ${confirm.host}'s data disks?`}
+          name={confirm.host}
+          action="Remove data disks"
+          onClose={() => setConfirm(null)}
+          onConfirm={(typed, code) => {
+            const host = confirm.host;
+            setConfirm(null);
+            setArmed(false);
+            start({ action: "remove-data-disk", network: name, host, confirm: typed, code, options: { keep_volume: keepVolume } });
+          }}
+        >
+          <p>
+            These disks are marked <code>remove: true</code> in {name}'s file. The VM restarts without them, and they are
+            {keepVolume ? " detached and kept in Proxmox as unused disks" : " deleted, with everything on them"}:
+          </p>
+          <ul>
+            {disksToRemove(`${name}.${confirm.host}`).map((disk) => (
+              <li key={disk.slot}><code>{disk.slot}</code>, {disk.size_gb} GB{disk.mount ? <>, mounted at <code>{disk.mount}</code></> : null}</li>
+            ))}
+          </ul>
+          <p>The disk a service keeps its data on, and the VM's own disk, are never removed. The entries stay in the file
+            so the disks after them keep their slots.</p>
+          <label className="check">
+            <input type="checkbox" checked={keepVolume} onChange={(e) => setKeepVolume(e.target.checked)} />
+            Keep the volumes in Proxmox, detached
+          </label>
+        </ConfirmDialog>
+      )}
+
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "topology"} onClick={() => setTab("topology")}>Topology</button>
         <button role="tab" aria-selected={tab === "hosts"} onClick={() => setTab("hosts")}>Hosts and connections</button>
@@ -634,7 +683,7 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
             {layoutError && <div className="notice warn">Where the hosts were moved to wasn't saved: {layoutError}</div>}
             <Workbench network={name} diagram={draftView.diagram ?? d} draft={draft} selected={selected}
                        onSelect={setSelected} activity={activity} marks={withPending(name, d, draftView.marks)} runs={history.data?.runs ?? []}
-                       canEdit={canOperate} canRun={canRun} onDeploy={deployHost}
+                       canEdit={canOperate} canRun={canRun} onDeploy={deployHost} onRemoveDisks={removeDisks}
                        pins={pins} onPinsChange={canOperate ? savePins : undefined}
                        lastDeploy={lastDeploy} menuFor={menuFor} />
           </>
@@ -689,7 +738,7 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                                      appPending={((shown ?? d).app_settings_pending ?? []).includes(h.name)}
                                      appApplied={(shown ?? d).app_settings_applied?.[h.name]}
                                      relations={(shown ?? d).relations ?? []} suggestions={(shown ?? d).suggestions ?? []}
-                                     onDeploy={deployHost} onClose={() => setExpanded(null)} />
+                                     onDeploy={deployHost} onRemoveDisks={removeDisks} onClose={() => setExpanded(null)} />
                         </td>
                       </tr>
                     )}

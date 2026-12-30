@@ -17,12 +17,9 @@
   ];
 
   # Users' home directories (/var/lib/<user>, kept in /var/lib/private by
-  # systemd's dynamic users) live on the separate data disk (scsi1, serial
-  # "jupyter-data"), which nixos_base formats. nofail keeps the VM bootable
-  # over SSH if the disk is missing; the hub then refuses to start.
-  fileSystems."/var/lib/private" = {
-    device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_jupyter-data";
-    fsType = "ext4";
-    options = [ "nofail" ];
-  };
+  # systemd's dynamic users) live on the data disk, which nixos_base
+  # formats and mounts here (data-disk.nix, from vm.data_disks;
+  # docs/plans/completed/DATA-DISK.md). The mount has nofail: the VM boots without
+  # the disk, and the hub then refuses to start instead of writing to the
+  # root disk.
 }

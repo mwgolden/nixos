@@ -1,0 +1,45 @@
+# /etc/nixos/data-disk.nix: the host's data disks (docs/plans/completed/DATA-DISK.md),
+# written by roles/nixos_base from vm.data_disks and imported by common.nix.
+# { } for a host without data disks.
+#
+# Each disk is found by its serial and mounted with nofail, so the VM still
+# boots over SSH without it; the service that needs it requires its mount
+# unit and refuses to start instead of writing to the root disk. Disks
+# marked remove: true are left out. A workstation's user
+# (nixos_base_data_disk_owner) owns the disks no service uses; root owns
+# the rest. The mounts come from the
+# data_disk_mounts filter, which the deploy's check after the switch reads
+# too.
+{% set data_disk_mounts = (vm.data_disks | default([])) | data_disk_mounts(nixos_base_data_disk_owner | default(''))
+   if vm is defined else [] %}
+{% if data_disk_mounts | length == 0 %}
+{ }
+{% else %}
+{ ... }:
+{
+{% for m in data_disk_mounts %}
+  # {{ m.description }}
+  fileSystems."{{ m.mount }}" = {
+    device = "{{ m.device }}";
+    fsType = "{{ m.fs_type }}";
+    options = [ {% for option in m.options %}"{{ option }}" {% endfor %}];
+  };
+{% if m.owner %}
+  # A fresh filesystem's root belongs to root: give it to {{ m.owner }}, once
+  # it is mounted. Only the folder itself; what is in it is left alone.
+  systemd.services."data-disk-owner-{{ m.slot }}" = {
+    description = "Give {{ m.owner }} the data disk at {{ m.mount }}";
+    wantedBy = [ "multi-user.target" ];
+    unitConfig.RequiresMountsFor = [ "{{ m.mount }}" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      chown {{ m.owner }}:users {{ m.mount }}
+    '';
+  };
+{% endif %}
+{% endfor %}
+}
+{% endif %}

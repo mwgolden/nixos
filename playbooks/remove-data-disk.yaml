@@ -1,0 +1,341 @@
+# Removes the data disks a host's network file marks remove: true, and
+# deletes what is on them. Asks you to type the host name to confirm
+# (docs/plans/completed/DATA-DISK.md, 3.10).
+#
+#   source proxmox/.env
+#   ansible-playbook playbooks/remove-data-disk.yaml -e network=lab -e host=ws
+#
+# To skip the prompt (for scripts): -e confirm_remove=<host name>
+# To detach the disks but keep their volumes in Proxmox, as unused disks to
+# re-attach or delete by hand: -e keep_volume=true
+#
+# A normal deploy never removes a disk: it stops while a disk marked
+# remove: true is still attached, and names this playbook.
+#
+# What it does, in order. Nothing changes until the checks and the
+# confirmation pass.
+# 1. Lists the disks to remove (slot, serial, size, storage, mount) and
+#    asks for the host name.
+# 2. Checks them against the VM in Proxmox (proxmox_data_disk_removable).
+#    Never removed: scsi0, the OS disk, which a linked clone shares with its
+#    template; the cloud-init drive; a template's base image; a disk whose
+#    serial isn't its entry's; the disk a service keeps its data on
+#    (postgres, garage and the other types with a path in
+#    DATA_DISK_MOUNTS), which can grow but only goes with the host; any
+#    disk of a template, or of a VM not tagged nixlab and net-<network>.
+# 3. Writes data-disk.nix without those disks and sets that system for the
+#    next boot, so nothing is unmounted under a running service.
+# 4. Shuts the VM down cleanly. If it doesn't stop in time, nothing is
+#    detached.
+# 5. Detaches each disk and deletes its volume (or keeps it, with
+#    keep_volume).
+# 6. Starts the VM, checks the other disks are mounted and the removed
+#    ones aren't, records the mounts in its notes, and rewrites the
+#    network's diagram.
+#
+# If it stops after step 3, the disks are still attached and no longer
+# mounted. Run it again to finish.
+#
+# Afterwards the entries stay in the network file as placeholders, so the
+# disks after them keep their slots. A placeholder that is the last entry
+# can be deleted from the file.
+
+- name: Check what to remove
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nixlab_lock: network
+
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+
+  tasks:
+    # One run at a time per network: see tasks/lock.yml.
+    - ansible.builtin.import_tasks: tasks/lock.yml
+
+    # The settings: proxmox/defaults.yaml and the site files (site/).
+    - ansible.builtin.import_tasks: tasks/settings.yml
+
+    - name: Check the arguments
+      ansible.builtin.assert:
+        that:
+          - network | default('') | length > 0
+          - host | default('') | length > 0
+        fail_msg: "Run with -e network=<file in networks/> -e host=<host name>."
+        quiet: true
+
+    - name: Check required environment variables
+      ansible.builtin.assert:
+        that:
+          - lookup('env', 'PROXMOX_TOKEN_SECRET') | length > 0
+          - lookup('env', 'NIXOS_DEPLOYMENT_PRIVATE_KEY') | length > 0
+        fail_msg: "PROXMOX_TOKEN_SECRET or NIXOS_DEPLOYMENT_PRIVATE_KEY is not set. Run 'source proxmox/.env' first."
+        quiet: true
+
+    # Only a network file that passes its checks: those refuse remove: true
+    # on a service's disk.
+    - name: Load the network files
+      ansible.builtin.include_role:
+        name: network_config
+      vars:
+        network_config_name: "{{ network }}"
+        network_config_check_proxmox: false
+
+    - name: Find the host
+      ansible.builtin.set_fact:
+        remove_inventory: "{{ network_configs | network_config_inventory }}"
+
+    - name: Require the host in that network
+      ansible.builtin.assert:
+        that:
+          - (network ~ '.' ~ host) in remove_inventory.hosts
+        fail_msg: "networks/{{ network }}.yaml has no host named '{{ host }}'."
+        quiet: true
+
+    - name: Note the host
+      ansible.builtin.set_fact:
+        remove_vm: "{{ remove_inventory.hosts[network ~ '.' ~ host] }}"
+
+    - name: Look up the {{ host }} VM
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ remove_vm.vm_id }}"
+        config: current
+      register: remove_info
+
+    - name: Require the {{ host }} VM
+      ansible.builtin.assert:
+        that:
+          - remove_info.proxmox_vms | length > 0
+          - (remove_info.proxmox_vms | first).name == host
+        fail_msg: >-
+          VM {{ remove_vm.vm_id }} {{ 'is named ' ~ (remove_info.proxmox_vms | first).name ~ ', not ' ~ host
+          if remove_info.proxmox_vms | length > 0 else "doesn't exist" }}. Nothing was removed.
+        quiet: true
+
+    - name: Note what may be removed
+      ansible.builtin.set_fact:
+        remove_vm_info: "{{ remove_info.proxmox_vms | first }}"
+        remove_check: >-
+          {{ (remove_info.proxmox_vms | first).config
+             | proxmox_data_disk_removable(remove_vm.data_disks,
+                                           (remove_info.proxmox_vms | first).config.tags | default('') | proxmox_tags_list,
+                                           ['nixlab', 'net-' ~ network]) }}
+
+    - name: Refuse what can't be removed
+      ansible.builtin.fail:
+        msg: >-
+          {{ host }}: {{ remove_check.problems | join(' ') }} Nothing was removed.
+      when: remove_check.problems | length > 0
+
+    - name: Say there is nothing to remove
+      ansible.builtin.debug:
+        msg: >-
+          {{ host }} has no attached data disk marked remove: true in networks/{{ network }}.yaml.
+          Nothing to remove.
+      when: remove_check.disks | length == 0
+
+    - name: Stop when there is nothing to remove
+      ansible.builtin.meta: end_play
+      when: remove_check.disks | length == 0
+
+    - name: Ask for the host name
+      ansible.builtin.pause:
+        prompt: >-
+          This permanently deletes {{ host }}'s data disks
+          {% for d in remove_check.disks %}{{ d.slot }} ({{ d.serial }}, {{ d.size_gb }} GB on {{ d.storage }}{{
+          ', mounted at ' ~ d.mount if d.mount else '' }}){{ ', ' if not loop.last else '' }}{% endfor %}
+          and everything on them{{ ' (the volumes are kept: keep_volume)' if keep_volume | default(false) | bool else '' }}.
+          The VM restarts. Type the host name to confirm
+      register: remove_prompt
+      when: confirm_remove is not defined
+
+    - name: Check the confirmation
+      ansible.builtin.assert:
+        that:
+          - (confirm_remove | default(remove_prompt.user_input | default(''))) == host
+        fail_msg: "Confirmation did not match '{{ host }}'. Nothing was removed."
+        quiet: true
+
+    # Over SSH, through the router on an isolated network.
+    - name: Add the {{ host }} VM to the inventory
+      ansible.builtin.add_host:
+        name: "{{ remove_vm.id }}"
+        ansible_host: "{{ remove_vm.ip }}"
+        ansible_user: admin
+        ansible_ssh_private_key_file: "{{ key }}"
+        ansible_ssh_common_args: "{{ router_wan | nixlab_ssh_args(key) }}"
+        vm: "{{ remove_vm }}"
+      vars:
+        router_wan: >-
+          {{ remove_inventory.networks[remove_vm.attach.network].router_wan_ip if remove_vm.attach.via_router else '' }}
+        key: "{{ lookup('env', 'NIXOS_DEPLOYMENT_PRIVATE_KEY') }}"
+
+- name: Set the system without the disks for the next boot
+  hosts: "{{ network }}.{{ host }}"
+  gather_facts: false
+  become: true
+
+  tasks:
+    # data-disk.nix leaves out the disks marked remove; the rest of
+    # /etc/nixos is the last deploy's.
+    - name: Write data-disk.nix without the disks to remove
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../modules/data-disk.nix.j2"
+        dest: /etc/nixos/data-disk.nix
+        mode: "0644"
+      vars:
+        nixos_base_data_disk_owner: "{{ vm.settings.user | default('dev') if vm.type == 'workstation' else '' }}"
+
+    - name: Find the nixpkgs to build against
+      ansible.builtin.include_role:
+        name: nixos_base
+        tasks_from: pin
+
+    - name: Set the system for the next boot
+      ansible.builtin.command:
+        argv: "{{ ['nixos-rebuild', 'boot'] + nixos_base_nixpkgs_args }}"
+        chdir: /tmp
+      changed_when: true
+
+    - name: Note that the VM boots without the disks
+      ansible.builtin.set_fact:
+        remove_boot_set: true
+
+- name: Detach the disks
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+
+  tasks:
+    # Only after the play before set the system without the disks; a run
+    # with nothing to remove ends here too.
+    - name: Stop unless the VM is set to boot without the disks
+      ansible.builtin.meta: end_play
+      when: not (hostvars[remove_vm.id].remove_boot_set | default(false)) or remove_check.disks | length == 0
+
+    # A clean shutdown, never a forced stop (as roles/proxmox_vm).
+    - name: Shut down the {{ host }} VM
+      community.proxmox.proxmox_kvm:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ remove_vm.vm_id }}"
+        state: stopped
+        force: false
+        timeout: 120
+      register: remove_shutdown
+      failed_when: false
+
+    - name: Require the {{ host }} VM to shut down
+      ansible.builtin.assert:
+        that:
+          - not (remove_shutdown.failed | default(false))
+        fail_msg: >-
+          {{ host }} didn't shut down within 120 s: {{ remove_shutdown.msg | default('') }}
+          It was not forced off, and nothing was detached. Its disks are no longer mounted
+          at its next boot. Stop it in Proxmox, then run this again.
+        quiet: true
+
+    - name: Detach and delete the disks
+      community.proxmox.proxmox_disk:
+        vmid: "{{ remove_vm.vm_id }}"
+        disk: "{{ item.slot }}"
+        state: "{{ 'detached' if keep_volume | default(false) | bool else 'absent' }}"
+      loop: "{{ remove_check.disks }}"
+      loop_control:
+        label: "{{ item.slot }} ({{ item.serial }})"
+
+    - name: Start the {{ host }} VM
+      community.proxmox.proxmox_kvm:
+        node: "{{ proxmox_node }}"
+        vmid: "{{ remove_vm.vm_id }}"
+        state: started
+
+    - name: Note that the disks are detached
+      ansible.builtin.set_fact:
+        remove_detached: true
+
+- name: Check the {{ host }} VM
+  hosts: "{{ network }}.{{ host }}"
+  gather_facts: false
+  become: true
+
+  tasks:
+    - name: Stop unless the disks were detached
+      ansible.builtin.meta: end_play
+      when: not (hostvars.localhost.remove_detached | default(false))
+
+    - name: Wait for the {{ host }} VM
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    - name: Check the other disks' mounts
+      ansible.builtin.include_role:
+        name: nixos_base
+        tasks_from: data-disk-check
+
+    - name: Look for the removed disks' mounts
+      ansible.builtin.command:
+        argv: [findmnt, --noheadings, --mountpoint, "{{ item.mount }}"]
+      loop: "{{ hostvars.localhost.remove_check.disks | selectattr('mount') | list }}"
+      loop_control:
+        label: "{{ item.mount }}"
+      register: remove_findmnt
+      failed_when: false
+      changed_when: false
+
+    - name: Require the removed disks unmounted
+      ansible.builtin.assert:
+        that:
+          - remove_findmnt.results | selectattr('rc', 'eq', 0) | list | length == 0
+        fail_msg: >-
+          Still mounted: {{ remove_findmnt.results | selectattr('rc', 'eq', 0) | map(attribute='item.mount') | join(', ') }}.
+        quiet: true
+
+    - name: Note that the VM was checked
+      ansible.builtin.set_fact:
+        remove_checked: true
+
+- name: Record what is left
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Stop unless the VM was checked
+      ansible.builtin.meta: end_play
+      when: not (hostvars[remove_vm.id].remove_checked | default(false)) if remove_vm is defined else true
+
+    - name: Record the data disks' mounts in the VM's notes
+      ansible.builtin.include_role:
+        name: proxmox_vm
+        tasks_from: api-set
+      vars:
+        proxmox_vm_api_vmid: "{{ remove_vm.vm_id }}"
+        proxmox_vm_api_config:
+          description: "{{ remove_vm_info.config.description | default('') | record_data_disks(remove_vm.data_disks) }}"
+
+    - name: Say what was removed
+      ansible.builtin.debug:
+        msg: >-
+          Removed {{ remove_check.disks | map(attribute='slot') | join(', ') }} from {{ host }}{{
+          ' and kept their volumes in Proxmox as unused disks' if keep_volume | default(false) | bool
+          else ' and deleted their volumes' }}. The entries stay in networks/{{ network }}.yaml as
+          placeholders, so later disks keep their slots.
+
+    - name: Rewrite the network's diagram
+      ansible.builtin.include_role:
+        name: network_config
+        tasks_from: diagram
+      vars:
+        network_diagram_networks: ["{{ network }}"]

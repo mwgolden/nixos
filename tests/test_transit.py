@@ -144,6 +144,10 @@ class Validation(unittest.TestCase):
         self.assertError(lambda c: host(c, "transit", "tgw").update(ip="10.255.0.20"),
                          "not a usable address in home's 192.168.1.0/24")
 
+    def test_gateway_takes_no_data_disks(self):
+        self.assertError(lambda c: host(c, "transit", "tgw").update(data_disks=[{"size_gb": 10, "storage": "local-lvm"}]),
+                         "data_disks isn't used on a transit_gateway")
+
     def test_gateway_takes_no_reach(self):
         self.assertError(lambda c: host(c, "transit", "tgw").update(reach=[{"host": "shared.nats", "port": 4222}]),
                          "reach isn't used on a transit_gateway")

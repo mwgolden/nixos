@@ -33,15 +33,11 @@
   environment.systemPackages = [ config.services.gitea.package ];
 
   # Everything Gitea keeps (repositories, LFS, the database, its settings,
-  # and the gitea user's SSH keys) lives on the separate data disk (scsi1,
-  # serial "gitea-data"), which roles/gitea formats.
-  # nofail keeps the VM bootable over SSH if the disk is missing; Gitea then
-  # refuses to start instead of writing to the root disk.
-  fileSystems."/var/lib/gitea" = {
-    device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_gitea-data";
-    fsType = "ext4";
-    options = [ "nofail" ];
-  };
+  # and the gitea user's SSH keys) lives on the data disk, which
+  # nixos_base formats and mounts here (data-disk.nix, from vm.data_disks;
+  # docs/plans/completed/DATA-DISK.md). The mount has nofail: the VM boots without
+  # the disk, and Gitea then refuses to start instead of writing to the
+  # root disk.
 
   # Gitea's folders are created at boot, possibly before the disk is
   # mounted. Create them again on the mounted disk, owned by gitea.

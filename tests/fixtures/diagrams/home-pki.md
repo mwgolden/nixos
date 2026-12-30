@@ -26,9 +26,9 @@ flowchart TB
 | Host | Type | VM ID | Zone | Address | Ports | Data disk | Deployed |
 |---|---|---|---|---|---|---|---|
 | webserver | webserver | 111 | lan | 192.168.1.11 | — | — | yes |
-| gitea | gitea | 114 | lan | 192.168.1.14 | — | 40 GB on local-lvm | yes |
-| garage | garage | 115 | lan | 192.168.1.15 | — | 128 GB on local-lvm | yes |
-| openbao | openbao | 121 | lan | 192.168.1.20 | — | 10 GB on local-lvm | yes |
+| gitea | gitea | 114 | lan | 192.168.1.14 | — | 40 GB on local-lvm at /var/lib/gitea | yes |
+| garage | garage | 115 | lan | 192.168.1.15 | — | 128 GB on local-lvm at /var/lib/garage | yes |
+| openbao | openbao | 121 | lan | 192.168.1.20 | — | 10 GB on local-lvm at /var/lib/openbao | yes |
 
 ## TLS certificates
 

@@ -43,6 +43,10 @@ Keys of `spark-defaults.conf`, flat, in `app-settings/<network>/<host>.yaml` ([a
 
 None of its own: its deploy reads its master's `SPARK_AUTH_SECRET` and writes it root-only for the worker, which hands it on to its executors. Deploy the master first.
 
+## Data disk
+
+Its data disk is mounted at `/var/lib/spark`, where it keeps its data. It can grow (raise `size_gb` and redeploy) but can't be removed: it goes only with the host. To mount it elsewhere, give it a `mount`; it is then bound onto `/var/lib/spark` too, so the service doesn't change. A host can have more disks under `data_disks:`, each mounted where it says. See [Data disks](../../networks/README.md#data-disks).
+
 ## Files
 
 | File | What it is |

@@ -100,6 +100,12 @@
         file: "{{ eval_code }}/roles/{{ vm.type }}/defaults/main.yml"
       when: (eval_code ~ '/roles/' ~ vm.type ~ '/defaults/main.yml') is file
 
+    # As roles/workstation passes it to nixos_base (above the defaults
+    # include_vars loaded).
+    - name: Note who owns the data disks no service uses
+      ansible.builtin.set_fact:
+        nixos_base_data_disk_owner: "{{ workstation_user if vm.type == 'workstation' else '' }}"
+
     - name: Load the stand-ins for what a deploy learns
       ansible.builtin.include_vars:
         file: "{{ eval_code }}/scripts/check-eval/facts.yml"
@@ -143,6 +149,7 @@
         - {src: roles/nixos_base/templates/ssh-trust.nix.j2, dest: ssh-trust.nix}
         - {src: roles/nixos_base/templates/openbao-client.nix.j2, dest: openbao-client.nix}
         - {src: roles/nixos_base/templates/source-firewall.nix.j2, dest: source-firewall.nix}
+        - {src: modules/data-disk.nix.j2, dest: data-disk.nix}
       loop_control:
         label: "{{ item.dest }}"
       vars:
@@ -219,6 +226,7 @@
             - {name: openbao-client.nix, content: "{ }\n"}
             - {name: pki-trust.nix, content: "{ }\n"}
             - {name: app-settings.nix, content: "{ }\n"}
+            - {name: data-disk.nix, content: "{ }\n"}
           loop_control:
             label: "{{ item.name }}"
 

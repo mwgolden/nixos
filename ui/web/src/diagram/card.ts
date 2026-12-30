@@ -86,7 +86,15 @@ export function hardwareText(hw: DiagramHardware): string {
   const size = hw.cores || memory
     ? [hw.cores && `${hw.cores} core${hw.cores === 1 ? "" : "s"}`, memory].filter(Boolean).join(" · ")
     : "template size";
-  return [size, hw.cpu && `cpu ${hw.cpu}`, hw.data_disk_gb && `data ${hw.data_disk_gb} GB`].filter(Boolean).join(" · ");
+  return [size, hw.cpu && `cpu ${hw.cpu}`, disksText(hw)].filter(Boolean).join(" · ");
+}
+
+/** The data disks in a few words: one disk where its type puts it is just its size. Disks marked for removal are left out. */
+function disksText(hw: DiagramHardware): string | null {
+  const disks = (hw.data_disks ?? []).filter((d) => !d.remove);
+  if (disks.length === 0) return null;
+  if (disks.length === 1) return `data ${disks[0].size_gb} GB${disks[0].default ? "" : ` at ${disks[0].mount}`}`;
+  return `data ${disks.map((d) => d.size_gb).join(" + ")} GB`;
 }
 
 export function cardOf(n: DiagramNode): Card {

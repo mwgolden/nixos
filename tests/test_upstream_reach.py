@@ -293,7 +293,9 @@ class Diagram(unittest.TestCase):
                                 # The structured fields beside the lines (docs/plans/completed/NETWORK-MAP-LOOK.md 2.6).
                                 "vm_id": 114, "ip": "192.168.1.14", "fqdn": "gitea.home.arpa", "zone": "lan",
                                 "ports": [], "services": [],
-                                "hardware": {"cpu": None, "cores": None, "memory_mb": None, "data_disk_gb": 40,
+                                "hardware": {"cpu": None, "cores": None, "memory_mb": None,
+                                         "data_disks": [{"size_gb": 40, "mount": "/var/lib/gitea", "default": True,
+                                                         "remove": False}],
                                              "template": None}})
         self.assertIn({"from": "h_web", "to": "up_h_gitea", "kind": "flow", "lines": ["reach tcp 3000, tcp 22"]},
                       model["edges"])

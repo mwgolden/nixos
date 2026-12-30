@@ -251,6 +251,15 @@
             content: "{{ nixlab_tpl | nixpkgs_record | to_nice_json }}\n"
             mode: "0644"
 
+        # common.nix imports it; a template built before data disks had
+        # their own file has none (docs/plans/completed/DATA-DISK.md).
+        - name: Write data-disk.nix as a first deploy would
+          ansible.builtin.copy:
+            dest: /etc/nixos/data-disk.nix
+            content: "# Written by playbooks/check-template.yaml: a clone has no data disks.\n{ }\n"
+            mode: "0644"
+            force: false
+
         - name: Write common.nix
           ansible.builtin.template:
             src: ../modules/common.nix

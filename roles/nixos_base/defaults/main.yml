@@ -1,9 +1,9 @@
 # Host name written to /etc/nixos/network.nix. Required for main.yml.
 nixos_base_hostname: ""
 
-# Serial of a data disk to format before the configuration is switched, or
-# '' for none. Matches proxmox_vm_data_disk.serial in the proxmox_vm role.
-nixos_base_data_disk_serial: ""
+# The user who owns the mount points of the data disks no service uses (a
+# workstation's user), or "" for root (docs/plans/completed/DATA-DISK.md, 3.5).
+nixos_base_data_disk_owner: ""
 
 # A URL on the VM that answers 200 when its service is healthy, given by
 # roles whose type takes application settings. After a deploy that changed

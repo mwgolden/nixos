@@ -7,7 +7,6 @@
     name: nixos_base
   vars:
     nixos_base_hostname: "{{ vm.name }}"
-    nixos_base_data_disk_serial: spark_worker-data
 
 # Before the switch, so the worker finds it on its first start.
 - name: Install the cluster's secret

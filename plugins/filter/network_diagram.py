@@ -218,10 +218,14 @@ def _services(h, net):
 def _hardware(h):
     """The VM's size as its network file sets it. None where it isn't set,
     which keeps the VM's own (its template's): the files don't know it."""
-    disk = h.get("data_disk") or {}
     return {"cpu": h.get("cpu") or None, "cores": int(h.get("cores") or 0) or None,
             "memory_mb": int(h.get("memory_mb") or 0) or None,
-            "data_disk_gb": disk.get("size_gb") or None, "template": h.get("template")}
+            # Each data disk, in slot order, with where it is mounted and
+            # whether it is marked for removal (docs/plans/completed/DATA-DISK.md).
+            "data_disks": [{"size_gb": d["size_gb"], "mount": d["mount"], "default": d["mount"] == (
+                d["service_path"] or ("/data" if d["slot"] == "scsi1" else None)), "remove": d["remove"]}
+                for d in h.get("data_disks") or []],
+            "template": h.get("template")}
 
 
 def _host_fields(h, net):
@@ -302,8 +306,9 @@ def network_diagram_model(inventory, network, deployed):
               router_ref's ip is its WAN address. services lists what
               reaches it ({"kind": route, forward or reach, "name",
               "proto", "port", ...}) and hardware its size as the file
-              sets it ({"cpu", "cores", "memory_mb", "data_disk_gb",
-              "template"}, None where the VM keeps its own). The router
+              sets it ({"cpu", "cores", "memory_mb", "data_disks",
+              "template"}, None where the VM keeps its own; data_disks is
+              [{"size_gb", "mount", "default", "remove"}]). The router
               also has interfaces: [{"name", "role" (wan, lan, dmz or
               transit), "ip", "bridge"}]; a transit role also has vlan.
               A transit network's diagram also has route_tables
@@ -664,7 +669,8 @@ def network_diagram(inventory, network, deployed):
                     "router" if h["type"] == "router" else "management" if h["type"] == "transit_gateway" else h["zone"],
                     h["attach"]["ip"] + (f" (LAN {h['ip']})" if h["type"] == "router" else ""),
                     ", ".join(_service_ports(h, net)),
-                    f"{h['data_disk']['size_gb']} GB on {h['data_disk']['storage']}" if h["data_disk"] else "",
+                    ", ".join(f"{d['size_gb']} GB on {d['storage']} at {d['mount']}"
+                              for d in h.get("data_disks") or [] if not d["remove"]),
                     "yes" if h["id"] in deployed else "no"] for h in hosts])
 
     software = [[h["name"], _packages(h), _tools(h)] for h in hosts if _packages(h) or _tools(h)]

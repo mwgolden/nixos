@@ -1,0 +1,29 @@
+# Checks every mount data-disk.nix sets is in place: the disk, by its
+# serial, at its path (docs/plans/completed/DATA-DISK.md, 3.6). Included by
+# switch.yml after the switch, and by playbooks/remove-data-disk.yaml.
+# Uses vm.data_disks.
+
+- name: Look at the data disks' mounts
+  ansible.builtin.command:
+    argv: [findmnt, --noheadings, --mountpoint, "{{ item.mount }}", --source, "{{ item.source }}"]
+  loop: "{{ (vm.data_disks | default([])) | data_disk_mounts }}"
+  loop_control:
+    label: "{{ item.mount }}"
+  register: nixos_base_data_disk_findmnt
+  failed_when: false
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Check the data disks are mounted
+  ansible.builtin.assert:
+    that:
+      - nixos_base_data_disk_unmounted | length == 0
+    fail_msg: >-
+      Not mounted as data-disk.nix says: {{ nixos_base_data_disk_unmounted | join('; ') }}.
+      Look at the disk in Proxmox and at systemctl status of its mount unit on the VM.
+    quiet: true
+  vars:
+    nixos_base_data_disk_unmounted: >-
+      {{ nixos_base_data_disk_findmnt.results | default([]) | rejectattr('skipped', 'defined')
+         | rejectattr('rc', 'eq', 0) | map(attribute='item') | map(attribute='description') | list }}
+  when: not ansible_check_mode

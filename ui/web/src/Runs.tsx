@@ -12,6 +12,7 @@ export const ACTION_LABELS: Record<string, string> = {
   "deploy-network": "Deploy network",
   "deploy-host": "Deploy host",
   "destroy-host": "Destroy host",
+  "remove-data-disk": "Remove data disks",
   "destroy-network": "Destroy network",
   "template-build": "Build template",
   "template-check": "Check template",
@@ -28,7 +29,7 @@ export const ACTION_LABELS: Record<string, string> = {
 };
 
 // Started again only from where they were started, which asks for the typed name and a code again.
-const DESTRUCTIVE = new Set(["destroy-host", "destroy-network", "template-build", "template-move", "template-update",
+const DESTRUCTIVE = new Set(["destroy-host", "destroy-network", "remove-data-disk", "template-build", "template-move", "template-update",
                                     "snapshot-remove", "snapshot-remove-old", "snapshot-rollback"]);
 
 export function runTitle(r: Pick<Run, "action" | "network" | "host" | "template" | "snapshot" | "iso">) {

@@ -40,7 +40,10 @@ class Inventory(unittest.TestCase):
         self.assertEqual(pg["attach"], {
             "network": "lab", "zone": "lan", "bridge": "vmbr1", "ip": "10.1.0.12", "prefix_length": 24,
             "gateway": "10.1.0.1", "nameserver": "10.1.0.1", "via_router": "lab.router"})
-        self.assertEqual(pg["data_disk"], {"serial": "postgres-data", "size_gb": 20, "storage": "local-lvm"})
+        self.assertEqual(pg["data_disk"], {"slot": "scsi1", "serial": "postgres-data", "size_gb": 20,
+                                           "storage": "local-lvm", "mount": "/var/lib/postgresql",
+                                           "service_path": "/var/lib/postgresql", "remove": False})
+        self.assertEqual(pg["data_disks"], [pg["data_disk"]])
         self.assertEqual(pg["nics"], [])
 
     def test_router_attaches_upstream(self):

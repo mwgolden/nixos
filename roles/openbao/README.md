@@ -325,6 +325,9 @@ Raft keeps everything OpenBao stores, encrypted, in `/var/lib/openbao` on the da
 - **Growing:** raise `data_disk.size_gb` and redeploy. The filesystem grows while OpenBao keeps running.
 - **Shrinking isn't possible.** The deploy stops if the size is smaller than the current disk.
 - **Redeploys never wipe it.** It is only formatted if it has no filesystem yet.
+- **Removing it isn't possible** either: it goes only with the host.
+- **Somewhere else:** give it a `mount`. It is mounted there and bound onto `/var/lib/openbao`, so nothing else changes. Moving a deployed disk's mount needs a restart ([Moving a mount](../../networks/README.md#moving-a-mount)).
+- **More disks** go under `data_disks:`, each mounted where it says ([Data disks](../../networks/README.md#data-disks)).
 - **Backups:** `bao operator raft snapshot save backup.snap` with the root token makes a snapshot. It is encrypted, and restoring it needs the same unseal keys.
 
 If the disk is missing at boot, the VM still starts, but OpenBao doesn't. That stops it starting over empty on the system disk.

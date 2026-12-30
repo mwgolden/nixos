@@ -23,7 +23,7 @@ Ask or work out:
 | `template` | optional: a name from `site/templates.yaml`. Leave it out to use the network's `template:`, else the site's `default`. A new VM is cloned from it; on an existing host, changing it asks for a move, never a reclone (`networks/README.md#templates`). |
 | `ip` | in the zone's subnet, outside DHCP, not the gateway, not in the home file's `reserved`, unique across all networks. |
 | `zone` | `lan` (default) or `dmz`, only on an isolated network with a `dmz:` block. Published hosts belong in the DMZ; validation warns otherwise. |
-| `data_disk` | required for the types in `DATA_DISK_TYPES` (`size_gb`, `storage`). It can grow, never shrink. |
+| `data_disk` / `data_disks` | required for the types in `DATA_DISK_TYPES`, optional for any other (`size_gb`, `storage`, optional `mount` and `remove`; up to 8 in `data_disks`, appended only). It can grow, never shrink. A service's disk can't be removed; others are marked `remove: true` and removed with `playbooks/remove-data-disk.yaml` (networks/README.md, Data disks). |
 | `settings:` | only what the type's schema lists, `networks/schema/<type>.json`: ports, HTTPS, URLs, what the project works things out from. |
 | application settings | everything else in the application's own config, in `app-settings/<network>/<host>.yaml` beside the file, for the types with `roles/<type>/app-settings.yml` (see `networks/README.md#application-settings`). Never secrets there. |
 | `proxy:` / `expose:` / `reach:` | web routes through the network's proxy; router port forwards (isolated networks); DMZ → LAN or `<upstream>.<host>` access. |
@@ -44,7 +44,7 @@ Start from `roles/webserver` (smallest) or `roles/nats` (settings, secrets, a da
 
 Ask first:
 
-- Does it keep data? Then it needs a **data disk** (`DATA_DISK_TYPES`, mounted at `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<type>-data`, formatted by `nixos_base`).
+- Does it keep data? Then it needs a **data disk**: its path in `DATA_DISK_MOUNTS`, and the type in `DATA_DISK_TYPES` if it needs one. `nixos_base` formats and mounts it (`data-disk.nix`); the VM sees it as `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<type>-data`.
 - Does it need **secrets**? Then `secrets.yaml` and `env.example` with the same keys, read in `prepare.yml` with `host_secrets`, written root-only before the switch, never in the Nix store.
 - Does it serve a **web interface**? Then HTTPS from the network's PKI where it has one (see gitea's `gitea_serves_https`), and a `proxy:` route works for it.
 - Which **ports** does it listen on? Open them in the firewall, and list them in `tasks/ports.yml` (anything else listening fails `verify-network`).
@@ -63,7 +63,7 @@ Ask first:
 - `secrets.yaml` + `env.example` if it has secrets.
 
 **Registration, where types are named by hand:**
-- `HOST_TYPES`, and `DATA_DISK_TYPES` if it needs a disk, in `plugins/filter/network_config.py`.
+- `HOST_TYPES`, its path in `DATA_DISK_MOUNTS` if it keeps data on a disk, and `DATA_DISK_TYPES` if it needs one, in `plugins/filter/network_config.py`.
 - `SECRET_TYPES` there too if its `prepare.yml` reads secrets with `host_secrets` (its hosts then use their network's OpenBao; `tests/test_host_relations.py` checks the list). If its settings name other hosts, consider an edge in `host_relations`, as the runner's gitea has, so deploy order and dependencies know about it.
 - `networks/schema/<type>.json`: `additionalProperties: false`, a `description` for every setting (the web UI shows them as help), `default`s matching `defaults/main.yml`, and `x-advanced: true` for rarely changed ones. The web UI's palette and forms come from it; nothing to add in `ui/web`.
 - A stub host in `scripts/check-eval/eval.yaml` (with a data disk if it needs one), and in `scripts/check-eval/facts.yml` any fact its templates use that `prepare.yml` or `configure.yml` works out from secrets or files. `tests/test_check_eval.py` requires one stub host per type. Then `scripts/check-eval.sh <type>` evaluates its Nix against each template's nixpkgs without a VM (needs Nix, or Docker and the `nixos-lab:nix` image).
@@ -77,7 +77,7 @@ Ask first:
 - If the role writes its own config file instead of the module's option (as nats does), declare an option in `<type>.nix.j2` and add its values to that file; check the file at build time if the application can.
 - Not for the router or OpenBao, ever.
 
-**Docs:** `README.md` (the host type list and **Services**), `networks/README.md` (the `type` row, the `data_disk` row), `secrets/README.md` (a row if it has secrets), `roles/README.md` (the type list), `docs/ARCHITECTURE.md` (the repository tree).
+**Docs:** `README.md` (the host type list and **Services**), `networks/README.md` (the `type` row, the `data_disk` row and Data disks), `secrets/README.md` (a row if it has secrets), `roles/README.md` (the type list), `docs/ARCHITECTURE.md` (the repository tree).
 
 **Tests:**
 - Validation cases in `tests/test_network_config.py` for its special rules.

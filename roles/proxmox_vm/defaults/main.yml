@@ -21,11 +21,23 @@ proxmox_vm_required_env:
   - NIXOS_DEPLOYMENT_PUBLIC_KEY
   - NIXOS_DEPLOYMENT_PRIVATE_KEY
 
-# Optional data disk on scsi1. Leave empty for none. Otherwise:
+# Data disks, one per slot (docs/plans/completed/DATA-DISK.md, 3.3): vm.data_disks.
+# Each is:
+#   slot     scsi1 to scsi8
 #   serial   disk serial; the VM sees /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<serial>
 #   size_gb  size in GB. It can be grown by raising it, never shrunk.
 #   storage  Proxmox storage for the disk
-#   setting  name of the setting that holds size_gb, used in error messages
+#   remove   true: not attached or grown; the deploy stops while it is
+#            still attached (playbooks/remove-data-disk.yaml removes it)
+# scsi0, the OS disk, is never touched.
+proxmox_vm_data_disks: []
+# Where the sizes are set, for error messages, such as
+# "postgres in networks/lab.yaml".
+proxmox_vm_data_disk_where: ""
+
+# One data disk on scsi1, for a caller with a single disk (the UI host):
+# {serial, size_gb, storage, setting}, where setting names the setting
+# that holds size_gb. Used when proxmox_vm_data_disks is empty.
 proxmox_vm_data_disk: {}
 
 # Tags the VM should carry, such as [nixlab, net-lab, type-postgres]. Only

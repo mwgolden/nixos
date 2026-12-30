@@ -77,12 +77,16 @@ Edit the host's entry or the files here and redeploy. An existing VM is updated 
 - **Other runner settings:** add them to `settings` in [templates/gitea_runner.nix.j2](templates/gitea_runner.nix.j2), which becomes act_runner's `config.yaml`.
 - **More runners:** add more `gitea_runner` hosts. Each registers under its own host name.
 
+## Data disk
+
+Its data disk, when it has one, is mounted at `/var/lib/docker`. It can grow (raise `size_gb` and redeploy) but can't be removed: it goes only with the host. To mount it elsewhere, give it a `mount`; it is then bound onto `/var/lib/docker` too, so the service doesn't change. A host can have more disks under `data_disks:`, each mounted where it says. See [Data disks](../../networks/README.md#data-disks).
+
 ## Files
 
 | File | Purpose |
 |---|---|
 | `files/configuration.nix` | NixOS configuration: imports and the runner package |
-| `templates/gitea_runner.nix.j2` | Generated settings: the runner, its labels, Docker, the firewall, the data disk |
+| `templates/gitea_runner.nix.j2` | Generated settings: the runner, its labels, Docker (waiting for the data disk's mount), the firewall |
 | `defaults/main.yml` | Settings, and how the gitea host and its address are found |
 | `tasks/` | `prepare.yml` (settings, token), `configure.yml` (token file, switch, registration), `verify.yml`, `ports.yml` |
 

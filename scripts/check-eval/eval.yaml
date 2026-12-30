@@ -46,9 +46,12 @@ hosts:
     type: postgres
     vm_id: 9904
     ip: 10.99.0.12
-    data_disk:
-      size_gb: 10
-      storage: local-lvm
+    # The service's disk mounted at /srv/pg and bound onto
+    # /var/lib/postgresql (docs/plans/completed/DATA-DISK.md, 3.4), and a disk no
+    # service uses (3.5).
+    data_disks:
+      - {size_gb: 10, storage: local-lvm, mount: /srv/pg}
+      - {size_gb: 10, storage: local-lvm, mount: /srv/backups}
   - name: gitea
     type: gitea
     vm_id: 9905
@@ -103,6 +106,10 @@ hosts:
     type: workstation
     vm_id: 9912
     ip: 10.99.0.20
+    # Owned by the workstation's user (docs/plans/completed/DATA-DISK.md, 3.5).
+    data_disks:
+      - {size_gb: 10, storage: local-lvm, mount: /data}
+      - {size_gb: 10, storage: local-lvm, mount: /archive}
   - name: k3s-server
     type: k3s_server
     vm_id: 9913

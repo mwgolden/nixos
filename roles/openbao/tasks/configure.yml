@@ -11,7 +11,6 @@
     name: nixos_base
   vars:
     nixos_base_hostname: "{{ vm.name }}"
-    nixos_base_data_disk_serial: openbao-data
 
 - name: Install OpenBao settings
   ansible.builtin.template:

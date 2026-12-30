@@ -56,10 +56,19 @@ class Role(unittest.TestCase):
                 self.assertEqual(set(yaml.safe_load(made.read_text()) or {}), env_keys(example))
 
     def test_data_disk(self):
-        """A type that must have a data disk mounts it by its serial, <type>-data."""
+        """A type that must have a data disk has its path in DATA_DISK_MOUNTS,
+        where nixos_base mounts it (data-disk.nix), and its service requires
+        that mount. The role doesn't mount it (docs/plans/completed/DATA-DISK.md)."""
         for kind in nc.DATA_DISK_TYPES:
             with self.subTest(type=kind):
-                self.assertIn(f"QEMU_HARDDISK_{kind}-data", (ROLES / kind / "files" / "configuration.nix").read_text())
+                path = nc.DATA_DISK_MOUNTS[kind]
+                nix = "".join(p.read_text() for p in sorted((ROLES / kind).rglob("*.nix*")))
+                family = ROLES / f"{kind.split('_')[0]}_common"
+                if family.is_dir():
+                    nix += "".join(p.read_text() for p in sorted(family.rglob("*.nix*")))
+                self.assertNotIn("QEMU_HARDDISK", nix)
+                unit = path.strip("/").replace("-", "\\x2d").replace("/", "-") + ".mount"
+                self.assertTrue(unit in nix or "RequiresMountsFor" in nix, f"{kind} doesn't require {unit}")
 
 
 class Lists(unittest.TestCase):

@@ -210,6 +210,8 @@ def render_home(example_text, s):
             host["vm_id"], host["ip"] = int(s[f"{part}_vm_id"]), str(s[f"{part}_ip"])
             if "data_disk" in host:
                 host["data_disk"]["storage"] = str(s["storage"])
+            for disk in host.get("data_disks") or []:
+                disk["storage"] = str(s["storage"])
     out = io.StringIO()
     yaml.dump(data, out)
     return out.getvalue()

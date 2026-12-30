@@ -41,7 +41,7 @@ function UseHostPicker({ hosts, onPick, onClose }: { hosts: string[]; onPick: (h
 }
 
 export function Workbench({ network, diagram, draft, selected, onSelect, activity, marks, runs, canEdit, canRun, onDeploy,
-                            pins, onPinsChange, lastDeploy, menuFor }: {
+                            onRemoveDisks, pins, onPinsChange, lastDeploy, menuFor }: {
   pins?: Pins;
   onPinsChange?: (pins: Pins) => void;
   lastDeploy?: Map<string, LastDeploy>;
@@ -57,6 +57,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
   canEdit: boolean;
   canRun: boolean;
   onDeploy: (host: string) => void;
+  onRemoveDisks?: (host: string) => void;
 }) {
   const d = diagram;
   const hit = useRef<HitTest | null>(null);
@@ -121,7 +122,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
                      appPending={(diagram.app_settings_pending ?? []).includes(selected.slice(network.length + 1))}
                      appApplied={diagram.app_settings_applied?.[selected.slice(network.length + 1)]}
                      relations={diagram.relations ?? []} suggestions={diagram.suggestions ?? []}
-                     onDeploy={onDeploy} onClose={() => onSelect(null)} />
+                     onDeploy={onDeploy} onRemoveDisks={onRemoveDisks} onClose={() => onSelect(null)} />
         )}
       </div>
       {drag?.moved && (

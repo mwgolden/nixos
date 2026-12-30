@@ -194,16 +194,11 @@ in
     after = [ "loki.service" ];
   };
 
-  # ---- Data disk ----
-  # Prometheus's samples, Grafana's database and Loki's logs live on the separate data
-  # disk (scsi1, serial "monitoring-data"), which roles/monitoring formats.
-  # nofail keeps the VM bootable over SSH if the disk is missing; the
-  # services then refuse to start instead of writing to the root disk.
-  fileSystems.${dataDir} = {
-    device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_monitoring-data";
-    fsType = "ext4";
-    options = [ "nofail" ];
-  };
+  # Prometheus's samples, Grafana's database and Loki's logs live on the
+  # data disk, which nixos_base formats and mounts here (data-disk.nix,
+  # from vm.data_disks; docs/plans/completed/DATA-DISK.md). The mount has nofail:
+  # the VM boots without the disk, and the services then refuse to start
+  # instead of writing to the root disk.
 
   systemd.services.prometheus = {
     requires = [ "var-lib-monitoring.mount" ];

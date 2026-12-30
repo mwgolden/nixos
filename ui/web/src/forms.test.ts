@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Schemas } from "./api";
-import { pgSuggestions } from "./forms";
+import { addDiskChanges, deleteLastDiskChanges, hostDisks, pgSuggestions } from "./forms";
 
 const entry = (packages: string[], sql: Record<string, string[]>) => ({ packages, contrib: ["pg_stat_statements", "plpgsql"], sql });
 const schemas = {
@@ -28,5 +28,34 @@ describe("postgres extension suggestions", () => {
     expect(pgSuggestions(schemas, {}, props, "nixos-3505")["postgres-packages"]).toEqual(["pgvector", "pg_new"]);
     expect(pgSuggestions(schemas, { version: 15 }, props)).toEqual({});
     expect(pgSuggestions({ ...schemas, postgres_extensions: undefined }, {}, props)).toEqual({});
+  });
+});
+
+describe("data disk edits (docs/plans/completed/DATA-DISK.md)", () => {
+  const path = ["hosts", 2];
+  const one = { size_gb: 20, storage: "local-lvm" };
+  const two = { size_gb: 50, storage: "bulk", mount: "/archive" };
+
+  it("reads both forms", () => {
+    expect(hostDisks({})).toEqual([]);
+    expect(hostDisks({ data_disk: one })).toEqual([one]);
+    expect(hostDisks({ data_disks: [one, two] })).toEqual([one, two]);
+  });
+
+  it("adds the first disk as data_disk, and goes to data_disks for the second", () => {
+    expect(addDiskChanges({}, path)).toEqual([{ op: "set", path: [...path, "data_disk"], value: { storage: "local-lvm" } }]);
+    expect(addDiskChanges({ data_disk: one }, path)).toEqual([
+      { op: "delete", path: [...path, "data_disk"] },
+      { op: "set", path: [...path, "data_disks"], value: [one, { storage: "local-lvm" }] }]);
+    expect(addDiskChanges({ data_disks: [one, two] }, path)).toEqual([
+      { op: "append", path: [...path, "data_disks"], value: { storage: "local-lvm" } }]);
+  });
+
+  it("deletes only the last entry, and goes back to data_disk at one", () => {
+    expect(deleteLastDiskChanges({ data_disk: one }, path)).toEqual([{ op: "delete", path: [...path, "data_disk"] }]);
+    expect(deleteLastDiskChanges({ data_disks: [one, two] }, path)).toEqual([
+      { op: "delete", path: [...path, "data_disks"] }, { op: "set", path: [...path, "data_disk"], value: one }]);
+    expect(deleteLastDiskChanges({ data_disks: [one, two, two] }, path)).toEqual([
+      { op: "delete", path: [...path, "data_disks", 2] }]);
   });
 });

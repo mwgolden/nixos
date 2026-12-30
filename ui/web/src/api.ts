@@ -130,6 +130,9 @@ export interface PgExtensions {
 export interface Schemas {
   host_types: string[];
   data_disk_types?: string[]; // types that must have a data_disk
+  data_disk_mounts?: Record<string, string>; // each type's path for its first disk (docs/plans/completed/DATA-DISK.md)
+  data_disk_default_mount?: string; // the first disk's mount on other types
+  data_disks_max?: number; // how many data disks a host may have
   settings: Record<string, { description: string; properties: Record<string, SchemaProp> }>;
   app_settings?: Record<string, AppSettingsSpec>; // the types that take application settings
   next_vm_id: number;
@@ -195,8 +198,16 @@ export interface DiagramHardware {
   cpu: string | null;
   cores: number | null;
   memory_mb: number | null;
-  data_disk_gb: number | null;
+  data_disks: DiagramDisk[]; // in slot order
   template: string | null;
+}
+
+/** A data disk as the file sets it: default when it is mounted where its type puts it. */
+export interface DiagramDisk {
+  size_gb: number;
+  mount: string;
+  default: boolean;
+  remove: boolean;
 }
 
 export interface DiagramEdge {

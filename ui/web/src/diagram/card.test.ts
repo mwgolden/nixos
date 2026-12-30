@@ -162,7 +162,7 @@ describe("cards from the model's fields", () => {
       { kind: "forward", name: "ssh", proto: "tcp", port: 22, wan_port: 2222 },
       { kind: "reach", name: "from proxy", proto: "tcp", port: 3000, from: "proxy" },
     ],
-    hardware: { cpu: null, cores: 2, memory_mb: 4096, data_disk_gb: 40, template: null },
+    hardware: { cpu: null, cores: 2, memory_mb: 4096, data_disks: [{ size_gb: 40, mount: "/var/lib/gitea", default: true, remove: false }], template: null },
     ...extra,
   });
 
@@ -194,8 +194,17 @@ describe("cards from the model's fields", () => {
   });
 
   it("says when a size is the template's", () => {
-    expect(hardwareText({ cpu: null, cores: null, memory_mb: null, data_disk_gb: null, template: null })).toBe("template size");
-    expect(hardwareText({ cpu: "host", cores: 1, memory_mb: 1536, data_disk_gb: null, template: null })).toBe("1 core · 1536 MB · cpu host");
+    expect(hardwareText({ cpu: null, cores: null, memory_mb: null, data_disks: [], template: null })).toBe("template size");
+    expect(hardwareText({ cpu: "host", cores: 1, memory_mb: 1536, data_disks: [], template: null })).toBe("1 core · 1536 MB · cpu host");
+  });
+
+  it("names the data disks", () => {
+    const disk = (size_gb: number, mount: string, isDefault = false, remove = false) => ({ size_gb, mount, default: isDefault, remove });
+    const hw = (data_disks: ReturnType<typeof disk>[]) => ({ cpu: null, cores: null, memory_mb: null, data_disks, template: null });
+    expect(hardwareText(hw([disk(20, "/var/lib/postgresql", true)]))).toBe("template size · data 20 GB");
+    expect(hardwareText(hw([disk(20, "/srv/pg")]))).toBe("template size · data 20 GB at /srv/pg");
+    expect(hardwareText(hw([disk(100, "/data", true), disk(500, "/archive")]))).toBe("template size · data 100 + 500 GB");
+    expect(hardwareText(hw([disk(100, "/data", true), disk(500, "/archive", false, true)]))).toBe("template size · data 100 GB");
   });
 
   it("marks an internal route", () => {

@@ -180,6 +180,10 @@ etcd-snapshot-retention: 10
 
 The first server's deploy makes `K3S_TOKEN` (servers join with it) and `K3S_AGENT_TOKEN` (agents join with it). See [env.example](env.example). A cluster keeps the tokens it was made with: changing them later doesn't change the cluster's, and nodes deployed with the new ones can't join.
 
+## Data disk
+
+Its data disk is mounted at `/var/lib/rancher`, where it keeps its data. It can grow (raise `size_gb` and redeploy) but can't be removed: it goes only with the host. To mount it elsewhere, give it a `mount`; it is then bound onto `/var/lib/rancher` too, so the service doesn't change. A host can have more disks under `data_disks:`, each mounted where it says. See [Data disks](../../networks/README.md#data-disks).
+
 ## Files
 
 | File | What it is |

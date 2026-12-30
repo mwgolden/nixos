@@ -16,12 +16,9 @@
     ./source-firewall.nix
   ];
 
-  # The logs (log.dirs) and the KRaft metadata live on the separate data
-  # disk (scsi1, serial "kafka-data"), which nixos_base formats. nofail
-  # keeps the VM bootable over SSH if the disk is missing.
-  fileSystems."/var/lib/kafka" = {
-    device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_kafka-data";
-    fsType = "ext4";
-    options = [ "nofail" ];
-  };
+  # The logs (log.dirs) and the KRaft metadata live on the data disk,
+  # which nixos_base formats and mounts here (data-disk.nix, from
+  # vm.data_disks; docs/plans/completed/DATA-DISK.md). The mount has nofail: the VM
+  # boots without the disk, and Kafka then refuses to start instead of
+  # writing to the root disk.
 }

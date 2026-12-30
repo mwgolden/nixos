@@ -60,13 +60,9 @@ in
     };
   };
 
-  # OpenBao's encrypted storage lives on the separate data disk (scsi1,
-  # serial "openbao-data"), which roles/openbao formats.
-  # nofail keeps the VM bootable over SSH if the disk is missing; OpenBao
-  # then refuses to start instead of starting over on the root disk.
-  fileSystems.${dataDir} = {
-    device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_openbao-data";
-    fsType = "ext4";
-    options = [ "nofail" ];
-  };
+  # OpenBao's encrypted storage lives on the data disk, which nixos_base
+  # formats and mounts here (data-disk.nix, from vm.data_disks;
+  # docs/plans/completed/DATA-DISK.md). The mount has nofail: the VM boots without
+  # the disk, and OpenBao then refuses to start instead of writing to the
+  # root disk.
 }
