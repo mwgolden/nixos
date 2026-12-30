@@ -29,10 +29,11 @@ let
   sparkImage = package:
     let
       # Spark's own files, copied: the package's wrappers would bring R,
-      # which executors don't use, into the image.
+      # which executors don't use, into the image. With its examples, for
+      # --deploy-mode cluster from local:///opt/spark/examples/ (decision 17).
       sparkHome = pkgs.runCommand "spark-home-${package.version}" { } ''
         mkdir -p $out/bin $out/conf
-        cp -r ${package}/jars ${package}/python ${package}/RELEASE $out/
+        cp -r ${package}/jars ${package}/python ${package}/examples ${package}/RELEASE $out/
         for f in ${package}/bin/.*-wrapped; do
           n=$(basename "$f"); n=''${n#.}; cp "$f" "$out/bin/''${n%-wrapped}"
         done
@@ -73,6 +74,9 @@ let
           ln -s ${pkgs.tini}/bin/tini usr/bin/tini
           ln -s ${entrypoint}/entrypoint.sh opt/entrypoint.sh
           ln -s ${entrypoint}/decom.sh opt/decom.sh
+          # Spark's home where its own images have it, as local:// paths
+          # in Spark's docs expect.
+          for f in ${sparkHome}/*; do ln -s "$f" opt/spark/; done
         '';
         fakeRootCommands = ''
           chown 185:185 opt/spark/work-dir

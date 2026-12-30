@@ -640,6 +640,10 @@ class Spark(Base):
         server = self.render("lab.k3s-1")
         self.assertIn("services.k3s.images = [ (sparkImage pkgs.spark_4_0) ];", server)
         self.assertIn('name = "nixlab/spark";', server)
+        # Spark's home and examples where Spark's own images have them, for
+        # --deploy-mode cluster from local:// (SPARK.md decision 17).
+        self.assertIn("${package}/examples", server)
+        self.assertIn('for f in ${sparkHome}/*; do ln -s "$f" opt/spark/; done', server)
         self.assertIn("services.k3s.manifests.nixlab-spark.content =", server)
         self.assertIn('"kubernetes.io/service-account.name": "nixlab-batch"', server)
         agent = self.render("lab.k3s-a1")

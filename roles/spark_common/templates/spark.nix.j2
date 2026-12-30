@@ -71,6 +71,12 @@ let
   clientConfDir = "{{ spark.client_conf_dir }}";
   client = name: lib.hiPrio (pkgs.writeShellScriptBin name ''
     export SPARK_CONF_DIR=${clientConfDir}
+{% if spark.manager == 'kubernetes' %}
+    # The driver's address (decision 16): spark.driver.host and
+    # bindAddress default to it, and a driver pod (--deploy-mode cluster),
+    # which Spark gives its own, never sees it.
+    export SPARK_LOCAL_HOSTNAME={{ spark.node_ip }}
+{% endif %}
     exec ${package}/bin/${name} "$@"
   '');
   # The deploy's check: a tiny job, which must come back with its count,

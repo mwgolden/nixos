@@ -852,8 +852,7 @@ class KubernetesNode(Kubernetes):
                            "spark.kubernetes.container.image.pullPolicy": "Never",
                            "spark.kubernetes.authenticate.driver.serviceAccountName": "spark",
                            "spark.kubernetes.authenticate.caCertFile": "/etc/spark-kubernetes/ca.crt",
-                           "spark.driver.host": "10.1.0.42", "spark.driver.port": 7100,
-                           "spark.port.maxRetries": 4,
+                           "spark.driver.port": 7100, "spark.port.maxRetries": 4,
                            "spark.authenticate": True, "spark.network.crypto.enabled": True}.items():
             self.assertEqual(conf[key], value, key)
         self.assertNotIn("spark.shuffle.service.enabled", conf)
@@ -865,6 +864,16 @@ class KubernetesNode(Kubernetes):
         self.assertEqual((k8s["cluster_cidr"], k8s["route_via"]), ("10.42.0.0/16", "10.1.0.50"))
         # The token reaches the client configuration at boot, never the store.
         self.assertFalse(any("oauthToken" in key for key in conf))
+
+    def test_cluster_mode_takes_its_configuration(self):
+        # Spark refuses these with --deploy-mode cluster (decision 16): the
+        # clients give the host's address in their environment instead.
+        self.k3s()
+        self.driver()
+        conf = self.node()["settings"]
+        self.assertNotIn("spark.driver.host", conf)
+        self.assertNotIn("spark.driver.bindAddress", conf)
+        self.assertIn("export SPARK_LOCAL_HOSTNAME=10.1.0.42\n", self.render())
 
     def test_executors_connect_back_from_the_nodes(self):
         self.k3s()

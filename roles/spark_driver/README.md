@@ -109,7 +109,7 @@ With `manager: kubernetes` ([docs/plans/SPARK.md](../../docs/plans/SPARK.md), ph
 
 The deploy's check job runs with two executors on the cluster, and checks that they ran in pods, on addresses neither this host's nor a node's.
 
-`spark-submit --deploy-mode cluster` also works, with the driver in a pod under the `spark` account, but only for an application already in the image, as `local:///...`: there's nowhere to upload one to, as S3 isn't set up for Kubernetes drivers yet.
+`spark-submit --deploy-mode cluster` also works, with the driver in a pod under the `spark` account, but only for an application already in the image, such as Spark's examples: `spark-submit --deploy-mode cluster --class org.apache.spark.examples.SparkPi local:///opt/spark/examples/jars/spark-examples_2.13-4.0.1.jar`. There's nowhere to upload one of your own to, as S3 isn't set up for Kubernetes drivers yet. The host gives Spark its address in `SPARK_LOCAL_HOSTNAME`, not `spark.driver.host`, which Spark refuses in cluster mode.
 
 ## Application settings
 

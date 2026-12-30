@@ -329,8 +329,9 @@ def _kubernetes_driver(inventory, hid):
         "spark.kubernetes.authenticate.driver.serviceAccountName": "spark",
         "spark.kubernetes.authenticate.caCertFile": SPARK_KUBERNETES_CA_FILE,
         "spark.kubernetes.authenticate.submission.caCertFile": SPARK_KUBERNETES_CA_FILE,
-        "spark.driver.host": vm["ip"],
-        "spark.driver.bindAddress": vm["ip"],
+        # Not spark.driver.host or bindAddress, which Spark refuses with
+        # --deploy-mode cluster (decision 16): the template's clients give
+        # the host's address in SPARK_LOCAL_HOSTNAME, which both default to.
         "spark.driver.port": driver["driver_port"],
         "spark.driver.blockManager.port": driver["block_manager_port"],
         "spark.ui.port": driver["ui_port"],
