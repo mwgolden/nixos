@@ -66,6 +66,7 @@ def spark_node(inventory, hid):
                     (the switch's check), conf_dir (what the server reads),
                     url (what clients connect to)}
       s3            {} or the cluster's S3 storage, from the master's s3:
+                    (a Kubernetes driver's own s3:, phase 5)
                     {endpoint (URL), bucket, region, path_style, host (the
                     host offering s3, or ""), network (its network, or "")}
       driver        {} or the ports of the applications run here: a driver
@@ -166,35 +167,8 @@ def spark_node(inventory, hid):
     # loopback and Caddy takes the port with TLS in front of it.
     connect = _connect(nc, vm, settings, conf) if kind == "driver" else {}
 
-    # S3 (phase 3), the master's for the whole cluster: from the host's
-    # contract (s3), or an endpoint as written.
-    s3 = {}
-    wanted = master_settings.get("s3") if isinstance(master_settings.get("s3"), dict) else {}
-    if wanted:
-        region = wanted.get("region") or ""
-        if wanted.get("host"):
-            target = nc.service_target(inventory, master["id"], wanted["host"])
-            e = nc.service_endpoint(inventory, target, "s3", hid)
-            # By name with TLS, which the certificate covers; by address
-            # without, which needs no DNS across networks.
-            url = f"https://{e['name']}:{e['port']}" if e["tls"] == "pki" else f"http://{e['address']}:{e['port']}"
-            region = region or e["extras"].get("region") or ""
-            network = hosts[target]["network"]["name"]
-        else:
-            url, network = str(wanted["endpoint"]).rstrip("/"), ""
-        s3 = {"endpoint": url, "bucket": str(wanted["bucket"]), "region": region or "us-east-1",
-              "path_style": wanted.get("path_style", True) is not False, "host": wanted.get("host") or "",
-              "network": network}
-        # Hadoop's S3A connector, for s3a:// paths. The access key isn't
-        # here: it's added to the client configuration at boot, outside the
-        # store, as the cluster's secret is.
-        conf.update({
-            "spark.hadoop.fs.s3a.endpoint": url,
-            "spark.hadoop.fs.s3a.endpoint.region": s3["region"],
-            "spark.hadoop.fs.s3a.path.style.access": s3["path_style"],
-            "spark.hadoop.fs.s3a.connection.ssl.enabled": url.startswith("https://"),
-            "spark.hadoop.fs.s3a.aws.credentials.provider": "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
-        })
+    # S3 (phase 3), the master's for the whole cluster.
+    s3 = _s3(nc, inventory, master_settings.get("s3"), master["id"], hid, conf)
 
     environment = {}
     if kind == "master":
@@ -292,6 +266,40 @@ def _connect(nc, vm, settings, conf):
             "url": f"sc://{name}:{port}/" + (";use_ssl=true" if tls else "")}
 
 
+def _s3(nc, inventory, wanted, owner_id, hid, conf):
+    """The S3 storage of an s3: setting on host owner_id (a master's, or a
+    Kubernetes driver's own), as host hid uses it: {} or {endpoint (URL),
+    bucket, region, path_style, host, network}, from the host's contract
+    (s3) or an endpoint as written. Adds Hadoop's S3A keys to conf."""
+    if not isinstance(wanted, dict) or not wanted:
+        return {}
+    region = wanted.get("region") or ""
+    if wanted.get("host"):
+        target = nc.service_target(inventory, owner_id, wanted["host"])
+        e = nc.service_endpoint(inventory, target, "s3", hid)
+        # By name with TLS, which the certificate covers; by address
+        # without, which needs no DNS across networks.
+        url = f"https://{e['name']}:{e['port']}" if e["tls"] == "pki" else f"http://{e['address']}:{e['port']}"
+        region = region or e["extras"].get("region") or ""
+        network = inventory["hosts"][target]["network"]["name"]
+    else:
+        url, network = str(wanted["endpoint"]).rstrip("/"), ""
+    s3 = {"endpoint": url, "bucket": str(wanted["bucket"]), "region": region or "us-east-1",
+          "path_style": wanted.get("path_style", True) is not False, "host": wanted.get("host") or "",
+          "network": network}
+    # Hadoop's S3A connector, for s3a:// paths. The access key isn't
+    # here: it's added to the client configuration at boot, outside the
+    # store, as the cluster's secret is.
+    conf.update({
+        "spark.hadoop.fs.s3a.endpoint": url,
+        "spark.hadoop.fs.s3a.endpoint.region": s3["region"],
+        "spark.hadoop.fs.s3a.path.style.access": s3["path_style"],
+        "spark.hadoop.fs.s3a.connection.ssl.enabled": url.startswith("https://"),
+        "spark.hadoop.fs.s3a.aws.credentials.provider": "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
+    })
+    return s3
+
+
 def _kubernetes_driver(inventory, hid):
     """spark_node for a driver whose executors run on a k3s cluster
     (docs/plans/SPARK.md, phase 5): the same keys, from the driver's own
@@ -340,6 +348,11 @@ def _kubernetes_driver(inventory, hid):
         "spark.port.maxRetries": driver["max_apps"],
     }
     connect = _connect(nc, vm, settings, conf)
+    # Its own s3: (decision 18), as it has no master. --deploy-mode cluster
+    # uploads a local application there, for the driver pod to fetch.
+    s3 = _s3(nc, inventory, settings.get("s3"), hid, hid, conf)
+    if s3:
+        conf["spark.kubernetes.file.upload.path"] = f"s3a://{s3['bucket']}/nixlab-uploads/{vm['name']}"
     nodes = sorted({hosts[n]["ip"] for n in (k3s_cluster or {"nodes": [target]})["nodes"]})
     first = []
     for key in ("driver_port", "block_manager_port"):
@@ -364,7 +377,7 @@ def _kubernetes_driver(inventory, hid):
         "reverse_proxy_url": "",
         "driver": driver,
         "connect": connect,
-        "s3": {},
+        "s3": s3,
         "settings": conf,
         "environment": {},
         "open_ports": [connect["port"]] if connect else [],

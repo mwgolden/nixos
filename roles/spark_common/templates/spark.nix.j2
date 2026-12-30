@@ -15,40 +15,35 @@ let
   # it reaches the JVMs from a root-only file (below).
   roleSettings = builtins.fromJSON ''{{ spark.settings | to_json | replace("''", "'''") | replace("${", "''${") }}'';
 {% if spark.s3 %}
-  # Hadoop's S3A connector (docs/plans/SPARK.md, 3.2): hadoop-aws and its
-  # analytics accelerator from the package's own Hadoop, and the AWS SDK
-  # bundle it was built against, which the pin's lean Hadoop leaves out.
-  # On every host of the cluster: drivers put it on their executors'
-  # classpath, at the same store path.
-  awsSdkBundle = pkgs.fetchurl {
-    url = "https://repo1.maven.org/maven2/software/amazon/awssdk/bundle/2.29.52/bundle-2.29.52.jar";
-    hash = "sha256-YmOPMwRWkMa8XklrVLCy6Jqa04y+2s324Bf+pryF9Vw=";
-  };
-  # The bundle is the one hadoop-aws 3.4.2 was built against
-  # (hadoop-project's aws-java-sdk-v2.version); another Hadoop needs its own.
-  s3aJars = assert lib.assertMsg (package.hadoop.version == "3.4.2")
-    "spark.nix: the AWS SDK bundle here is for Hadoop 3.4.2, but the cluster's Spark has Hadoop ${package.hadoop.version}";
-    pkgs.runCommand "spark-s3a-jars" { } ''
-    mkdir $out
-    ln -s ${package.hadoop}/share/hadoop/tools/lib/hadoop-aws-*.jar $out/
-    ln -s ${package.hadoop}/share/hadoop/tools/lib/analyticsaccelerator-s3-*.jar $out/
-    ln -s ${awsSdkBundle} $out/aws-sdk-bundle.jar
-  '';
+  # Hadoop's S3A connector (docs/plans/SPARK.md, 3.2): hadoop-aws, its
+  # accelerator and the AWS SDK bundle (modules/spark-s3a.nix), at one store
+  # path on every host of the release: drivers put it on their executors'
+  # classpath, and a k3s cluster's executor image has it too (decision 19).
+  s3aJars = pkgs.callPackage ./spark-s3a.nix { inherit package; };
+{% if spark.manager == 'kubernetes' %}
+  # The executor image links it at /opt/spark/s3a too, should a node's
+  # pin give it another store path.
+  s3aClassPath = "${s3aJars}/*:/opt/spark/s3a/*";
+{% else %}
+  s3aClassPath = "${s3aJars}/*";
+{% endif %}
   s3aSettings = {
-    "spark.driver.extraClassPath" = "${s3aJars}/*";
-    "spark.executor.extraClassPath" = "${s3aJars}/*";
+    "spark.driver.extraClassPath" = s3aClassPath;
+    "spark.executor.extraClassPath" = s3aClassPath;
   };
-  settings = roleSettings // s3aSettings // config.nixlab.spark.settings;
-{% elif spark.manager == 'kubernetes' %}
+{% else %}
+  s3aSettings = { };
+{% endif %}
+{% if spark.manager == 'kubernetes' %}
   # Executors on a k3s cluster (docs/plans/SPARK.md, phase 5): its nodes
   # build the image from their own pin, tagged with Spark's version.
   kubernetesSettings = {
     "spark.kubernetes.container.image" = "{{ spark.kubernetes.image }}:${package.version}";
   };
-  settings = roleSettings // kubernetesSettings // config.nixlab.spark.settings;
 {% else %}
-  settings = roleSettings // config.nixlab.spark.settings;
+  kubernetesSettings = { };
 {% endif %}
+  settings = roleSettings // s3aSettings // kubernetesSettings // config.nixlab.spark.settings;
   value = v: if builtins.isBool v then lib.boolToString v else if builtins.isString v then v else builtins.toJSON v;
   confDir = pkgs.writeTextDir "spark-defaults.conf"
     (lib.concatStrings (lib.mapAttrsToList (k: v: "${k} ${value v}\n") settings));
@@ -77,8 +72,36 @@ let
     # which Spark gives its own, never sees it.
     export SPARK_LOCAL_HOSTNAME={{ spark.node_ip }}
 {% endif %}
+{% if spark.manager == 'kubernetes' and spark.s3 %}
+    export SPARK_HOME=${clientHome}
+    exec ${clientHome}/bin/${name} "$@"
+{% else %}
     exec ${package}/bin/${name} "$@"
+{% endif %}
   '');
+{% if spark.manager == 'kubernetes' and spark.s3 %}
+  # With --deploy-mode cluster, spark-submit uploads a local application to
+  # S3 (spark.kubernetes.file.upload.path), but leaves
+  # spark.driver.extraClassPath off its own classpath then; and each of the
+  # package's wrappers, spark-class's too, sets SPARK_DIST_CLASSPATH again.
+  # So the clients run from a Spark home of their own: the package's,
+  # with those wrappers copied and the S3A jars added (decision 19).
+  clientHome = pkgs.runCommand "spark-home-s3a-${package.version}" { } ''
+    mkdir -p $out/bin
+    for f in ${package}/*; do [ "$(basename "$f")" = bin ] || ln -s "$f" $out/; done
+    for f in ${package}/bin/* ${package}/bin/.*-wrapped; do
+      n=$(basename "$f")
+      if grep -q 'export SPARK_DIST_CLASSPATH=' "$f"; then
+        sed '/export SPARK_DIST_CLASSPATH=/s|$|:${s3aJars}/*|' "$f" > $out/bin/$n
+        chmod +x $out/bin/$n
+      else
+        ln -s "$f" $out/bin/$n
+      fi
+    done
+    grep -q '${s3aJars}' $out/bin/spark-class \
+      || { echo "spark.nix: the package's spark-class sets no SPARK_DIST_CLASSPATH to add S3A to" >&2; exit 1; }
+  '';
+{% endif %}
   # The deploy's check: a tiny job, which must come back with its count,
   # and the executors it ran on.
   checkJob = pkgs.writeText "nixlab-spark-check.py" ''

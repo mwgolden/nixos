@@ -110,7 +110,7 @@ Story IDs are the plans' own: **K** k3s, **J** Jupyter, **S** Spark, **R** Rabbi
   - [x] S5.5 live on the test network: executors in pods on both nodes with a shuffle and 24 MB of task results through the driver's route, Connect from the workstation, a second driver's account made and removed ([SPARK.md](SPARK.md#progress)). Fixed there: executors are pods with a route to them (decision 11, which had `hostNetwork`; S5.1's `kubernetes:` settings and S5.2's executor ports went), stale image links, `registry.yml`'s and `destroy-host`'s conditionals under Ansible 2.21
   - [x] S5.6 cluster mode: the driver's address from `SPARK_LOCAL_HOSTNAME`, as Spark refuses `spark.driver.host` in cluster mode; `/opt/spark` and the examples in the image
   - [x] S5.7 S3 settings and validation: a Kubernetes driver's own `s3:`, its `uses:` edge, the `reach:` warning on the cluster's nodes
-  - [ ] S5.8 S3A on Kubernetes: `modules/spark-s3a.nix` on the host and in the image, the upload path for cluster mode, the clients' classpath, the check job through S3
+  - [x] S5.8 S3A on Kubernetes: `modules/spark-s3a.nix` on the host and in the image (one store path, built and compared by hand on 26.11: the image is 1.7 GB with it), the upload path for cluster mode, the clients' own Spark home with the S3A jars on every wrapper's classpath (`spark-class` resets it), the driver's own key (`hand:`), the check job through S3; check-eval's Kubernetes stub has `s3:`
   - [ ] S5.9 docs and live, with a garage: the check through S3, cluster mode from the image and from a local file
 - [ ] Later: Spark on YARN (Spark phase 4)
 

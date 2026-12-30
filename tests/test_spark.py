@@ -668,10 +668,16 @@ class S3(Base):
         # The key isn't among the role's keys: the client configuration adds it at boot.
         self.assertFalse([k for k in settings if "access.key" in k or "secret.key" in k])
         text = Template.render(self, "home.batch")
-        for line in ('"spark.executor.extraClassPath" = "${s3aJars}/*";', "ln -s ${awsSdkBundle} $out/aws-sdk-bundle.jar",
-                     'echo "spark.hadoop.fs.s3a.access.key $S3_ACCESS_KEY_ID"',
-                     'url = "https://repo1.maven.org/maven2/software/amazon/awssdk/bundle/2.29.52/bundle-2.29.52.jar";'):
+        for line in ('s3aJars = pkgs.callPackage ./spark-s3a.nix { inherit package; };',
+                     's3aClassPath = "${s3aJars}/*";', '"spark.executor.extraClassPath" = s3aClassPath;',
+                     'echo "spark.hadoop.fs.s3a.access.key $S3_ACCESS_KEY_ID"'):
             self.assertIn(line, text)
+        # The jars themselves, one derivation for every host and image (decision 19).
+        module = (pathlib.Path(ROOT) / "modules" / "spark-s3a.nix").read_text()
+        for line in ("ln -s ${awsSdkBundle} $out/aws-sdk-bundle.jar",
+                     'url = "https://repo1.maven.org/maven2/software/amazon/awssdk/bundle/2.29.52/bundle-2.29.52.jar";',
+                     "cp ${package.hadoop}/share/hadoop/tools/lib/hadoop-aws-*.jar $out/"):
+            self.assertIn(line, module)
         # A worker has the jars too, at the same store path, for its executors.
         self.assertIn("s3aJars", Template.render(self, "home.spark-w1"))
 
@@ -910,7 +916,7 @@ class KubernetesNode(Kubernetes):
                      '{ address = "10.42.0.0"; prefixLength = 16; via = "10.1.0.50"; }',
                      'echo "spark.kubernetes.authenticate.oauthToken $SPARK_KUBERNETES_TOKEN"',
                      'echo "spark.kubernetes.authenticate.submission.oauthToken $SPARK_KUBERNETES_TOKEN"',
-                     "settings = roleSettings // kubernetesSettings // config.nixlab.spark.settings;"):
+                     "settings = roleSettings // s3aSettings // kubernetesSettings // config.nixlab.spark.settings;"):
             self.assertIn(line, text)
         self.assertNotIn("spark.authenticate.secret $_SPARK_AUTH_SECRET", text)
         self.assertNotIn("hostNetwork", text)
@@ -988,3 +994,62 @@ class KubernetesS3(Kubernetes):
     def test_not_on_a_standalone_driver(self):
         self.cluster(driver={"s3": {"endpoint": "https://s3.example.com", "bucket": "spark"}})
         self.assertError("settings.s3 is set for the whole cluster on its first node, spark")
+
+
+class KubernetesS3Node(KubernetesNode):
+    """spark_node and the template for a Kubernetes driver with s3:
+    (docs/plans/SPARK.md, decisions 18 and 19, story 5.8)."""
+
+    def test_its_own_storage(self):
+        self.k3s()
+        self.driver(s3={"host": "home.garage", "bucket": "spark"})
+        node = self.node()
+        s3 = node["s3"]
+        self.assertEqual((s3["endpoint"], s3["bucket"], s3["region"], s3["network"]),
+                         ("http://192.168.1.15:3900", "spark", "garage", "home"))
+        conf = node["settings"]
+        self.assertEqual(conf["spark.hadoop.fs.s3a.endpoint"], "http://192.168.1.15:3900")
+        # --deploy-mode cluster uploads a local application there.
+        self.assertEqual(conf["spark.kubernetes.file.upload.path"], "s3a://spark/nixlab-uploads/batch")
+        self.assertFalse([k for k in conf if "access.key" in k or "secret.key" in k])
+
+    def test_none_without_s3(self):
+        self.k3s()
+        self.driver()
+        node = self.node()
+        self.assertEqual(node["s3"], {})
+        self.assertNotIn("spark.kubernetes.file.upload.path", node["settings"])
+        text = self.render()
+        self.assertNotIn("s3aJars", text)
+        self.assertNotIn("clientHome", text)
+        self.assertIn('exec ${package}/bin/${name} "$@"', text)
+
+    def test_template(self):
+        self.k3s()
+        self.driver(s3={"endpoint": "https://s3.example.com", "bucket": "spark"})
+        text = self.render()
+        for line in ("s3aJars = pkgs.callPackage ./spark-s3a.nix { inherit package; };",
+                     's3aClassPath = "${s3aJars}/*:/opt/spark/s3a/*";',
+                     '"spark.executor.extraClassPath" = s3aClassPath;',
+                     'settings = roleSettings // s3aSettings // kubernetesSettings // config.nixlab.spark.settings;',
+                     '"spark.kubernetes.container.image" = "nixlab/spark:${package.version}";',
+                     # spark-submit's own classpath, for the upload (decision 19):
+                     # every wrapper of the package's that sets it, in a Spark
+                     # home of the clients' own.
+                     """sed '/export SPARK_DIST_CLASSPATH=/s|$|:${s3aJars}/*|' "$f" > $out/bin/$n""",
+                     "grep -q '${s3aJars}' $out/bin/spark-class",
+                     "export SPARK_HOME=${clientHome}", 'exec ${clientHome}/bin/${name} "$@"',
+                     # Its own key, in the client configuration at boot.
+                     'echo "spark.hadoop.fs.s3a.access.key $S3_ACCESS_KEY_ID"',
+                     'echo "spark.kubernetes.authenticate.oauthToken $SPARK_KUBERNETES_TOKEN"'):
+            self.assertIn(line, text)
+
+    def test_a_standalone_cluster_keeps_its_classpath(self):
+        self.add("spark", "spark_master", 940, "10.1.0.40",
+                 settings={"s3": {"endpoint": "https://s3.example.com", "bucket": "spark"}})
+        self.add("spark-w1", "spark_worker", 941, "10.1.0.41", settings={"cluster": "spark"})
+        self.add("old", "spark_driver", 943, "10.1.0.43", settings={"cluster": "spark"})
+        text = self.render("lab.old")
+        self.assertIn('s3aClassPath = "${s3aJars}/*";', text)
+        self.assertNotIn("clientHome", text)
+        self.assertIn('echo "spark.authenticate.secret $_SPARK_AUTH_SECRET"', text)

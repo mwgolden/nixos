@@ -105,7 +105,7 @@ def k3s_node(inventory, hid):
                     (docs/plans/SPARK.md, phase 5): {namespace, image (the
                     image's name), drivers ([{name, ip, account, token
                     (its token Secret's name), version, package}], by name),
-                    images ([{version, package}]: the images this node
+                    images ([{version, package, s3}]: the images this node
                     builds, on a node that runs pods), manifests (the first server's, for
                     services.k3s.manifests: [] without drivers)}
     It raises ValueError for a host that isn't a k3s node."""
@@ -168,16 +168,20 @@ def k3s_node(inventory, hid):
         version = str((h.get("settings") or {}).get("version") or nc.SPARK_DEFAULTS["spark_master"]["version"])
         account = nc.SPARK_KUBERNETES_ACCOUNT_PREFIX + h["name"]
         spark_drivers.append({"name": h["name"], "ip": h["ip"], "account": account, "token": account + "-token",
-                              "version": version, "package": "spark_" + version.replace(".", "_")})
+                              "version": version, "package": "spark_" + version.replace(".", "_"),
+                              "s3": isinstance((h.get("settings") or {}).get("s3"), dict)})
+    # One image for each version; with Hadoop's S3A jars when a driver of
+    # that version has s3: (SPARK.md, decision 19), which would add the
+    # AWS SDK's 600 MB to it otherwise.
+    versions = sorted({d["version"] for d in spark_drivers}) if workloads else []
     spark = {
         "namespace": _nc().SPARK_KUBERNETES_NAMESPACE,
         "image": _nc().SPARK_KUBERNETES_IMAGE,
         "drivers": spark_drivers,
-        "images": sorted(({"version": d["version"], "package": d["package"]} for d in spark_drivers),
-                         key=lambda i: i["version"]) if workloads else [],
+        "images": [{"version": v, "package": "spark_" + v.replace(".", "_"),
+                    "s3": any(d["s3"] for d in spark_drivers if d["version"] == v)} for v in versions],
         "manifests": spark_manifests(spark_drivers) if is_first and spark_drivers else [],
     }
-    spark["images"] = [i for n, i in enumerate(spark["images"]) if i not in spark["images"][:n]]
 
     registry = {}
     wanted = first_settings.get("registry") or {}

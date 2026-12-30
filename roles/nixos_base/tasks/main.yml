@@ -56,12 +56,17 @@
     mode: "0644"
 
 # Nix that roles may import, from modules/: the PySpark Connect client at
-# a cluster's version (Spark's driver hosts, Jupyter's Spark kernels).
+# a cluster's version (Spark's driver hosts, Jupyter's Spark kernels), and
+# Hadoop's S3A jars for a Spark package (Spark's hosts, and the executor
+# image a k3s cluster builds for Spark drivers).
 - name: Install the shared Nix functions roles import
   ansible.builtin.copy:
-    src: "{{ role_path }}/../../modules/pyspark-client.nix"
-    dest: /etc/nixos/pyspark-client.nix
+    src: "{{ role_path }}/../../modules/{{ item }}"
+    dest: "/etc/nixos/{{ item }}"
     mode: "0644"
+  loop:
+    - pyspark-client.nix
+    - spark-s3a.nix
 
 # The host's application settings, and what changes in them
 # (docs/plans/completed/APP-SETTINGS.md).

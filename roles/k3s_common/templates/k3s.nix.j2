@@ -26,7 +26,7 @@ let
   # phase 5, decision 12), built from this node's own pin for each Spark
   # version a driver of the cluster runs, as {{ k3s.spark.image }}:<version>.
   # k3s imports it when it starts; pods use it without pulling.
-  sparkImage = package:
+  sparkImage = { package, s3 }:
     let
       # Spark's own files, copied: the package's wrappers would bring R,
       # which executors don't use, into the image. With its examples, for
@@ -77,6 +77,11 @@ let
           # Spark's home where its own images have it, as local:// paths
           # in Spark's docs expect.
           for f in ${sparkHome}/*; do ln -s "$f" opt/spark/; done
+        '' + lib.optionalString s3 ''
+          # Hadoop's S3A jars, at the store path a driver of this release
+          # has them (modules/spark-s3a.nix, SPARK.md decision 19), and at
+          # /opt/spark/s3a.
+          ln -s ${pkgs.callPackage ./spark-s3a.nix { inherit package; }} opt/spark/s3a
         '';
         fakeRootCommands = ''
           chown 185:185 opt/spark/work-dir
@@ -157,7 +162,7 @@ in
 {% if k3s.spark.images %}
     # Spark's executors' image, for each version the cluster's Spark
     # drivers run (docs/plans/SPARK.md, phase 5).
-    services.k3s.images = [ {% for i in k3s.spark.images %}(sparkImage pkgs.{{ i.package }}) {% endfor %}];
+    services.k3s.images = [ {% for i in k3s.spark.images %}(sparkImage { package = pkgs.{{ i.package }}; s3 = {{ i.s3 | lower }}; }) {% endfor %}];
 
 {% endif %}
 {% if k3s.spark.manifests %}

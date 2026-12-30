@@ -212,3 +212,6 @@ hosts:
       manager: kubernetes
       cluster: k3s-server
       connect: {auth: none}
+      # Its own S3 (SPARK.md, 5.8): the S3A jars here, in spark-submit's
+      # copy and in k3s-server's image.
+      s3: {endpoint: "https://s3.example.com", bucket: spark}

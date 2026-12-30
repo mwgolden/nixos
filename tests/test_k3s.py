@@ -578,8 +578,9 @@ class Spark(Base):
         self.assertEqual(self.errors(), [])
         spark = self.node("lab.k3s-1")
         self.assertEqual(spark["drivers"], [{"name": "batch", "ip": "10.1.0.42", "account": "nixlab-batch",
-                                             "token": "nixlab-batch-token", "version": "4.0", "package": "spark_4_0"}])
-        self.assertEqual(spark["images"], [{"version": "4.0", "package": "spark_4_0"}])
+                                             "token": "nixlab-batch-token", "version": "4.0", "package": "spark_4_0",
+                                             "s3": False}])
+        self.assertEqual(spark["images"], [{"version": "4.0", "package": "spark_4_0", "s3": False}])
         # Executors are pods: no port of the nodes' is opened for them.
         self.assertEqual([r["name"] for r in self.firewall("lab.k3s-1")], ["k3s-kubelet", "k3s-flannel", "k3s-etcd"])
 
@@ -587,7 +588,7 @@ class Spark(Base):
         self.cluster()
         self.driver()
         spark = self.node("lab.k3s-a1")
-        self.assertEqual(spark["images"], [{"version": "4.0", "package": "spark_4_0"}])
+        self.assertEqual(spark["images"], [{"version": "4.0", "package": "spark_4_0", "s3": False}])
         self.assertEqual(spark["manifests"], [], "only the first server ships the accounts")
 
     def test_a_server_without_pods_runs_none(self):
@@ -604,8 +605,21 @@ class Spark(Base):
         self.driver("old", "10.1.0.44", version="3.5")
         spark = self.node("lab.k3s-a1")
         self.assertEqual([d["name"] for d in spark["drivers"]], ["adhoc", "batch", "old"])
-        self.assertEqual(spark["images"], [{"version": "3.5", "package": "spark_3_5"},
-                                           {"version": "4.0", "package": "spark_4_0"}])
+        self.assertEqual(spark["images"], [{"version": "3.5", "package": "spark_3_5", "s3": False},
+                                           {"version": "4.0", "package": "spark_4_0", "s3": False}])
+
+    def test_s3_jars_where_a_driver_of_the_version_has_s3(self):
+        # SPARK.md decision 19: only those images carry the AWS SDK.
+        self.cluster()
+        self.driver(s3={"endpoint": "https://s3.example.com", "bucket": "spark"})
+        self.driver("adhoc", "10.1.0.43")
+        self.driver("old", "10.1.0.44", version="3.5")
+        spark = self.node("lab.k3s-a1")
+        self.assertEqual([(i["version"], i["s3"]) for i in spark["images"]], [("3.5", False), ("4.0", True)])
+        text = self.render("lab.k3s-a1")
+        self.assertIn("services.k3s.images = [ (sparkImage { package = pkgs.spark_3_5; s3 = false; }) "
+                      "(sparkImage { package = pkgs.spark_4_0; s3 = true; }) ];", text)
+        self.assertIn("ln -s ${pkgs.callPackage ./spark-s3a.nix { inherit package; }} opt/spark/s3a", text)
 
     def test_only_its_own_drivers(self):
         self.cluster()
@@ -638,7 +652,7 @@ class Spark(Base):
         self.cluster()
         self.driver()
         server = self.render("lab.k3s-1")
-        self.assertIn("services.k3s.images = [ (sparkImage pkgs.spark_4_0) ];", server)
+        self.assertIn("services.k3s.images = [ (sparkImage { package = pkgs.spark_4_0; s3 = false; }) ];", server)
         self.assertIn('name = "nixlab/spark";', server)
         # Spark's home and examples where Spark's own images have them, for
         # --deploy-mode cluster from local:// (SPARK.md decision 17).
@@ -647,7 +661,7 @@ class Spark(Base):
         self.assertIn("services.k3s.manifests.nixlab-spark.content =", server)
         self.assertIn('"kubernetes.io/service-account.name": "nixlab-batch"', server)
         agent = self.render("lab.k3s-a1")
-        self.assertIn("services.k3s.images = [ (sparkImage pkgs.spark_4_0) ];", agent)
+        self.assertIn("services.k3s.images = [ (sparkImage { package = pkgs.spark_4_0; s3 = false; }) ];", agent)
         self.assertNotIn("nixlab-spark.content", agent)
 
 

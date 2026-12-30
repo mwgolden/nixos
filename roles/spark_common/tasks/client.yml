@@ -61,9 +61,7 @@
       A small job from {{ vm.name }} on {{ spark.first_name }}'s cluster didn't come back
       with its count (rc {{ spark_client_job.rc }}):
       {{ (spark_client_job.stderr | default('')).splitlines()[-15:] | join(' / ') }}.
-      {{ spark_client_hint }}{{
-      (', and that s3a://' ~ spark.s3.bucket ~ ' at ' ~ spark.s3.endpoint ~ ' takes the S3 key in '
-       ~ spark.first_name ~ '\'s secrets') if spark.s3 else '' }}. With a
+      {{ spark_client_hint }}{{ spark_client_hint_s3 if spark.s3 else '' }}. With a
       Spark Connect server here, set spark.cores.max in the host's application settings: the
       server is an application too, and without a cap it holds every core.
     quiet: true
@@ -75,8 +73,11 @@
     spark_client_hint_kubernetes: >-
       Check the k3s cluster runs the executor pods ({{ 'k3s kubectl -n ' ~ spark.kubernetes.namespace | default('')
       ~ ' get pods,events' }} on {{ spark.kubernetes.first_name | default('') }}), that its nodes were deployed after
-      this driver was added (they build its image and open its executors' ports), and that they reach this host's
-      driver ports
+      this driver was added (they build its image), and that they reach this host's driver ports
+    # A Kubernetes driver's S3 key is its own (SPARK.md, decision 18).
+    spark_client_hint_s3: >-
+      , and that s3a://{{ spark.s3.bucket | default('') }} at {{ spark.s3.endpoint | default('') }} takes the S3 key
+      in the secrets of {{ vm.name if spark.manager | default('standalone') == 'kubernetes' else spark.first_name }}
   when: spark_client_can_run | bool
 
 # On Kubernetes: the executors, as nixlab-executors listed them beside
