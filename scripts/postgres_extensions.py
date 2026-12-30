@@ -1,5 +1,5 @@
 """Builds roles/postgres/extensions.<release>.json from what
-scripts/postgres-extensions found (docs/plans/PG-EXTENSIONS.md, 3.6):
+scripts/postgres-extensions found (docs/plans/completed/PG-EXTENSIONS.md, 3.6):
 
   eval.json    {version: {server, version, packages: {name: {out, version,
                unfree} or {available: false}}}}, from nix eval

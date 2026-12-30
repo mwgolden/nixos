@@ -1,6 +1,6 @@
 # Plan: secrets used by more than one host
 
-The [Spark](SPARK.md), [k3s](K3S.md), [RabbitMQ](RABBITMQ.md), [Kafka](KAFKA.md) and [Jupyter](JUPYTER.md) plans all have hosts that need another host's secret, or a secret per declared user. This plan settles how, once, so each of them can point here instead of solving it again.
+The [Spark](../SPARK.md), [k3s](K3S.md), [RabbitMQ](RABBITMQ.md), [Kafka](KAFKA.md) and [Jupyter](JUPYTER.md) plans all have hosts that need another host's secret, or a secret per declared user. This plan settles how, once, so each of them can point here instead of solving it again.
 
 Mostly it describes what `host_secrets` already does. Three small stories add what's missing.
 
@@ -9,20 +9,20 @@ Mostly it describes what `host_secrets` already does. Three small stories add wh
 **Connections may cross networks. Secrets are never copied across networks by the project.**
 
 - **Traffic** between networks uses what exists: transit `reach:`, upstream `reach:`, `expose:` with `from:`, DMZ hosts, and the proxy's routes. Submitting Spark jobs to a Connect server on another network, opening a Jupyter hub from home or across a transit gateway, and producing to Kafka from a DMZ host are all allowed, wherever a route and a rule open them.
-- **Secrets** stay in their own network's store, and the project only ever moves a value within one network. The validation rule that already exists says the same: "A network keeps its secrets in its own OpenBao, never another network's" ([network_config.py](../../plugins/filter/network_config.py)). When a host on network B needs a credential for something on A, that credential is put into **B's** store by hand. A person copying it is a decision someone made. A deploy copying it would quietly join the two networks' trust.
+- **Secrets** stay in their own network's store, and the project only ever moves a value within one network. The validation rule that already exists says the same: "A network keeps its secrets in its own OpenBao, never another network's" ([network_config.py](../../../plugins/filter/network_config.py)). When a host on network B needs a credential for something on A, that credential is put into **B's** store by hand. A person copying it is a decision someone made. A deploy copying it would quietly join the two networks' trust.
 - **What people type** (a Jupyter user's LDAP password, a Spark Connect token pasted into a laptop's notebook) involves no store at all.
 - **Certificates aren't secrets.** A host may trust another network's CA certificate: one root for every network with `pki.provider: openbao`, or a copy of the other network's `<proxy>-ca.crt` with the proxy's internal CA. The deploy may copy those.
 
 ## How it works today
 
-`host_secrets` ([roles/host_secrets/tasks/main.yml](../../roles/host_secrets/tasks/main.yml)) runs on the machine doing the deploy, not on the VM. It reads `<network>/<name>` from the network's OpenBao, or `secrets/<network>/<name>.env` without one. The role then writes what it needs to the VM as root-only files.
+`host_secrets` ([roles/host_secrets/tasks/main.yml](../../../roles/host_secrets/tasks/main.yml)) runs on the machine doing the deploy, not on the VM. It reads `<network>/<name>` from the network's OpenBao, or `secrets/<network>/<name>.env` without one. The role then writes what it needs to the VM as root-only files.
 
 | What | Today |
 |---|---|
-| The name read | `host_secrets_name`, the host's own name by default. Any host on the same network can be named. `gitea_runner` reads its gitea's admin login this way ([prepare.yml](../../roles/gitea_runner/tasks/prepare.yml)). |
+| The name read | `host_secrets_name`, the host's own name by default. Any host on the same network can be named. `gitea_runner` reads its gitea's admin login this way ([prepare.yml](../../../roles/gitea_runner/tasks/prepare.yml)). |
 | The deploy token | `create/read/update` on `<network>/data/*` (`openbao_deploy_token`): every host of its network, no other network. |
 | Secrets made | Only when a host reads its own name: `host_secrets_spec` comes from `roles/<type>/secrets.yaml`, and is empty for another host's name. Keys need `default:` or `generate:`. |
-| A second set | postgres keeps user passwords at `<host>-users`, filled by hand today ([users-prepare.yml](../../roles/postgres/tasks/users-prepare.yml)). |
+| A second set | postgres keeps user passwords at `<host>-users`, filled by hand today ([users-prepare.yml](../../../roles/postgres/tasks/users-prepare.yml)). |
 | VMs reading at runtime | Each VM's read token covers exactly its own paths (`<host>`, and `<host>-users` for postgres). A VM can't read another host's secrets, and none of the plans need it to. |
 
 ## The three cases
@@ -41,7 +41,7 @@ Each story is committed and pushed when done, with tests. The `openbao-ops` skil
 
 ### 1. Reading another host's secrets
 
-- Document in [secrets/README.md](../../secrets/README.md) and [roles/README.md](../../roles/README.md) that a role reads another host's secrets on its network with `host_secrets_name`, as `gitea_runner` does. The target must have been deployed first, so its secrets exist. The reader's `host_relations` edge to it gives that order, and the reader's hint says to deploy it.
+- Document in [secrets/README.md](../../../secrets/README.md) and [roles/README.md](../../../roles/README.md) that a role reads another host's secrets on its network with `host_secrets_name`, as `gitea_runner` does. The target must have been deployed first, so its secrets exist. The reader's `host_relations` edge to it gives that order, and the reader's hint says to deploy it.
 - **Rotation:** a value changed on the first node only reaches the others on their next deploy, and a cluster with two cookies or two tokens breaks. Add `host_secrets_readers` in `network_config.py`: the hosts whose relation edges say they read a host's secrets. The first node's deploy then says "redeploy these hosts too" when its secrets changed since the last deploy, as it already does for routers after `expose:` changes.
 - Tests: the readers filter, and a test of the `gitea_runner` read that guards the pattern.
 - This is the first story of whichever of the five plans needs it first: Spark 1.3, k3s 1.3, RabbitMQ 2.1 or Kafka 2.1.

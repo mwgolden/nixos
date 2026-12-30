@@ -1,5 +1,5 @@
 # What a rabbitmq host offers other hosts (docs/plans/NEW-ROLES-DEVELOPMENT.md,
-# F8; docs/plans/RABBITMQ.md, 3.4). Other roles learn about it only from
+# F8; docs/plans/completed/RABBITMQ.md, 3.4). Other roles learn about it only from
 # this file, through the service_endpoint filter.
 #
 # Any node of a cluster can be named; its logins are the cluster's, in its

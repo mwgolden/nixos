@@ -1,5 +1,5 @@
 # Creates settings.create_extensions in their databases
-# (docs/plans/PG-EXTENSIONS.md, 3.2). Runs on the VM with become: true,
+# (docs/plans/completed/PG-EXTENSIONS.md, 3.2). Runs on the VM with become: true,
 # from configure.yml after the users step, so a schema it names may
 # already be there. Never drops or upgrades an extension.
 

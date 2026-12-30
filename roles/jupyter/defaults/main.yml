@@ -1,4 +1,4 @@
-# Defaults for jupyter hosts (docs/plans/JUPYTER.md). Set any of
+# Defaults for jupyter hosts (docs/plans/completed/JUPYTER.md). Set any of
 # jupyter_settings_defaults under the host's settings: in its network file.
 
 jupyter_settings_defaults:

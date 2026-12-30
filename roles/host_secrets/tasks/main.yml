@@ -370,7 +370,7 @@
       when: host_secrets_source == 'pushed'
 
 # Keys marked hand: in the spec are never made: someone copies them from
-# another network's store (docs/plans/HOST-SECRETS-SHARING.md, story 3).
+# another network's store (docs/plans/completed/HOST-SECRETS-SHARING.md, story 3).
 # The deploy doesn't read that store itself.
 - name: Require the secrets put in by hand
   ansible.builtin.assert:

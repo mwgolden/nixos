@@ -1,6 +1,6 @@
 # Plan: PostgreSQL extensions on postgres hosts
 
-A postgres host can't declare extensions today. Installing one means editing [files/configuration.nix](../../roles/postgres/files/configuration.nix) by hand, and every database then needs its own `CREATE EXTENSION`, run by hand. This plan adds three settings. `settings.extensions` names the nixpkgs packages to install. `settings.create_extensions` names the SQL extensions to create in each database. The role works out `shared_preload_libraries` for the extensions that need it. It also adds a catalogue of the extensions each NixOS release has, used for checks and for a pick list in the web UI.
+A postgres host can't declare extensions today. Installing one means editing [files/configuration.nix](../../../roles/postgres/files/configuration.nix) by hand, and every database then needs its own `CREATE EXTENSION`, run by hand. This plan adds three settings. `settings.extensions` names the nixpkgs packages to install. `settings.create_extensions` names the SQL extensions to create in each database. The role works out `shared_preload_libraries` for the extensions that need it. It also adds a catalogue of the extensions each NixOS release has, used for checks and for a pick list in the web UI.
 
 ## Progress
 
@@ -23,11 +23,11 @@ Done (2026-12-27): every story in [section 7](#7-stories) is built, and the live
 | Area | Today | Gap |
 |---|---|---|
 | NixOS module | `services.postgresql.extensions = ps: [ … ]` builds the server with the packages named. `ps` is `package.pkgs`, built for the server's major version. Contrib (`pg_stat_statements`, `pgcrypto`, `hstore`, `pg_trgm`, …) ships with the server. | The role never sets it. |
-| [postgres.nix.j2](../../roles/postgres/templates/postgres.nix.j2) | Version, port, `pg_hba` lines, firewall. | No extensions. |
-| [Application settings](../../roles/postgres/README.md#application-settings) | Any `postgresql.conf` parameter, `shared_preload_libraries` included. They are set at `mkOverride 50`, above the role's own definitions. | A preload list typed by hand isn't kept in step with the extensions. |
-| [users-apply.yml](../../roles/postgres/tasks/users-apply.yml) | Schemas, users and grants in `users_database`. | Nothing creates extensions. |
-| Checks ([network_config.py](../../plugins/filter/network_config.py)) | Schema warnings, `check_allowed_networks`. App-settings keys are checked against catalogues for each release (`app_settings_catalogue`, `host_release`). | No check of extension names. |
-| Web UI ([forms.tsx](../../ui/web/src/forms.tsx)) | A list of strings is a chip input. | No suggestions. |
+| [postgres.nix.j2](../../../roles/postgres/templates/postgres.nix.j2) | Version, port, `pg_hba` lines, firewall. | No extensions. |
+| [Application settings](../../../roles/postgres/README.md#application-settings) | Any `postgresql.conf` parameter, `shared_preload_libraries` included. They are set at `mkOverride 50`, above the role's own definitions. | A preload list typed by hand isn't kept in step with the extensions. |
+| [users-apply.yml](../../../roles/postgres/tasks/users-apply.yml) | Schemas, users and grants in `users_database`. | Nothing creates extensions. |
+| Checks ([network_config.py](../../../plugins/filter/network_config.py)) | Schema warnings, `check_allowed_networks`. App-settings keys are checked against catalogues for each release (`app_settings_catalogue`, `host_release`). | No check of extension names. |
+| Web UI ([forms.tsx](../../../ui/web/src/forms.tsx)) | A list of strings is a chip input. | No suggestions. |
 
 ## 2. Settings
 
@@ -67,7 +67,7 @@ Extensions are never dropped or upgraded by the role (decision 3). A name taken 
 
 ### 3.3 Preloading
 
-[roles/postgres/extensions.yml](../../roles/postgres/extensions.yml), a short hand-kept map, says which library each package or contrib extension needs in `shared_preload_libraries`. Examples: `timescaledb`, `pg_cron`, `pgaudit`, `citus`, `pg_squeeze`, `pg_net`, `pg_tle`, and contrib `pg_stat_statements` and `auto_explain`. An extension counts when its package is in `extensions` or its name is in `create_extensions`.
+[roles/postgres/extensions.yml](../../../roles/postgres/extensions.yml), a short hand-kept map, says which library each package or contrib extension needs in `shared_preload_libraries`. Examples: `timescaledb`, `pg_cron`, `pgaudit`, `citus`, `pg_squeeze`, `pg_net`, `pg_tle`, and contrib `pg_stat_statements` and `auto_explain`. An extension counts when its package is in `extensions` or its name is in `create_extensions`.
 
 The template sets `shared_preload_libraries` to the union of those libraries and any the host's application settings list, in that order. The setting is written at `mkOverride 40`, above application settings, so a hand-typed value can't drop a library the extensions need. The libraries typed by hand are kept, after the role's. `citus` must come first, and the map says so (`first: true`).
 
@@ -111,7 +111,7 @@ The settings form gets the catalogue through `/api/schema` (`postgres_extensions
 
 ## 4. Docs
 
-The postgres [README](../../roles/postgres/README.md) gets an "Extensions" section: the two lists, preloading, unfree packages, never dropped, the removal guard and the catalogue script. [networks/README.md](../../networks/README.md) gets the new form hint. Each story updates the docs for what it adds.
+The postgres [README](../../../roles/postgres/README.md) gets an "Extensions" section: the two lists, preloading, unfree packages, never dropped, the removal guard and the catalogue script. [networks/README.md](../../../networks/README.md) gets the new form hint. Each story updates the docs for what it adds.
 
 ## 5. Decisions
 

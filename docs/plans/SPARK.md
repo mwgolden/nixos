@@ -67,7 +67,7 @@ Settled while building:
 |---|---|---|
 | **Cluster manager**: who hands out executors | `standalone` (phase 1); `yarn`, `kubernetes` later | `spark_master`'s `settings.manager`. Workers and drivers follow the master they name, so they can't disagree. |
 | **Where a driver runs** | the master, a `spark_driver` VM, or a machine the project doesn't manage | a `driver:` block on the master; any number of `spark_driver` hosts |
-| **How users reach a driver** | classic (`pyspark`/`spark-submit` on the host), or a Spark Connect server that thin clients use: laptops and [Jupyter](JUPYTER.md) kernels | the driver's `settings.connect` |
+| **How users reach a driver** | classic (`pyspark`/`spark-submit` on the host), or a Spark Connect server that thin clients use: laptops and [Jupyter](completed/JUPYTER.md) kernels | the driver's `settings.connect` |
 | **How drivers share the cluster** | port ranges, core caps, separate Connect servers | `settings.max_apps`, plus application settings (`spark.cores.max`, `spark.deploy.defaultCores`) |
 
 Spark Connect isn't a cluster manager. It's a long-running driver that clients reach over one gRPC port, and it uses whichever manager the cluster has. That's why it's a setting of a driver.
@@ -197,7 +197,7 @@ Left open, because people tune them: `spark.executor.memory`, `spark.executor.co
 
 2. **The cluster manager as a setting of the master, not more types.** Recommended: **`settings.manager`**. Standalone and YARN masters and workers have the same shape: a JVM daemon, a data disk, fixed ports. If phase 4 finds YARN needs very different settings, split it into `yarn_resourcemanager` / `yarn_nodemanager` then. The enum is `[standalone]` until phase 4.
 
-3. **Authentication.** Standalone with `spark.authenticate` needs one shared secret on every JVM of the cluster: master, workers, drivers and executors. Recommended: **on by default, with RPC encryption (`spark.network.crypto.enabled`)**. The master's `secrets.yaml` makes the secret on its first deploy. Workers and drivers read the master's with `host_secrets_name`, the way `gitea_runner` reads its gitea's ([HOST-SECRETS-SHARING.md](HOST-SECRETS-SHARING.md), story 1). The whole cluster is on one network, so no secret crosses one. It reaches the JVM through a root-only file: `spark.authenticate.secret.file` if the 4.0 standalone path honours it, else a `spark-defaults.conf` written by `prepare.yml` outside the Nix store. Story 1.2 checks which works. Connect clients don't need it: they talk to the Connect server, not the cluster. They may be on other networks, the DMZ or the home LAN, reaching the Connect port through `reach:` or `expose:`. A Connect token, if decision 6 adds one, is the one secret such a client needs. On the driver's network it is read from the driver. Elsewhere it's put into the client's own store by hand, never copied by a deploy.
+3. **Authentication.** Standalone with `spark.authenticate` needs one shared secret on every JVM of the cluster: master, workers, drivers and executors. Recommended: **on by default, with RPC encryption (`spark.network.crypto.enabled`)**. The master's `secrets.yaml` makes the secret on its first deploy. Workers and drivers read the master's with `host_secrets_name`, the way `gitea_runner` reads its gitea's ([HOST-SECRETS-SHARING.md](completed/HOST-SECRETS-SHARING.md), story 1). The whole cluster is on one network, so no secret crosses one. It reaches the JVM through a root-only file: `spark.authenticate.secret.file` if the 4.0 standalone path honours it, else a `spark-defaults.conf` written by `prepare.yml` outside the Nix store. Story 1.2 checks which works. Connect clients don't need it: they talk to the Connect server, not the cluster. They may be on other networks, the DMZ or the home LAN, reaching the Connect port through `reach:` or `expose:`. A Connect token, if decision 6 adds one, is the one secret such a client needs. On the driver's network it is read from the driver. Elsewhere it's put into the client's own store by hand, never copied by a deploy.
 
 4. **Same release across a cluster.** PySpark needs the same Python minor version on the driver and the workers, and the pin decides both Python and Spark. Recommended: **refuse a cluster whose hosts use different template releases**. `settings.version` lives on the master, and workers and drivers follow it. To move a cluster, move all of it.
 
@@ -205,7 +205,7 @@ Left open, because people tune them: `spark.executor.memory`, `spark.executor.co
 
 6. **Spark Connect's authentication.** Spark 4.0's Connect server has no user authentication by default. Recommended: **treat it like postgres on an `expose:`**: `from:` strongly suggested, and a warning when an outside-reachable Connect port has none. Story 2.1 checks whether 4.0.1 takes a token (`spark.connect.authenticate.token`). If it does, the token goes in the driver's `secrets.yaml` and is on by default. A proxy route for gRPC is out of scope.
 
-7. **Notebooks.** Recommended: **not part of this plan**. Notebooks are their own `jupyter` type ([JUPYTER.md](JUPYTER.md)), useful with or without Spark. Its kernels reach Spark as Spark Connect clients of a `spark_driver` with `connect:` on. A notebook is then a thin client: no driver port ranges, and nothing on the cluster connects back to it.
+7. **Notebooks.** Recommended: **not part of this plan**. Notebooks are their own `jupyter` type ([JUPYTER.md](completed/JUPYTER.md)), useful with or without Spark. Its kernels reach Spark as Spark Connect clients of a `spark_driver` with `connect:` on. A notebook is then a thin client: no driver port ranges, and nothing on the cluster connects back to it.
 
 8. **S3 settings on the master, followed by the cluster.** Every JVM reads the same data, so `settings.s3` sits on the master. Workers and drivers get the endpoint and credentials from it. Recommended: **`{host: <a host offering s3, or network.host>, bucket}` or `{endpoint, bucket, region, path_style}`**. A `host:` gives a `host_relations` edge, and its endpoint, port and TLS come from the host's `s3` contract (`service_endpoint`, [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)), never from its settings. It also gives the hint for the `reach:` an isolated network needs. Garage is what offers `s3` today; another S3 server would only need its own `offers.yml`. The key is in the master's `secrets.yaml` (`S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`), filled by hand or by the operator for now (decision 9).
 
@@ -229,7 +229,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 - **1.3 `spark_worker`.**
   - `services.spark.worker` with `workDir` and `spark.local.dir` on the data disk, `RequiresMountsFor`.
   - `cores` and `memory` as `SPARK_WORKER_CORES`/`SPARK_WORKER_MEMORY`.
-  - Its port ranges, the master's secret read with `host_secrets_name` ([HOST-SECRETS-SHARING.md](HOST-SECRETS-SHARING.md), story 1, built here if no other plan has yet), the optional shuffle service.
+  - Its port ranges, the master's secret read with `host_secrets_name` ([HOST-SECRETS-SHARING.md](completed/HOST-SECRETS-SHARING.md), story 1, built here if no other plan has yet), the optional shuffle service.
   - `verify.yml` checks the master lists the worker as `ALIVE`.
   - Health check on its UI port.
 - **1.4 `spark_driver`, classic.**
@@ -267,7 +267,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 
 ### Phase 3: S3 storage
 
-- **3.1 Settings and validation.** `settings.s3` on `spark_master` (decision 8): `host:` naming a host that offers `s3`, or `endpoint:`. Its `host_relations` edge, a `uses:` hint, the `reach:` hint when the garage is on another network, and the keys in the master's `secrets.yaml`, read by workers and drivers. The key is entered by hand (decision 9), so a garage on another network needs no secret to cross networks ([HOST-SECRETS-SHARING.md](HOST-SECRETS-SHARING.md)). Tests.
+- **3.1 Settings and validation.** `settings.s3` on `spark_master` (decision 8): `host:` naming a host that offers `s3`, or `endpoint:`. Its `host_relations` edge, a `uses:` hint, the `reach:` hint when the garage is on another network, and the keys in the master's `secrets.yaml`, read by workers and drivers. The key is entered by hand (decision 9), so a garage on another network needs no secret to cross networks ([HOST-SECRETS-SHARING.md](completed/HOST-SECRETS-SHARING.md)). Tests.
 - **3.2 The S3A connector.**
   - Put `hadoop-aws` and its AWS SDK bundle on Spark's classpath: confirm `HADOOP_OPTIONAL_TOOLS=hadoop-aws` works with the pinned Hadoop, else add the jars' paths to `spark.driver.extraClassPath`/`spark.executor.extraClassPath` in the shared template.
   - Write the endpoint, path-style access (on for Garage) and region, and pass the credentials through `spark.hadoop.fs.s3a.aws.credentials.provider` reading the environment, or a root-only file. Never `spark-defaults.conf` in the store.
@@ -282,7 +282,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 These aren't part of this plan. The settings above leave room for them.
 
 4. **`manager: yarn`.** The ResourceManager on `spark_master` and NodeManagers on `spark_worker`, using the nixpkgs Hadoop modules, with the YARN shuffle service. `spark.yarn.stagingDir` would be on S3 (phase 3) instead of HDFS, if Hadoop 3.4's S3A allows it; otherwise this needs an `hdfs` type. Queues come from a second application-settings file (`capacity-scheduler.xml`).
-5. **`manager: kubernetes`.** Needs the [k3s plan](K3S.md)'s phase 1, and its phase 4 for images; [section 5](K3S.md#5-what-the-spark-plan-gets) there describes the shape:
+5. **`manager: kubernetes`.** Needs the [k3s plan](completed/K3S.md)'s phase 1, and its phase 4 for images; [section 5](completed/K3S.md#5-what-the-spark-plan-gets) there describes the shape:
    - No master or worker VMs: a `spark_driver` with `manager: kubernetes` and `cluster:` naming a host that offers `kubernetes-api` (a k3s first server).
    - The `spark` namespace and RBAC are shipped by the k3s server.
    - Drivers run inside the cluster: `--deploy-mode cluster`, which PySpark supports on Kubernetes, or a Connect server pod. No routing from pods back to a VM is needed.
@@ -295,4 +295,4 @@ These aren't part of this plan. The settings above leave room for them.
 - Classic drivers on other networks, and unmanaged classic drivers on isolated networks: only Connect is supported for those.
 - Spark through a gRPC proxy route.
 - Creating Garage keys and buckets automatically (decision 9).
-- Notebooks, which are the [Jupyter plan](JUPYTER.md)'s.
+- Notebooks, which are the [Jupyter plan](completed/JUPYTER.md)'s.

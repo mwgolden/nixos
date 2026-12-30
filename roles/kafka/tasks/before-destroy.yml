@@ -1,5 +1,5 @@
 # Takes a Kafka broker out of its cluster before destroy-host deletes its VM
-# (docs/plans/KAFKA.md, story 2.5; docs/plans/NEW-ROLES-DEVELOPMENT.md, F5):
+# (docs/plans/completed/KAFKA.md, story 2.5; docs/plans/NEW-ROLES-DEVELOPMENT.md, F5):
 # moves every partition it has a replica of to the remaining brokers,
 # waits for that to finish, stops it and unregisters it. Controllers are
 # refused: the quorum's voters are fixed (decision 2). Runs on localhost,
@@ -31,7 +31,7 @@
           - "'controller' not in kafka.roles"
         fail_msg: >-
           {{ vm.name }} is one of its cluster's controllers, and the quorum's voters can't change
-          on a running cluster (docs/plans/KAFKA.md, decision 2; roles/kafka/README.md, "Changing
+          on a running cluster (docs/plans/completed/KAFKA.md, decision 2; roles/kafka/README.md, "Changing
           the controllers"). Run again with -e force=true to delete it anyway: the quorum then
           has one voter fewer for good.
         quiet: true

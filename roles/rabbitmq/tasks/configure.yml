@@ -48,7 +48,7 @@
   register: rabbitmq_cookie_installed
   no_log: true
 
-# Users with salted hashes, never passwords (docs/plans/RABBITMQ.md,
+# Users with salted hashes, never passwords (docs/plans/completed/RABBITMQ.md,
 # decision 4). RabbitMQ loads it at boot; the deploy imports it below.
 - name: Install the definitions
   ansible.builtin.copy:
@@ -299,7 +299,7 @@
   environment: "{{ rabbitmq_cli_env }}"
   changed_when: false
 
-# The cluster's plugins (docs/plans/RABBITMQ.md, 3.2): each one running,
+# The cluster's plugins (docs/plans/completed/RABBITMQ.md, 3.2): each one running,
 # and each of its listeners among the node's.
 - name: Check the cluster's plugins run here
   when: rabbitmq.rabbit_plugins | length > 0

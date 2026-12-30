@@ -1,5 +1,5 @@
 // Move to network…: a host's move to another network from the host panel
-// (docs/plans/MOVE-HOST.md, section 4). The dialog previews the change to
+// (docs/plans/completed/MOVE-HOST.md, section 4). The dialog previews the change to
 // the files (POST /api/networks/{src}/move/preview, ui/server/move.py): what
 // is kept, changed and dropped, the rules it offers, logins that move to
 // hand: keys, blockers, and checks as a whole. Review and save… shows every

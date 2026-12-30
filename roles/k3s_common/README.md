@@ -10,6 +10,6 @@ The template takes:
 | `k3s_token_file` | Where the role wrote the server token, root-only |
 | `k3s_agent_token_file` | Where the role wrote the agent token, root-only |
 
-It turns on `services.k3s` with a `config.yaml` built from those and the host's application settings (`nixlab.k3s.settings`), keeps containerd and the datastore on the data disk, loads the kernel modules Kubernetes needs, and trusts the pod network's interfaces (`cni0`, `flannel.1`) in the firewall. Traefik and Klipper's service load balancer are off: Traefik comes with docs/plans/K3S.md phase 3, on fixed NodePorts.
+It turns on `services.k3s` with a `config.yaml` built from those and the host's application settings (`nixlab.k3s.settings`), keeps containerd and the datastore on the data disk, loads the kernel modules Kubernetes needs, and trusts the pod network's interfaces (`cni0`, `flannel.1`) in the firewall. Traefik and Klipper's service load balancer are off: Traefik comes with docs/plans/completed/K3S.md phase 3, on fixed NodePorts.
 
 [tasks/before-destroy.yml](tasks/before-destroy.yml) is both roles' step before `destroy-host` deletes a node's VM: it drains the node and deletes it from Kubernetes, with kubectl on the cluster's first server. For a server, k3s removes its etcd member as the node is deleted. The first server itself is only destroyed with `-e force=true`, and then the cluster goes with it.

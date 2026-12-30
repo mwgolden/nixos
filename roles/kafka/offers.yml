@@ -1,5 +1,5 @@
 # What a kafka host offers other hosts (docs/plans/NEW-ROLES-DEVELOPMENT.md,
-# F8; docs/plans/KAFKA.md, 3.4). Other roles learn about it only from this
+# F8; docs/plans/completed/KAFKA.md, 3.4). Other roles learn about it only from this
 # file, through the service_endpoint filter.
 #
 # Any broker of a cluster can be named as the bootstrap server; a client

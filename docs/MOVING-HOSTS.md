@@ -34,7 +34,7 @@ Deploying `-e network=lab -e host=ws` creates VM 120, or updates it in place if 
 
 A move is defined by `vm_id`, not by name. The VM and its disks stay the same: its network card moves to the other bridge and the VM to its new address. Nothing on the network it leaves is deleted, so moving it back undoes the move.
 
-A move has two steps. **The files say where the host should be, and a run makes Proxmox match** ([plans/MOVE-HOST.md](plans/MOVE-HOST.md)).
+A move has two steps. **The files say where the host should be, and a run makes Proxmox match** ([plans/completed/MOVE-HOST.md](plans/completed/MOVE-HOST.md)).
 
 1. **Change the files.** In the web UI, open the host's panel and choose **Move to network…**: pick the network, the zone and an address (a free one is suggested), and look over what is kept, changed and dropped, then **Review and save…**. From a terminal, `scripts/move-host` makes the same change:
 
@@ -43,7 +43,7 @@ A move has two steps. **The files say where the host should be, and a run makes 
    scripts/move-host home.ws lab --ip 10.1.0.40   # write the files
    ```
 
-   Either way, the entry goes to the other file with the same `vm_id`, comments included. The entries that name the host are rewritten for where it now is: `reach:` (upstream and across a transit gateway), `uses:`, `uses_ignore:` and service references such as a jupyter kernel's `connections:`. Each change is listed with its reason. The host's application settings file and its diagram position move with it. If the move leaves one of its uses unopened, the `reach:` (or `expose:`) that opens it is offered. Logins that move between the secret store and `hand:` keys ([HOST-SECRETS-SHARING.md](plans/HOST-SECRETS-SHARING.md)) are listed, and so are relationships validation only detects, to check by hand. The result is checked with every network file before anything is written.
+   Either way, the entry goes to the other file with the same `vm_id`, comments included. The entries that name the host are rewritten for where it now is: `reach:` (upstream and across a transit gateway), `uses:`, `uses_ignore:` and service references such as a jupyter kernel's `connections:`. Each change is listed with its reason. The host's application settings file and its diagram position move with it. If the move leaves one of its uses unopened, the `reach:` (or `expose:`) that opens it is offered. Logins that move between the secret store and `hand:` keys ([HOST-SECRETS-SHARING.md](plans/completed/HOST-SECRETS-SHARING.md)) are listed, and so are relationships validation only detects, to check by hand. The result is checked with every network file before anything is written.
 2. **Move the VM.** In the UI, **Move now** (where deploys use releases, it makes and selects one first). From a terminal, after committing the files:
 
    ```bash

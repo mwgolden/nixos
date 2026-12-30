@@ -1,6 +1,6 @@
 # Waits until this node may restart: every node that has joined the cluster
 # is running, and no quorum queue or stream would lose its quorum without
-# this one (docs/plans/RABBITMQ.md, decision 5; NEW-ROLES-DEVELOPMENT.md,
+# this one (docs/plans/completed/RABBITMQ.md, decision 5; NEW-ROLES-DEVELOPMENT.md,
 # F4). Runs on the VM, from nixos_base's switch.yml, before every switch;
 # -e force=true skips it. Nothing to wait for on a node of its own, or when
 # RabbitMQ isn't running yet.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Moves a host to another network in the network files, the same change
-# the web UI's Move to network... makes (docs/plans/MOVE-HOST.md, 3.1):
+# the web UI's Move to network... makes (docs/plans/completed/MOVE-HOST.md, 3.1):
 # its entry from one file to the other with the same vm_id, the entries
 # that name it rewritten, its application settings file moved and its
 # diagram position dropped, everything checked as a whole first. It only

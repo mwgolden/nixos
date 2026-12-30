@@ -1,4 +1,4 @@
-"""What a k3s node needs, from the network files (docs/plans/K3S.md).
+"""What a k3s node needs, from the network files (docs/plans/completed/K3S.md).
 
 Used by roles/k3s_server and roles/k3s_agent, which render the same
 roles/k3s_common/templates/k3s.nix.j2 from it, and by their tests.
@@ -44,7 +44,7 @@ def k3s_node(inventory, hid):
       etcd          whether the cluster's datastore is etcd: with more than
                     one server, or the first server's cluster_init. k3s
                     moves a first server from SQLite to etcd when it's
-                    turned on (docs/plans/K3S.md, decision 2)
+                    turned on (docs/plans/completed/K3S.md, decision 2)
       servers       the names of the cluster's servers, first server first
       ingress       {enabled, http_node_port, https_node_port}: Traefik on
                     fixed NodePorts, the first server's setting

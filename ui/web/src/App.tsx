@@ -468,7 +468,7 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
         )}
         {(d?.moved_out ?? []).length > 0 && (
           <div className="notice warn">
-            Move pending (docs/plans/MOVE-HOST.md):{" "}
+            Move pending (docs/plans/completed/MOVE-HOST.md):{" "}
             {d!.moved_out!.map((m, i) => (
               <span key={m.id}>{i > 0 && ", "}<code>{m.name}</code> (VM {m.vm_id}) is on{" "}
                 <a href={`#/networks/${m.to}/host/${encodeURIComponent(m.name)}`}>{m.to}</a> in the files</span>

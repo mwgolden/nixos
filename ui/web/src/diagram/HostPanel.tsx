@@ -71,7 +71,7 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
   const [moving, setMoving] = useState(false);
   // A move is pending when the saved file asks for another template than the VM runs.
   const movePending = !!(host?.deployed && host.runs && host.template && host.runs !== host.template);
-  // Moving the host to another network (docs/plans/MOVE-HOST.md, section 4),
+  // Moving the host to another network (docs/plans/completed/MOVE-HOST.md, section 4),
   // and a move saved but not run yet: its VM is still tagged for another network.
   const [moveDialog, setMoveDialog] = useState(false);
   const [movedTo, setMovedTo] = useState<string | null>(null);

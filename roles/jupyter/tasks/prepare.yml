@@ -19,7 +19,7 @@
     host_secrets_name: "{{ vm.name }}"
     host_secrets_missing_hint: "Copy roles/jupyter/env.example there, or leave it out and the deploy makes the login."
     # The login, and the credentials for connections to other networks,
-    # which are put in by hand (docs/plans/HOST-SECRETS-SHARING.md, story 3).
+    # which are put in by hand (docs/plans/completed/HOST-SECRETS-SHARING.md, story 3).
     host_secrets_spec: "{{ jupyter_secrets_spec }}"
 
 - name: Note the local login
@@ -44,7 +44,7 @@
   no_log: true
 
 # local_users' passwords: one each at <host>-users, made the first time a
-# user is declared and kept (docs/plans/HOST-SECRETS-SHARING.md, story 2).
+# user is declared and kept (docs/plans/completed/HOST-SECRETS-SHARING.md, story 2).
 - name: Read the other local users' passwords
   ansible.builtin.include_role:
     name: host_secrets

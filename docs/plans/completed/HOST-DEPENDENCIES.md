@@ -8,7 +8,7 @@ This plan adds three things:
 - **one relationship graph** combining declared, named and implied relationships, for everything else to read;
 - **detection**, which looks for likely relationships nothing declares and warns about each one. Each warning can be ignored for a host, from the UI or the file.
 
-[MOVE-HOST.md](../MOVE-HOST.md) depends on it. A move uses the graph to find what refers to the host and what needs redeploying afterwards.
+[MOVE-HOST.md](MOVE-HOST.md) depends on it. A move uses the graph to find what refers to the host and what needs redeploying afterwards.
 
 ## Progress
 
@@ -82,7 +82,7 @@ What reads it:
 - **Diagrams:** `uses` edges, drawn as a new `uses` kind and dashed, with the port and `why` ([network_diagram.py](../../../plugins/filter/network_diagram.py)). Named edges keep their own kinds.
 - **Destroy:** `destroy-host` and the UI's dialog list the hosts that use the one being destroyed. They warn and don't refuse.
 - **Deploy order:** `network_config_deploy_order` orders hosts by the graph within a network. The router comes first and OpenBao second, as now, then a host's dependencies before the host. Ties keep file order, and a cycle falls back to file order. Built without a warning for cycles: two hosts that use each other are ordinary (a service and its monitoring), and a warning would nag about them. The hard-coded "runners last" becomes the `runner` edge.
-- **Moving and changing an address:** [MOVE-HOST.md](../MOVE-HOST.md) 3.1 and its follow-ups. A host whose `ip` changes in the editor lists who uses it.
+- **Moving and changing an address:** [MOVE-HOST.md](MOVE-HOST.md) 3.1 and its follow-ups. A host whose `ip` changes in the editor lists who uses it.
 - **Postgres:** a `uses:` from another network to a postgres host adds that network to its default client networks, as `reach:` does now (decision 4).
 
 ## 3. Detection

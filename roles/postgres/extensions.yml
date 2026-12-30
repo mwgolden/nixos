@@ -1,5 +1,5 @@
 # Libraries that extensions need in shared_preload_libraries
-# (docs/plans/PG-EXTENSIONS.md, 3.3). Read by plugins/filter/postgres.py,
+# (docs/plans/completed/PG-EXTENSIONS.md, 3.3). Read by plugins/filter/postgres.py,
 # which adds them for the packages in settings.extensions and the contrib
 # names in settings.create_extensions. Only the extensions that refuse to
 # work without preloading are listed; optional preloads (pg_hint_plan,

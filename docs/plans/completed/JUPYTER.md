@@ -2,13 +2,11 @@
 
 A new host type, `jupyter`, runs [JupyterHub](https://jupyterhub.readthedocs.io/) with JupyterLab: notebooks for several users, each with their own server and home directory. Its kernels are declared in the network file and built from the pin, so every user gets the same packages and nothing drifts on the VM.
 
-The hub is useful on its own, for Python against the network's postgres, garage, nats, [RabbitMQ](RABBITMQ.md) or [Kafka](KAFKA.md). It is also the [Spark plan](SPARK.md)'s notebook: a kernel with `spark:` is a Spark Connect client of a `spark_driver` with `connect:` on. A notebook is therefore never a Spark driver itself (Spark plan, decision 7).
+The hub is useful on its own, for Python against the network's postgres, garage, nats, [RabbitMQ](RABBITMQ.md) or [Kafka](KAFKA.md). It is also the [Spark plan](../SPARK.md)'s notebook: a kernel with `spark:` is a Spark Connect client of a `spark_driver` with `connect:` on. A notebook is therefore never a Spark driver itself (Spark plan, decision 7).
 
 ## Progress
 
-Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress). Each story is committed and pushed on its own.
-
-Done so far: phases 1 to 3, the Spark kernel (2.2) included.
+Done (2026-12-25): phases 1 to 3 are built and were checked live, the Spark kernel (2.2) included, in [NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#progress)'s M3, M4 and M7. Each story was committed and pushed on its own.
 
 2.3's Spark checks, live on the test network (2026-12-25): test-router, test-vault (the network's PKI and secrets), test-proxy, the Spark master test-spark, the worker test-spark-w1, the Connect driver test-connect (the default `auth: token`, behind TLS) and test-jupyter with a `spark` kernel (`spark: {connect: test-connect}`). Checked:
   - Every host deployed; the hub's deploy ran a count in the `spark` kernel (1000, Spark 4.0.1).
@@ -39,7 +37,7 @@ Not checked here: 2.3's LDAP checks were done in 3.4.
   - From the workstation, through the router's 443 and the proxy, over HTTPS with the proxy's CA: `/hub/health` answered; a wrong password got 403; the local user logged in and spawned a server; JupyterLab loaded; a kernel of each kind started; a terminal opened; the server stopped through the hub's API. Kernels' execution wasn't checked over WebSockets from here; the deploy runs each kernel's Python on the VM.
   - `seaborn` added to `plots` was importable in that kernel after a redeploy. A package that isn't in python3Packages stopped the deploy with "kernel plots lists no-such-package, which isn't in python3Packages", and the VM's system didn't change.
   - Application settings (`Spawner.http_timeout`, `JupyterHub.shutdown_on_logout`) applied; `JupyterHub.log_level: NOPE` failed the health check and was rolled back, the hub healthy again.
-  - From test2-web, across the gateway: `test-proxy.test.home.arpa` resolved and the hub answered by the proxy's address, but `notebooks.test.home.arpa` didn't resolve. So F7 is needed ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md)).
+  - From test2-web, across the gateway: `test-proxy.test.home.arpa` resolved and the hub answered by the proxy's address, but `notebooks.test.home.arpa` didn't resolve. So F7 is needed ([NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md)).
   - The networks were destroyed, bridges included, and their files and secrets deleted.
 
   Fixed while doing it:
@@ -49,9 +47,9 @@ Not checked here: 2.3's LDAP checks were done in 3.4.
   - The deploy's kernel check reads `JUPYTER_PATH` from the hub's configuration (the spawner passes it in an environment file, not the unit's `Environment`), and a failed server check reports the server's journal.
   - Not this plan's, seen on test-web's first deploy: the webserver's `logrotate-checkconf` can fail its first switch (`stat of /var/log/nginx/*.log failed: Permission denied`) while nginx is creating its log folder. It passes on the next run. The schema takes only what phase 1 builds (`port`, `admins`, kernels' `name`, `display_name` and `packages`); `auth`, `ldap`, `limits` and kernels' `spark` and `connections` come with their stories. Whether `admins` names users that exist is checked by the deploy, which knows the local user's name.
 
-- [ ] Phase 1: one hub, a local user, declared kernels
-- [ ] Phase 2: LDAP login and Spark
-- [ ] Phase 3: connections to other hosts, limits, more local users
+- [x] Phase 1: one hub, a local user, declared kernels
+- [x] Phase 2: LDAP login and Spark
+- [x] Phase 3: connections to other hosts, limits, more local users
 
 ## 1. Target
 
@@ -118,7 +116,7 @@ hosts:
 `check_jupyter` refuses:
 
 - a kernel name used twice, a name that isn't a valid kernel directory name (letters, digits, `-`, `_`), or a kernel with no `packages` list;
-- `spark.connect` naming a host that doesn't offer `spark-connect`, or one whose cluster is on a different template release (Spark plan, decision 10). Validation checks the service, never the target's type ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles));
+- `spark.connect` naming a host that doesn't offer `spark-connect`, or one whose cluster is on a different template release (Spark plan, decision 10). Validation checks the service, never the target's type ([NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles));
 - `auth: ldap` without `ldap.host`, or naming a host that doesn't offer `ldap`;
 - a `connections:` entry naming a host that offers no service the `nixlab` module has a helper for (phase 3: `postgresql`, `nats`, `s3`; `amqp` and `kafka` come with the RabbitMQ and Kafka plans' contracts, R3.4 and Q3.4), or a host offering several without `service:`;
 - an `expose:` of `port`. It's plain HTTP carrying passwords, so the way in from outside is an external `proxy:` route (decision 6);
@@ -197,7 +195,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 
 ### Phase 2: LDAP login and Spark
 
-- **2.1 LDAP login.** `auth: ldap` and `ldap: {host, group}`: LDAPAuthenticator with `bind_dn_template` and the group check through the search account (decision 4), and an edge to the host with the port from its `ldap` contract (`base_dn` comes from there too, [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)). `verify.yml` logs in as a test LDAP user the README says to create, starts their server as a dynamic user, and checks the home is on the data disk. Users outside the group are refused, and the local user still works.
+- **2.1 LDAP login.** `auth: ldap` and `ldap: {host, group}`: LDAPAuthenticator with `bind_dn_template` and the group check through the search account (decision 4), and an edge to the host with the port from its `ldap` contract (`base_dn` comes from there too, [NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)). `verify.yml` logs in as a test LDAP user the README says to create, starts their server as a dynamic user, and checks the home is on the data disk. Users outside the group are refused, and the local user still works.
 - **2.2 A Spark Connect kernel.**
   - `spark: {connect: <driver>}`: the kernel gets PySpark at the cluster's version (Spark plan, story 2.3) and `SPARK_REMOTE=sc://<driver's name>:<port>` in its environment. So `SparkSession.builder.getOrCreate()` connects without arguments.
   - A Connect token, if the Spark plan's decision 6 adds one, comes through `LoadCredential` (decision 5).
@@ -212,7 +210,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 ### Phase 3: connections to other hosts, limits, more local users
 
 - **3.1 Connections.**
-  - `connections: [<host> or {host, service, user}, …]` on a kernel. For each one, `service_endpoint` ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)) gives the address, port, TLS and CA, and the login. The kernel gets them as environment variables, with the credentials through `LoadCredential` (decision 5). The role never reads the target's settings or key names.
+  - `connections: [<host> or {host, service, user}, …]` on a kernel. For each one, `service_endpoint` ([NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)) gives the address, port, TLS and CA, and the login. The kernel gets them as environment variables, with the credentials through `LoadCredential` (decision 5). The role never reads the target's settings or key names.
   - A `nixlab` Python module in the kernel turns them into clients' arguments: one helper per **service**, not per type. `nixlab.postgresql()` gives a SQLAlchemy URL, `nixlab.nats()` a URL and login, and `nixlab.s3()` `boto3` arguments for any S3 host. `nixlab.amqp()` and `nixlab.kafka()` come with R3.4 and Q3.4.
   - Each needs the target role's application login: read from the target on the hub's network, or a `hand:` key in the hub's secrets for a target on another network, with the stop message naming where the value is ([HOST-SECRETS-SHARING.md](HOST-SECRETS-SHARING.md), stories 1 and 3).
   - The edges and `reach:` hints, and tests for each kind.

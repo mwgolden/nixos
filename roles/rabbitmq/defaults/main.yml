@@ -1,4 +1,4 @@
-# Defaults for rabbitmq hosts (docs/plans/RABBITMQ.md). The schema,
+# Defaults for rabbitmq hosts (docs/plans/completed/RABBITMQ.md). The schema,
 # networks/schema/rabbitmq.json, describes each setting.
 
 rabbitmq_settings_defaults:

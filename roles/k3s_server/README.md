@@ -2,7 +2,7 @@
 
 A NixOS VM running a [k3s](https://k3s.io/) Kubernetes server: the cluster's control plane, and its pods too unless `workloads` is false. A cluster is named by its first server. Agents ([k3s_agent](../k3s_agent/README.md)) attach to it with `settings.cluster`, and more servers join it with `settings.join`.
 
-**Being built** ([docs/plans/K3S.md](../../docs/plans/K3S.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). The Nix it shares with agents is in [k3s_common](../k3s_common/README.md).
+**Being built** ([docs/plans/completed/K3S.md](../../docs/plans/completed/K3S.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). The Nix it shares with agents is in [k3s_common](../k3s_common/README.md).
 
 ```yaml
 hosts:

@@ -2,7 +2,7 @@
 
 A NixOS VM running [JupyterHub](https://jupyterhub.readthedocs.io/) with JupyterLab: notebooks for several users, each with their own server and home directory, and kernels declared in the network file and built from the pin.
 
-**Being built** ([docs/plans/JUPYTER.md](../../docs/plans/JUPYTER.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). Everything below deploys and was checked live.
+**Being built** ([docs/plans/completed/JUPYTER.md](../../docs/plans/completed/JUPYTER.md), [docs/plans/NEW-ROLES-DEVELOPMENT.md](../../docs/plans/NEW-ROLES-DEVELOPMENT.md)). Everything below deploys and was checked live.
 
 ```yaml
 hosts:

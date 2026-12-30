@@ -132,7 +132,7 @@ class SaveRequest(BaseModel):
 
 
 class MoveRequest(BaseModel):
-    """A host's move to another network (docs/plans/MOVE-HOST.md, section 4)."""
+    """A host's move to another network (docs/plans/completed/MOVE-HOST.md, section 4)."""
     host: str
     network: str
     ip: str | None = None
@@ -683,7 +683,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 result["push_error"] = repo.push()
         return result
 
-    # Moving a host to another network (docs/plans/MOVE-HOST.md, section 4):
+    # Moving a host to another network (docs/plans/completed/MOVE-HOST.md, section 4):
     # both files, the host's application settings and its diagram position
     # in one commit. The run (move-host) is started on its own, afterwards.
 

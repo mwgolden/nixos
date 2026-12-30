@@ -277,7 +277,7 @@ export interface HostState {
   release?: string | null;
   runs?: string | null; // what its VM's tpl- tag says it runs; null if not deployed, adopted or known
   runs_release?: string | null;
-  // Move pending (docs/plans/MOVE-HOST.md, 3.4): its entry is on this network,
+  // Move pending (docs/plans/completed/MOVE-HOST.md, 3.4): its entry is on this network,
   // its VM still tagged for this one. null when it isn't, or Proxmox isn't read.
   move_from?: string | null;
 }

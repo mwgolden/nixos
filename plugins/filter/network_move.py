@@ -1,5 +1,5 @@
 """Moving a host to another network: the change to the network files
-(docs/plans/MOVE-HOST.md, 3.1 and section 5).
+(docs/plans/completed/MOVE-HOST.md, 3.1 and section 5).
 
 move_plan works on the network files as data ({network name: parsed
 YAML}), files that validation has passed. It changes nothing. It returns
@@ -253,13 +253,13 @@ def _refusals(m):
     if cluster and len(cluster["nodes"]) > 1:
         others = ", ".join(n for n in cluster["nodes"] if n != m.hid)
         out.append(f"{m.hid} is a node of the cluster of {cluster['first']} (with {others}): a cluster never spans "
-                   "networks, and moving a whole cluster isn't offered (docs/plans/MOVE-HOST.md, decision 4).")
+                   "networks, and moving a whole cluster isn't offered (docs/plans/completed/MOVE-HOST.md, decision 4).")
     if h["type"] == "gitea":
         runners = sorted(r for r, o in m.hosts.items()
                          if o["type"] == "gitea_runner" and m.nc._runner_gitea(o, m.inventory) == m.hid)
         if runners:
             out.append(f"{m.hid} has runners registered with it ({', '.join(runners)}): move or remove them first "
-                       "(docs/plans/MOVE-HOST.md, decision 4).")
+                       "(docs/plans/completed/MOVE-HOST.md, decision 4).")
     if m.zone not in ("lan", "dmz"):
         out.append(f"zone must be lan or dmz, not {m.zone}.")
     elif m.zone == "dmz" and m.dst_net is not None and not m.dst_net.get("dmz"):
@@ -637,7 +637,7 @@ def _crosses(endpoint):
 
 def _logins(plan, inv):
     """Service uses into or out of the host whose login moves between the
-    store and hand: keys (docs/plans/HOST-SECRETS-SHARING.md, story 3)."""
+    store and hand: keys (docs/plans/completed/HOST-SECRETS-SHARING.md, story 3)."""
     m = plan.m
     new = m.nc.host_id(m.dst, m.name)
     before_id = {new: m.hid}
@@ -775,7 +775,7 @@ def move_host_state(vms, vm_id, name, source, network):
 
 
 # Types with a second set of secrets at <host>-users, made from their
-# declared entries (docs/plans/HOST-SECRETS-SHARING.md, story 2). A
+# declared entries (docs/plans/completed/HOST-SECRETS-SHARING.md, story 2). A
 # RabbitMQ or Kafka node's is its first node's, and a move takes only a
 # lone first node, so it is the host's own.
 USERS_TYPES = ("postgres", "jupyter", "rabbitmq", "kafka")

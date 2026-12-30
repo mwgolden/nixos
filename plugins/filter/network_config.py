@@ -165,7 +165,7 @@ TTL_RE = re.compile(r"^[1-9][0-9]*[smh]$")
 SCHEMA_DIR = pathlib.Path(__file__).resolve().parents[2] / "networks" / "schema"
 # Settings the checks below already validate, as errors; the schema only
 # says they exist.
-# A package in postgresql_<version>.pkgs (docs/plans/PG-EXTENSIONS.md).
+# A package in postgresql_<version>.pkgs (docs/plans/completed/PG-EXTENSIONS.md).
 PG_PACKAGE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
 # A SQL extension name (uuid-ossp has a hyphen), a database and a schema.
 PG_EXTENSION_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
@@ -388,7 +388,7 @@ PG_CATALOGUE_RE = re.compile(r"^extensions\.([0-9]{2}\.(?:05|11))\.json$")
 def pg_extensions_catalogue(release=None):
     """(catalogue, release it is for, exact) of PostgreSQL extension
     packages, from roles/postgres/extensions.<release>.json
-    (docs/plans/PG-EXTENSIONS.md, 3.6): the host's release's, else the
+    (docs/plans/completed/PG-EXTENSIONS.md, 3.6): the host's release's, else the
     newest, which exact=False says. (None, None, True) when there's none."""
     if not _PG_CATALOGUES:
         found = {}
@@ -408,7 +408,7 @@ def pg_extensions_catalogue(release=None):
 
 def pg_extensions_suggestions():
     """The catalogues, cut down for the web UI's name suggestions
-    (docs/plans/PG-EXTENSIONS.md, 3.7): {release: {version: {packages:
+    (docs/plans/completed/PG-EXTENSIONS.md, 3.7): {release: {version: {packages:
     [available names], contrib: [...], sql: {package: [SQL names]}}}}."""
     pg_extensions_catalogue()
     out = {}
@@ -2178,7 +2178,7 @@ class _Checker:
         return target
 
     def check_k3s(self, net, hosts):
-        """k3s clusters (docs/plans/K3S.md): pod and service ranges that
+        """k3s clusters (docs/plans/completed/K3S.md): pod and service ranges that
         clash with nothing the project routes, a server or agent to run
         pods, and enough memory. Runs once every network's subnets are
         known (self.cidrs)."""
@@ -2224,7 +2224,7 @@ class _Checker:
                     self.error(where, f"settings.node_ports: {port} is listed twice, or is the ingress's.")
                 seen.add(port)
             # Pods reach out as the node they run on, which can be any node
-            # (docs/plans/K3S.md, decision 8): a reach: on one node only
+            # (docs/plans/completed/K3S.md, decision 8): a reach: on one node only
             # works for the pods that happen to be there.
             def reaches(h):
                 return {(str(e.get("host")), _int(e.get("port")), e.get("proto", "tcp"))
@@ -2331,7 +2331,7 @@ class _Checker:
                                  f"{name}'s application settings, or spark.cores.max in each driver's ({names}).")
 
     def check_rabbitmq(self, net, hosts):
-        """rabbitmq hosts (docs/plans/RABBITMQ.md, 1.1): an AMQP listener,
+        """rabbitmq hosts (docs/plans/completed/RABBITMQ.md, 1.1): an AMQP listener,
         ports that differ, and warnings for plain AMQP or the management UI
         reachable from outside the network."""
         own = self.hosts_by_network.get(net["name"], [])
@@ -2392,7 +2392,7 @@ class _Checker:
                                              "another network: its passwords cross in clear. Have it use tls_port.")
 
     def check_rabbitmq_plugins(self, where, host, plugins):
-        """plugins: (docs/plans/RABBITMQ.md, 3.2): names from the allowed
+        """plugins: (docs/plans/completed/RABBITMQ.md, 3.2): names from the allowed
         list, once each; check_cluster keeps them to the first node. A
         plugin's own block, set for a plugin the cluster doesn't run, does
         nothing."""
@@ -2430,7 +2430,7 @@ class _Checker:
                 self.error(where, f"settings.{name} turns off both its listeners; take {name} out of plugins instead.")
 
     def check_rabbitmq_ldap(self, where, settings):
-        """auth: and ldap: (docs/plans/RABBITMQ.md, 3.3). check_services
+        """auth: and ldap: (docs/plans/completed/RABBITMQ.md, 3.3). check_services
         checks ldap.host offers ldap; check_cluster keeps both to the first
         node."""
         auth = settings.get("auth", "internal")
@@ -2466,7 +2466,7 @@ class _Checker:
             self.error(where, f"settings.ldap.vhost {vhost!r} isn't / or one of settings.vhosts.")
 
     def check_rabbitmq_users(self, where, settings):
-        """vhosts: and users: (docs/plans/RABBITMQ.md, 3.1). Only the first
+        """vhosts: and users: (docs/plans/completed/RABBITMQ.md, 3.1). Only the first
         node sets them; check_cluster refuses them on the others."""
         vhosts = settings.get("vhosts", [])
         if not isinstance(vhosts, list):
@@ -2531,7 +2531,7 @@ class _Checker:
                                  "which the next deploy then puts back. The role's admin login is there already.")
 
     def check_kafka(self, net, hosts):
-        """kafka hosts (docs/plans/KAFKA.md, 1.1): roles, node_id, heap,
+        """kafka hosts (docs/plans/completed/KAFKA.md, 1.1): roles, node_id, heap,
         ports that differ, and forwards of only the EXTERNAL listener, which
         is the one that advertises the router's address."""
         own = self.hosts_by_network.get(net["name"], [])
@@ -2637,7 +2637,7 @@ class _Checker:
                                f"its Kafka cluster has no {role}: give one of its nodes roles with {role}.")
 
     def check_kafka_topics(self, where, settings, brokers):
-        """A first node's topics (docs/plans/KAFKA.md, 3.2): names, counts,
+        """A first node's topics (docs/plans/completed/KAFKA.md, 3.2): names, counts,
         replicas no more than the cluster's brokers, config keys."""
         topics = settings.get("topics")
         if topics is None:
@@ -2683,7 +2683,7 @@ class _Checker:
                                       "value written ${provider:...}; write the value.")
 
     def check_kafka_users(self, where, settings, brokers=0):
-        """A first node's users and ACLs (docs/plans/KAFKA.md, 3.1)."""
+        """A first node's users and ACLs (docs/plans/completed/KAFKA.md, 3.1)."""
         users = settings.get("users")
         if users is not None and not isinstance(users, list):
             self.error(where, "settings.users must be a list of user names.")
@@ -2831,7 +2831,7 @@ class _Checker:
                              f"each, and its deploy asks the master's UI for workers. Add to its reach: {listed}.")
 
     def check_jupyter(self, net, hosts):
-        """jupyter hosts (docs/plans/JUPYTER.md): kernels with unique names
+        """jupyter hosts (docs/plans/completed/JUPYTER.md): kernels with unique names
         and package lists, and the hub reached only through the proxy."""
         for host in hosts:
             if host.get("type") != "jupyter":
@@ -2874,7 +2874,7 @@ class _Checker:
                         self.error(where, f"{label}.packages: {package!r} isn't a python3Packages name.")
                 if "pyspark" in packages:
                     self.warn(where, f"{label}.packages has pyspark: the pin's is newer than its Spark, so a kernel "
-                                     "gets Spark's own through spark: (docs/plans/JUPYTER.md, phase 2).")
+                                     "gets Spark's own through spark: (docs/plans/completed/JUPYTER.md, phase 2).")
             ldap = settings.get("ldap") if isinstance(settings.get("ldap"), dict) else {}
             if settings.get("auth") == "ldap" and not ldap.get("host"):
                 self.error(where, "auth is ldap, so settings.ldap.host must name a host that offers ldap.")
@@ -3292,7 +3292,7 @@ class _Checker:
                                   "nor a subnet like 10.1.0.0/24 (host bits zero).")
 
     def check_postgres_extensions(self, where, settings):
-        """settings.extensions (docs/plans/PG-EXTENSIONS.md, 3.1): nixpkgs
+        """settings.extensions (docs/plans/completed/PG-EXTENSIONS.md, 3.1): nixpkgs
         package names, once each. postgres.nix quotes them, but a name that
         isn't one would only fail the Nix build."""
         given = settings.get("extensions")
@@ -3311,7 +3311,7 @@ class _Checker:
             seen.add(name)
 
     def check_postgres_create_extensions(self, where, settings):
-        """settings.create_extensions (docs/plans/PG-EXTENSIONS.md, 3.2):
+        """settings.create_extensions (docs/plans/completed/PG-EXTENSIONS.md, 3.2):
         {database, extensions, schema} entries; database defaults to
         users_database. The deploy checks the database exists and the
         names are available."""
@@ -3354,7 +3354,7 @@ class _Checker:
 
     def check_postgres_catalogue(self, where, network, host, settings):
         """settings.extensions and create_extensions against the catalogue
-        of the host's release and major version (docs/plans/PG-EXTENSIONS.md,
+        of the host's release and major version (docs/plans/completed/PG-EXTENSIONS.md,
         3.6). Warnings: the catalogue may lag the pin, and the Nix build
         and the deploy's own check stop a real mistake."""
         release = self.host_release(network, host)
@@ -5044,7 +5044,7 @@ def _use_opening(src, dst, use):
 # A type adds itself here with its role; nothing else names cluster types.
 CLUSTER_RULES = {}
 
-# jupyter (docs/plans/JUPYTER.md): with auth: ldap, it logs users in
+# jupyter (docs/plans/completed/JUPYTER.md): with auth: ldap, it logs users in
 # against a host that offers ldap.
 def _jupyter_uses(host):
     settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
@@ -5079,7 +5079,7 @@ JUPYTER_RESERVED_KERNELS = ("python", "python3")
 JUPYTER_KERNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 JUPYTER_PACKAGE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")
 
-# k3s (docs/plans/K3S.md): agents attach to the first server; more servers
+# k3s (docs/plans/completed/K3S.md): agents attach to the first server; more servers
 # join it (phase 2), and every server votes in etcd.
 K3S_DEFAULTS = {"cluster_cidr": "10.42.0.0/16", "service_cidr": "10.43.0.0/16", "api_port": 6443}
 CLUSTER_RULES["k3s_server"] = {
@@ -5093,14 +5093,14 @@ CLUSTER_RULES["k3s_server"] = {
     "rolling": "peers",
 }
 
-# RabbitMQ (docs/plans/RABBITMQ.md). Plain AMQP on port, AMQPS on tls_port
+# RabbitMQ (docs/plans/completed/RABBITMQ.md). Plain AMQP on port, AMQPS on tls_port
 # where the network has an OpenBao PKI; 0 turns either off. Erlang's port
 # mapper and distribution are fixed, and only for a cluster's own nodes.
 RABBITMQ_DEFAULTS = {"port": 5672, "tls_port": 5671, "management": {"enabled": True, "port": 15672},
                      "prometheus": {"enabled": True, "port": 15692}}
 RABBITMQ_EPMD_PORT = 4369
 RABBITMQ_DIST_PORT = 25672
-# Declared users and vhosts (docs/plans/RABBITMQ.md, 3.1), on the first
+# Declared users and vhosts (docs/plans/completed/RABBITMQ.md, 3.1), on the first
 # node. Names as the deploy's own users are; / always exists. A user's
 # password is RABBITMQ_USER_<NAME>_PASSWORD at <first node>-users.
 RABBITMQ_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -5157,7 +5157,7 @@ CLUSTER_RULES["rabbitmq"] = {
 }
 
 
-# Plugins a cluster may turn on (docs/plans/RABBITMQ.md, 3.2), on its first
+# Plugins a cluster may turn on (docs/plans/completed/RABBITMQ.md, 3.2), on its first
 # node: each one's RabbitMQ plugin, its listeners' defaults (plain, and TLS
 # where the network has an OpenBao PKI; 0 turns either off), and the
 # management UI's own plugin for it.
@@ -5215,7 +5215,7 @@ def rabbitmq_ports(host, pki_provider, plugins=()):
     return ports + [("epmd", RABBITMQ_EPMD_PORT), ("distribution", RABBITMQ_DIST_PORT)]
 
 
-# Kafka (docs/plans/KAFKA.md), in KRaft mode: each node a broker, a
+# Kafka (docs/plans/completed/KAFKA.md), in KRaft mode: each node a broker, a
 # controller or both. CLIENT on port (SASL_SSL with an OpenBao PKI, else
 # SASL_PLAINTEXT), EXTERNAL on external_port only with an expose: of it
 # (advertising the router's address), INTERNAL between brokers and
@@ -5244,7 +5244,7 @@ CLUSTER_RULES["kafka"] = {
 }
 
 
-# Declared users and ACLs (docs/plans/KAFKA.md, 3.1), on the first node.
+# Declared users and ACLs (docs/plans/completed/KAFKA.md, 3.1), on the first node.
 # A user's password is KAFKA_USER_<NAME>_PASSWORD at <first node>-users.
 # Each resource's operations, as Kafka allows them (snake case here; the
 # role gives kafka-acls their CamelCase).
@@ -5327,7 +5327,7 @@ def kafka_prometheus(host):
 
 
 def kafka_cluster_id(network, first):
-    """A Kafka cluster's ID (docs/plans/KAFKA.md, decision 3): a name-based
+    """A Kafka cluster's ID (docs/plans/completed/KAFKA.md, decision 3): a name-based
     UUID of <network>.<first node>, as Kafka writes one (URL-safe base64 of
     its 16 bytes, no padding). Stable without a store, the same on every
     node. Kafka's own never start with '-', which its tools would read as a
@@ -5616,7 +5616,7 @@ def service_endpoint(inventory, target, service, consumer=None, user=None):
     network); user, the declared user a consumer asks for, for a login
     by user. login is {kind: none|hand|secrets, path, user_key, user,
     password_key}; with kind secrets and another network, the consumer
-    can't read it (docs/plans/HOST-SECRETS-SHARING.md): same_network says
+    can't read it (docs/plans/completed/HOST-SECRETS-SHARING.md): same_network says
     which. Raises ValueError when the host doesn't offer the service."""
     hosts = inventory["hosts"]
     h = hosts[target]
@@ -5729,7 +5729,7 @@ def service_target(inventory, consumer, ref):
 
 
 # host_relations sources whose host reads its target's secrets in its
-# deploy (docs/plans/HOST-SECRETS-SHARING.md, story 1): a gitea_runner its
+# deploy (docs/plans/completed/HOST-SECRETS-SHARING.md, story 1): a gitea_runner its
 # gitea's admin login, a cluster's nodes their first node's.
 SECRET_READING_SOURCES = ("runner", "cluster", "service")
 

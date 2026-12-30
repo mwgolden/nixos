@@ -1,4 +1,4 @@
-"""What a postgres host's extensions need (docs/plans/PG-EXTENSIONS.md).
+"""What a postgres host's extensions need (docs/plans/completed/PG-EXTENSIONS.md).
 Used by roles/postgres and its tests.
 
 postgres_preload gives shared_preload_libraries: the libraries the

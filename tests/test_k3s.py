@@ -1,4 +1,4 @@
-"""Tests for k3s hosts in network files (docs/plans/K3S.md, story 1.1):
+"""Tests for k3s hosts in network files (docs/plans/completed/K3S.md, story 1.1):
 the k3s_server and k3s_agent types, their cluster, and the rules only
 k3s has. The rules every cluster shares are in test_clusters.py.
 

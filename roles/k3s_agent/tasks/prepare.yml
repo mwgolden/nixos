@@ -3,7 +3,7 @@
 # where configure.yml and verify.yml use them.
 
 # An agent joins with its first server's agent token: the first server's
-# secrets, on this network (docs/plans/HOST-SECRETS-SHARING.md, story 1).
+# secrets, on this network (docs/plans/completed/HOST-SECRETS-SHARING.md, story 1).
 # Nothing is made for the agent itself.
 - name: Read the agent token from {{ k3s.first_name }}
   ansible.builtin.include_role:

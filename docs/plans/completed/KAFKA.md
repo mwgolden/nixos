@@ -2,11 +2,11 @@
 
 A new host type, `kafka`, runs [Apache Kafka](https://kafka.apache.org/) (`pkgs.apacheKafka`) in KRaft mode, as one node or a cluster. Each node is a broker, a controller, or both. Clients log in with SASL/SCRAM, over TLS where the network has a PKI.
 
-It sits beside `nats` and `rabbitmq` ([RABBITMQ.md](RABBITMQ.md)). Kafka is for logs that are kept and replayed: event streams, change data capture, and feeds for Spark's structured streaming ([SPARK.md](SPARK.md)).
+It sits beside `nats` and `rabbitmq` ([RABBITMQ.md](RABBITMQ.md)). Kafka is for logs that are kept and replayed: event streams, change data capture, and feeds for Spark's structured streaming ([SPARK.md](../SPARK.md)).
 
 ## Progress
 
-Being built: see [NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#progress) for which stories are done. Each story is committed and pushed on its own.
+Done (2026-12-26): every phase is built and was checked live, in [NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#progress)'s M9. Each story was committed and pushed on its own.
 
 Settled while building:
   - **The cluster ID** (1.1): `kafka_cluster_id` is a UUID 5 (the DNS namespace) of `<network>.<first node>`, in Kafka's URL-safe base64 without padding. Kafka's own IDs never start with `-`, which its tools would read as a flag, so such a name is hashed again with a counter.
@@ -168,7 +168,7 @@ Left open: `num.partitions`, `log.retention.*`, `log.segment.bytes`, `log.cleanu
    - **How they reach Kafka:** `prepare.yml` writes them to `/etc/kafka/secrets.properties`, root-only, readable by the kafka user. `config.providers=file` then lets `settings` say `${file:/etc/kafka/secrets.properties:admin_password}` in the listeners' JAAS config, so the store only holds the reference.
    - **SCRAM users:** credentials are added at format time on a new cluster (`kafka-storage format --add-scram`), and with `kafka-configs --alter` on a running one. The deploy checks both ways leave the same users.
 
-5. **Node IDs.** Recommended: **an explicit `node_id`**, 1 by default, required on joining nodes, and unique in the cluster. Taking it from `vm_id` would be automatic, but [moving a host](../MOVING-HOSTS.md) can change its VM ID, and a broker's ID must never change.
+5. **Node IDs.** Recommended: **an explicit `node_id`**, 1 by default, required on joining nodes, and unique in the cluster. Taking it from `vm_id` would be automatic, but [moving a host](../../MOVING-HOSTS.md) can change its VM ID, and a broker's ID must never change.
 
 6. **TLS and plain listeners.** Recommended: **`SASL_SSL` everywhere on a network with a PKI, `SASL_PLAINTEXT` without one**, never unauthenticated `PLAINTEXT`. SCRAM doesn't send passwords in clear even without TLS, which is why it's preferred over `PLAIN`.
 
@@ -229,7 +229,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
   - The phase 1 app user's allow-everything ACL goes once `acls` is set.
 - **3.2 Declared topics.** `topics: [{name, partitions, replication_factor, config: {retention.ms: …}}]`. The deploy creates what's missing, raises partitions (never lowers), and updates topic configs. It never deletes a topic: a topic in Kafka but not in the file is listed as a warning.
 - **3.3 Metrics.** `prometheus: {enabled, port}` runs the Prometheus JMX exporter as a Java agent (check nixpkgs has it; else package the jar), with Kafka's standard rules. It gets a port in `ports.yml`, and the README shows the monitoring host's scrape job.
-- **3.4 The `kafka` contract.** `offers.yml`: `kafka`, with bootstrap servers on `CLIENT` (or `EXTERNAL` for a consumer outside the network), SCRAM, the network's CA, and the app login and declared users as logins ([NEW-ROLES-DEVELOPMENT.md](NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)). If [Jupyter's](JUPYTER.md) `nixlab` module has no `kafka()` helper yet, add one, giving a `confluent-kafka` config. The app login comes from the first node on the same network, or a `hand:` key from another ([HOST-SECRETS-SHARING.md](HOST-SECRETS-SHARING.md)). Tests, and a cell that produces and consumes.
+- **3.4 The `kafka` contract.** `offers.yml`: `kafka`, with bootstrap servers on `CLIENT` (or `EXTERNAL` for a consumer outside the network), SCRAM, the network's CA, and the app login and declared users as logins ([NEW-ROLES-DEVELOPMENT.md](../NEW-ROLES-DEVELOPMENT.md#7-coupling-between-roles)). If [Jupyter's](JUPYTER.md) `nixlab` module has no `kafka()` helper yet, add one, giving a `confluent-kafka` config. The app login comes from the first node on the same network, or a `hand:` key from another ([HOST-SECRETS-SHARING.md](HOST-SECRETS-SHARING.md)). Tests, and a cell that produces and consumes.
 - **3.5 Docs and live.** A second user that can write one topic and can't read another. A declared topic gains partitions on redeploy. A topic made by hand is listed in the deploy's warnings and left alone. The metrics show in Grafana.
 
 ## 5. Out of scope
@@ -238,5 +238,5 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 - Dynamic controller quorums (KIP-853): adding and removing controllers without a reformat.
 - Kafka Connect, Schema Registry, MirrorMaker and a web UI (kafka-ui, AKHQ). Each could be its own type later, naming a cluster as `spark_driver` names its master.
 - Tiered storage to S3 (Garage), mTLS client authentication, OAuth (`SASL/OAUTHBEARER`), and rack awareness (`broker.rack`).
-- Spark reading from Kafka: the [Spark plan](SPARK.md) would add the `spark-sql-kafka` connector, and the Kafka cluster as something a driver `uses:`.
+- Spark reading from Kafka: the [Spark plan](../SPARK.md) would add the `spark-sql-kafka` connector, and the Kafka cluster as something a driver `uses:`.
 - A Kafka operator (Strimzi) on the k3s cluster ([K3S.md](K3S.md)). This type runs on VMs.

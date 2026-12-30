@@ -1,4 +1,4 @@
-"""Tests for kafka hosts in network files (docs/plans/KAFKA.md, story 1.1):
+"""Tests for kafka hosts in network files (docs/plans/completed/KAFKA.md, story 1.1):
 the type, its schema, the rules of a single node, and the cluster ID.
 
     .venv/bin/python -m unittest discover -s tests -p test_kafka.py

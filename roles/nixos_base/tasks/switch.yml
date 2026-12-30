@@ -203,7 +203,7 @@
     # sets from its cloud-init drive (docs/plans/TEMPLATE-IP.md), so until it
     # reboots, network-addresses-ens18 has never run: the switch doesn't
     # restart a unit that isn't running, and the VM would keep its old
-    # address until it reboots (found moving a host, docs/plans/MOVE-HOST.md
+    # address until it reboots (found moving a host, docs/plans/completed/MOVE-HOST.md
     # M6.1). So when the switch leaves ens18 without the new address, its old
     # one goes and the static unit sets the new one, with the default route
     # and the nameservers (first-address.py's resolvconf entry for ens18).

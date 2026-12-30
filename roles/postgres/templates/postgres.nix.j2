@@ -24,7 +24,7 @@
 {% if postgres_extensions | length > 0 %}
   # Lets exactly the listed extension packages through if nixpkgs marks
   # them unfree, such as timescaledb (TSL licence): listing one is the
-  # consent (docs/plans/PG-EXTENSIONS.md, 3.4). Nothing else is allowed.
+  # consent (docs/plans/completed/PG-EXTENSIONS.md, 3.4). Nothing else is allowed.
   nixpkgs.config.allowUnfreePredicate = pkg:
     builtins.elem (lib.getName pkg)
       (map (name: lib.getName pkgs.postgresql_{{ postgres_version }}.pkgs.${name}) [ {% for e in postgres_extensions %}{{ e | to_json }} {% endfor %}]);

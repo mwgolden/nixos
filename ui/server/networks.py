@@ -557,7 +557,7 @@ class Networks:
         runs = {(v["vmid"], v.get("name")): next((t[len("tpl-"):] for t in re.split(r"[;, ]+", str(v.get("tags") or ""))
                                                   if t.startswith("tpl-")), None) for v in vms or []}
         # The networks each VM is tagged for, for a move between the commit
-        # and the run (docs/plans/MOVE-HOST.md, 3.4).
+        # and the run (docs/plans/completed/MOVE-HOST.md, 3.4).
         tagged = {(v["vmid"], v.get("name")): [t[len("net-"):] for t in re.split(r"[;, ]+", str(v.get("tags") or ""))
                                                if t.startswith("net-")] for v in vms or []}
         loaded = self.vars.loaded.get("templates") or {}

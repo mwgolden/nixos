@@ -1,4 +1,4 @@
-# Moves a host's VM to another network (docs/plans/MOVE-HOST.md, 3.2):
+# Moves a host's VM to another network (docs/plans/completed/MOVE-HOST.md, 3.2):
 # its network card to the new bridge and the VM to its new address, with
 # its disks. Run it after the network files say where the host now is (the
 # web UI's Move to network..., or scripts/move-host, which edit them).

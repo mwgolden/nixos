@@ -1,6 +1,6 @@
 # Stops the deploy before the switch when it would take out an extension
 # package whose extensions a database still has
-# (docs/plans/PG-EXTENSIONS.md, 3.5). Runs on the VM with become: true,
+# (docs/plans/completed/PG-EXTENSIONS.md, 3.5). Runs on the VM with become: true,
 # from configure.yml. The running system's
 # /etc/nixlab/postgres-extensions.json says what is installed; the removed
 # packages' store paths are still on the VM, so their control files say
