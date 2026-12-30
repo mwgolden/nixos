@@ -934,3 +934,57 @@ class KubernetesNode(Kubernetes):
         self.assertEqual((node["manager"], node["kubernetes"]), ("standalone", {}))
         self.assertIn('echo "spark.authenticate.secret $_SPARK_AUTH_SECRET"', self.render())
         self.assertNotIn("ipv4.routes", self.render())
+
+
+class KubernetesS3(Kubernetes):
+    """A Kubernetes driver's own s3: (docs/plans/SPARK.md, decision 18,
+    story 5.7)."""
+
+    GARAGE = {"host": "home.garage", "bucket": "spark"}
+
+    def test_valid_with_its_reach(self):
+        self.k3s()
+        reach = [{"host": "home.garage", "port": 3900}]
+        self.driver(s3=dict(self.GARAGE))["reach"] = list(reach)
+        for name in ("k3s-1", "k3s-a1"):
+            # A node's reach: wants its uses: too, as a standalone worker's.
+            self.host(name).update(reach=list(reach), uses=[{"host": "home.garage"}])
+        self.assertEqual(self.errors(), [])
+        self.assertNoWarning("home.garage")
+
+    def test_an_endpoint(self):
+        self.k3s()
+        self.driver(s3={"endpoint": "https://s3.example.com", "bucket": "spark"})
+        self.assertEqual(self.errors(), [])
+
+    def test_its_settings_are_checked(self):
+        self.k3s()
+        self.driver(s3={"endpoint": "https://s3.example.com", "bucket": "Spark_Data"})
+        self.assertError("settings.s3.bucket must be a bucket name")
+
+    def test_it_uses_the_garage(self):
+        self.k3s()
+        self.driver(s3=dict(self.GARAGE))
+        inv = nc.network_config_inventory(self.configs)
+        edges = {(e["from"], e["to"], e["source"], e["port"]) for e in nc.host_relations(inv)}
+        self.assertIn(("lab.batch", "home.garage", "service", 3900), edges)
+        self.assertIn(("lab.batch", "lab.k3s-1", "service", 6443), edges)
+
+    def test_the_nodes_that_run_pods_reach_a_garage_elsewhere(self):
+        self.k3s()
+        self.add("k3s-2", "k3s_server", 952, "10.1.0.52", data_disk=dict(DISK),
+                 settings={"join": "k3s-1", "workloads": False})
+        self.driver(s3=dict(self.GARAGE))
+        for name in ("k3s-1", "k3s-a1"):
+            self.assertWarning(f"host {name} (network lab): Spark driver batch's storage is home.garage (its "
+                               "settings.s3), and its executors' pods here read and write there, from this node's "
+                               "address. Add {host: home.garage, port: 3900} to its reach:")
+        # A server that runs no pods needn't.
+        self.assertNoWarning("host k3s-2 (network lab): Spark driver batch's storage")
+        for name in ("k3s-1", "k3s-a1"):
+            self.host(name)["reach"] = [{"host": "home.garage", "port": 3900}]
+        self.assertNoWarning("Spark driver batch's storage")
+
+    def test_not_on_a_standalone_driver(self):
+        self.cluster(driver={"s3": {"endpoint": "https://s3.example.com", "bucket": "spark"}})
+        self.assertError("settings.s3 is set for the whole cluster on its first node, spark")

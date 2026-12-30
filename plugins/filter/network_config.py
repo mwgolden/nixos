@@ -2764,29 +2764,40 @@ class _Checker:
             self.error(where, f"settings.s3.bucket must be a bucket name (3 to 63 lowercase letters, digits, '.' "
                               f"and '-'), not {bucket!r}.")
 
-    def check_spark_s3_reach(self, net, master, hosts):
-        """Every host of the cluster reads and writes S3, not only the
-        master: with s3.host on another network, each needs a reach: entry
-        for it (the master's own use is checked like any service's)."""
-        s3 = master["settings"]["s3"]
+    def spark_s3_elsewhere(self, net, s3):
+        """(ref, port) of an s3.host on another network, whose hosts that
+        read and write there each need a reach: entry; else None."""
         ref = s3.get("host") if isinstance(s3, dict) else None
         if not isinstance(ref, str) or "." not in ref:
-            return
+            return None
         network, _, name = ref.rpartition(".")
         target = next((h for h in self.hosts_by_network.get(network, []) if h.get("name") == name), None)
         offer = type_offers((target or {}).get("type")).get("s3")
         if target is None or offer is None or network == net["name"]:
-            return
-        port = _int(_setting(target, offer["port"])) if offer.get("port") else None
-        for node in hosts:
-            if node is master or _cluster_settings(node).get("cluster") != master.get("name"):
-                continue
+            return None
+        return ref, (_int(_setting(target, offer["port"])) if offer.get("port") else None)
+
+    def warn_spark_s3_reach(self, net, nodes, ref, port, why):
+        """Each of nodes without a reach: entry for the S3 host ref."""
+        for node in nodes:
             if not any(isinstance(e, dict) and e.get("host") == ref and _int(e.get("port")) == port
                        for e in node.get("reach") or []):
                 self.warn(f"host {node.get('name')} (network {net['name']})",
-                          f"its Spark cluster's storage is {ref} (its master {master.get('name')}'s settings.s3), "
-                          f"and its executors read and write there too. Add {{host: {ref}, port: {port}}} to its "
-                          "reach:, as on the master.")
+                          f"{why}. Add {{host: {ref}, port: {port}}} to its reach:, as on the host whose "
+                          "settings.s3 it is.")
+
+    def check_spark_s3_reach(self, net, master, hosts):
+        """Every host of the cluster reads and writes S3, not only the
+        master: with s3.host on another network, each needs a reach: entry
+        for it (the master's own use is checked like any service's)."""
+        elsewhere = self.spark_s3_elsewhere(net, master["settings"]["s3"])
+        if elsewhere is None:
+            return
+        ref, port = elsewhere
+        nodes = [n for n in hosts if n is not master and _cluster_settings(n).get("cluster") == master.get("name")]
+        self.warn_spark_s3_reach(net, nodes, ref, port,
+                                 f"its Spark cluster's storage is {ref} (its master {master.get('name')}'s "
+                                 "settings.s3), and its executors read and write there too")
 
     def check_spark_connect(self, net, where, host, master, hosts):
         """A driver host's Spark Connect server (docs/plans/SPARK.md, 2.1):
@@ -2886,6 +2897,24 @@ class _Checker:
                                       f"{first.get('name')} is on {theirs}. Its executors' image is built on the "
                                       "cluster's nodes from their release, and must run the driver's Spark and "
                                       "Python: move them to one release.")
+        if "s3" in settings:
+            # Its own (decision 18): it has no master to follow.
+            self.check_spark_s3(where, settings["s3"])
+            elsewhere = self.spark_s3_elsewhere(net, settings["s3"])
+            first = by_name.get(ref) if isinstance(ref, str) else None
+            if elsewhere and first is not None and first.get("type") == "k3s_server":
+                # Executors in pods reach S3 from their node's address, as
+                # flannel masquerades them.
+                cluster = first.get("name")
+                nodes = [first] + [h for h in by_name.values() if h is not first and (
+                    (h.get("type") == "k3s_agent" and _cluster_settings(h).get("cluster") == cluster)
+                    or (h.get("type") == "k3s_server" and _cluster_settings(h).get("join") == cluster))]
+                nodes = [h for h in nodes if h.get("type") == "k3s_agent"
+                         or _cluster_settings(h).get("workloads", True) is not False]
+                self.warn_spark_s3_reach(net, nodes, elsewhere[0], elsewhere[1],
+                                         f"Spark driver {host.get('name')}'s storage is {elsewhere[0]} (its "
+                                         "settings.s3), and its executors' pods here read and write there, "
+                                         "from this node's address")
 
     def check_jupyter(self, net, hosts):
         """jupyter hosts (docs/plans/completed/JUPYTER.md): kernels with unique names
@@ -5803,10 +5832,18 @@ def _spark_master_uses(host):
 # A Spark driver with manager: kubernetes (docs/plans/SPARK.md, phase 5):
 # its executors run on the k3s cluster, which goes first.
 def _spark_driver_uses(host):
-    cluster = _cluster_settings(host).get("cluster")
-    if spark_on_kubernetes(host) and cluster is not None:
-        return [{"ref": cluster, "service": "kubernetes-api", "setting": "cluster", "why": "runs its executors there"}]
-    return []
+    settings = _cluster_settings(host)
+    if not spark_on_kubernetes(host):
+        return []
+    uses = []
+    if settings.get("cluster") is not None:
+        uses.append({"ref": settings["cluster"], "service": "kubernetes-api", "setting": "cluster",
+                     "why": "runs its executors there"})
+    # Its own s3: (decision 18), as it has no master.
+    s3 = settings.get("s3") if isinstance(settings.get("s3"), dict) else {}
+    if s3.get("host"):
+        uses.append({"ref": s3["host"], "service": "s3", "setting": "s3.host", "why": "its applications' storage"})
+    return uses
 
 
 SERVICE_USES = {"jupyter": _jupyter_uses, "k3s_server": _k3s_uses, "spark_master": _spark_master_uses,

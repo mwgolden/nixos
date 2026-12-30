@@ -34,6 +34,36 @@
         "manager": "kubernetes"
       }
     },
+    "s3": {
+      "type": "object",
+      "description": "S3 storage for its applications, through Hadoop's S3A (s3a://<bucket>/...), and where --deploy-mode cluster uploads a local application. Only with manager kubernetes: a standalone driver uses its master's s3. host: a host that offers s3, such as a garage (a bare name, or <network>.<host>), or endpoint: any S3 URL. The access key is put in this host's secrets by hand (S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY).",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "A host that offers s3, by its name, or <network>.<host> on another network. Its endpoint, port and TLS come from its contract."
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "Instead of host: an S3 endpoint URL, such as https://s3.example.com."
+        },
+        "bucket": {
+          "type": "string",
+          "description": "The bucket its applications use; s3a://<bucket>/ in jobs. Make it, and allow the key on it, by hand."
+        },
+        "region": {
+          "type": "string",
+          "description": "The S3 region. Not set: the host's own (a garage's s3_region), else us-east-1."
+        },
+        "path_style": {
+          "type": "boolean",
+          "description": "Path-style requests (endpoint/bucket/key), as Garage and most self-hosted S3 servers need.",
+          "default": true
+        }
+      },
+      "x-visible-if": {
+        "manager": "kubernetes"
+      }
+    },
     "driver_port": {
       "type": "integer",
       "description": "The first port drivers listen on for their executors; each application at once takes the next one. Opened to the cluster's workers only.",
