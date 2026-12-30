@@ -868,8 +868,11 @@ class KubernetesNode(Kubernetes):
         self.assertEqual((k8s["account"], k8s["token_secret"], k8s["first_id"], k8s["nodes"]),
                          ("nixlab-batch", "nixlab-batch-token", "lab.k3s-1", ["10.1.0.50", "10.1.0.51"]))
         self.assertEqual((k8s["cluster_cidr"], k8s["route_via"]), ("10.42.0.0/16", "10.1.0.50"))
-        # The token reaches the client configuration at boot, never the store.
-        self.assertFalse(any("oauthToken" in key for key in conf))
+        # The token is read by path, from a file made at boot: never in the
+        # store, nor in a cluster-mode driver pod's config map (5.9).
+        self.assertEqual({k: v for k, v in conf.items() if "oauthToken" in k},
+                         {"spark.kubernetes.authenticate.oauthTokenFile": "/run/spark-kubernetes/token",
+                          "spark.kubernetes.authenticate.submission.oauthTokenFile": "/run/spark-kubernetes/token"})
 
     def test_cluster_mode_takes_its_configuration(self):
         # Spark refuses these with --deploy-mode cluster (decision 16): the
@@ -914,8 +917,8 @@ class KubernetesNode(Kubernetes):
         for line in ('"spark.kubernetes.container.image" = "nixlab/spark:${package.version}";',
                      'networking.interfaces.ens18.ipv4.routes = [',
                      '{ address = "10.42.0.0"; prefixLength = 16; via = "10.1.0.50"; }',
-                     'echo "spark.kubernetes.authenticate.oauthToken $SPARK_KUBERNETES_TOKEN"',
-                     'echo "spark.kubernetes.authenticate.submission.oauthToken $SPARK_KUBERNETES_TOKEN"',
+                     """printf '%s' "$SPARK_KUBERNETES_TOKEN" > /run/spark-kubernetes/token.new""",
+                     "install -d -m 0750 -o root -g spark /run/spark-kubernetes",
                      "settings = roleSettings // s3aSettings // kubernetesSettings // config.nixlab.spark.settings;"):
             self.assertIn(line, text)
         self.assertNotIn("spark.authenticate.secret $_SPARK_AUTH_SECRET", text)
@@ -1041,7 +1044,7 @@ class KubernetesS3Node(KubernetesNode):
                      "export SPARK_HOME=${clientHome}", 'exec ${clientHome}/bin/${name} "$@"',
                      # Its own key, in the client configuration at boot.
                      'echo "spark.hadoop.fs.s3a.access.key $S3_ACCESS_KEY_ID"',
-                     'echo "spark.kubernetes.authenticate.oauthToken $SPARK_KUBERNETES_TOKEN"'):
+                     "mv /run/spark-kubernetes/token.new /run/spark-kubernetes/token"):
             self.assertIn(line, text)
 
     def test_a_standalone_cluster_keeps_its_classpath(self):

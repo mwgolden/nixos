@@ -41,6 +41,12 @@ SPARK_CONNECT_CONF_DIR = "/run/spark-connect"
 # A driver on Kubernetes (docs/plans/SPARK.md, phase 5): the cluster's CA,
 # which isn't a secret, for spark-submit to check the API against.
 SPARK_KUBERNETES_CA_FILE = "/etc/spark-kubernetes/ca.crt"
+# Its service account's token, made at boot from auth.env, readable by the
+# spark group: Spark reads it by path, as a token in the configuration
+# would be copied into a cluster-mode driver pod's config map (SPARK.md,
+# 5.9). Outside the client configuration's folder, whose files Spark also
+# ships to pods.
+SPARK_KUBERNETES_TOKEN_FILE = "/run/spark-kubernetes/token"
 
 
 def _range(first, last):
@@ -87,7 +93,8 @@ def spark_node(inventory, hid):
       kubernetes    {} or, with kubernetes: {first_name and first_id (the
                     k3s cluster's first server), api_url, namespace,
                     account and token_secret (the driver's service account
-                    and its token's Secret there), ca_file, image (the
+                    and its token's Secret there), ca_file, token_file
+                    and token_dir (where it reads its token), image (the
                     image's name; the tag is the package's version, in the
                     template), cluster_cidr (its pods' addresses) and
                     route_via (the first server's address: this host's
@@ -337,6 +344,10 @@ def _kubernetes_driver(inventory, hid):
         "spark.kubernetes.authenticate.driver.serviceAccountName": "spark",
         "spark.kubernetes.authenticate.caCertFile": SPARK_KUBERNETES_CA_FILE,
         "spark.kubernetes.authenticate.submission.caCertFile": SPARK_KUBERNETES_CA_FILE,
+        # Its token, as the driver (client mode) and to submit a driver pod
+        # (cluster mode).
+        "spark.kubernetes.authenticate.oauthTokenFile": SPARK_KUBERNETES_TOKEN_FILE,
+        "spark.kubernetes.authenticate.submission.oauthTokenFile": SPARK_KUBERNETES_TOKEN_FILE,
         # Not spark.driver.host or bindAddress, which Spark refuses with
         # --deploy-mode cluster (decision 16): the template's clients give
         # the host's address in SPARK_LOCAL_HOSTNAME, which both default to.
@@ -396,6 +407,8 @@ def _kubernetes_driver(inventory, hid):
             "account": account,
             "token_secret": account + "-token",
             "ca_file": SPARK_KUBERNETES_CA_FILE,
+            "token_file": SPARK_KUBERNETES_TOKEN_FILE,
+            "token_dir": SPARK_KUBERNETES_TOKEN_FILE.rsplit("/", 1)[0],
             "image": nc.SPARK_KUBERNETES_IMAGE,
             "cluster_cidr": str(dict(nc.K3S_DEFAULTS, **(first_server.get("settings") or {}))["cluster_cidr"]),
             "route_via": first_server["ip"],

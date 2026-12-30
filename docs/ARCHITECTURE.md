@@ -400,7 +400,7 @@ The target layout, reached in stages (see [PLAN.md](plans/completed/PLAN.md)):
 │   ├── rabbitmq/                # RabbitMQ message broker
 │   ├── kafka/                   # Apache Kafka, KRaft
 │   └── transit_gateway/         # routes between attached isolated networks (type: transit_gateway)
-├── modules/                     # NixOS modules shared by every VM, and pyspark-client.nix (PySpark's Connect client at a cluster's version)
+├── modules/                     # NixOS modules shared by every VM, pyspark-client.nix (PySpark's Connect client at a cluster's version) and spark-s3a.nix (Hadoop's S3A jars)
 └── proxmox/                     # template bootstrap
 ```
 

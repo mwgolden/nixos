@@ -465,6 +465,7 @@ A driver can run its executors on a k3s cluster instead, with no master or worke
       manager: kubernetes
       cluster: k3s-1            # a k3s cluster's first server on this network
       version: "4.0"            # its own: there's no master to follow
+      s3: {host: garage, bucket: spark}   # optional, its own too; the key in its secrets by hand
 ```
 
 Every cluster's nodes:

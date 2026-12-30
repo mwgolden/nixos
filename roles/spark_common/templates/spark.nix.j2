@@ -174,12 +174,7 @@ in
         umask 0027
         {
           cat ${confDir}/spark-defaults.conf
-{% if spark.manager == 'kubernetes' %}
-          # Its service account's token, for the API: as the driver
-          # (client mode), and to submit a driver pod (cluster mode).
-          echo "spark.kubernetes.authenticate.oauthToken $SPARK_KUBERNETES_TOKEN"
-          echo "spark.kubernetes.authenticate.submission.oauthToken $SPARK_KUBERNETES_TOKEN"
-{% else %}
+{% if spark.manager != 'kubernetes' %}
           echo "spark.authenticate.secret $_SPARK_AUTH_SECRET"
 {% endif %}
 {% if spark.s3 %}
@@ -190,6 +185,15 @@ in
         } > ${clientConfDir}/spark-defaults.conf.new
         chgrp spark ${clientConfDir}/spark-defaults.conf.new
         mv ${clientConfDir}/spark-defaults.conf.new ${clientConfDir}/spark-defaults.conf
+{% if spark.manager == 'kubernetes' %}
+        # Its service account's token, for the API, read by path: Spark
+        # would copy a token in the configuration into a cluster-mode
+        # driver pod's config map.
+        install -d -m 0750 -o root -g spark {{ spark.kubernetes.token_dir }}
+        printf '%s' "$SPARK_KUBERNETES_TOKEN" > {{ spark.kubernetes.token_file }}.new
+        chgrp spark {{ spark.kubernetes.token_file }}.new
+        mv {{ spark.kubernetes.token_file }}.new {{ spark.kubernetes.token_file }}
+{% endif %}
 {% if spark.connect.tls | default(false) %}
         # The Connect server's copy, with its token: the spark user's only.
         install -d -m 0700 -o spark -g spark {{ spark.connect.conf_dir }}
