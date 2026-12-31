@@ -10,6 +10,7 @@ The guest side is already there: NixOS turns `services.fstrim` on by default (we
 
 - DC1.1 (2026-12-31): `proxmox_disk_discard_changes` (each slot's own drive with `discard=on`, only `scsi0` to `scsi8`, nothing sent when a drive names no volume or the VM is a template), `proxmox_disk_volumes`, and `proxmox_hardware_state(disks=…)` reporting `scsi0 discard ignore -> on` as waiting (`ignore` is Proxmox's default). Decision 1 is (a), so there's no key. Tests in `tests/test_discard.py`.
 - DC1.2 (2026-12-31): `hardware.yml` is now included on every deploy (it was only when a CPU type, cores or memory was set), with `proxmox_vm_hardware_disks`: `scsi0` and the data disks not marked `remove`. It refuses before sending anything when a drive has a problem, sends the disks' changes in the same request as the others, and afterwards checks each slot is on the volume it had and has `discard=on` next. The 403 message names `VM.Config.Disk`. `data-disk.yml` adds disks with `discard: "on"`, and `create-template.yaml`'s `scsi0` ends `,discard=on`. `--syntax-check` passes on `deploy-host`, `deploy-network`, `ui-host` and `create-template`, and the expressions were run through Ansible with a sample `/pending`.
+- DC1.3 (2026-12-31): `services.fstrim.enable = true;` in `common.nix`, with a comment. `check-eval` passes on both templates, and the webserver stub evaluates to the same derivation as on `main` on both (`kwhvi33q…` on 26.05, `qwxnbxjf…` on 26.11), so 26.11's default is `true` too and no system changes.
 
 ## 1. What exists
 
