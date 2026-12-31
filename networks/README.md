@@ -164,7 +164,7 @@ It lists the disks, asks you to type the host name, sets the system without them
 
 ### Freed space goes back to the pool
 
-Every disk, the system disk and each data disk, has `discard=on` in Proxmox, and every VM runs NixOS's weekly `fstrim`. So the space of a deleted file, an old Nix store path or a removed swap file is given back to the thin pool (`local-lvm`) within a week, rather than staying allocated until the VM is destroyed ([docs/plans/DISCARD.md](../docs/plans/DISCARD.md)). To do it now, on the VM: `sudo systemctl start fstrim.service`.
+Every disk, the system disk and each data disk, has `discard=on` in Proxmox, and every VM runs NixOS's weekly `fstrim`. So the space of a deleted file, an old Nix store path or a removed swap file is given back to the thin pool (`local-lvm`) within a week, rather than staying allocated until the VM is destroyed ([docs/plans/completed/DISCARD.md](../docs/plans/completed/DISCARD.md)). To do it now, on the VM: `sudo systemctl start fstrim.service`.
 
 - **Nothing that exists is touched.** TRIM only covers blocks the filesystem already holds as free: files, disk sizes, kept volumes and snapshots stay as they are.
 - **A deleted file can't be undeleted** once the weekly run has passed. Backups are the way back.

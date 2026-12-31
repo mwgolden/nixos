@@ -1,6 +1,6 @@
 # Plan: give freed disk space back to the thin pool (discard=on)
 
-Every VM disk is a thin volume in `local-lvm` (`lvmthin`, `disk_storage` in [proxmox/defaults.yaml](../../proxmox/defaults.yaml)). A block the guest writes is allocated in the pool, and stays allocated after the file is deleted: the pool only learns a block is free when the guest sends a TRIM (UNMAP) and the disk passes it on. No disk has `discard=on` today, so nothing is ever given back. A swap file (`swap:`, [completed/SWAP.md](completed/SWAP.md)) that is removed, a Nix store that is garbage-collected, or a data disk that was full once all keep their peak size in the pool until the VM is destroyed.
+Every VM disk is a thin volume in `local-lvm` (`lvmthin`, `disk_storage` in [proxmox/defaults.yaml](../../../proxmox/defaults.yaml)). A block the guest writes is allocated in the pool, and stays allocated after the file is deleted: the pool only learns a block is free when the guest sends a TRIM (UNMAP) and the disk passes it on. No disk has `discard=on` today, so nothing is ever given back. A swap file (`swap:`, [completed/SWAP.md](SWAP.md)) that is removed, a Nix store that is garbage-collected, or a data disk that was full once all keep their peak size in the pool until the VM is destroyed.
 
 The guest side is already there: NixOS turns `services.fstrim` on by default (weekly), so every VM already sends TRIM and every disk ignores it. This plan sets `discard=on` on each VM's disks, so those TRIMs reach the pool.
 
@@ -26,10 +26,10 @@ The guest side is already there: NixOS turns `services.fstrim` on by default (we
 
 | Area | Today | Gap |
 |---|---|---|
-| Template | [create-template.yaml:99](../../proxmox/scripts/create-template.yaml#L99) makes `scsi0` as `<storage>:<size>,format=raw`. VM 9011's is `local-lvm:base-9011-disk-0,size=20G`. A linked clone copies these options. | No `discard`. |
-| OS disk of a clone | `proxmox_vm` clones the template and never touches `scsi0` again ([main.yml:77](../../roles/proxmox_vm/tasks/main.yml#L77)). | Every existing clone's `scsi0` has no `discard`. |
+| Template | [create-template.yaml:99](../../../proxmox/scripts/create-template.yaml#L99) makes `scsi0` as `<storage>:<size>,format=raw`. VM 9011's is `local-lvm:base-9011-disk-0,size=20G`. A linked clone copies these options. | No `discard`. |
+| OS disk of a clone | `proxmox_vm` clones the template and never touches `scsi0` again ([main.yml:77](../../../roles/proxmox_vm/tasks/main.yml#L77)). | Every existing clone's `scsi0` has no `discard`. |
 | Data disks | `proxmox_vm/tasks/data-disk.yml` adds each with `community.proxmox.proxmox_disk` (slot, serial, size, storage), and grows it. | No `discard`, and nothing changes the options of a disk that exists. |
-| Hardware changes | `hardware.yml` and `proxmox_hardware_state` compare `cpu`, `cores` and `memory` from `/pending`, send what differs, report what waits for a stop and start, and apply it with `-e proxmox_vm_restart=true` ([networks/README.md](../../networks/README.md#cpu-type-cores-and-memory)). `deploy-network.yaml` lists every VM still waiting. | Disk options aren't part of it. |
+| Hardware changes | `hardware.yml` and `proxmox_hardware_state` compare `cpu`, `cores` and `memory` from `/pending`, send what differs, report what waits for a stop and start, and apply it with `-e proxmox_vm_restart=true` ([networks/README.md](../../../networks/README.md#cpu-type-cores-and-memory)). `deploy-network.yaml` lists every VM still waiting. | Disk options aren't part of it. |
 | Guest | NixOS 26.05's `fstrim.nix`: `services.fstrim.enable` defaults to `true`, `interval` to `weekly`. util-linux's `fstrim.service` trims every mounted filesystem that supports it. Nothing in `modules/` sets it. | Correct already, but implicit, and 26.11 hasn't been checked. |
 | Pool | `local-lvm` is LVM-thin. Its `discards` mode is `passdown` unless someone changed it. | Not checked on `com`. |
 

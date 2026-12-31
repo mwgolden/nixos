@@ -49,7 +49,7 @@ in
 
   # Weekly TRIM of every mounted filesystem. With discard=on on each disk
   # (set by roles/proxmox_vm), the space freed by deleted files goes back
-  # to the Proxmox thin pool (docs/plans/DISCARD.md). NixOS's default is
+  # to the Proxmox thin pool (docs/plans/completed/DISCARD.md). NixOS's default is
   # true already; set here so it doesn't depend on a release's default.
   services.fstrim.enable = true;
 

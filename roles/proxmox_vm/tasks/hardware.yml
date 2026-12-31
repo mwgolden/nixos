@@ -1,6 +1,6 @@
 # Sets the VM's CPU type, cores and memory where they differ from
 # proxmox_vm_hardware_wanted, and discard=on on each disk in
-# proxmox_vm_hardware_disks (docs/plans/DISCARD.md, 3.2), in one request,
+# proxmox_vm_hardware_disks (docs/plans/completed/DISCARD.md, 3.2), in one request,
 # and works out whether a change is waiting for the VM to be stopped and
 # started. Proxmox applies these to a stopped VM at once, and to a running
 # one only on its next start: a reboot from inside the guest isn't enough.

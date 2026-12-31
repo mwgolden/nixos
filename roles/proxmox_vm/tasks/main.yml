@@ -230,7 +230,7 @@
     # Before the first start of a new clone, so it boots with them. Also
     # discard=on on the OS disk and each data disk in use, so the guest's
     # weekly TRIM gives freed space back to the pool
-    # (docs/plans/DISCARD.md, 3.2).
+    # (docs/plans/completed/DISCARD.md, 3.2).
     - name: Set the CPU type, cores, memory and disk options of the {{ proxmox_vm_name }} VM
       ansible.builtin.include_tasks: hardware.yml
       vars:

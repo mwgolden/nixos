@@ -1,4 +1,4 @@
-"""discard=on on each VM's disks (docs/plans/DISCARD.md): the filters that
+"""discard=on on each VM's disks (docs/plans/completed/DISCARD.md): the filters that
 work out which drives to change and report the change as waiting for a stop
 and start."""
 

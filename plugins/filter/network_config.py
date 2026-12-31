@@ -4078,7 +4078,7 @@ def proxmox_hardware_state(pending, keys=("cpu", "cores", "memory"), disks=()):
     512 MB).
 
     disks are slots, such as scsi0, whose discard option is reported too,
-    as "<slot>.discard" (docs/plans/DISCARD.md, 3.2): Proxmox changes it on
+    as "<slot>.discard" (docs/plans/completed/DISCARD.md, 3.2): Proxmox changes it on
     a running VM only at its next stop and start. A disk that doesn't run
     yet (only pending, or being deleted) isn't counted."""
     entries = {e.get("key"): e for e in pending or [] if isinstance(e, dict)}
@@ -4150,7 +4150,7 @@ def _next_value(entry):
 
 def proxmox_disk_discard_changes(pending, slots):
     """The drives to send so that each disk in slots passes the guest's
-    TRIM to the storage (docs/plans/DISCARD.md, 3.2): {changes, problems}.
+    TRIM to the storage (docs/plans/completed/DISCARD.md, 3.2): {changes, problems}.
     pending is GET /nodes/<node>/qemu/<vmid>/pending; slots are scsi0 and
     the data disks in use. changes maps a slot to its own value with
     discard=on, keeping its volume, serial, size and other options, so only

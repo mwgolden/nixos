@@ -33,7 +33,7 @@
     size: "{{ proxmox_vm_disk.size_gb }}"
     storage: "{{ proxmox_vm_disk.storage }}"
     # The guest's TRIM gives freed space back to the pool
-    # (docs/plans/DISCARD.md). Existing disks get it from hardware.yml.
+    # (docs/plans/completed/DISCARD.md). Existing disks get it from hardware.yml.
     discard: "on"
     state: present
   when: proxmox_vm_disk_config | length == 0

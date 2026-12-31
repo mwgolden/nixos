@@ -97,7 +97,7 @@
         scsihw: "virtio-scsi-single"
         scsi:
           # discard=on passes the guest's TRIM to the pool; clones copy it
-          # (docs/plans/DISCARD.md).
+          # (docs/plans/completed/DISCARD.md).
           scsi0: "{{ nixlab_tpl.disk_storage }}:{{ nixlab_tpl.disk_size_gb }},format=raw,discard=on"
         # ide0 is the cloud-init drive. Proxmox writes each clone's own
         # ipconfig0, nameserver and searchdomain to it at every start, and
