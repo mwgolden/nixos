@@ -488,6 +488,22 @@ hosts:
         self.assertEqual((got["port"], got["exists"]), (51821, False))
         self.assertEqual(self.client.post("/api/networks/home/vpn/suggest", json={}, headers=ORIGIN).status_code, 404)
 
+    def test_new_network_with_a_dmz(self):
+        # N5.2: the suggestion has a DMZ apart from everything, and the file it makes passes the checks.
+        self.sign_in()
+        s = self.client.get("/api/new-network/suggest?type=isolated").json()
+        self.assertEqual((s["cidr"], s["dmz_cidr"], s["dmz_gateway"]), ("10.2.0.0/24", "10.2.1.0/24", "10.2.1.1"))
+        self.assertNotEqual(s["dmz_bridge"], s["bridge"])
+        body = {"name": "spare", **{k: s[k] for k in ("type", "bridge", "cidr", "gateway", "nameserver", "upstream", "dhcp_start",
+                                                      "dhcp_end", "wan_ip", "router_vm_id", "dmz_bridge", "dmz_cidr", "dmz_gateway")}}
+        check = self.client.post("/api/new-network", json={**body, "dry_run": True}, headers=ORIGIN).json()
+        self.assertTrue(check["valid"], check)
+        self.assertIn(f"  dmz:\n    bridge: {s['dmz_bridge']}\n    cidr: 10.2.1.0/24\n    gateway: 10.2.1.1\n", check["text"])
+        # Without one, no dmz: block.
+        plain = self.client.post("/api/new-network", json={**body, "dmz_bridge": "", "dmz_cidr": "", "dmz_gateway": "",
+                                                            "dry_run": True}, headers=ORIGIN).json()
+        self.assertNotIn("dmz", plain["text"])
+
     def test_new_network_avoids_vpn_subnets(self):
         from ui.server.networks import Networks
         (self.repo / "networks" / "other.yaml").write_text(self.OTHER)

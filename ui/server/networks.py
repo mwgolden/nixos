@@ -368,6 +368,10 @@ class Networks:
             hosts = list(cidr.hosts())
             out.update(cidr=str(cidr), gateway=str(hosts[0]), nameserver=str(hosts[0]),
                        dhcp_start=str(hosts[99]), dhcp_end=str(hosts[198]))
+            # For "With a DMZ": the next bridge, and the /24 after the LAN's in its /16, which no network touches.
+            dmz = ipaddress.ip_network(f"{ipaddress.ip_address(int(cidr.network_address) + 256)}/24")
+            out.update(dmz_bridge=next(f"vmbr{i}" for i in range(1, 1000) if f"vmbr{i}" not in bridges | {bridge}),
+                       dmz_cidr=str(dmz), dmz_gateway=str(next(dmz.hosts())))
         upstream = upstream or (homes[0] if homes else None)
         out["upstream"] = upstream
         up = nets.get(upstream) or {}

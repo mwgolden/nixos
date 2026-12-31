@@ -96,6 +96,9 @@ class NewNetworkRequest(BaseModel):
     dhcp_end: str = ""
     router_vm_id: int | None = None  # isolated
     wan_ip: str = ""  # isolated: the router's address on the upstream network
+    dmz_bridge: str = ""  # isolated, optional: a DMZ (docs/plans/NETWORK-FEATURES-UI.md, N5.2)
+    dmz_cidr: str = ""
+    dmz_gateway: str = ""
     dry_run: bool = False
 
 
@@ -890,6 +893,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             net["upstream"] = r.upstream
         if r.dhcp_start or r.dhcp_end or r.type == "isolated":
             net["dhcp"] = {"start": r.dhcp_start, "end": r.dhcp_end, "lease_time": "12h"}
+        if r.type == "isolated" and (r.dmz_bridge or r.dmz_cidr or r.dmz_gateway):
+            net["dmz"] = {"bridge": r.dmz_bridge, "cidr": r.dmz_cidr, "gateway": r.dmz_gateway}
         hosts = []
         if r.type == "isolated":
             hosts.append({"name": "router", "type": "router", "vm_id": r.router_vm_id, "ip": r.gateway, "wan_ip": r.wan_ip})

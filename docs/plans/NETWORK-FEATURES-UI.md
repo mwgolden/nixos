@@ -65,9 +65,9 @@ Settled while building:
 - [x] Phase 4: client files for VPN peers
   - [x] N4.1: the client file endpoint, guarded for generated keys
   - [x] N4.2: Client file… in the VPN panel: text, download and QR code
-- [ ] Phase 5: the editor's Form tab and the new-network form
-  - [ ] N5.1: the `dmz` and `vpn` sections in the editor's Form tab
-  - [ ] N5.2: "With a DMZ" in the new-network form
+- [x] Phase 5: the editor's Form tab and the new-network form
+  - [x] N5.1: the `dmz` and `vpn` sections in the editor's Form tab
+  - [x] N5.2: "With a DMZ" in the new-network form
 - [ ] Phase 6: docs and a live check
   - [ ] N6.1: the docs and skills
   - [ ] N6.2: the live check from the UI ([phase 6](#phase-6-docs-and-a-live-check))

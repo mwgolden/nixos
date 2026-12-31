@@ -19,12 +19,15 @@ import { useRunConsole } from "./RunConsole";
 type Fields = {
   name: string; type: "isolated" | "home"; bridge: string; cidr: string; gateway: string; nameserver: string;
   upstream: string; dhcp_start: string; dhcp_end: string; router_vm_id: string; wan_ip: string;
+  dmz_bridge: string; dmz_cidr: string; dmz_gateway: string; // With a DMZ (docs/plans/NETWORK-FEATURES-UI.md, N5.2)
 };
 
 export function NewNetworkDialog({ onClose, onMade }: { onClose: () => void; onMade: (name: string) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [f, setF] = useState<Fields>({ name: "", type: "isolated", bridge: "", cidr: "", gateway: "", nameserver: "", upstream: "",
-                                       dhcp_start: "", dhcp_end: "", router_vm_id: "", wan_ip: "" });
+                                       dhcp_start: "", dhcp_end: "", router_vm_id: "", wan_ip: "",
+                                       dmz_bridge: "", dmz_cidr: "", dmz_gateway: "" });
+  const [withDmz, setWithDmz] = useState(false);
   const [homes, setHomes] = useState<string[]>([]);
   const [check, setCheck] = useState<{ valid: boolean; errors: string[]; warnings: string[]; other_errors: string[]; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -40,12 +43,14 @@ export function NewNetworkDialog({ onClose, onMade }: { onClose: () => void; onM
         cidr: s.cidr ?? (type === "home" ? "" : cur.cidr), gateway: s.gateway ?? (type === "home" ? "" : cur.gateway),
         nameserver: s.nameserver ?? (type === "home" ? "" : cur.nameserver), upstream: s.upstream ?? "",
         dhcp_start: s.dhcp_start ?? "", dhcp_end: s.dhcp_end ?? "", wan_ip: s.wan_ip ?? "",
+        dmz_bridge: s.dmz_bridge ?? "", dmz_cidr: s.dmz_cidr ?? "", dmz_gateway: s.dmz_gateway ?? "",
       }));
     }).catch((e: Error) => setError(e.message));
   // Once, on opening.
   useEffect(() => { suggest("isolated"); }, []);
 
-  const body = () => ({ ...f, router_vm_id: f.router_vm_id ? Number(f.router_vm_id) : null });
+  const body = () => ({ ...f, router_vm_id: f.router_vm_id ? Number(f.router_vm_id) : null,
+                        ...(withDmz && f.type === "isolated" ? {} : { dmz_bridge: "", dmz_cidr: "", dmz_gateway: "" }) });
   // The checks, a moment after each change of the fields.
   useEffect(() => {
     if (!/^[a-z][a-z0-9-]*$/.test(f.name)) { setCheck(null); return; }
@@ -53,7 +58,7 @@ export function NewNetworkDialog({ onClose, onMade }: { onClose: () => void; onM
       api.newNetwork({ ...body(), dry_run: true }).then(setCheck).catch((e: Error) => setError(e.message));
     }, 350);
     return () => window.clearTimeout(t);
-  }, [f]);
+  }, [f, withDmz]);
 
   const make = () => {
     setMaking(true);
@@ -100,6 +105,17 @@ export function NewNetworkDialog({ onClose, onMade }: { onClose: () => void; onM
             {field("router_vm_id", "Router's VM ID")}
           </>}
         </div>
+        {f.type === "isolated" && <>
+          <label className="check"><input type="checkbox" checked={withDmz} onChange={(e) => setWithDmz(e.target.checked)} /> With a DMZ:
+            a second bridge behind the router, for hosts reached from outside</label>
+          {withDmz && (
+            <div className="two-col">
+              {field("dmz_bridge", "DMZ bridge", "Made by the router's deploy.")}
+              {field("dmz_cidr", "DMZ subnet")}
+              {field("dmz_gateway", "DMZ gateway", "The router's DMZ address.")}
+            </div>
+          )}
+        </>}
         {error && <div className="notice error" role="alert">{error}</div>}
         {problems.length > 0 && <ul className="inline-messages error">{problems.map((m, i) => <li key={i}>{m}</li>)}</ul>}
         {check && check.warnings.length > 0 && <ul className="inline-messages warn">{check.warnings.map((m, i) => <li key={i}>{m}</li>)}</ul>}

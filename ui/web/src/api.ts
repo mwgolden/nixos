@@ -1007,7 +1007,8 @@ export const api = {
     }),
   suggestNetwork: (type: string, upstream?: string) =>
     call<{ type: string; bridge: string; homes: string[]; router_vm_id: number; cidr?: string; gateway?: string; nameserver?: string;
-           dhcp_start?: string; dhcp_end?: string; upstream?: string | null; wan_ip?: string }>(
+           dhcp_start?: string; dhcp_end?: string; upstream?: string | null; wan_ip?: string;
+           dmz_bridge?: string; dmz_cidr?: string; dmz_gateway?: string }>(
       `/api/new-network/suggest?type=${encodeURIComponent(type)}${upstream ? `&upstream=${encodeURIComponent(upstream)}` : ""}`),
   // A new DMZ's or VPN's values, from the page's draft (docs/plans/NETWORK-FEATURES-UI.md): only suggestions.
   suggestDmz: (name: string, text?: string) =>
