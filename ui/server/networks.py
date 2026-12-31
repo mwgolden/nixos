@@ -232,6 +232,121 @@ class Networks:
         return sorted(n for n, doc in self._configs().items()
                       if n != name and isinstance(doc.get("network"), dict) and doc["network"].get("upstream") == name)
 
+    @staticmethod
+    def _used_bridges(configs):
+        """Every bridge the network files use: their own and their DMZs'."""
+        nets = [doc.get("network") or {} for doc in configs.values()]
+        return {v for net in nets if isinstance(net, dict)
+                for v in (net.get("bridge"), (net.get("dmz") or {}).get("bridge")) if v}
+
+    @staticmethod
+    def _used_subnets(configs):
+        """Every subnet the network files use: networks', DMZs' and routers' VPNs'."""
+        found = []
+        for doc in configs.values():
+            net = doc.get("network") or {}
+            cidrs = [net.get("cidr"), (net.get("dmz") or {}).get("cidr")] if isinstance(net, dict) else []
+            for h in doc.get("hosts") or []:
+                vpn = ((h.get("settings") or {}).get("vpn") if isinstance(h, dict) else None) or {}
+                if isinstance(vpn, dict):
+                    cidrs.append(vpn.get("cidr"))
+            for c in cidrs:
+                try:
+                    found.append(ipaddress.ip_network(c, strict=False))
+                except (TypeError, ValueError):
+                    pass
+        return found
+
+    def _isolated(self, name, text=None):
+        """(the file as data, its network: mapping, its router entry or None)
+        of an isolated network, from text (a draft) or the file; None if it
+        isn't one."""
+        try:
+            doc = yaml.safe_load(text if text is not None else (self.read_text(name) or ""))
+        except yaml.YAMLError:
+            return None
+        net = doc.get("network") if isinstance(doc, dict) else None
+        if not isinstance(net, dict) or net.get("type") != "isolated":
+            return None
+        router = next((h for h in doc.get("hosts") or [] if isinstance(h, dict) and h.get("type") == "router"), None)
+        return doc, net, router
+
+    def suggest_dmz(self, name, text=None):
+        """Values for a new DMZ on an isolated network: a bridge and a /24 no
+        file uses (the /24 after the LAN's, as lab's, when it's free), its
+        gateway and a DHCP range. Only suggestions; the checks decide. None
+        if the network isn't an isolated one."""
+        found = self._isolated(name, text)
+        if found is None:
+            return None
+        _, net, _ = found
+        configs = {**self._configs(), name: found[0]}
+        bridges = self._used_bridges(configs)
+        subnets = self._used_subnets(configs)
+        candidates = []
+        try:
+            # The /24s after the LAN's, in its /16: 10.9.1.0/24 for 10.9.0.0/24.
+            lan = ipaddress.ip_network(net.get("cidr"), strict=False)
+            candidates += [c for c in lan.supernet(new_prefix=16).subnets(new_prefix=24)
+                           if c.network_address > lan.network_address] if lan.prefixlen >= 16 else []
+        except (TypeError, ValueError):
+            pass
+        candidates += [ipaddress.ip_network(f"10.{i}.{j}.0/24") for i in range(1, 255) for j in (1, 0)]
+        cidr = next((c for c in candidates if not any(c.overlaps(o) for o in subnets)), None)
+        out = {"bridge": next(f"vmbr{i}" for i in range(1, 1000) if f"vmbr{i}" not in bridges),
+               "cidr": "", "gateway": "", "dhcp_start": "", "dhcp_end": ""}
+        if cidr is not None:
+            hosts = list(cidr.hosts())
+            out.update(cidr=str(cidr), gateway=str(hosts[0]), dhcp_start=str(hosts[99]), dhcp_end=str(hosts[198]))
+        return out
+
+    def suggest_vpn(self, name, text=None):
+        """Values for the VPN of an isolated network's router: a /24 no file
+        uses (10.(200+N).0.0/24 for a network in 10.N, as workstation-lab's),
+        a UDP port its router doesn't forward, the endpoint clients get
+        without one (the router's wan_ip), and the next free peer address,
+        in the router's VPN when it has one. None if the network isn't an
+        isolated one."""
+        found = self._isolated(name, text)
+        if found is None:
+            return None
+        doc, net, router = found
+        settings = (router or {}).get("settings") or {}
+        vpn = settings.get("vpn") if isinstance(settings.get("vpn"), dict) else None
+        configs = {**self._configs(), name: doc}
+        subnets = self._used_subnets(configs)
+        cidr = None
+        if vpn:
+            try:
+                cidr = ipaddress.ip_network(vpn.get("cidr"), strict=False)
+            except (TypeError, ValueError):
+                cidr = None
+        else:
+            candidates = []
+            try:
+                lan = ipaddress.ip_network(net.get("cidr"), strict=False)
+                second = lan.network_address.packed[1]
+                if lan.network_address.packed[0] == 10 and second < 55:
+                    candidates.append(ipaddress.ip_network(f"10.{200 + second}.0.0/24"))
+            except (TypeError, ValueError):
+                pass
+            candidates += [ipaddress.ip_network(f"10.{i}.0.0/24") for i in range(200, 255)]
+            cidr = next((c for c in candidates if not any(c.overlaps(o) for o in subnets)), None)
+        forwarded = set()
+        for h in doc.get("hosts") or []:
+            for e in (h.get("expose") or []) if isinstance(h, dict) else []:
+                if isinstance(e, dict) and e.get("proto") == "udp":
+                    forwarded.add(e.get("wan_port", e.get("port")))
+        port = vpn.get("port", 51820) if vpn else next(p for p in range(51820, 65536) if p not in forwarded)
+        taken = {str(p.get("ip")) for p in (vpn or {}).get("peers") or [] if isinstance(p, dict)}
+        peer_ip = ""
+        if cidr is not None:
+            hosts = list(cidr.hosts())
+            taken.add(str(hosts[0]))  # the router's
+            peer_ip = next((str(a) for a in hosts if str(a) not in taken), "")
+        return {"cidr": str(cidr) if cidr else "", "port": port,
+                "endpoint": str((router or {}).get("wan_ip") or ""), "peer_ip": peer_ip, "exists": vpn is not None}
+
     def suggest_new(self, kind="isolated", upstream=None):
         """Values for a new network that no file uses yet: a bridge, a /24
         under 10.0.0.0/8, its gateway and DHCP range, the router's VM ID and
@@ -239,19 +354,13 @@ class Networks:
         checks decide."""
         configs = self._configs()
         nets = {n: doc.get("network") or {} for n, doc in configs.items()}
-        bridges = {v for net in nets.values() for v in (net.get("bridge"), (net.get("dmz") or {}).get("bridge")) if v}
+        bridges = self._used_bridges(configs)
         bridge = next(f"vmbr{i}" for i in range(1, 1000) if f"vmbr{i}" not in bridges)
         homes = sorted(n for n, net in nets.items() if net.get("type") == "home")
         out = {"type": kind, "bridge": bridge, "homes": homes, "router_vm_id": self.next_vm_id()}
         if kind != "isolated":
             return out
-        subnets = []
-        for net in nets.values():
-            for c in (net.get("cidr"), (net.get("dmz") or {}).get("cidr")):
-                try:
-                    subnets.append(ipaddress.ip_network(c, strict=False))
-                except (TypeError, ValueError):
-                    pass
+        subnets = self._used_subnets(configs)
         # A /24 at the start of a 10.N.0.0/16 no network touches, so networks stay apart.
         cidr = next((ipaddress.ip_network(f"10.{i}.0.0/24") for i in range(1, 255)
                      if not any(ipaddress.ip_network(f"10.{i}.0.0/16").overlaps(o) for o in subnets)), None)

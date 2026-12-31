@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/network/dmz",
+  "title": "dmz: of an isolated network",
+  "description": "A second bridge behind the network's router, for hosts reached from outside, such as the proxy. Hosts join it with zone: dmz, and reach the LAN only through the proxy's routes and reach: entries. Not a host type: the router's deploy makes the bridge and its card. See networks/README.md#dmz.",
+  "type": "object",
+  "properties": {
+    "bridge": {
+      "type": "string",
+      "description": "The Proxmox bridge, like vmbr6: no other network may use it. The router's deploy creates it if it's missing, without a physical port."
+    },
+    "cidr": {
+      "type": "string",
+      "description": "The DMZ's subnet, like 10.9.1.0/24 (host bits zero). It may not overlap any other network's, DMZ's or VPN's."
+    },
+    "gateway": {
+      "type": "string",
+      "description": "The router's address on the DMZ, also the DMZ's DNS server. Usually the subnet's first address."
+    },
+    "dhcp": {
+      "type": "object",
+      "description": "Addresses the router hands out on the DMZ. Off when unset: DMZ hosts all have fixed addresses.",
+      "properties": {
+        "start": {
+          "type": "string",
+          "description": "The first address handed out, in the DMZ's subnet."
+        },
+        "end": {
+          "type": "string",
+          "description": "The last address handed out, in the DMZ's subnet."
+        },
+        "lease_time": {
+          "type": "string",
+          "description": "How long a lease lasts, like 12h, 30m or infinite.",
+          "default": "12h"
+        }
+      },
+      "additionalProperties": false
+    },
+    "reserved": {
+      "type": "array",
+      "description": "Addresses in the DMZ no host may take, such as devices the project doesn't manage.",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "x-advanced": true
+    }
+  },
+  "required": ["bridge", "cidr", "gateway"],
+  "additionalProperties": false
+}

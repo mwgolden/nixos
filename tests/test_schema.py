@@ -40,6 +40,26 @@ class SchemaFiles(unittest.TestCase):
                 self.assertIn("type", prop, f"{kind}.{key}")
                 self.assertIn("description", prop, f"{kind}.{key}")
 
+    def test_network_blocks(self):
+        # The web UI's forms for blocks of network: (docs/plans/NETWORK-FEATURES-UI.md)
+        # take the keys validation takes, and no others.
+        dmz = nc.network_block_schema("dmz")
+        self.assertEqual(set(dmz["properties"]), nc.DMZ_KEYS)
+        self.assertEqual(set(dmz["properties"]["dhcp"]["properties"]), {"start", "end", "lease_time"})
+        self.assertIs(dmz["additionalProperties"], False)
+        for key, prop in dmz["properties"].items():
+            self.assertIn("description", prop, f"dmz.{key}")
+        self.assertIsNone(nc.network_block_schema("nothing"))
+
+    def test_vpn_keys(self):
+        vpn = nc.settings_schema("router")["properties"]["vpn"]
+        self.assertEqual(set(vpn["properties"]), nc.VPN_KEYS)
+        peer = vpn["properties"]["peers"]["items"]
+        self.assertEqual(set(peer["properties"]), nc.VPN_PEER_KEYS)
+        self.assertEqual(vpn["properties"]["port"]["default"], nc.DEFAULT_VPN_PORT)
+        for key, prop in [*vpn["properties"].items(), *peer["properties"].items()]:
+            self.assertIn("description", prop, f"vpn.{key}")
+
     def test_form_keys(self):
         # The x- keys the web UI's forms read (ui/web/src/forms.tsx) must
         # point at things that exist.

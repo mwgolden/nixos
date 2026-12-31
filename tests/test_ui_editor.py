@@ -149,6 +149,69 @@ class HostYaml(unittest.TestCase):
         self.assertEqual(editor.hosts_yaml("hosts: [\n"), {})
 
 
+class BlockYaml(unittest.TestCase):
+    """The DMZ's block and the router's VPN as YAML, for their panels'
+    YAML tabs, and the changes their forms make (docs/plans/NETWORK-FEATURES-UI.md, N1.3)."""
+
+    WITH = LAB.replace("  upstream: home\n", "  upstream: home\n\n  # Published hosts.\n  dmz:\n"
+                       "    bridge: vmbr4   # made by the router\n    cidr: 10.1.1.0/24\n    gateway: 10.1.1.1\n", 1)
+
+    def test_cut_out_as_written(self):
+        self.assertNotEqual(self.WITH, LAB)
+        self.assertEqual(editor.value_yaml(self.WITH, ["network", "dmz"]),
+                         "bridge: vmbr4   # made by the router\ncidr: 10.1.1.0/24\ngateway: 10.1.1.1\n")
+        self.assertEqual(editor.blocks_yaml(self.WITH), {"dmz": editor.value_yaml(self.WITH, ["network", "dmz"]), "vpn": None})
+        self.assertEqual(editor.blocks_yaml(LAB), {"dmz": None, "vpn": None})
+        self.assertEqual(editor.blocks_yaml("hosts: [\n"), {"dmz": None, "vpn": None})
+
+    def test_add_and_remove_the_dmz(self):
+        dmz = {"bridge": "vmbr4", "cidr": "10.1.1.0/24", "gateway": "10.1.1.1"}
+        new = editor.apply(LAB, [{"op": "set", "path": ["network", "dmz"], "value": dmz}])
+        self.assertEqual(editor.data(new)["network"]["dmz"], dmz)
+        self.assertTrue(all(l.startswith("+") for l in changed_lines(LAB, new)), changed_lines(LAB, new))
+        self.assertEqual(editor.data(new)["hosts"], editor.data(LAB)["hosts"])
+        back = editor.apply(new, [{"op": "delete", "path": ["network", "dmz"]}])
+        self.assertEqual(back, LAB)  # the comment lines after it come back where they were
+
+    def test_edit_changes_only_its_lines(self):
+        snippet = editor.value_yaml(self.WITH, ["network", "dmz"]).replace("10.1.1.1", "10.1.1.254") + "reserved: [10.1.1.5]\n"
+        new = editor.apply(self.WITH, [{"op": "yaml", "path": ["network", "dmz"], "value": snippet}])
+        self.assertEqual(changed_lines(self.WITH, new), ["-    gateway: 10.1.1.1", "+    gateway: 10.1.1.254",
+                                                         "+    reserved: [10.1.1.5]"])
+        self.assertIn("bridge: vmbr4   # made by the router", new)
+        self.assertEqual(editor.apply(self.WITH, [{"op": "yaml", "path": ["network", "dmz"], "value":
+                                                   editor.value_yaml(self.WITH, ["network", "dmz"])}]), self.WITH)
+
+    def test_the_vpn(self):
+        vpn = {"cidr": "10.200.0.0/24", "peers": [{"name": "laptop", "ip": "10.200.0.2"}]}
+        new = editor.apply(LAB, [{"op": "set", "path": ["hosts", 0, "settings", "vpn"], "value": vpn}])
+        self.assertEqual(editor.data(new)["hosts"][0]["settings"]["vpn"], vpn)
+        self.assertIn("# vpn:", new)  # the file's commented-out example stays
+        self.assertEqual(editor.blocks_yaml(new)["vpn"], "cidr: 10.200.0.0/24\npeers:\n  - name: laptop\n    ip: 10.200.0.2\n")
+        more = editor.apply(new, [{"op": "append", "path": ["hosts", 0, "settings", "vpn", "peers"],
+                                   "value": {"name": "phone", "ip": "10.200.0.3", "public_key": "x" * 43 + "="}},
+                                  {"op": "delete", "path": ["hosts", 0, "settings", "vpn", "peers", 0]}])
+        self.assertEqual([p["name"] for p in editor.data(more)["hosts"][0]["settings"]["vpn"]["peers"]], ["phone"])
+        snippet = editor.blocks_yaml(more)["vpn"].replace("10.200.0.0/24", "10.200.0.0/24\nport: 51821")
+        edited = editor.apply(more, [{"op": "yaml", "path": ["hosts", 0, "settings", "vpn"], "value": snippet}])
+        self.assertEqual(editor.data(edited)["hosts"][0]["settings"]["vpn"]["port"], 51821)
+        gone = editor.apply(edited, [{"op": "delete", "path": ["hosts", 0, "settings", "vpn"]}])
+        self.assertNotIn("vpn", editor.data(gone)["hosts"][0]["settings"])
+
+    def test_refused(self):
+        for path in (["network", "dmz"], ["network", "name"], ["network"], ["nothing", "here"]):
+            with self.subTest(path=path), self.assertRaises(editor.EditError):
+                editor.apply(LAB, [{"op": "yaml", "path": path, "value": "bridge: vmbr4\n"}])
+        flow = LAB.replace("  upstream: home\n", "  upstream: home\n  dmz: {bridge: vmbr4, cidr: 10.1.1.0/24, gateway: 10.1.1.1}\n", 1)
+        self.assertIsNone(editor.value_yaml(flow, ["network", "dmz"]))
+        with self.assertRaises(editor.EditError) as caught:
+            editor.apply(flow, [{"op": "yaml", "path": ["network", "dmz"], "value": "bridge: vmbr4\n"}])
+        self.assertIn("block mapping", str(caught.exception))
+        with self.assertRaises(editor.EditError) as caught:
+            editor.apply(self.WITH, [{"op": "yaml", "path": ["network", "dmz"], "value": "- a\n"}])
+        self.assertIn("must be a mapping of settings", str(caught.exception))
+
+
 class HostYamlApi(UiTestCase):
     def setUp(self):
         super().setUp()

@@ -48,12 +48,12 @@ Settled while building:
 
 - [x] Phase 0: check adding, changing and removing a DMZ and a VPN on a running network
   - [x] N0.1: the DMZ and VPN cases on a throwaway network ([phase 0](#phase-0-the-running-network-cases), steps 1–9)
-- [ ] Phase 1: the server side (schemas, suggestions, model fields, peer key cleanup)
-  - [ ] N1.1: `networks/schema/network/dmz.json` and the `vpn` descriptions in `router.json`, served by `api.schema()`, with tests that keep them equal to the validator's keys
-  - [ ] N1.2: `suggest_dmz` and `suggest_vpn`, and their endpoints
-  - [ ] N1.3: the editor's `set` and `delete` of `network.dmz` and the router's `settings.vpn`, keeping comments
-  - [ ] N1.4: the diagram model's new fields (the DMZ group's hosts and rules, the VPN node's settings and peers, the router's `dmz` and `vpn`)
-  - [ ] N1.5: the router's deploy deletes the key files of peers no longer listed (decision 7)
+- [x] Phase 1: the server side (schemas, suggestions, model fields, peer key cleanup)
+  - [x] N1.1: `networks/schema/network/dmz.json` and the `vpn` descriptions in `router.json`, served by `api.schema()`, with tests that keep them equal to the validator's keys
+  - [x] N1.2: `suggest_dmz` and `suggest_vpn`, and their endpoints
+  - [x] N1.3: the editor's `set` and `delete` of `network.dmz` and the router's `settings.vpn`, keeping comments
+  - [x] N1.4: the diagram model's new fields (the DMZ group's hosts and rules, the VPN node's settings and peers, the router's `dmz` and `vpn`)
+  - [x] N1.5: the router's deploy deletes the key files of peers no longer listed (decision 7)
 - [ ] Phase 2: the Network palette items and their dialogs
   - [ ] N2.1: the Network section and the DMZ item, its targets, changes and dialog
   - [ ] N2.2: the VPN item, its targets, changes and dialog

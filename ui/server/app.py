@@ -38,6 +38,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 WEB_DIST = pathlib.Path(os.environ.get("NIXLAB_UI_WEB") or ROOT / "ui" / "web" / "dist")
 
 
+class SuggestRequest(BaseModel):
+    text: str | None = None  # the page's draft, when there is one
+
+
 class LoginRequest(BaseModel):
     name: str
     password: str
@@ -387,7 +391,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             raise HTTPException(404, f"There is no {networks.label(name)}.")
         return {"name": name, "file": networks.label(name), "text": text, "hash": editor.text_hash(text),
                 "data": editor.data(text), "app_settings": app_settings_files(name, {}),
-                "hosts_yaml": editor.hosts_yaml(text), **networks.validate(name, text)}
+                "hosts_yaml": editor.hosts_yaml(text), "blocks_yaml": editor.blocks_yaml(text), **networks.validate(name, text)}
 
     def app_settings_files(name, drafts):
         """Each host's application settings file on disk with its draft
@@ -590,6 +594,9 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 # The types that can't have swap: (docs/plans/completed/SWAP.md).
                 "swap_refused_types": sorted(networks.nc.SWAP_REFUSED_TYPES),
                 "settings": {kind: networks.nc.settings_schema(kind) for kind in networks.nc.HOST_TYPES},
+                # Blocks of the network: mapping the forms edit, such as the DMZ
+                # (docs/plans/NETWORK-FEATURES-UI.md).
+                "network": {"dmz": networks.nc.network_block_schema("dmz")},
                 # How each type takes application settings, with its
                 # catalogue of known keys; types without them are left out.
                 "app_settings": {kind: spec for kind in networks.nc.HOST_TYPES
@@ -621,7 +628,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         files = app_settings_files(name, drafts)
         changed_apps = sorted(h for h, f in files.items() if f["changed"])
         return {"name": name, "text": text, "data": editor.data(text), "hosts_yaml": editor.hosts_yaml(text),
-                "hash": editor.text_hash(disk),
+                "blocks_yaml": editor.blocks_yaml(text), "hash": editor.text_hash(disk),
                 "diff": editor.diff(disk, text, name),
                 # What saving would commit, and as what.
                 "summary": save_message(name, disk, text, changed_apps) if text != disk or changed_apps else None,
@@ -819,6 +826,24 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     @api.get("/api/new-network/suggest")
     def suggest_network(type: str = "isolated", upstream: str | None = None):
         return networks.suggest_new(type, upstream)
+
+    @api.post("/api/networks/{name}/dmz/suggest")
+    def suggest_dmz(name: str, request: SuggestRequest):
+        """Values for a new DMZ (docs/plans/NETWORK-FEATURES-UI.md): only suggestions."""
+        require_name(name)
+        out = networks.suggest_dmz(name, request.text)
+        if out is None:
+            raise HTTPException(404, f"{networks.label(name)} isn't an isolated network.")
+        return out
+
+    @api.post("/api/networks/{name}/vpn/suggest")
+    def suggest_vpn(name: str, request: SuggestRequest):
+        """Values for a VPN, or its next peer: only suggestions."""
+        require_name(name)
+        out = networks.suggest_vpn(name, request.text)
+        if out is None:
+            raise HTTPException(404, f"{networks.label(name)} isn't an isolated network.")
+        return out
 
     def new_network_text(r):
         """The file for a new network, made with the editor (no YAML is built by hand)."""

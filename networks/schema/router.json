@@ -36,15 +36,19 @@
       "description": "A WireGuard VPN into this network, off when unset: cidr (the VPN's subnet; the router is .1), port (UDP on the WAN address, default 51820), endpoint (what clients connect to; default wan_ip) and peers ({name, ip, public_key}).",
       "properties": {
         "cidr": {
-          "type": "string"
+          "type": "string",
+          "description": "The VPN's own subnet, like 10.201.0.0/24: the router is its first address, and peers take others. It may not overlap any network's, DMZ's or other VPN's."
         },
         "port": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 65535
+          "maximum": 65535,
+          "description": "The UDP port WireGuard listens on, on the router's WAN address. It can't be one the router already forwards.",
+          "default": 51820
         },
         "endpoint": {
-          "type": "string"
+          "type": "string",
+          "description": "What clients connect to: a host name or address the devices can reach, without a port. Empty: the router's wan_ip, which only works from the upstream network."
         },
         "peers": {
           "type": "array",
@@ -52,17 +56,21 @@
             "type": "object",
             "properties": {
               "name": {
-                "type": "string"
+                "type": "string",
+                "description": "The device's name: lowercase letters, digits and '-', unique among the peers, not the router's. Its key files are named after it."
               },
               "ip": {
-                "type": "string"
+                "type": "string",
+                "description": "The device's address on the VPN, in its subnet: not the router's, not another peer's."
               },
               "public_key": {
-                "type": "string"
+                "type": "string",
+                "description": "The device's own WireGuard public key, if it made its key pair itself. Unset: the router's deploy makes one, and the client file holds its private key."
               }
             },
             "additionalProperties": false
-          }
+          },
+          "description": "Your devices that connect: each gets a client file from the router's deploy, in secrets/<network>/vpn/. The network's VMs are never peers."
         }
       },
       "additionalProperties": false

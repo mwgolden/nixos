@@ -52,6 +52,7 @@ export interface NetworkFile extends Validation {
   data: any;
   app_settings?: Record<string, AppSettingsFile>; // by host name
   hosts_yaml?: Record<string, string>; // each host's entry as the file writes it, by host name
+  blocks_yaml?: BlocksYaml; // the DMZ's and the router's VPN's blocks as the file writes them
 }
 
 /** A host's application settings file (docs/plans/completed/APP-SETTINGS.md), on disk and in the draft. */
@@ -92,10 +93,19 @@ export interface Preview extends Validation {
   changes?: { network: boolean; hosts: { add?: string[]; remove?: string[]; change?: string[] }; app_settings?: string[] };
   app_settings?: Record<string, AppSettingsFile>; // by host name
   hosts_yaml?: Record<string, string>; // each host's entry as the text writes it, by host name
+  blocks_yaml?: BlocksYaml; // the DMZ's and the router's VPN's blocks as the text writes them
 }
 
+export interface DmzSuggestion { bridge: string; cidr: string; gateway: string; dhcp_start: string; dhcp_end: string }
+/** endpoint: the router's wan_ip, what clients get without one; peer_ip: the next free address; exists: the router has a VPN. */
+export interface VpnSuggestion { cidr: string; port: number; endpoint: string; peer_ip: string; exists: boolean }
+
+/** The DMZ's block and the router's VPN as YAML, for their panels' YAML tabs; null without one. */
+export interface BlocksYaml { dmz: string | null; vpn: string | null }
+
 export interface Change {
-  // yaml: value is YAML text that replaces the list item at path, such as ["hosts", 2] (ui/server/editor.py).
+  // yaml: value is YAML text that replaces the list item at path, such as ["hosts", 2], or the
+  // mapping at a key's path, such as ["network", "dmz"] (ui/server/editor.py).
   op: "set" | "delete" | "append" | "yaml";
   path: (string | number)[];
   value?: unknown;
@@ -143,6 +153,8 @@ export interface Schemas {
   data_disks_max?: number; // how many data disks a host may have
   swap_refused_types?: string[]; // types that can't have swap: (docs/plans/completed/SWAP.md)
   settings: Record<string, { description: string; properties: Record<string, SchemaProp> }>;
+  // Blocks of the network: mapping the forms edit (docs/plans/NETWORK-FEATURES-UI.md): the DMZ.
+  network?: { dmz?: { description: string; properties: Record<string, SchemaProp> } | null };
   app_settings?: Record<string, AppSettingsSpec>; // the types that take application settings
   next_vm_id: number;
   postgres_extensions?: Record<string, Record<string, PgExtensions>>; // by release, then major version
@@ -194,6 +206,14 @@ export interface DiagramNode {
   services?: DiagramService[];
   hardware?: DiagramHardware;
   interfaces?: { name: string; role: "wan" | "lan" | "dmz" | "transit"; ip: string; bridge: string; vlan?: number }[]; // the router's
+  // The router's DMZ and VPN in short, null without one (docs/plans/NETWORK-FEATURES-UI.md).
+  dmz?: { cidr: string; bridge: string } | null;
+  vpn?: { cidr: string; peers: number } | null;
+  // The vpn node's: its settings (address: the router's on the VPN; endpoint: host:port) and peers.
+  cidr?: string;
+  port?: number;
+  endpoint?: string;
+  peers?: { name: string; ip: string; own_key: boolean }[];
 }
 
 /** What reaches a host: a proxy route to it, a port forward to it, or DMZ access to it. */
@@ -244,6 +264,9 @@ export interface DiagramGroup {
   bridge?: string;
   gateway?: string;
   dhcp?: { start: string; end: string } | null;
+  // The DMZ's: its hosts, and what they may reach on the LAN (docs/plans/NETWORK-FEATURES-UI.md).
+  hosts?: string[];
+  rules?: { name: string; src: string; dst: string; proto: string; port: number | string }[];
 }
 
 export interface DiagramModel {
@@ -986,6 +1009,15 @@ export const api = {
     call<{ type: string; bridge: string; homes: string[]; router_vm_id: number; cidr?: string; gateway?: string; nameserver?: string;
            dhcp_start?: string; dhcp_end?: string; upstream?: string | null; wan_ip?: string }>(
       `/api/new-network/suggest?type=${encodeURIComponent(type)}${upstream ? `&upstream=${encodeURIComponent(upstream)}` : ""}`),
+  // A new DMZ's or VPN's values, from the page's draft (docs/plans/NETWORK-FEATURES-UI.md): only suggestions.
+  suggestDmz: (name: string, text?: string) =>
+    call<DmzSuggestion>(`/api/networks/${encodeURIComponent(name)}/dmz/suggest`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }),
+    }),
+  suggestVpn: (name: string, text?: string) =>
+    call<VpnSuggestion>(`/api/networks/${encodeURIComponent(name)}/vpn/suggest`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }),
+    }),
   newNetwork: (body: Record<string, unknown>) =>
     call<{ name: string; valid: boolean; errors: string[]; warnings: string[]; other_errors: string[]; text: string }>("/api/new-network", {
       method: "POST",

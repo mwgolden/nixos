@@ -16,7 +16,9 @@ the way, "delete" removes a key or list item (and is a no-op if it's
 missing), and "append" adds value to the list at path. "yaml" replaces the
 list item at path, a mapping such as ["hosts", 2], with value: YAML text,
 as item_yaml gives it. Its comments are kept, and every other line of the
-file stays as it was.
+file stays as it was. With a path that ends in a key, such as
+["network", "dmz"], "yaml" replaces that key's block mapping instead, as
+value_yaml gives it.
 """
 
 import difflib
@@ -146,6 +148,58 @@ def _item_place(doc, lines, path):
     return start, _item_lines(lines, start, col), col
 
 
+def _value_place(doc, lines, path):
+    """(start, end, col) of the block-style mapping at path, a key's value,
+    such as ["network", "dmz"]: from its first key to its last line."""
+    if len(path) < 2 or isinstance(path[-1], int):
+        raise EditError(f"{_where(path)} isn't a mapping inside the file; edit it in the file's YAML.")
+    parent = _walk(doc, path[:-1], create=False)
+    if not isinstance(parent, CommentedMap) or path[-1] not in parent:
+        raise EditError(f"There is no {_where(path)}.")
+    value = parent[path[-1]]
+    if not isinstance(value, CommentedMap) or not value or value.fa.flow_style():
+        raise EditError(f"{_where(path)} isn't written as a block mapping; edit it in the file's YAML.")
+    start, col = value.lc.key(next(iter(value)))
+    return start, _item_lines(lines, start, col), col
+
+
+def _place(doc, lines, path):
+    return (_item_place if path and isinstance(path[-1], int) else _value_place)(doc, lines, path)
+
+
+def value_yaml(text, path):
+    """The mapping at path, a key's value (such as ["network", "dmz"]), as
+    YAML text, exactly as the file has it, comments included, without its
+    indent. None if there is none, or it isn't a block mapping."""
+    try:
+        doc = load(text)
+        lines = text.splitlines()
+        start, end, col = _value_place(doc, lines, path)
+    except EditError:
+        return None
+    out = [line[col:] if len(line) - len(line.lstrip(" ")) >= col else line.lstrip() for line in lines[start:end]]
+    return "\n".join(out) + "\n"
+
+
+def blocks_yaml(text):
+    """The DMZ's and the router's VPN's blocks as value_yaml gives them, for
+    the web UI's panels (docs/plans/NETWORK-FEATURES-UI.md): {"dmz", "vpn"},
+    each None when the file has none."""
+    out = {"dmz": None, "vpn": None}
+    try:
+        doc = load(text)
+    except EditError:
+        return out
+    if not isinstance(doc, dict):
+        return out
+    out["dmz"] = value_yaml(text, ["network", "dmz"])
+    hosts = doc.get("hosts") if isinstance(doc.get("hosts"), list) else []
+    router = next((i for i, h in enumerate(hosts) if isinstance(h, dict) and h.get("type") == "router"), None)
+    if router is not None:
+        out["vpn"] = value_yaml(text, ["hosts", router, "settings", "vpn"])
+    return out
+
+
 def item_yaml(text, path):
     """The list item at path (such as ["hosts", 2]) as YAML text, exactly as
     the file has it, comments included, without its "- " and indent."""
@@ -176,8 +230,9 @@ def hosts_yaml(text):
 
 
 def replace_item_yaml(text, path, snippet):
-    """text with the list item at path replaced by snippet, a mapping in
-    YAML, indented as the item was. Nothing else changes."""
+    """text with the list item at path (or the key's mapping at path)
+    replaced by snippet, a mapping in YAML, indented as it was. Nothing
+    else changes."""
     if not isinstance(snippet, str):
         raise EditError("The YAML must be text.")
     try:
@@ -185,9 +240,10 @@ def replace_item_yaml(text, path, snippet):
     except YAMLError as err:
         raise EditError(f"Not valid YAML: {err}") from err
     if not isinstance(value, dict) or not value:
-        raise EditError("The YAML must be a mapping of settings, such as name: and type:.")
+        raise EditError("The YAML must be a mapping of settings, such as name: and type:."
+                        if path and isinstance(path[-1], int) else "The YAML must be a mapping of settings.")
     lines = text.splitlines(keepends=True)
-    start, end, col = _item_place(load(text), [l.rstrip("\n") for l in lines], path)
+    start, end, col = _place(load(text), [l.rstrip("\n") for l in lines], path)
     prefix = lines[start][:col]
     body = snippet.strip("\n").split("\n")
     new = [prefix + body[0] + "\n"] + [(" " * col + line if line.strip() else "") + "\n" for line in body[1:]]
@@ -288,6 +344,10 @@ def _keep_comment_lines(parent, key):
     index = keys.index(key)
     entry = parent.ca.items.get(key)
     token = entry[2] if entry and len(entry) > 2 else None
+    if token is None:
+        # A mapping's comment lines sit at the end of its last key, however
+        # deep: a dmz: block added last takes the lines that followed it.
+        token = _trailing_comment(parent[key])
     if token is None or index == 0:
         return
     _, sep, rest = token.value.partition("\n")
@@ -300,6 +360,19 @@ def _keep_comment_lines(parent, key):
         prev[2] = CommentToken("\n" + rest, token.start_mark, None)
     else:
         prev[2].value = prev[2].value.rstrip("\n") + "\n" + rest
+
+
+def _trailing_comment(node):
+    """The comment token at the end of a block mapping's last key, looking
+    into nested mappings; None if there is none."""
+    while isinstance(node, CommentedMap) and node:
+        last = list(node)[-1]
+        if isinstance(node[last], CommentedMap) and node[last]:
+            node = node[last]
+            continue
+        entry = node.ca.items.get(last)
+        return entry[2] if entry and len(entry) > 2 else None
+    return None
 
 
 def data(text):

@@ -227,7 +227,7 @@ A WireGuard VPN lets your own devices into the isolated network. Turn it on in t
 
 Then redeploy the router. The deploy:
 
-1. Makes a key pair for the router, and for each peer without a `public_key`, in `secrets/<network>/vpn/` on your machine. Existing keys are kept, so a rebuilt router keeps working with existing clients.
+1. Makes a key pair for the router, and for each peer without a `public_key`, in `secrets/<network>/vpn/` on your machine. Existing keys are kept, so a rebuilt router keeps working with existing clients. The files of a peer no longer listed are deleted, so a peer added again under the same name gets a new key.
 2. Copies the router's private key to `/var/lib/wireguard/wg0.key` on the router, outside the Nix store.
 3. Checks that `wg0` has the router's key, the port and exactly the listed peers.
 4. Writes a client file for each peer, `secrets/<network>/vpn/<peer>.conf`. See [Connecting a client](#connecting-a-client). A peer with its own `public_key` gets a file with a placeholder where its private key goes.

@@ -435,9 +435,12 @@ def network_diagram_model(inventory, network, deployed):
                 interfaces.append({"name": ROUTER_NICS["transit"], "role": "transit",
                                    "ip": net["transit"]["address"], "bridge": net["transit"]["bridge"],
                                    "vlan": net["transit"]["vlan"]})
+            # What its DMZ and VPN panels summarise (docs/plans/NETWORK-FEATURES-UI.md).
+            dmz_of = {"cidr": net["dmz"]["cidr"], "bridge": net["dmz"]["bridge"]} if net["dmz"] else None
+            vpn_of = {"cidr": net["vpn"]["cidr"], "peers": len(net["vpn"]["peers"])} if net["vpn"] else None
             node(_node(router["name"]), "router", lines, pending=router["id"] not in deployed,
                  host=router["id"], name=router["name"], deployed=router["id"] in deployed,
-                 interfaces=interfaces, **_host_fields(router, net))
+                 interfaces=interfaces, dmz=dmz_of, vpn=vpn_of, **_host_fields(router, net))
         lan = [h for h in hosts if h["type"] != "router" and h["zone"] == "lan"]
         dmz = [h for h in hosts if h["zone"] == "dmz"]
         groups.append(_group("lan", _lines(f"LAN {net['cidr']} on {net['bridge']}", _dhcp(net["dhcp"])),
@@ -447,9 +450,14 @@ def network_diagram_model(inventory, network, deployed):
         if not lan:
             node("lan_empty", "empty", ["no hosts"], group="lan")
         if net["dmz"]:
-            groups.append(_group("dmz", _lines(f"DMZ {net['dmz']['cidr']} on {net['dmz']['bridge']}", _dhcp(net["dmz"]["dhcp"])),
-                                 "dmz", net["dmz"]["cidr"], net["dmz"]["bridge"], net["dmz"]["gateway"],
-                                 _dhcp_range(net["dmz"]["dhcp"])))
+            group = _group("dmz", _lines(f"DMZ {net['dmz']['cidr']} on {net['dmz']['bridge']}", _dhcp(net["dmz"]["dhcp"])),
+                           "dmz", net["dmz"]["cidr"], net["dmz"]["bridge"], net["dmz"]["gateway"],
+                           _dhcp_range(net["dmz"]["dhcp"]))
+            # Its hosts and what they may reach on the LAN, for the DMZ's panel.
+            group["hosts"] = [h["name"] for h in dmz]
+            group["rules"] = [{"name": r["name"], "src": r["src_host"], "dst": r["dst_host"], "proto": r["proto"],
+                               "port": r["port"]} for r in net["dmz_rules"]]
+            groups.append(group)
             for h in dmz:
                 host(h, "dmz")
             if not dmz:
@@ -485,7 +493,11 @@ def network_diagram_model(inventory, network, deployed):
                      **_host_fields(other, inventory["networks"][other["network"]["name"]]))
         if net["vpn"]:
             vpn = net["vpn"]
-            node("vpn", "vpn", ["VPN clients", vpn["cidr"], ", ".join(p["name"] for p in vpn["peers"])], shape="circle")
+            # Its settings and peers for the VPN's panel: whether a peer
+            # brought its own key, never a key.
+            node("vpn", "vpn", ["VPN clients", vpn["cidr"], ", ".join(p["name"] for p in vpn["peers"])], shape="circle",
+                 cidr=vpn["cidr"], address=vpn["address"], port=vpn["port"], endpoint=vpn["endpoint"],
+                 peers=[{"name": p["name"], "ip": p["ip"], "own_key": bool(p["public_key"])} for p in vpn["peers"]])
         # A TLS root on another network: no connection, the deploys carry
         # the requests (docs/plans/completed/INTERNAL-CA.md).
         pki = _pki(inventory, network)

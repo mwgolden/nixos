@@ -332,6 +332,20 @@ def settings_schema(kind):
     return _SCHEMAS[kind]
 
 
+NETWORK_SCHEMA_DIR = SCHEMA_DIR / "network"
+
+
+def network_block_schema(block):
+    """The schema of a block of a network file's network: mapping, such as
+    dmz (networks/schema/network/<block>.json), for the web UI's forms; None
+    if there's none. Validation doesn't read it: check_dmz is the rule."""
+    path = NETWORK_SCHEMA_DIR / f"{block}.json"
+    try:
+        return json.loads(path.read_text()) if path.is_file() else None
+    except (OSError, ValueError):
+        return None
+
+
 _JSON_TYPES = {
     "string": (lambda v: isinstance(v, str), "text"),
     "integer": (lambda v: isinstance(v, int) and not isinstance(v, bool), "a whole number"),
