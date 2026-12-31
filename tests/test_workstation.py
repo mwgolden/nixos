@@ -622,7 +622,9 @@ class GithubActions(unittest.TestCase):
         self.assertEqual(actions[0]["github"], {
             "repo": "BurntSushi/ripgrep", "dir": "/home/dev/.local/share/nixlab/github/burntsushi/ripgrep",
             "releases": ["releases/tags/14.1.1", "releases/tags/v14.1.1"], "bin": ["rg"], "commands": ["rg"],
-            "source": False})
+            "source": False, "kind": "github", "server": None, "api": "https://api.github.com",
+            "web": "https://github.com", "ca_path": None, "token_name": "WORKSTATION_GITHUB_TOKEN",
+            "headers": {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}})
         self.assertEqual(actions[1]["github"]["bin"], ["fzf"])
 
     def test_later_deploys(self):

@@ -37,6 +37,17 @@
     state: absent
   when: workstation_password_hash == ''
 
+# Trusted by the system, so git, uv, npm and the deploy's calls accept a
+# Gitea route through that proxy (workstation_proxy_cas, from prepare.yml).
+- name: Install the proxies' certificate authorities
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../secrets/{{ item.network }}/{{ item.proxy }}-ca.crt"
+    dest: "/etc/nixos/workstation-ca-{{ item.network }}-{{ item.proxy }}.crt"
+    mode: "0644"
+  loop: "{{ workstation_proxy_cas }}"
+  loop_control:
+    label: "{{ item.network }}/{{ item.proxy }}"
+
 - name: Install the user account
   ansible.builtin.template:
     src: workstation.nix.j2

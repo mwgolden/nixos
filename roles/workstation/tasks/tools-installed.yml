@@ -70,11 +70,29 @@
   loop: "{{ workstation_github_found.files | map(attribute='path') | list }}"
   register: workstation_github_files
 
+- name: Find the gitea tools' install files
+  ansible.builtin.find:
+    paths: "{{ workstation_gitea_dir }}"
+    patterns: installed
+    file_type: file
+    recurse: true
+    depth: 4
+  register: workstation_gitea_found
+
+- name: Read the gitea tools' install files
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop: "{{ workstation_gitea_found.files | map(attribute='path') | list }}"
+  register: workstation_gitea_files
+
 - name: Note what is installed
   ansible.builtin.set_fact:
     workstation_github_records: >-
       {{ workstation_github_files.results | default([])
          | workstation_github_installed_data(workstation_github_dir) }}
+    workstation_gitea_records: >-
+      {{ workstation_gitea_files.results | default([])
+         | workstation_github_installed_data(workstation_gitea_dir, 3) }}
     workstation_installed:
       npm: "{{ workstation_npm_ls.stdout | default('') | workstation_npm_installed }}"
       uv: "{{ workstation_uv_list.stdout | default('') | workstation_uv_installed }}"
@@ -84,6 +102,9 @@
       github: >-
         {{ workstation_github_files.results | default([])
            | workstation_github_installed(workstation_github_dir) }}
+      gitea: >-
+        {{ workstation_gitea_files.results | default([])
+           | workstation_github_installed(workstation_gitea_dir, 3) }}
       available:
         npm: "{{ 'npm' in workstation_found.stdout_lines }}"
         uv: "{{ 'uv' in workstation_found.stdout_lines }}"

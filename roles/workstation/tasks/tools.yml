@@ -23,6 +23,7 @@
     - path: .local/share
     - path: .local/share/nixlab
     - path: .local/share/nixlab/github
+    - path: .local/share/nixlab/gitea
     - path: .local/state
     - path: .local/state/nixlab
       mode: "0700"
@@ -63,7 +64,7 @@
     workstation_tool_plan: >-
       {{ workstation_tools | workstation_tool_actions(
            workstation_tool_record, workstation_installed,
-           workstation_upgrade | bool, workstation_home) }}
+           workstation_upgrade | bool, workstation_home, workstation_gitea_servers) }}
 
 # A fresh copy each time, so a changed script is picked up.
 - name: Download the install scripts
@@ -86,7 +87,13 @@
     argv: "{{ workstation_as_user + item.argv }}"
   become: true
   become_user: "{{ workstation_user }}"
-  environment: "{{ workstation_task_env }}"
+  # From a Gitea: the system's certificates for uv, npm and git
+  # (item.env), and the server's token for git, never on the command line.
+  environment: >-
+    {{ workstation_task_env | combine(item.env)
+       | combine((workstation_gitea_token_map[item.entry.host | default('')] | default(''))
+                 | workstation_git_auth_env((workstation_gitea_servers[item.entry.server | default('', true)]
+                                             | default({})).base | default(''))) }}
   changed_when: true
   loop: "{{ workstation_tool_plan | selectattr('argv') | list }}"
   loop_control:
@@ -148,7 +155,7 @@
 - name: Record the tools the deploy installed
   ansible.builtin.copy:
     dest: "{{ workstation_tool_record_file }}"
-    content: "{{ workstation_tools | workstation_tool_record | to_nice_json }}\n"
+    content: "{{ workstation_tools | workstation_tool_record(workstation_gitea_servers) | to_nice_json }}\n"
     owner: "{{ workstation_user }}"
     group: users
     mode: "0600"
@@ -172,7 +179,8 @@
     quiet: true
   vars:
     workstation_source_problems: >-
-      {{ workstation_tools | workstation_source_errors(workstation_installed_before, workstation_installed) }}
+      {{ workstation_tools | workstation_source_errors(workstation_installed_before, workstation_installed,
+                                                       workstation_gitea_servers) }}
 
 - name: Check the pinned tools
   ansible.builtin.assert:
@@ -181,11 +189,12 @@
     fail_msg: "{{ workstation_pin_problems }}"
     quiet: true
   vars:
-    workstation_pin_problems: "{{ workstation_tools | workstation_pin_errors(workstation_installed) }}"
+    workstation_pin_problems: >-
+      {{ workstation_tools | workstation_pin_errors(workstation_installed, workstation_gitea_servers) }}
 
 - name: Show the tools' versions
   ansible.builtin.debug:
-    msg: "{{ workstation_tools | workstation_tool_versions(workstation_installed) }}"
+    msg: "{{ workstation_tools | workstation_tool_versions(workstation_installed, workstation_gitea_servers) }}"
   when: workstation_tools | length > 0
 
 # A login shell started from an empty environment, as a new SSH session

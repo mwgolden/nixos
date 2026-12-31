@@ -62,7 +62,13 @@ workstation_tool_record_file: "{{ workstation_home }}/.local/state/nixlab/tools.
 # Release binaries from GitHub: one folder per repo, <owner>/<repo> in lower
 # case, holding the installed release's folder and an installed file.
 workstation_github_dir: "{{ workstation_home }}/.local/share/nixlab/github"
-workstation_github_api: https://api.github.com
+# And from gitea hosts: one folder per host ID, then <owner>/<repo>.
+workstation_gitea_dir: "{{ workstation_home }}/.local/share/nixlab/gitea"
+# Set by prepare.yml from the network files (workstation_gitea_servers):
+# server: as written ('' when left out) -> {host, base, api}.
+workstation_gitea_servers: {}
+# The proxies whose own authority the workstation trusts for a Gitea route.
+workstation_proxy_cas: []
 # The user's own packages and the system's, for tasks run as the user.
 workstation_user_path: "/etc/profiles/per-user/{{ workstation_user }}/bin:/run/current-system/sw/bin:/run/wrappers/bin"
 # Runs a command as the user with the env file loaded, the way their

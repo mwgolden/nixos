@@ -38,11 +38,16 @@
       environment: "{{ workstation_task_env }}"
       changed_when: false
 
+    # A Gitea: the system's certificates, and its token as a header for its
+    # URLs only (workstation_git_auth_env), never on the command line.
     - name: Fetch the ref
       ansible.builtin.command:
         argv: [git, -C, "{{ workstation_gh_unpack }}", fetch, --depth, "1", --no-tags, -q,
                "{{ workstation_gh.github.url }}", "{{ workstation_gh.github.ref or 'HEAD' }}"]
-      environment: "{{ workstation_task_env | combine({'GIT_TERMINAL_PROMPT': '0'}) }}"
+      environment: >-
+        {{ workstation_task_env | combine({'GIT_TERMINAL_PROMPT': '0'})
+           | combine({'GIT_SSL_CAINFO': workstation_gh.github.ca_path} if workstation_gh.github.ca_path else {})
+           | combine(workstation_gh_token | workstation_git_auth_env(workstation_gh.github.web)) }}
       changed_when: false
 
     - name: Check out what was fetched
@@ -201,9 +206,12 @@
 
     - name: Remove the owner's folder if no other tool is in it
       ansible.builtin.command:
-        argv: [rmdir, --ignore-fail-on-non-empty, "{{ workstation_gh_dir | dirname }}"]
+        argv: [rmdir, --ignore-fail-on-non-empty, "{{ item }}"]
       changed_when: false
       when: workstation_gh_old | length == 0
+      loop: >-
+        {{ [workstation_gh_dir | dirname]
+           + ([workstation_gh_dir | dirname | dirname] if workstation_gh.github.kind == 'gitea' else []) }}
 
     - name: Stop on the problem
       ansible.builtin.fail:

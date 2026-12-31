@@ -1,10 +1,13 @@
-# One github tool's action (workstation_gh, from workstation_tool_actions),
-# as the user. Included from tools.yml for each github tool with something
-# to do. See docs/plans/GITHUB-TOOLS.md, "Release binaries". Source
-# checkouts (source: true) are in github-source.yml, imported below.
+# One github or gitea tool's action (workstation_gh, from
+# workstation_tool_actions), as the user. Included from tools.yml for each
+# such tool with something to do. See docs/plans/GITHUB-TOOLS.md, "Release
+# binaries" and "Gitea servers". Source checkouts (source: true) are in
+# github-source.yml, imported below. workstation_gh.github says where the
+# API, the repo and the tool's folder are, for GitHub or the Gitea host.
 #
 # Each release is unpacked in its own folder under the tool's
-# (<workstation_github_dir>/<owner>/<repo>/<tag>), next to an installed
+# (<workstation_github_dir>/<owner>/<repo>/<tag>, or
+# <workstation_gitea_dir>/<host ID>/<owner>/<repo>/<tag>), next to an installed
 # file saying which release it is. ~/.local/bin/<command> links point into
 # it. The new release is unpacked beside the old one and the links moved
 # over, so a failed install leaves the previous release working.
@@ -12,8 +15,23 @@
 - name: Note what the deploy installed for {{ workstation_gh.entry.name }}
   ansible.builtin.set_fact:
     workstation_gh_dir: "{{ workstation_gh.github.dir }}"
-    workstation_gh_old: "{{ workstation_github_records[workstation_gh.entry.name | lower] | default({}) }}"
+    workstation_gh_old: >-
+      {{ (workstation_gitea_records[(workstation_gh.entry.host ~ '/' ~ workstation_gh.entry.name) | lower]
+          if workstation_gh.github.kind == 'gitea'
+          else workstation_github_records[workstation_gh.entry.name | lower]) | default({}) }}
     workstation_gh_unpack: "{{ workstation_gh.github.dir }}/.unpacking"
+    # Private repos (decision 2): the server's token, sent only to it.
+    workstation_gh_token: >-
+      {{ (workstation_gitea_token_map | default({}))[workstation_gh.github.server] | default('')
+         if workstation_gh.github.kind == 'gitea' else '' }}
+  no_log: true
+
+- name: Note how to call {{ workstation_gh.github.web }}
+  ansible.builtin.set_fact:
+    workstation_gh_headers: >-
+      {{ workstation_gh.github.headers | combine(
+           {'Authorization': 'token ' ~ workstation_gh_token} if workstation_gh_token else {}) }}
+  no_log: true
 
 - name: Remove {{ workstation_gh.entry.name }}
   when: workstation_gh.action == 'uninstall'
@@ -40,10 +58,14 @@
         path: "{{ workstation_gh_dir }}"
         state: absent
 
-    - name: Remove the owner's folder if no other tool is in it
+    # A gitea tool's folder is under its host's too.
+    - name: Remove the owner's folder (and a gitea host's) if no other tool is in it
       ansible.builtin.command:
-        argv: [rmdir, --ignore-fail-on-non-empty, "{{ workstation_gh_dir | dirname }}"]
+        argv: [rmdir, --ignore-fail-on-non-empty, "{{ item }}"]
       changed_when: false
+      loop: >-
+        {{ [workstation_gh_dir | dirname]
+           + ([workstation_gh_dir | dirname | dirname] if workstation_gh.github.kind == 'gitea' else []) }}
 
 - name: Check out {{ workstation_gh.entry.name }}
   ansible.builtin.import_tasks: github-source.yml
@@ -54,24 +76,28 @@
   block:
     # The tag as written first, then with or without a v (decision 4):
     # one call when the first is right.
-    - name: Read the release from GitHub
+    # A Gitea's certificate is checked against the system's bundle, which
+    # has the OpenBao root (and a proxy's own CA, when one is trusted).
+    - name: Read the release
       ansible.builtin.uri:
-        url: "{{ workstation_github_api }}/repos/{{ workstation_gh.github.repo }}/{{ workstation_gh.github.releases[0] }}"
-        headers: &workstation_gh_headers
-          Accept: application/vnd.github+json
-          X-GitHub-Api-Version: "2022-11-28"
+        url: "{{ workstation_gh.github.api }}/repos/{{ workstation_gh.github.repo }}/{{ workstation_gh.github.releases[0] }}"
+        headers: "{{ workstation_gh_headers }}"
+        ca_path: "{{ workstation_gh.github.ca_path | default(omit, true) }}"
         return_content: true
-        status_code: [200, 403, 404, 429]
+        status_code: [200, 401, 403, 404, 429]
       register: workstation_gh_answer_first
+      no_log: "{{ workstation_gh_token | length > 0 }}"
 
     - name: Read the release with or without a leading v
       ansible.builtin.uri:
-        url: "{{ workstation_github_api }}/repos/{{ workstation_gh.github.repo }}/{{ workstation_gh.github.releases[1] }}"
-        headers: *workstation_gh_headers
+        url: "{{ workstation_gh.github.api }}/repos/{{ workstation_gh.github.repo }}/{{ workstation_gh.github.releases[1] }}"
+        headers: "{{ workstation_gh_headers }}"
+        ca_path: "{{ workstation_gh.github.ca_path | default(omit, true) }}"
         return_content: true
-        status_code: [200, 403, 404, 429]
+        status_code: [200, 401, 403, 404, 429]
       register: workstation_gh_answer_second
       when: workstation_gh_answer_first.status == 404 and workstation_gh.github.releases | length > 1
+      no_log: "{{ workstation_gh_token | length > 0 }}"
 
     - name: Choose the release asset
       ansible.builtin.set_fact:
@@ -99,7 +125,7 @@
         - name: Say the download can't be checked
           ansible.builtin.debug:
             msg: >-
-              {{ workstation_gh.entry.name }} {{ workstation_gh_release.tag }}: GitHub gives no sha256
+              {{ workstation_gh.entry.name }} {{ workstation_gh_release.tag }}: {{ 'Gitea' if workstation_gh.github.kind == 'gitea' else 'GitHub' }} gives no sha256
               digest for {{ workstation_gh_release.asset.name }}, so the download isn't checked.
           when: workstation_gh_release.unchecked | bool
 
@@ -110,7 +136,10 @@
             checksum: >-
               {{ ('sha256:' ~ workstation_gh_release.asset.sha256)
                  if workstation_gh_release.asset.sha256 else omit }}
+            headers: "{{ {'Authorization': 'token ' ~ workstation_gh_token} if workstation_gh_token else omit }}"
+            ca_path: "{{ workstation_gh.github.ca_path | default(omit, true) }}"
             mode: "0600"
+          no_log: "{{ workstation_gh_token | length > 0 }}"
 
         - name: Make an empty folder to unpack into
           ansible.builtin.file:
@@ -220,11 +249,14 @@
             state: absent
           when: workstation_gh_old | length == 0
 
-        - name: Remove the owner's folder if no other tool is in it
+        - name: Remove the owner's folder (and a gitea host's) if no other tool is in it
           ansible.builtin.command:
-            argv: [rmdir, --ignore-fail-on-non-empty, "{{ workstation_gh_dir | dirname }}"]
+            argv: [rmdir, --ignore-fail-on-non-empty, "{{ item }}"]
           changed_when: false
           when: workstation_gh_old | length == 0
+          loop: >-
+            {{ [workstation_gh_dir | dirname]
+               + ([workstation_gh_dir | dirname | dirname] if workstation_gh.github.kind == 'gitea' else []) }}
 
         - name: Stop on the problem
           ansible.builtin.fail:

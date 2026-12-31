@@ -3058,6 +3058,65 @@ class _Checker:
                 self.warn(where, "it has no proxy: route, and its hub only takes connections from the network's "
                                  "proxy, so nothing can reach it.")
 
+    def check_workstation_gitea(self, net, hosts):
+        """The Gitea a workstation's tools come from (docs/plans/GITHUB-TOOLS.md,
+        "Gitea servers"; check_services says whether it exists and offers
+        git): on its own network or its upstream (decision 15), serving
+        HTTPS to it (decision 14), with a certificate it trusts, and from
+        the upstream through a reach: entry."""
+        def own_bao(name):
+            return next((h.get("name") for h in self.hosts_by_network.get(name, []) if h.get("type") == "openbao"),
+                        None)
+        for host in hosts:
+            if host.get("type") != "workstation":
+                continue
+            where = f"host {host.get('name')} (network {net['name']})"
+            for use in _workstation_uses(host):
+                ref, at = use["ref"], f"settings.{use['setting']}"
+                if ref is None:
+                    giteas = [h for h in hosts if offering(h.get("type"), "git")]
+                    if len(giteas) != 1:
+                        continue
+                    network, target = net["name"], giteas[0]
+                elif not isinstance(ref, str) or not ref:
+                    continue
+                else:
+                    network, _, name = ref.rpartition(".") if "." in ref else (net["name"], "", ref)
+                    if network not in (net["name"], net.get("upstream")):
+                        self.error(where, f"{at} is '{ref}': a workstation installs tools from a gitea on its own "
+                                          "network" + (f", or on its upstream ({net['upstream']}) through a reach: "
+                                                       "entry" if net.get("upstream") else "") + ".")
+                        continue
+                    target = next((h for h in self.hosts_by_network.get(network, []) if h.get("name") == name), None)
+                if target is None or not offering(target.get("type"), "git"):
+                    continue
+                label = f"{network}.{target.get('name')}"
+                port = _int(_setting(target, "http_port")) or DEFAULT_GITEA_HTTP_PORT
+                tnet = self.networks.get(network) or net
+                same = network == net["name"]
+                route = same and any(isinstance(p, dict) and _int(p.get("port")) == port
+                                     for p in target.get("proxy") or [])
+                tpki = _resolve_security(network, tnet.get("security"), own_bao(network))["pki"]
+                wpki = _resolve_security(net["name"], net.get("security"), own_bao(net["name"]))["pki"]
+                serves_https = (tnet.get("type") == "home" and tpki["provider"] == "openbao"
+                                and _setting(target, "https") is not False)
+                if not route and not serves_https:
+                    self.error(where, f"{at}: {label} serves Gitea over plain HTTP"
+                                      + ("" if same else " to other networks")
+                                      + ", so downloads and any token would cross in clear. "
+                                      + (f"Give it a proxy: route for port {port}, or put it" if same else "Use one")
+                                      + " on a home network with an OpenBao PKI, with its settings.https on.")
+                    continue
+                if not route and (wpki["provider"] != "openbao" or wpki.get("instance") != tpki.get("instance")):
+                    self.warn(where, f"{at}: {label}'s certificate is from {tpki.get('instance')}'s PKI, which "
+                                     "this network doesn't use, so the workstation won't trust it and its deploy "
+                                     f"will stop. Set this network's security.pki to {tpki.get('instance')}.")
+                if not same and not any(isinstance(e, dict) and e.get("host") == label and _int(e.get("port")) == port
+                                        for e in host.get("reach") or []):
+                    self.warn(where, f"{at} is {label}, on the upstream network, whose connections the router "
+                                     f"drops without a reach: entry, so the workstation's deploy will stop. "
+                                     f"Add {{host: {label}, port: {port}}} to its reach:.")
+
     def check_services(self, net, hosts):
         """Each service a host uses (SERVICE_USES) names a host that offers
         it (offers.yml): checked by service, never by the target's type."""
@@ -3068,6 +3127,15 @@ class _Checker:
             where = f"host {host.get('name')} (network {net['name']})"
             for use in uses(host):
                 ref = use["ref"]
+                if ref is None and use.get("default"):
+                    offered = [h.get("name") for h in hosts if offering(h.get("type"), use["service"])]
+                    if len(offered) != 1:
+                        self.error(where, f"settings.{use['setting'].rsplit('.', 1)[0]} names no server, and "
+                                          f"{'several hosts' if offered else 'no host'} on this network offer "
+                                          f"{use['service']}{' (' + ', '.join(offered) + ')' if offered else ''}. "
+                                          f"Name one with server:.")
+                        continue
+                    ref = offered[0]
                 if not isinstance(ref, str) or not ref:
                     self.error(where, f"settings.{use['setting']} must name a host, not {ref!r}.")
                     continue
@@ -3726,6 +3794,7 @@ class _Checker:
             self.check_rabbitmq(net, self.hosts_by_network.get(net["name"], []))
             self.check_kafka(net, self.hosts_by_network.get(net["name"], []))
             self.check_services(net, self.hosts_by_network.get(net["name"], []))
+            self.check_workstation_gitea(net, self.hosts_by_network.get(net["name"], []))
         for net, where, label, target in self.pending_reach:
             hosts = {h.get("name"): h for h in self.hosts_by_network.get(net["name"], [])}
             other = hosts.get(target)
@@ -5992,15 +6061,52 @@ def _spark_driver_uses(host):
     return uses
 
 
+# A workstation's tools from a Gitea (docs/plans/GITHUB-TOOLS.md, "Gitea
+# servers"): one use of git for each server its gitea tools and its uv and
+# npm tools with server: name. A tool without server: uses the network's
+# only host that offers git (ref None, default: true).
+def _workstation_uses(host):
+    settings = host.get("settings") if isinstance(host.get("settings"), dict) else {}
+    tools = settings.get("tools") if isinstance(settings.get("tools"), list) else []
+    uses, seen = [], set()
+    for index, tool in enumerate(tools):
+        if not isinstance(tool, dict):
+            continue
+        if "gitea" not in tool and not (("uv" in tool or "npm" in tool) and "server" in tool):
+            continue
+        ref = tool.get("server")
+        key = ref if isinstance(ref, str) else repr(ref)
+        if key in seen:
+            continue
+        seen.add(key)
+        uses.append({"ref": ref, "service": "git", "setting": f"tools[{index}].server",
+                     "why": "installs tools from it", "default": ref is None})
+    return uses
+
+
 SERVICE_USES = {"jupyter": _jupyter_uses, "k3s_server": _k3s_uses, "spark_master": _spark_master_uses,
                 "spark_driver": _spark_driver_uses,
-                "rabbitmq": _rabbitmq_uses}
+                "rabbitmq": _rabbitmq_uses, "workstation": _workstation_uses}
 
 
 def _service_target(network, ref, hosts_by_id):
     """The host ID a service reference names, or None."""
     hid = ref if "." in str(ref) else host_id(network, ref)
     return hid if hid in hosts_by_id else None
+
+
+def _default_provider(hosts_by_id, network, service):
+    """The host ID of the one host on network that offers service, for a
+    use without a ref (default: true); None with none or several."""
+    found = [hid for hid, h in hosts_by_id.items()
+             if h["network"]["name"] == network and offering(h["type"], service)]
+    return found[0] if len(found) == 1 else None
+
+
+def service_default(inventory, consumer, service):
+    """For roles: the host ID of the one host on the consumer's network
+    that offers service, or None."""
+    return _default_provider(inventory["hosts"], inventory["hosts"][consumer]["network"]["name"], service)
 
 
 def service_target(inventory, consumer, ref):
@@ -6020,7 +6126,10 @@ def host_secrets_readers(inventory, hid, relations=None):
     when hid's secrets change, sorted. A cluster's first node is read by
     its other nodes, a gitea by its runners."""
     relations = host_relations(inventory) if relations is None else relations
-    return sorted({e["from"] for e in relations if e["to"] == hid and e["source"] in SECRET_READING_SOURCES})
+    # A service read without its secrets (a login made by hand, or none)
+    # doesn't read them: only a secrets login does.
+    return sorted({e["from"] for e in relations if e["to"] == hid and e["source"] in SECRET_READING_SOURCES
+                   and (e["source"] != "service" or e.get("login", "secrets") == "secrets")})
 
 
 def cluster_addresses(inventory, hid, kinds=None, without_self=False):
@@ -6131,11 +6240,12 @@ def host_relations(inventory):
                 if hosts[other]["type"] in kinds:
                     add(hid, other, "cluster", why, f"{file}: host {h['name']}, settings.cluster", order=False)
         for use in (SERVICE_USES.get(h["type"]) or (lambda _h: []))(h):
-            target = _service_target(net["name"], use["ref"], hosts)
+            target = (_default_provider(hosts, net["name"], use["service"]) if use["ref"] is None and use.get("default")
+                      else _service_target(net["name"], use["ref"], hosts))
             if target and offering(hosts[target]["type"], use["service"] or _only_service(hosts[target]["type"])):
                 endpoint = service_endpoint(inventory, target, use["service"], hid, use.get("user"))
                 add(hid, target, "service", use["why"], f"{file}: host {h['name']}, settings.{use['setting']}",
-                    port=endpoint["port"])
+                    port=endpoint["port"], login=endpoint["login"]["kind"])
                 # Reached through a route under the proxy's own CA: the
                 # consumer's deploy copies that CA, so the proxy goes first.
                 proxy_id = hosts[target]["network"].get("proxy_id")
@@ -7185,6 +7295,7 @@ class FilterModule:
             "cluster_addresses": cluster_addresses,
             "host_secrets_readers": host_secrets_readers,
             "service_endpoint": service_endpoint,
+            "service_default": service_default,
             "service_target": service_target,
             "type_offers": type_offers,
             "kafka_cluster_id": kafka_cluster_id,
