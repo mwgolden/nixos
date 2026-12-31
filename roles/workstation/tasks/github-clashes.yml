@@ -19,4 +19,5 @@
     quiet: true
   vars:
     workstation_gh_clashes: >-
-      {{ workstation_gh_link_stats.results | workstation_github_clashes(workstation_github_dir) }}
+      {{ workstation_gh_link_stats.results
+         | workstation_github_clashes([workstation_github_dir, workstation_gitea_dir]) }}

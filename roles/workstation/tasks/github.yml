@@ -137,8 +137,9 @@
               {{ ('sha256:' ~ workstation_gh_release.asset.sha256)
                  if workstation_gh_release.asset.sha256 else omit }}
             headers: "{{ {'Authorization': 'token ' ~ workstation_gh_token} if workstation_gh_token else omit }}"
-            ca_path: "{{ workstation_gh.github.ca_path | default(omit, true) }}"
             mode: "0600"
+          # get_url has no ca_path: Python's TLS reads the bundle from here.
+          environment: "{{ {'SSL_CERT_FILE': workstation_gh.github.ca_path} if workstation_gh.github.ca_path else {} }}"
           no_log: "{{ workstation_gh_token | length > 0 }}"
 
         - name: Make an empty folder to unpack into

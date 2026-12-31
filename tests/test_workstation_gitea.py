@@ -294,6 +294,13 @@ class Actions(unittest.TestCase):
         self.assertEqual([a["action"] for a in self.actions([moved], record, self.inst(uv={"mypkg": "0.3.0"}))],
                          ["reinstall"])
 
+    def test_own_gitea_links_arent_clashes(self):
+        base, gitea = "/h/.local/share/nixlab/github", "/h/.local/share/nixlab/gitea"
+        stats = [{"item": "t", "stat": {"exists": True, "islnk": True, "path": "/h/.local/bin/t",
+                                        "lnk_target": gitea + "/home.gitea/me/t/v1/t"}}]
+        self.assertEqual(ws.workstation_github_clashes(stats, [base, gitea]), [])
+        self.assertEqual(len(ws.workstation_github_clashes(stats, base)), 1)
+
     def test_installed_files(self):
         import base64
         base = "/home/dev/.local/share/nixlab/gitea"
@@ -314,6 +321,9 @@ class Actions(unittest.TestCase):
                                             item, "x86_64", None, HOME)
         self.assertIn("home.gitea refused the request (401: token is required)", out["error"])
         self.assertIn("WORKSTATION_GITEA_TOKEN_HOME_GITEA", out["error"])
+        hidden = ws.workstation_github_release([{"status": 404}], item, "x86_64", None, HOME)
+        self.assertIn("home.gitea answers 404 for a private repo without a token: set "
+                      "WORKSTATION_GITEA_TOKEN_HOME_GITEA", hidden["error"])
 
 
 if __name__ == "__main__":

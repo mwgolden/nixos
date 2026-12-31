@@ -652,24 +652,25 @@ def workstation_github_release(results, item, arch, installed_tag, home):
         statuses = ", ".join(str(r.get("status")) for r in answers) or "nothing"
         limited = [r for r in answers if r.get("status") in (401, 403, 429)]
         who = item["github"].get("server") if item["github"].get("kind") == "gitea" else "GitHub"
+        private = (f" {item['github']['server']} answers 404 for a private repo without a token: set "
+                   f"{item['github']['token_name']} in the host's secrets." if item["github"].get("kind") == "gitea" else "")
+        message = ((limited[0].get("json") or {}).get("message") or "").strip() if limited else ""
         if limited and item["github"].get("kind") == "gitea":
-            message = ((limited[0].get("json") or {}).get("message") or "").strip()
             out["error"] = (f"{repo}: {item['github']['server']} refused the request ({limited[0].get('status')}: "
                             f"{message or 'no reason given'}). A private repo needs {item['github']['token_name']} "
                             "in the host's secrets.")
         elif limited:
-            message = ((limited[0].get("json") or {}).get("message") or "").strip()
             out["error"] = (f"{repo}: GitHub refused the request ({limited[0].get('status')}: {message or 'no reason given'}). "
                             "Unauthenticated requests are limited to 60 an hour for each address, and an isolated "
                             "network's VMs share their router's. Wait, or set WORKSTATION_GITHUB_TOKEN.")
         elif item["entry"].get("version"):
             tried = ", ".join(p.rsplit("/", 1)[-1] for p in item["github"]["releases"])
             out["error"] = (f"{repo}: no release tagged {tried} ({who} answered {statuses}). Check version: "
-                            "against the repo's releases.")
+                            "against the repo's releases." + private)
         else:
             out["error"] = (f"{repo}: no latest release ({who} answered {statuses}). The repo may have no "
                             "releases, only drafts or pre-releases, or not exist. Set version: to a tag, or use "
-                            "another kind.")
+                            "another kind." + private)
         return out
     asset = workstation_github_asset(release, {"github": repo, "asset": item["entry"].get("asset")}, arch)
     tag = release.get("tag_name")
@@ -748,16 +749,17 @@ def workstation_github_source_links(stats, item, folder):
 def workstation_github_clashes(stats, base):
     """Commands a github tool can't link because ~/.local/bin already has
     something of that name the deploy didn't make (decision 7): a file,
-    or a symlink pointing outside base (~/.local/share/nixlab/github).
-    stats is a stat loop (follow: false) over the names."""
-    base = base.rstrip("/") + "/"
+    or a symlink pointing outside base (~/.local/share/nixlab/github, or a
+    list with the gitea folder too). stats is a stat loop (follow: false)
+    over the names."""
+    bases = tuple(b.rstrip("/") + "/" for b in ([base] if isinstance(base, str) else base))
     problems = []
     for result in stats or []:
         st = result.get("stat") or {}
         if not st.get("exists"):
             continue
         path = st.get("path") or result.get("item")
-        if st.get("islnk") and str(st.get("lnk_target") or st.get("lnk_source") or "").startswith(base):
+        if st.get("islnk") and str(st.get("lnk_target") or st.get("lnk_source") or "").startswith(bases):
             continue
         what = f"a symlink to {st.get('lnk_target')}" if st.get("islnk") else "a file"
         problems.append(f"{path} is {what}, which this deploy didn't make. Remove or rename it, or leave the "

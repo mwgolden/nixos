@@ -36,6 +36,23 @@ Decisions 1–16 approved (2026-12-31).
   4. `run: [make, nosuchtarget]`: the deploy stopped with "run: make nosuchtarget failed in the checkout (exit 2): make: *** No rule to make target 'nosuchtarget'". The new folder was removed, and the previous build and its link still worked. This message is new; before, it showed the env-loading wrapper's command line.
 
   The network, its bridge and its file were removed afterwards.
+- [~] Phase 3c: Gitea servers. Code done (2026-12-31):
+  - Gitea's `offers.yml` has `git` (with `plain_when: {setting: https, is: false}`), beside `oci-registry`, now marked `default: true`.
+  - `_workstation_uses` is in `SERVICE_USES`. A use may leave `ref` out (`default: true`): it then means the network's only host offering the service, resolved by `check_services` and `host_relations` (`_default_provider`, `service_default`).
+  - Service edges carry the login kind, so `host_secrets_readers` counts one only for a `secrets` login.
+  - `check_workstation_gitea` checks that the gitea is on the workstation's own network or its upstream, and that it serves HTTPS. It warns about a certificate the workstation won't trust and about a missing `reach:` entry.
+  - In `workstation.py`: the `gitea` kind and `server:` (keys and folders by the server's host ID), `workstation_gitea_servers`, `workstation_gitea_tokens` and `workstation_git_auth_env`. The token goes to git through `GIT_CONFIG_*` variables as an `Authorization` header for that server's URLs only.
+  - In the deploy: `prepare.yml` resolves the servers and tokens and stops on their problems. `configure.yml` and the NixOS template trust a proxy's own CA. uv, npm and git get `UV_NATIVE_TLS`, `NODE_EXTRA_CA_CERTS` and `GIT_SSL_CAINFO`. `get_url` gets `SSL_CERT_FILE`, since it has no `ca_path`.
+  - Tests in `tests/test_workstation_gitea.py`.
+
+  Checked live (2026-12-31) on a throwaway `test-gh` network with its own gitea (Gitea 1.27.3, VM 943) behind a proxy (944), no PKI, and the workstation 942:
+  1. Repos on that gitea: a release with a bare Linux binary, a scripts repo, and a Python and an npm package. Installed with `gitea:` (release), `gitea:` with `source: true` at a full commit hash, and `uv:`/`npm:` with `repo:` and `server:`. All four commands ran. The address was `https://git.test-gh.home.arpa/`, through the proxy, whose CA was added to `security.pki.certificateFiles`, with no certificate setting by hand.
+  2. Gitea's release assets have no digest, as expected (decision 5's "not checked" path).
+  3. Both repos made private and moved to v0.3.0 and `main`. Without a token, uv and npm stopped with git's authentication error (no prompt or hang), and the 0.2.0 installs kept working. Gitea answers 404, not 401, for a private release, so that message now says to set the token. With `WORKSTATION_GITEA_TOKEN` in `secrets/test-gh/gh-ws.env`, all four installed from the private repos, including the release download. The token wasn't in the deploy's output or in any file under the user's home or `/etc/nixos`.
+  4. Fixed there: `get_url` has no `ca_path`, and the `~/.local/bin` check took the deploy's own links into the gitea folder for someone else's.
+  5. Both gitea tools taken off the list: their links, folders, and the empty owner and host folders were gone.
+
+  The network, its bridge, its file and its secrets were removed afterwards. Not checked yet: `server: home.gitea` from an isolated network. The network has to use home's OpenBao PKI (`home.openbao`) to trust home's Gitea, which registers it with home's OpenBao. That needs your OK first.
 
 Revised 2026-12-31 against `main`: Gitea servers now go through the service contracts (`offers.yml`, `service_endpoint`, `SERVICE_USES`) instead of a filter taken from the gitea role. Home's Gitea address is corrected, and the upstream network's Gitea is in scope now that [UPSTREAM-REACH.md](completed/UPSTREAM-REACH.md) is done (decisions 15 and 16).
 
