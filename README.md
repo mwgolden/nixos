@@ -381,6 +381,8 @@ ansible-playbook playbooks/deploy-host.yaml -e network=lab -e host=postgres
 
 `deploy-network.yaml` deploys the network's hosts in steps. On an isolated network the router goes first, then the openbao host if there is one, then the rest, each after the hosts it depends on ([networks/README.md](networks/README.md#dependencies)). Hosts that don't depend on each other are deployed together, three at a time by default: `-e deploy_parallel=<1 to 8>` changes that, and `1` deploys them one at a time in file order. When a host fails, the others being deployed with it finish, and the run stops before starting any more. The router's deploy creates the network's bridges (the LAN's and the DMZ's) if they don't exist yet.
 
+A change that Proxmox applies only when a VM is stopped and started, such as more cores or `discard=on` on the disks of a VM deployed before it ([networks/README.md](networks/README.md#freed-space-goes-back-to-the-pool)), is listed at the end of the run. `-e proxmox_vm_restart=true` restarts each such VM once, cleanly, to apply it.
+
 Once every host is deployed, it [checks the whole network](roles/network_verify/README.md): addresses, gateways, DNS, internet access, that isolated hosts can't reach the home LAN, that DMZ hosts reach the LAN only where allowed, that nothing unexpected is listening or forwarded, and that proxy routes answer. It reports every problem at once. To run only the checks:
 
 ```bash

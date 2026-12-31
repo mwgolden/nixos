@@ -94,7 +94,7 @@ Each VM gets the CPU type in its host's `cpu:`, else its template's `cpu_type` i
 
 `x86-64-v3` and `x86-64-v4` aren't allowed: they need AVX2, which the Proxmox node `com` doesn't have, so the VM wouldn't start. Software that requires AVX2 can't run on this node in any VM.
 
-A new VM gets its type, cores and memory before its first start. An existing VM gets a change to any of them on its next deploy, but Proxmox applies it only when the VM is stopped and started; a reboot inside the guest isn't enough. The deploy reports the waiting change and leaves the VM running. To restart it during the deploy:
+A new VM gets its type, cores and memory before its first start. An existing VM gets a change to any of them, or `discard=on` on a disk ([freed space](#freed-space-goes-back-to-the-pool)), on its next deploy, but Proxmox applies it only when the VM is stopped and started; a reboot inside the guest isn't enough. The deploy reports the waiting change and leaves the VM running. To restart it during the deploy:
 
 ```bash
 ansible-playbook playbooks/deploy-host.yaml -e network=lab -e host=ws -e proxmox_vm_restart=true
@@ -162,6 +162,14 @@ It lists the disks, asks you to type the host name, sets the system without them
 - **Never removed:** the VM's system disk (`scsi0`, which a linked clone shares with its template), its cloud-init drive, or the disk a service keeps its data on. That last can grow, but only goes with the host (`destroy-host.yaml`).
 - **Deleting an entry** whose disk is still attached, instead of marking it, stops the next deploy, which names the disk. Put the entry back with `remove: true`.
 
+### Freed space goes back to the pool
+
+Every disk, the system disk and each data disk, has `discard=on` in Proxmox, and every VM runs NixOS's weekly `fstrim`. So the space of a deleted file, an old Nix store path or a removed swap file is given back to the thin pool (`local-lvm`) within a week, rather than staying allocated until the VM is destroyed ([docs/plans/DISCARD.md](../docs/plans/DISCARD.md)). To do it now, on the VM: `sudo systemctl start fstrim.service`.
+
+- **Nothing that exists is touched.** TRIM only covers blocks the filesystem already holds as free: files, disk sizes, kept volumes and snapshots stay as they are.
+- **A deleted file can't be undeleted** once the weekly run has passed. Backups are the way back.
+- **A VM deployed before this** gets `discard=on` at its next deploy, but Proxmox applies it only at the VM's next stop and start, like a change of cores ([CPU type, cores and memory](#cpu-type-cores-and-memory)). Until then the deploy reports `scsi0 discard ignore -> on`. `-e proxmox_vm_restart=true` applies it.
+
 ## Swap
 
 No host has swap unless its entry asks for it ([docs/plans/completed/SWAP.md](../docs/plans/completed/SWAP.md)):
@@ -184,7 +192,7 @@ No host has swap unless its entry asks for it ([docs/plans/completed/SWAP.md](..
 - **A file** (`kind: file`, the default) is `/swapfile` on the VM's root disk, never on a data disk. Before a new or larger file, the deploy checks it fits with 2 GB left over for the Nix store, and stops before the switch, with the host as it was, if it doesn't: use a smaller `size_mb`, `kind: zram`, or a larger OS disk (the template's `disk_size_gb`).
 - **zram** is compressed swap in the VM's own memory, so it needs no disk. `size_mb` is the most memory it may take; more than `memory_mb` is warned about, and the VM's memory caps it.
 - **`swappiness`** sets `vm.swappiness`: lower swaps later. Taking it out leaves the running value until the VM restarts.
-- **Changing or removing swap:** the deploy turns the old swap off first, and only when what it holds fits back in memory. If it doesn't, the deploy stops before the switch, with the host as it was: deploy again when the host is quieter. A file that is no longer wanted is deleted.
+- **Changing or removing swap:** the deploy turns the old swap off first, and only when what it holds fits back in memory. If it doesn't, the deploy stops before the switch, with the host as it was: deploy again when the host is quieter. A file that is no longer wanted is deleted, and its space goes back to the pool at the next weekly TRIM ([freed space](#freed-space-goes-back-to-the-pool)).
 - **Not on k3s nodes:** kubelet won't start with swap on. **Nor on the transit gateway.**
 - Swap is no substitute for enough `memory_mb`: a host that swaps all the time is slow. It helps a host through a peak, such as a build or a Spark job, without the OOM killer stopping a process.
 
