@@ -83,7 +83,7 @@ def network_config_cpu_type_errors(value, where="cpu_type in site/proxmox.yaml")
 CORES_RANGE = (1, 64)
 MEMORY_MB_RANGE = (512, 262144)
 
-HOST_KEYS = {"name", "type", "vm_id", "ip", "wan_ip", "full_clone", "cpu", "cores", "memory_mb",
+HOST_KEYS = {"name", "type", "vm_id", "ip", "wan_ip", "full_clone", "cpu", "cores", "memory_mb", "swap",
              "data_disk", "data_disks", "settings", "expose", "proxy", "zone", "reach", "core", "aliases", "uses",
              "uses_ignore", "template", "skip_release_check"}
 ZONES = ("lan", "dmz")
@@ -207,6 +207,31 @@ _MOUNT_SYSTEM_TREES = ("/nix", "/boot", "/etc", "/usr", "/bin", "/sbin", "/lib",
                        "/dev", "/run", "/tmp")
 # Nor exactly on these, whose files a fresh disk would hide (and /home/<user>).
 _MOUNT_HIDING = ("/var", "/var/lib", "/root", "/home")
+
+
+# Swap (docs/plans/SWAP.md): a file on the root disk, or zram.
+SWAP_KEYS = {"size_mb", "kind", "swappiness"}
+SWAP_KINDS = ("file", "zram")
+SWAP_SIZE_MB_RANGE = (256, 65536)
+SWAPPINESS_RANGE = (0, 200)
+# The file's path. On the root disk, never under a data disk's mount.
+SWAP_FILE = "/swapfile"
+# Kubelet won't start with swap on (failSwapOn), so these refuse it.
+SWAP_REFUSED_TYPES = {"k3s_server": "kubelet won't start with swap on (its failSwapOn is true)",
+                      "k3s_agent": "kubelet won't start with swap on (its failSwapOn is true)",
+                      TRANSIT_GATEWAY: "it is a transit network's only host, with nothing to swap"}
+
+
+def resolve_swap(host):
+    """vm.swap: {kind, size_mb, swappiness (None when not set), path ("" for
+    zram)}, or {} when the host has no swap:. Of a host that passed the checks."""
+    swap = host.get("swap")
+    if not isinstance(swap, dict):
+        return {}
+    kind = swap.get("kind", "file")
+    return {"kind": kind, "size_mb": int(swap["size_mb"]),
+            "swappiness": int(swap["swappiness"]) if swap.get("swappiness") is not None else None,
+            "path": SWAP_FILE if kind == "file" else ""}
 
 
 def _path_within(path, top):
@@ -1000,6 +1025,38 @@ class _Checker:
                     self.error(where, f"{what_a} and {what_b} are inside one another; data disks "
                                       "can't be mounted inside each other.")
 
+    def check_swap(self, where, host, kind):
+        """swap: (docs/plans/SWAP.md, 3.1)."""
+        swap = host["swap"]
+        if kind in SWAP_REFUSED_TYPES:
+            self.error(where, f"a {kind} host can't have swap: {SWAP_REFUSED_TYPES[kind]}. Remove swap:.")
+            return
+        if not isinstance(swap, dict):
+            self.error(where, "swap must be a mapping, such as swap: {size_mb: 2048}.")
+            return
+        unknown = sorted(set(swap) - SWAP_KEYS, key=str)
+        if unknown:
+            self.error(where, f"swap has keys it doesn't use: {', '.join(map(str, unknown))}. "
+                              f"It takes {', '.join(sorted(SWAP_KEYS))}.")
+        kind_of = swap.get("kind", "file")
+        if kind_of not in SWAP_KINDS:
+            self.error(where, f"swap.kind must be {' or '.join(SWAP_KINDS)}, not {kind_of!r}.")
+        for key, (low, high), required in (("size_mb", SWAP_SIZE_MB_RANGE, True),
+                                           ("swappiness", SWAPPINESS_RANGE, False)):
+            if key not in swap:
+                if required:
+                    self.error(where, f"swap needs size_mb, from {low} to {high}.")
+                continue
+            value = swap[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                self.error(where, f"swap.{key} must be a whole number from {low} to {high}, "
+                                  f"without quotes; not {value!r}.")
+        size, memory = swap.get("size_mb"), host.get("memory_mb")
+        if (kind_of == "zram" and isinstance(size, int) and not isinstance(size, bool)
+                and isinstance(memory, int) and not isinstance(memory, bool) and size > memory):
+            self.warn(where, f"swap.size_mb ({size}) is more than memory_mb ({memory}): zram keeps its "
+                             "compressed pages in the VM's own memory, so it can't usefully be larger.")
+
     def check_template_name(self, where, key, value):
         """template: on a network or a host names a declared template."""
         if not isinstance(value, str) or not TEMPLATE_NAME_RE.match(value):
@@ -1375,6 +1432,9 @@ class _Checker:
 
         if kind != TRANSIT_GATEWAY:
             self.check_data_disks(where, host, kind)
+
+        if "swap" in host:
+            self.check_swap(where, host, kind)
 
         if not isinstance(host.get("settings", {}), dict):
             self.error(where, "settings must be a mapping.")
@@ -4489,6 +4549,8 @@ def network_config_inventory(network_configs):
                 # 0 means not set: the VM keeps what it has.
                 "cores": int(h.get("cores", 0)),
                 "memory_mb": int(h.get("memory_mb", 0)),
+                # {} without swap: (resolve_swap, docs/plans/SWAP.md).
+                "swap": resolve_swap(h),
                 "settings": h.get("settings") or {},
                 # Each disk with its slot, serial and mount (resolve_data_disks).
                 # data_disk is the first, the service's disk: {} when there's

@@ -225,7 +225,20 @@ def _hardware(h):
             "data_disks": [{"size_gb": d["size_gb"], "mount": d["mount"], "default": d["mount"] == (
                 d["service_path"] or ("/data" if d["slot"] == "scsi1" else None)), "remove": d["remove"]}
                 for d in h.get("data_disks") or []],
+            # {kind, size_mb, swappiness, path}, or None (docs/plans/SWAP.md).
+            "swap": h.get("swap") or None,
             "template": h.get("template")}
+
+
+def swap_label(swap):
+    """How the docs and cards show a host's swap: "2 GB file", "512 MB zram",
+    with ", swappiness 10" when set; "" without swap."""
+    if not swap:
+        return ""
+    mb = swap["size_mb"]
+    size = f"{mb // 1024} GB" if mb % 1024 == 0 else f"{mb} MB"
+    return f"{size} {swap['kind']}" + (f", swappiness {swap['swappiness']}" if swap.get("swappiness") is not None
+                                       else "")
 
 
 def _host_fields(h, net):
@@ -306,9 +319,10 @@ def network_diagram_model(inventory, network, deployed):
               router_ref's ip is its WAN address. services lists what
               reaches it ({"kind": route, forward or reach, "name",
               "proto", "port", ...}) and hardware its size as the file
-              sets it ({"cpu", "cores", "memory_mb", "data_disks",
+              sets it ({"cpu", "cores", "memory_mb", "data_disks", "swap",
               "template"}, None where the VM keeps its own; data_disks is
-              [{"size_gb", "mount", "default", "remove"}]). The router
+              [{"size_gb", "mount", "default", "remove"}]; swap is
+              {"kind", "size_mb", "swappiness", "path"} or None). The router
               also has interfaces: [{"name", "role" (wan, lan, dmz or
               transit), "ip", "bridge"}]; a transit role also has vlan.
               A transit network's diagram also has route_tables
@@ -664,14 +678,19 @@ def network_diagram(inventory, network, deployed):
     out += _flowchart(inventory, network, deployed)
 
     out += ["", "## Hosts", ""]
-    out += _table(["Host", "Type", "VM ID", "Zone", "Address", "Ports", "Data disk", "Deployed"],
+    # A Swap column only when a host has swap, so other networks' docs
+    # don't change (docs/plans/SWAP.md).
+    with_swap = any(h.get("swap") for h in hosts)
+    out += _table(["Host", "Type", "VM ID", "Zone", "Address", "Ports", "Data disk"]
+                  + (["Swap"] if with_swap else []) + ["Deployed"],
                   [[h["name"], h["type"], h["vm_id"],
                     "router" if h["type"] == "router" else "management" if h["type"] == "transit_gateway" else h["zone"],
                     h["attach"]["ip"] + (f" (LAN {h['ip']})" if h["type"] == "router" else ""),
                     ", ".join(_service_ports(h, net)),
                     ", ".join(f"{d['size_gb']} GB on {d['storage']} at {d['mount']}"
-                              for d in h.get("data_disks") or [] if not d["remove"]),
-                    "yes" if h["id"] in deployed else "no"] for h in hosts])
+                              for d in h.get("data_disks") or [] if not d["remove"])]
+                   + ([swap_label(h.get("swap"))] if with_swap else [])
+                   + ["yes" if h["id"] in deployed else "no"] for h in hosts])
 
     software = [[h["name"], _packages(h), _tools(h)] for h in hosts if _packages(h) or _tools(h)]
     if software:
