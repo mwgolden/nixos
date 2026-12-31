@@ -37,6 +37,11 @@
         path: "{{ workstation_gh_dir }}"
         state: absent
 
+    - name: Remove the owner's folder if no other tool is in it
+      ansible.builtin.command:
+        argv: [rmdir, --ignore-fail-on-non-empty, "{{ workstation_gh_dir | dirname }}"]
+      changed_when: false
+
 - name: Install {{ workstation_gh.entry.name }}
   when: workstation_gh.action != 'uninstall'
   block:
@@ -255,6 +260,12 @@
           ansible.builtin.file:
             path: "{{ workstation_gh_dir }}"
             state: absent
+          when: workstation_gh_old.tag is not defined
+
+        - name: Remove the owner's folder if no other tool is in it
+          ansible.builtin.command:
+            argv: [rmdir, --ignore-fail-on-non-empty, "{{ workstation_gh_dir | dirname }}"]
+          changed_when: false
           when: workstation_gh_old.tag is not defined
 
         - name: Stop on the problem
