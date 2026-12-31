@@ -230,6 +230,14 @@ class Tokens(unittest.TestCase):
         self.assertEqual(out["problems"], ["WORKSTATION_GITEA_TOKEN_OTHER names no Gitea server the tools use "
                                            "(they use WORKSTATION_GITEA_TOKEN_HOME_GITEA)."])
 
+    def test_git_auth_env_for_github(self):
+        import base64
+        env = ws.workstation_git_auth_env("ghp_x", "https://github.com")
+        self.assertEqual(env["GIT_CONFIG_KEY_0"], "http.https://github.com/.extraHeader")
+        kind, value = env["GIT_CONFIG_VALUE_0"].split(": ", 1)[1].split(" ")
+        self.assertEqual((kind, base64.b64decode(value).decode()), ("basic", "x-access-token:ghp_x"))
+        self.assertEqual(ws.workstation_git_auth_env("ghp_x", ""), {})
+
     def test_git_auth_env(self):
         self.assertEqual(ws.workstation_git_auth_env("", "https://g/"), {})
         self.assertEqual(ws.workstation_git_auth_env("tok", "https://gitea.home.arpa:3000/"), {

@@ -252,6 +252,11 @@ class Software(unittest.TestCase):
         self.assertEqual(nd._tool({"pip": "x"}), "? (unknown kind)")
         self.assertEqual(nd._tool({"github": "antirez/kilo", "source": True, "ref": "master", "bin": ["kilo"]}),
                          "antirez/kilo@master (github source)")
+        self.assertEqual(nd._tool({"gitea": "me/t", "version": "0.2.0"}), "me/t@0.2.0 (gitea default)")
+        self.assertEqual(nd._tool({"gitea": "me/s", "server": "home.gitea", "source": True, "ref": "main"}),
+                         "me/s@main (gitea home.gitea source)")
+        self.assertEqual(nd._tool({"uv": "mypkg", "repo": "me/mypkg", "server": "gitea", "ref": "v1"}),
+                         "mypkg (uv, gitea:me/mypkg@v1)")
 
     def test_only_hosts_with_software(self):
         text = nd.network_diagram(inventory(full), "lab", nd.network_diagram_deployed(inventory(full)))

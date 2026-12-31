@@ -54,12 +54,20 @@ Decisions 1–16 approved (2026-12-31).
 
   The network, its bridge, its file and its secrets were removed afterwards.
 
-  **Left for the home redeploy:** using `server: home.gitea` from an isolated network. A test network has to use home's OpenBao PKI (`home.openbao`) to trust home's Gitea, and that needs home's OpenBao redeployed to give it an intermediate. You'll redeploy the home network, OpenBao included, yourself (2026-12-31). After that, on an isolated network with `security.pki: {provider: openbao, instance: home.openbao}` and upstream `home`:
+  **Left for the home redeploy:** using `server: home.gitea` from an isolated network. A test network has to use home's OpenBao PKI (`home.openbao`) to trust home's Gitea, and that needs home's OpenBao redeployed to give it an intermediate. The live home network is run from the UI machine's copy of the network files, not this checkout's (home's OpenBao is on NixOS 26.11 there). So this check happens there, once the UI has this branch: you'll update the UI and redeploy the home network, OpenBao included, yourself (2026-12-31). After that, on an isolated network with `security.pki: {provider: openbao, instance: home.openbao}` and upstream `home`:
   1. A `gitea:` tool and a uv tool with `server: home.gitea`, and no `reach:`. Validation warns "Add {host: home.gitea, port: 3000} to its reach:", and the workstation's deploy stops in `prepare.yml` with the same entry.
   2. With `reach: [{host: home.gitea, port: 3000}]`, then the router and the workstation redeployed: both install from `https://gitea.home.arpa:3000/`, with no certificate setting by hand.
   3. With the entry removed and the router redeployed, the next workstation deploy stops in `prepare.yml` again.
 
   Phase 5's step 8 (`ws` on home against home's Gitea) fits in the same redeploy.
+- [x] Phase 4: token, diagram and docs (2026-12-31).
+  - `WORKSTATION_GITHUB_TOKEN`, from the host's secrets in `prepare.yml` (`no_log`, never in the env file), goes to:
+    - the API, as `Authorization: Bearer`;
+    - downloads, through the asset's API URL with `Accept: application/octet-stream`, and `unredirected_headers` so GitHub's storage never gets it;
+    - git, for checkouts and `repo:` installs, as basic auth for `x-access-token` in `GIT_CONFIG_*`, as `actions/checkout` does.
+  - The diagram labels `owner/repo@version (gitea <server>)`, `(gitea <server> source)` and `(uv, <server>:<repo>@<ref>)`.
+  - Docs: `workstation.json`'s `tools` description, the workstation README ("From GitHub", "From a Gitea", "Python and Node packages from a repo", the kinds, versions and files tables, removal), `env.example`'s tokens, and a note in gitea's README.
+  - The GitHub token is covered by unit tests only, since this checkout has no GitHub token to try. Phase 5's step 10 checks it live.
 
 Revised 2026-12-31 against `main`: Gitea servers now go through the service contracts (`offers.yml`, `service_endpoint`, `SERVICE_USES`) instead of a filter taken from the gitea role. Home's Gitea address is corrected, and the upstream network's Gitea is in scope now that [UPSTREAM-REACH.md](completed/UPSTREAM-REACH.md) is done (decisions 15 and 16).
 

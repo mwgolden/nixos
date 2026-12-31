@@ -23,14 +23,20 @@
     # Private repos (decision 2): the server's token, sent only to it.
     workstation_gh_token: >-
       {{ (workstation_gitea_token_map | default({}))[workstation_gh.github.server] | default('')
-         if workstation_gh.github.kind == 'gitea' else '' }}
+         if workstation_gh.github.kind == 'gitea' else workstation_github_token | default('') }}
   no_log: true
 
 - name: Note how to call {{ workstation_gh.github.web }}
   ansible.builtin.set_fact:
-    workstation_gh_headers: >-
-      {{ workstation_gh.github.headers | combine(
-           {'Authorization': 'token ' ~ workstation_gh_token} if workstation_gh_token else {}) }}
+    workstation_gh_auth: >-
+      {{ {} if not workstation_gh_token
+         else {'Authorization': 'token ' ~ workstation_gh_token} if workstation_gh.github.kind == 'gitea'
+         else {'Authorization': 'Bearer ' ~ workstation_gh_token} }}
+  no_log: true
+
+- name: Note the API's headers
+  ansible.builtin.set_fact:
+    workstation_gh_headers: "{{ workstation_gh.github.headers | combine(workstation_gh_auth) }}"
   no_log: true
 
 - name: Remove {{ workstation_gh.entry.name }}
@@ -129,14 +135,25 @@
               digest for {{ workstation_gh_release.asset.name }}, so the download isn't checked.
           when: workstation_gh_release.unchecked | bool
 
+        # With a GitHub token, from the API's asset URL, which serves private
+        # repos' assets: it redirects to GitHub's storage, which mustn't get
+        # the token (unredirected_headers).
         - name: Download the release asset
           ansible.builtin.get_url:
-            url: "{{ workstation_gh_release.asset.url }}"
+            url: >-
+              {{ workstation_gh_release.asset.api_url
+                 if workstation_gh_token and workstation_gh.github.kind == 'github'
+                    and workstation_gh_release.asset.api_url
+                 else workstation_gh_release.asset.url }}
             dest: "{{ workstation_gh_release.download }}"
             checksum: >-
               {{ ('sha256:' ~ workstation_gh_release.asset.sha256)
                  if workstation_gh_release.asset.sha256 else omit }}
-            headers: "{{ {'Authorization': 'token ' ~ workstation_gh_token} if workstation_gh_token else omit }}"
+            headers: >-
+              {{ (workstation_gh_auth | combine({'Accept': 'application/octet-stream'}
+                                                if workstation_gh.github.kind == 'github' else {}))
+                 if workstation_gh_token else omit }}
+            unredirected_headers: "{{ ['Authorization'] if workstation_gh_token else omit }}"
             mode: "0600"
           # get_url has no ca_path: Python's TLS reads the bundle from here.
           environment: "{{ {'SSL_CERT_FILE': workstation_gh.github.ca_path} if workstation_gh.github.ca_path else {} }}"

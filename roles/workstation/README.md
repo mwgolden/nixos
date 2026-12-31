@@ -55,7 +55,7 @@ If you log in from a different machine than the one running Ansible, copy that m
 
 ## Tools
 
-`settings.tools` installs software in the user's home, after the NixOS switch: npm packages, Python tools from PyPI with [uv](https://docs.astral.sh/uv/), and install scripts fetched with curl. Use it for tools that move faster than the NixOS release, such as Claude Code.
+`settings.tools` installs software in the user's home, after the NixOS switch: npm packages, Python tools from PyPI with [uv](https://docs.astral.sh/uv/), install scripts fetched with curl, and programs from GitHub or a Gitea ([below](#from-github)). Use it for tools that move faster than the NixOS release, such as Claude Code.
 
 ```yaml
       tools:
@@ -76,6 +76,10 @@ If you log in from a different machine than the one running Ansible, copy that m
 | `npm` | `npm install --global` | `~/.npm-global` | `version` |
 | `uv` | `uv tool install` | `~/.local/share/uv/tools`, commands in `~/.local/bin` | `version`, `with`, `python` |
 | `curl` | `bash <script>`, downloaded over HTTPS | wherever the script puts it | `creates` |
+| `github` | a release's binary, unpacked; or a checkout with `source: true` | `~/.local/share/nixlab/github/<owner>/<repo>`, commands linked in `~/.local/bin` | `version`, `asset`, `bin`; or `source`, `ref`, `run`, `bin` |
+| `gitea` | the same, from a gitea host in the network files | `~/.local/share/nixlab/gitea/<host ID>/<owner>/<repo>` | the same, and `server` |
+
+npm and uv tools also take `repo` and `ref` (and `server`), to install from a repository's source instead of the registry ([below](#python-and-node-packages-from-a-repo)).
 
 The user doesn't need `sudo`: the deploy runs the installs as the user, from the `admin` account. `~/.local/bin` and `~/.npm-global/bin` are put on the user's `PATH`.
 
@@ -86,6 +90,7 @@ Each kind's package manager must be in `packages`, or the deploy stops before an
 | `npm` | Node.js | `nodejs` or `nodejs_<version>`, such as `nodejs_22`. Not `nodejs-slim_*`, which has no npm. |
 | `uv` | uv | `uv`, or `python3<version>Packages.uv`. Use `uv`: the other is the Python library copy, tied to one Python. |
 | `curl` | nothing | curl is always installed. |
+| `github`, `gitea` | nothing for releases; git is always installed | A checkout's `run:` needs its build tools, such as `gnumake` or `gcc`. |
 
 The deploy never adds or removes them, so they're there for your own use too (`uv venv`, `uv run`, `npx`), with or without tools listed.
 
@@ -112,9 +117,97 @@ The network's diagram in `docs/network-diagrams/` lists each workstation's `pack
 
 ### Removing a tool
 
-Take it out of the list and redeploy. npm and uv tools are uninstalled, but only ones the deploy installed: it keeps a list in `~/.local/state/nixlab/tools.json`. Tools the user installed by hand are left alone. A curl tool's files stay, since the deploy doesn't know what the script wrote; delete them by hand.
+Take it out of the list and redeploy. npm and uv tools are uninstalled, but only ones the deploy installed: it keeps a list in `~/.local/state/nixlab/tools.json`. Tools the user installed by hand are left alone. A curl tool's files stay, since the deploy doesn't know what the script wrote; delete them by hand. A github or gitea tool's folder goes, with the links it made in `~/.local/bin` (only those: a file or link there that the deploy didn't make stays). A checkout whose `run:` installed things elsewhere leaves those behind, like a curl script.
 
 To drop a package manager as well, remove its tools and deploy first, then remove it from `packages` and deploy again. Removing both at once takes the package manager away before the tools can be uninstalled: the deploy reports them as left in place, and their commands keep working unmanaged.
+
+### From GitHub
+
+A `github:` tool is a program from a repository's releases: the deploy reads the release from GitHub's API, downloads the asset for Linux and the VM's architecture, unpacks it in its own folder, and links its commands into `~/.local/bin`.
+
+```yaml
+      tools:
+        - github: BurntSushi/ripgrep
+          version: "14.1.1"                 # a release tag; 14.1.1 also finds v14.1.1
+          bin: [rg]                         # the commands; default: the repo's name
+        - github: junegunn/fzf              # no version: the latest release when installed
+        - github: owner/tool
+          asset: "*linux_amd64.tar.gz"      # only when the deploy can't choose the asset itself
+        - github: owner/shell-tools         # no releases: a checkout of the repo
+          source: true
+          ref: v2.0.0                       # a tag, branch or full commit hash; default: the default branch
+          bin: [shell-tool, bin/other]      # paths in the checkout, linked by their base names
+        - github: antirez/kilo
+          source: true
+          ref: master
+          run: [make]                       # optional: run once in the checkout, never through a shell
+          bin: [kilo]
+```
+
+- **Choosing the asset:** names with `linux` and the architecture (`x86_64`, `amd64`, `x64`; `aarch64`, `arm64`), as an archive (`.tar.gz`, `.tgz`, `.tar.xz`, `.tar.bz2`, `.zip`) or a bare binary. Checksums, signatures and `.deb`, `.rpm` or `.AppImage` packages are skipped, and `musl` builds are preferred to `gnu` ones. When that leaves none or several, the deploy stops before changing anything and lists the assets: set `asset:` to a pattern for one.
+- **Checking the download:** against GitHub's sha256 digest when the release has one. Older releases have none; the deploy says the download wasn't checked.
+- **Finding the commands:** each `bin` name must be one executable file somewhere in the release, at the top, under `bin/` or in a folder named after the release. A bare binary is installed as `bin`'s first name.
+- **`~/.local/bin`:** a command is never put over a file, or a link the deploy didn't make (another tool's, or your own). The deploy stops and names it.
+- **Prebuilt programs** that need glibc run through [nix-ld](#nix-ld). Static ones (most Go programs, Rust `musl` builds) run as they are.
+- **A checkout** (`source: true`) is fetched at `ref` (depth 1, no submodules). `run:` is a command and its arguments, such as `[make, build]` or `[./build.sh, --prefix, .]`. Its command is a name on the user's `PATH` (put build tools in `packages`) or a path in the checkout starting with `./`. If it fails, the deploy stops with its output, and the previous checkout stays as it was. Each `bin` path must then be an executable file in the checkout.
+
+Versions work as for npm and uv:
+
+| | First deploy | Later deploys | With `-e workstation_upgrade=true` |
+|---|---|---|---|
+| A release, no `version` | The latest release | Left as it is | Moved to the latest release |
+| A release with `version` | That release | Put back on it if it changed | Not changed: edit `version` |
+| A checkout of a branch, or no `ref` | Its current commit | Left as it is | Fetched again, and rebuilt if the commit moved |
+| A checkout of a tag or full commit hash | That commit | Left as it is | Not changed: edit `ref` |
+
+A changed `asset`, `bin`, `ref` or `run` installs the tool again. Only one release or checkout is kept for each tool. Tools with nothing to do make no calls to GitHub.
+
+GitHub allows 60 calls an hour without a token for each address, and every VM on an isolated network shares its router's. For more, or for private repositories, put a token in the host's secrets file (see [env.example](env.example)):
+
+```sh
+WORKSTATION_GITHUB_TOKEN='github_pat_...'
+```
+
+The deploy sends it to GitHub's API and downloads, and gives it to git for checkouts and `repo:` installs from GitHub. It isn't written to the user's env file or shown in the output.
+
+### From a Gitea
+
+A `gitea:` tool takes the same keys as a `github:` tool, plus `server:`, the gitea host in the network files to install from. Left out, it's the network's only gitea host. On an isolated network, `server` can be a gitea host on the upstream network, as `<upstream>.<host>`, with a `reach:` entry for it:
+
+```yaml
+  - name: ws
+    type: workstation
+    reach:
+      - {host: home.gitea, port: 3000}      # for server: home.gitea
+    settings:
+      tools:
+        - gitea: me/mytool                  # from this network's only gitea host
+          version: "0.2.0"
+        - gitea: me/other
+          server: home.gitea
+        - uv: mypkg                         # uv and npm tools take server: with repo:
+          repo: me/mypkg
+          server: home.gitea
+```
+
+The deploy works out the address from the network files: the network proxy's route to Gitea when there is one (`https://git.<network>.home.arpa/`), or the Gitea itself when it serves HTTPS, as a home network's does with OpenBao certificates (`https://gitea.home.arpa:3000/`). A Gitea that serves plain HTTP can't be used: the downloads and any token would cross in clear. The workstation trusts the certificate when its network uses the same OpenBao PKI, or, through a proxy on a network without one, the proxy's own authority, which the deploy adds to the system's. Validation checks all of this, and the deploy stops on it before changing anything.
+
+Gitea gives no sha256 digest for release assets, so those downloads aren't checked. For private repos, put a token for the Gitea in the host's secrets file: `WORKSTATION_GITEA_TOKEN`, or `WORKSTATION_GITEA_TOKEN_<host ID>` for each one when the tools use two (`WORKSTATION_GITEA_TOKEN_HOME_GITEA` for `home.gitea`). Each token goes to its own server only.
+
+### Python and Node packages from a repo
+
+An npm or uv tool with `repo:` is installed from a repository's source rather than the registry, for packages that aren't published, a fork, or an unreleased fix. The tool keeps its package's own name, which the repo's package must have:
+
+```yaml
+        - uv: mytool
+          repo: owner/mytool                # on GitHub, or on a Gitea with server:
+          ref: v0.3.0                       # a tag, branch or commit; default: the default branch
+        - npm: "@scope/thing"
+          repo: owner/thing
+          ref: 9f1c2e7
+```
+
+`version` doesn't go with `repo`: the version is what `ref` points at. A changed `repo`, `ref` or `server` installs the tool again. A branch, or no `ref`, is fetched again only with `-e workstation_upgrade=true`; a full commit hash or a release-like tag (`v1.2.3`, `0.3.0`) doesn't move, so upgrades skip it. The source is built on the VM: a package that needs a compiler (C extensions, native modules, Rust) needs it in `packages`, or fails with the build's error.
 
 ### nix-ld
 
@@ -225,8 +318,8 @@ Edit the host's entry or the files here and redeploy. An existing VM is updated 
 | `files/configuration.nix` | NixOS configuration: fixed accounts, key-only SSH, shared tools, nix-ld, loading the env file |
 | `templates/workstation.nix.j2` | Generated user account: name, keys, sudo, password file, packages |
 | `env.example` | Template for the optional secrets file: password hash and secret variables |
-| `tasks/` | `prepare.yml` (settings, tools, variables, password), `configure.yml` (password, account, switch), `tools.yml` and `tools-installed.yml` (env file, tools), `verify.yml`, `ports.yml` |
-| [plugins/filter/workstation.py](../../plugins/filter/workstation.py) | Checks for `tools` and `environment`, the env file, and what to install, upgrade or remove. Tested in [tests/test_workstation.py](../../tests/test_workstation.py). |
+| `tasks/` | `prepare.yml` (settings, tools, Gitea servers and tokens, variables, password), `configure.yml` (password, account, proxies' authorities, switch), `tools.yml` and `tools-installed.yml` (env file, tools), `github.yml`, `github-source.yml`, `github-clashes.yml` and `github-link.yml` (github and gitea tools), `verify.yml`, `ports.yml` |
+| [plugins/filter/workstation.py](../../plugins/filter/workstation.py) | Checks for `tools` and `environment`, the env file, what to install, upgrade or remove, release assets, and Gitea servers and tokens. Tested in [tests/test_workstation.py](../../tests/test_workstation.py) and [tests/test_workstation_gitea.py](../../tests/test_workstation_gitea.py). |
 
 ## Removing it
 

@@ -186,9 +186,11 @@
     fail_msg: "In {{ host_secrets_where }}: {{ workstation_gitea_tokens.problems | join(' ') }}"
     quiet: true
 
-- name: Note the Gitea tokens
+- name: Note the tokens
   ansible.builtin.set_fact:
     workstation_gitea_token_map: "{{ workstation_gitea_tokens.tokens }}"
+    # For private GitHub repos and GitHub's rate limit (decision 2).
+    workstation_github_token: "{{ dotenv_values.WORKSTATION_GITHUB_TOKEN | default('') }}"
   no_log: true
 
 # A route through a proxy on a network without a PKI has the proxy's own

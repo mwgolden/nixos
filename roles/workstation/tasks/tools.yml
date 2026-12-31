@@ -89,11 +89,15 @@
   become_user: "{{ workstation_user }}"
   # From a Gitea: the system's certificates for uv, npm and git
   # (item.env), and the server's token for git, never on the command line.
+  # From a GitHub repo: WORKSTATION_GITHUB_TOKEN, the same way.
   environment: >-
     {{ workstation_task_env | combine(item.env)
-       | combine((workstation_gitea_token_map[item.entry.host | default('')] | default(''))
+       | combine(((workstation_gitea_token_map | default({}))[item.entry.host | default('')] | default(''))
                  | workstation_git_auth_env((workstation_gitea_servers[item.entry.server | default('', true)]
-                                             | default({})).base | default(''))) }}
+                                             | default({})).base | default(''))
+                 if item.entry.server is defined
+                 else (workstation_github_token | default('')) | workstation_git_auth_env('https://github.com')
+                 if item.entry.repo | default(none) else {}) }}
   changed_when: true
   loop: "{{ workstation_tool_plan | selectattr('argv') | list }}"
   loop_control:

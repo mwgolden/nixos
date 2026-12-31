@@ -38,7 +38,7 @@
     },
     "tools": {
       "type": "array",
-      "description": "Tools installed in the user's home with npm, uv or curl. See roles/workstation/README.md.",
+      "description": "Tools installed in the user's home: npm and uv packages (from the registry, or a repo's source with repo:), install scripts with curl, and release binaries or source checkouts from GitHub (github:) or a gitea host (gitea:). See roles/workstation/README.md.",
       "items": {
         "type": "object"
       },

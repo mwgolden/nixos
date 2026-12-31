@@ -620,11 +620,18 @@ def workstation_gitea_tokens(secrets, servers):
 def workstation_git_auth_env(token, web):
     """Environment that gives git a token for one server only, through
     GIT_CONFIG_* (never on a command line, where ps would show it): an
-    Authorization header for URLs under web."""
-    if not token:
+    Authorization header for URLs under web. GitHub takes the token as
+    basic auth for x-access-token, as its own actions/checkout sends it;
+    Gitea takes "token <token>"."""
+    if not token or not web:
         return {}
-    return {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"http.{web.rstrip('/')}/.extraHeader",
-            "GIT_CONFIG_VALUE_0": f"Authorization: token {token}"}
+    web = web.rstrip("/")
+    if web == GITHUB:
+        value = "basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    else:
+        value = f"token {token}"
+    return {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"http.{web}/.extraHeader",
+            "GIT_CONFIG_VALUE_0": f"Authorization: {value}"}
 
 
 # Installing a github tool (roles/workstation/tasks/github.yml)
