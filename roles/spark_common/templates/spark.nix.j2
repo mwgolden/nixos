@@ -15,39 +15,42 @@ let
   # it reaches the JVMs from a root-only file (below).
   roleSettings = builtins.fromJSON ''{{ spark.settings | to_json | replace("''", "'''") | replace("${", "''${") }}'';
 {% if spark.s3 %}
-  # Hadoop's S3A connector (docs/plans/SPARK.md, 3.2): hadoop-aws and its
-  # analytics accelerator from the package's own Hadoop, and the AWS SDK
-  # bundle it was built against, which the pin's lean Hadoop leaves out.
-  # On every host of the cluster: drivers put it on their executors'
-  # classpath, at the same store path.
-  awsSdkBundle = pkgs.fetchurl {
-    url = "https://repo1.maven.org/maven2/software/amazon/awssdk/bundle/2.29.52/bundle-2.29.52.jar";
-    hash = "sha256-YmOPMwRWkMa8XklrVLCy6Jqa04y+2s324Bf+pryF9Vw=";
-  };
-  # The bundle is the one hadoop-aws 3.4.2 was built against
-  # (hadoop-project's aws-java-sdk-v2.version); another Hadoop needs its own.
-  s3aJars = assert lib.assertMsg (package.hadoop.version == "3.4.2")
-    "spark.nix: the AWS SDK bundle here is for Hadoop 3.4.2, but the cluster's Spark has Hadoop ${package.hadoop.version}";
-    pkgs.runCommand "spark-s3a-jars" { } ''
-    mkdir $out
-    ln -s ${package.hadoop}/share/hadoop/tools/lib/hadoop-aws-*.jar $out/
-    ln -s ${package.hadoop}/share/hadoop/tools/lib/analyticsaccelerator-s3-*.jar $out/
-    ln -s ${awsSdkBundle} $out/aws-sdk-bundle.jar
-  '';
-  s3aSettings = {
-    "spark.driver.extraClassPath" = "${s3aJars}/*";
-    "spark.executor.extraClassPath" = "${s3aJars}/*";
-  };
-  settings = roleSettings // s3aSettings // config.nixlab.spark.settings;
+  # Hadoop's S3A connector (docs/plans/SPARK.md, 3.2): hadoop-aws, its
+  # accelerator and the AWS SDK bundle (modules/spark-s3a.nix), at one store
+  # path on every host of the release: drivers put it on their executors'
+  # classpath, and a k3s cluster's executor image has it too (decision 19).
+  s3aJars = pkgs.callPackage ./spark-s3a.nix { inherit package; };
+{% if spark.manager == 'kubernetes' %}
+  # The executor image links it at /opt/spark/s3a too, should a node's
+  # pin give it another store path.
+  s3aClassPath = "${s3aJars}/*:/opt/spark/s3a/*";
 {% else %}
-  settings = roleSettings // config.nixlab.spark.settings;
+  s3aClassPath = "${s3aJars}/*";
 {% endif %}
+  s3aSettings = {
+    "spark.driver.extraClassPath" = s3aClassPath;
+    "spark.executor.extraClassPath" = s3aClassPath;
+  };
+{% else %}
+  s3aSettings = { };
+{% endif %}
+{% if spark.manager == 'kubernetes' %}
+  # Executors on a k3s cluster (docs/plans/SPARK.md, phase 5): its nodes
+  # build the image from their own pin, tagged with Spark's version.
+  kubernetesSettings = {
+    "spark.kubernetes.container.image" = "{{ spark.kubernetes.image }}:${package.version}";
+  };
+{% else %}
+  kubernetesSettings = { };
+{% endif %}
+  settings = roleSettings // s3aSettings // kubernetesSettings // config.nixlab.spark.settings;
   value = v: if builtins.isBool v then lib.boolToString v else if builtins.isString v then v else builtins.toJSON v;
   confDir = pkgs.writeTextDir "spark-defaults.conf"
     (lib.concatStrings (lib.mapAttrsToList (k: v: "${k} ${value v}\n") settings));
   # Spark takes the secret from _SPARK_AUTH_SECRET in its environment
   # (a secret file is only honoured on Kubernetes). Written by the role,
-  # root-only, outside the Nix store; systemd reads it.
+  # root-only, outside the Nix store; systemd reads it. On Kubernetes it
+  # holds the driver's service account token instead.
   authEnvironment = "{{ spark.auth_env_file }}";
   # The address the daemons give for themselves: the host's own, not the
   # 127.0.0.2 its name resolves to on the host.
@@ -63,14 +66,51 @@ let
   clientConfDir = "{{ spark.client_conf_dir }}";
   client = name: lib.hiPrio (pkgs.writeShellScriptBin name ''
     export SPARK_CONF_DIR=${clientConfDir}
+{% if spark.manager == 'kubernetes' %}
+    # The driver's address (decision 16): spark.driver.host and
+    # bindAddress default to it, and a driver pod (--deploy-mode cluster),
+    # which Spark gives its own, never sees it.
+    export SPARK_LOCAL_HOSTNAME={{ spark.node_ip }}
+{% endif %}
+{% if spark.manager == 'kubernetes' and spark.s3 %}
+    export SPARK_HOME=${clientHome}
+    exec ${clientHome}/bin/${name} "$@"
+{% else %}
     exec ${package}/bin/${name} "$@"
+{% endif %}
   '');
-  # The deploy's check: a tiny job, which must come back with its count.
+{% if spark.manager == 'kubernetes' and spark.s3 %}
+  # With --deploy-mode cluster, spark-submit uploads a local application to
+  # S3 (spark.kubernetes.file.upload.path), but leaves
+  # spark.driver.extraClassPath off its own classpath then; and each of the
+  # package's wrappers, spark-class's too, sets SPARK_DIST_CLASSPATH again.
+  # So the clients run from a Spark home of their own: the package's,
+  # with those wrappers copied and the S3A jars added (decision 19).
+  clientHome = pkgs.runCommand "spark-home-s3a-${package.version}" { } ''
+    mkdir -p $out/bin
+    for f in ${package}/*; do [ "$(basename "$f")" = bin ] || ln -s "$f" $out/; done
+    for f in ${package}/bin/* ${package}/bin/.*-wrapped; do
+      n=$(basename "$f")
+      if grep -q 'export SPARK_DIST_CLASSPATH=' "$f"; then
+        sed '/export SPARK_DIST_CLASSPATH=/s|$|:${s3aJars}/*|' "$f" > $out/bin/$n
+        chmod +x $out/bin/$n
+      else
+        ln -s "$f" $out/bin/$n
+      fi
+    done
+    grep -q '${s3aJars}' $out/bin/spark-class \
+      || { echo "spark.nix: the package's spark-class sets no SPARK_DIST_CLASSPATH to add S3A to" >&2; exit 1; }
+  '';
+{% endif %}
+  # The deploy's check: a tiny job, which must come back with its count,
+  # and the executors it ran on.
   checkJob = pkgs.writeText "nixlab-spark-check.py" ''
     import sys
     from pyspark.sql import SparkSession
     spark = SparkSession.builder.appName(sys.argv[1]).getOrCreate()
     print("nixlab-count", spark.range(1000).count())
+    executors = spark.sparkContext._jsc.sc().getExecutorMemoryStatus().keySet().toString()
+    print("nixlab-executors", executors)
     # With the cluster's S3 storage: a small Parquet file there and back.
     if len(sys.argv) > 2:
         spark.range(100).write.mode("overwrite").parquet(sys.argv[2])
@@ -134,7 +174,9 @@ in
         umask 0027
         {
           cat ${confDir}/spark-defaults.conf
+{% if spark.manager != 'kubernetes' %}
           echo "spark.authenticate.secret $_SPARK_AUTH_SECRET"
+{% endif %}
 {% if spark.s3 %}
           # The cluster's S3 key: executors take it from their driver.
           echo "spark.hadoop.fs.s3a.access.key $S3_ACCESS_KEY_ID"
@@ -143,6 +185,15 @@ in
         } > ${clientConfDir}/spark-defaults.conf.new
         chgrp spark ${clientConfDir}/spark-defaults.conf.new
         mv ${clientConfDir}/spark-defaults.conf.new ${clientConfDir}/spark-defaults.conf
+{% if spark.manager == 'kubernetes' %}
+        # Its service account's token, for the API, read by path: Spark
+        # would copy a token in the configuration into a cluster-mode
+        # driver pod's config map.
+        install -d -m 0750 -o root -g spark {{ spark.kubernetes.token_dir }}
+        printf '%s' "$SPARK_KUBERNETES_TOKEN" > {{ spark.kubernetes.token_file }}.new
+        chgrp spark {{ spark.kubernetes.token_file }}.new
+        mv {{ spark.kubernetes.token_file }}.new {{ spark.kubernetes.token_file }}
+{% endif %}
 {% if spark.connect.tls | default(false) %}
         # The Connect server's copy, with its token: the spark user's only.
         install -d -m 0700 -o spark -g spark {{ spark.connect.conf_dir }}
@@ -223,6 +274,14 @@ in
       "key.pem:{{ nixos_base_tls_dir }}/key.pem"
     ];
 {% endif %}
+{% endif %}
+{% if spark.manager == 'kubernetes' %}
+    # The executors' pods (decision 11): this host reaches their addresses
+    # through the cluster's first server, whose flannel takes them on to
+    # the node each runs on and brings the answers back.
+    networking.interfaces.ens18.ipv4.routes = [
+      { address = "{{ spark.kubernetes.cluster_cidr.split('/')[0] }}"; prefixLength = {{ spark.kubernetes.cluster_cidr.split('/')[1] }}; via = "{{ spark.kubernetes.route_via }}"; }
+    ];
 {% endif %}
 {% if spark.kind == 'driver' %}
     # The services module makes the spark user only for a master or worker.

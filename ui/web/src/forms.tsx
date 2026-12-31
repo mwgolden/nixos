@@ -215,8 +215,9 @@ function Setting({ name, prop, value, path, ctx }: { name: string; prop: SchemaP
   const commit = (v: Json | undefined) => ctx.onChange([v === undefined ? del(path) : set(path, v)]);
 
   if (prop["x-host-ref"]) {
-    const kind = prop["x-host-ref"];
-    const names = ctx.hosts.filter((h) => h?.type === kind && typeof h?.name === "string").map((h) => h.name as string);
+    const ref = prop["x-host-ref"];
+    const kinds: string[] = Array.isArray(ref) ? ref : [ref];
+    const names = ctx.hosts.filter((h) => kinds.includes(h?.type as string) && typeof h?.name === "string").map((h) => h.name as string);
     const current = isSet(value) ? String(value) : "";
     const options = current !== "" && !names.includes(current) ? [...names, current] : names;
     return (

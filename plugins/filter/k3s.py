@@ -29,6 +29,45 @@ def _nc():
 KUBELET_PORT = 10250
 FLANNEL_VXLAN_PORT = 8472
 ETCD_PORTS = "2379-2380"
+# Spark on the cluster (docs/plans/SPARK.md, phase 5): the namespace, the
+# image's name and each driver's service account's prefix are
+# network_config's SPARK_KUBERNETES_*, which the Spark roles share.
+# What's labelled as the project's, so the first server's deploy can find
+# the accounts of drivers no longer in the file.
+SPARK_DRIVER_LABEL = "nixlab.io/spark-driver"
+# What Spark does in its namespace: executor pods (a driver on a VM), and a
+# driver pod's own pods, services and configmaps (cluster mode).
+SPARK_ROLE_RULES = [{"apiGroups": [""],
+                     "resources": ["pods", "pods/log", "services", "configmaps", "persistentvolumeclaims"],
+                     "verbs": ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]}]
+
+
+def spark_manifests(drivers):
+    """The first server's manifests for Spark (docs/plans/SPARK.md, phase
+    5, decision 13): the namespace, a Role, the spark service account
+    for driver pods (cluster mode), and for each driver its own service
+    account, bound to the Role, with a token Secret Kubernetes fills."""
+    managed = {"app.kubernetes.io/managed-by": "nixlab"}
+    meta = lambda name, labels=None: {"name": name, "namespace": _nc().SPARK_KUBERNETES_NAMESPACE, "labels": dict(managed, **(labels or {}))}
+
+    def binding(name, account, labels=None):
+        return {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "metadata": meta(name, labels),
+                "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "spark"},
+                "subjects": [{"kind": "ServiceAccount", "name": account, "namespace": _nc().SPARK_KUBERNETES_NAMESPACE}]}
+
+    out = [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": _nc().SPARK_KUBERNETES_NAMESPACE, "labels": managed}},
+           {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": meta("spark"),
+            "rules": SPARK_ROLE_RULES},
+           {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta("spark")},
+           binding("spark", "spark")]
+    for d in drivers:
+        labels = {SPARK_DRIVER_LABEL: d["name"]}
+        out += [{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": meta(d["account"], labels)},
+                {"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/service-account-token",
+                 "metadata": dict(meta(d["token"], labels),
+                                  annotations={"kubernetes.io/service-account.name": d["account"]})},
+                binding(d["account"], d["account"], labels)]
+    return out
 
 
 def k3s_node(inventory, hid):
@@ -62,6 +101,13 @@ def k3s_node(inventory, hid):
                     (servers; [] for agents)
       firewall      nixos_base_source_firewall rules: the ports only the
                     cluster's nodes may use
+      spark         Spark drivers whose executors run on the cluster
+                    (docs/plans/SPARK.md, phase 5): {namespace, image (the
+                    image's name), drivers ([{name, ip, account, token
+                    (its token Secret's name), version, package}], by name),
+                    images ([{version, package, s3}]: the images this node
+                    builds, on a node that runs pods), manifests (the first server's, for
+                    services.k3s.manifests: [] without drivers)}
     It raises ValueError for a host that isn't a k3s node."""
     nc = _nc()
     hosts = inventory["hosts"]
@@ -111,6 +157,32 @@ def k3s_node(inventory, hid):
     workloads = role == "agent" or settings.get("workloads", True) is not False
     node_ports = (([int(ingress["http_node_port"]), int(ingress["https_node_port"])] if ingress["enabled"] else [])
                   + [int(p) for p in first_settings.get("node_ports") or []]) if workloads else []
+    # Spark drivers that name this cluster (docs/plans/SPARK.md, phase 5).
+    # Their executors are pods (decision 11), on every node that runs pods:
+    # those nodes build the image (decision 12).
+    drivers = sorted((h for h in hosts.values() if h["network"]["name"] == vm["network"]["name"]
+                      and nc.spark_on_kubernetes(h) and (h.get("settings") or {}).get("cluster") == first["name"]),
+                     key=lambda h: h["name"])
+    spark_drivers = []
+    for h in drivers:
+        version = str((h.get("settings") or {}).get("version") or nc.SPARK_DEFAULTS["spark_master"]["version"])
+        account = nc.SPARK_KUBERNETES_ACCOUNT_PREFIX + h["name"]
+        spark_drivers.append({"name": h["name"], "ip": h["ip"], "account": account, "token": account + "-token",
+                              "version": version, "package": "spark_" + version.replace(".", "_"),
+                              "s3": isinstance((h.get("settings") or {}).get("s3"), dict)})
+    # One image for each version; with Hadoop's S3A jars when a driver of
+    # that version has s3: (SPARK.md, decision 19), which would add the
+    # AWS SDK's 600 MB to it otherwise.
+    versions = sorted({d["version"] for d in spark_drivers}) if workloads else []
+    spark = {
+        "namespace": _nc().SPARK_KUBERNETES_NAMESPACE,
+        "image": _nc().SPARK_KUBERNETES_IMAGE,
+        "drivers": spark_drivers,
+        "images": [{"version": v, "package": "spark_" + v.replace(".", "_"),
+                    "s3": any(d["s3"] for d in spark_drivers if d["version"] == v)} for v in versions],
+        "manifests": spark_manifests(spark_drivers) if is_first and spark_drivers else [],
+    }
+
     registry = {}
     wanted = first_settings.get("registry") or {}
     if wanted.get("host"):
@@ -126,6 +198,7 @@ def k3s_node(inventory, hid):
                     "proxy_ca": via_route and e["pki"] != "openbao", "network": hosts[target]["network"]["name"],
                     "proxy": hosts[target]["network"].get("proxy") or ""}
     return {
+        "spark": spark,
         "registry": registry,
         "ingress": ingress,
         "node_ports": node_ports,

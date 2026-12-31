@@ -58,6 +58,11 @@
     name: k3s_common
     tasks_from: registry
 
+- name: Note the Spark images k3s is given
+  ansible.builtin.include_role:
+    name: k3s_common
+    tasks_from: spark-images-before
+
 - name: Install the ports only the cluster's nodes may use
   ansible.builtin.include_role:
     name: nixos_base
@@ -79,7 +84,12 @@
     # Rolls back a deploy whose application settings stop the API answering.
     nixos_base_app_settings_health: "tcp://127.0.0.1:{{ k3s.api_port }}"
 
-- name: Restart k3s for a change of registries
+- name: Remove Spark images no longer used
+  ansible.builtin.include_role:
+    name: k3s_common
+    tasks_from: spark-images
+
+- name: Restart k3s for a change of registries or a new Spark image
   ansible.builtin.include_role:
     name: k3s_common
     tasks_from: registry-restart
@@ -157,6 +167,10 @@
   register: k3s_server_storage
   changed_when: false
   failed_when: k3s_server_storage.stdout != 'true'
+  when: k3s.first
+
+- name: Make the Spark drivers' accounts, and remove old ones
+  ansible.builtin.include_tasks: spark.yml
   when: k3s.first
 
 # The ingress: Traefik's service on the cluster's fixed NodePorts

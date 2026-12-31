@@ -1,0 +1,10 @@
+# Before the switch, on every node: the Spark images k3s is given now
+# (docs/plans/SPARK.md, phase 5), so spark-images.yml can tell after the
+# switch whether there's one k3s hasn't imported. Runs on the VM.
+
+- name: Note the Spark images k3s is given before the switch
+  ansible.builtin.command:
+    argv: [find, /var/lib/rancher/k3s/agent/images, -maxdepth, "1", -name, "nixlab-spark-*", -printf, "%f %l\n"]
+  register: k3s_spark_images_before
+  changed_when: false
+  failed_when: false

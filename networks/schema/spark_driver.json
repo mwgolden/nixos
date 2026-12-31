@@ -2,13 +2,67 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "nixlab/host-settings/spark_driver",
   "title": "settings: of a spark_driver host",
-  "description": "A host Spark applications are run from: pyspark and spark-submit pointed at its cluster's master, with port ranges for several applications at once. Defaults are in roles/spark_driver/defaults/main.yml.",
+  "description": "A host Spark applications are run from: pyspark and spark-submit pointed at its cluster, with port ranges for several applications at once. The cluster is a spark_master's (manager standalone) or a k3s cluster's (manager kubernetes), where its executors run as pods. Defaults are in roles/spark_driver/defaults/main.yml.",
   "type": "object",
   "properties": {
+    "manager": {
+      "type": "string",
+      "description": "Where its applications' executors run. standalone: on the workers of the spark_master that cluster names. kubernetes: as pods on the k3s cluster whose first server cluster names (docs/plans/SPARK.md, phase 5).",
+      "enum": [
+        "standalone",
+        "kubernetes"
+      ],
+      "default": "standalone"
+    },
     "cluster": {
       "type": "string",
-      "description": "The cluster's master: a spark_master host on this network, by its name.",
-      "x-host-ref": "spark_master"
+      "description": "Its cluster, by a host's name on this network: a spark_master (manager standalone), or a k3s cluster's first server (manager kubernetes).",
+      "x-host-ref": [
+        "spark_master",
+        "k3s_server"
+      ]
+    },
+    "version": {
+      "type": "string",
+      "description": "The Spark version its applications run, from the template's nixpkgs: the image the k3s cluster builds for its executors follows it. Only with manager kubernetes; a standalone driver follows its master's.",
+      "enum": [
+        "4.0",
+        "3.5"
+      ],
+      "default": "4.0",
+      "x-visible-if": {
+        "manager": "kubernetes"
+      }
+    },
+    "s3": {
+      "type": "object",
+      "description": "S3 storage for its applications, through Hadoop's S3A (s3a://<bucket>/...), and where --deploy-mode cluster uploads a local application. Only with manager kubernetes: a standalone driver uses its master's s3. host: a host that offers s3, such as a garage (a bare name, or <network>.<host>), or endpoint: any S3 URL. The access key is put in this host's secrets by hand (S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY).",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "A host that offers s3, by its name, or <network>.<host> on another network. Its endpoint, port and TLS come from its contract."
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "Instead of host: an S3 endpoint URL, such as https://s3.example.com."
+        },
+        "bucket": {
+          "type": "string",
+          "description": "The bucket its applications use; s3a://<bucket>/ in jobs. Make it, and allow the key on it, by hand."
+        },
+        "region": {
+          "type": "string",
+          "description": "The S3 region. Not set: the host's own (a garage's s3_region), else us-east-1."
+        },
+        "path_style": {
+          "type": "boolean",
+          "description": "Path-style requests (endpoint/bucket/key), as Garage and most self-hosted S3 servers need.",
+          "default": true
+        }
+      },
+      "x-visible-if": {
+        "manager": "kubernetes"
+      }
     },
     "driver_port": {
       "type": "integer",

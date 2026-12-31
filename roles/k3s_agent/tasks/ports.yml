@@ -5,6 +5,5 @@
 
 - name: Note the ports a k3s agent listens on
   ansible.builtin.set_fact:
-    verify_expected_ports:
-      # The kubelet, for the API server's logs, exec and metrics.
-      - 10250
+    # The kubelet, for the API server's logs, exec and metrics.
+    verify_expected_ports: [10250]

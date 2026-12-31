@@ -6,7 +6,8 @@
 # PKI), clients connect over TLS with the host's certificate and send the
 # host's SPARK_CONNECT_TOKEN; with none (the default elsewhere), plain gRPC
 # and no login. A client's PySpark must be the cluster's version, the
-# master's settings.version.
+# master's settings.version, or with manager: kubernetes the driver's own
+# (docs/plans/SPARK.md, phase 5).
 services:
   spark-connect:
     port: connect.port

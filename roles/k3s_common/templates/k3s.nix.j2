@@ -20,6 +20,88 @@ let
 {% endif %}
   };
   configFile = pkgs.writeText "k3s-config.yaml" (builtins.toJSON (roleConfig // config.nixlab.k3s.settings));
+{% if k3s.spark.images %}
+
+  # The image Spark drivers' executors run here (docs/plans/SPARK.md,
+  # phase 5, decision 12), built from this node's own pin for each Spark
+  # version a driver of the cluster runs, as {{ k3s.spark.image }}:<version>.
+  # k3s imports it when it starts; pods use it without pulling.
+  sparkImage = { package, s3 }:
+    let
+      # Spark's own files, copied: the package's wrappers would bring R,
+      # which executors don't use, into the image. With its examples, for
+      # --deploy-mode cluster from local:///opt/spark/examples/ (decision 17).
+      sparkHome = pkgs.runCommand "spark-home-${package.version}" { } ''
+        mkdir -p $out/bin $out/conf
+        cp -r ${package}/jars ${package}/python ${package}/examples ${package}/RELEASE $out/
+        for f in ${package}/bin/.*-wrapped; do
+          n=$(basename "$f"); n=''${n#.}; cp "$f" "$out/bin/''${n%-wrapped}"
+        done
+        cp ${package}/bin/find-spark-home ${package}/bin/load-spark-env.sh $out/bin/
+        chmod -R u+w $out
+      '';
+      # Only what Spark's classpath takes of Hadoop (hadoop classpath),
+      # copied: its docs, tools and client jars would double the image.
+      hadoopDirs = [ "common" "hdfs" "mapreduce" "yarn" ];
+      hadoop = pkgs.runCommand "spark-hadoop-${package.hadoop.version}" { } ''
+        mkdir -p $out/share/hadoop
+        cp -r ${package.hadoop}/etc $out/
+        for d in ${lib.concatStringsSep " " hadoopDirs}; do cp -r ${package.hadoop}/share/hadoop/$d $out/share/hadoop/; done
+        chmod -R u+w $out
+      '';
+      distClasspath = lib.concatStringsSep ":" ([ "${hadoop}/etc/hadoop/" ]
+        ++ lib.concatMap (d: [ "${hadoop}/share/hadoop/${d}/lib/*" "${hadoop}/share/hadoop/${d}/*" ]) hadoopDirs);
+      # Spark's entrypoint for Kubernetes, which starts executors and
+      # drivers in their pods.
+      entrypoint = pkgs.runCommand "spark-entrypoint-${package.version}" { } ''
+        mkdir -p $out
+        cp ${package}/kubernetes/dockerfiles/spark/entrypoint.sh ${package}/kubernetes/dockerfiles/spark/decom.sh $out/
+      '';
+      # Spark's user, 185 as in Spark's own images.
+      nss = pkgs.dockerTools.fakeNss.override {
+        extraPasswdLines = [ "spark:x:185:185:spark:/opt/spark/work-dir:/bin/false" ];
+        extraGroupLines = [ "spark:x:185:" ];
+      };
+      image = pkgs.dockerTools.buildLayeredImage {
+        name = "{{ k3s.spark.image }}";
+        tag = package.version;
+        compressor = "zstd";
+        contents = with pkgs; [ bashInteractive coreutils findutils gnugrep gnused gawk procps getent tini
+                                package.pysparkPython nss ];
+        extraCommands = ''
+          mkdir -p opt/spark/work-dir tmp usr/bin
+          chmod 1777 tmp
+          ln -s ${pkgs.tini}/bin/tini usr/bin/tini
+          ln -s ${entrypoint}/entrypoint.sh opt/entrypoint.sh
+          ln -s ${entrypoint}/decom.sh opt/decom.sh
+          # Spark's home where its own images have it, as local:// paths
+          # in Spark's docs expect.
+          for f in ${sparkHome}/*; do ln -s "$f" opt/spark/; done
+        '' + lib.optionalString s3 ''
+          # Hadoop's S3A jars, at the store path a driver of this release
+          # has them (modules/spark-s3a.nix, SPARK.md decision 19), and at
+          # /opt/spark/s3a.
+          ln -s ${pkgs.callPackage ./spark-s3a.nix { inherit package; }} opt/spark/s3a
+        '';
+        fakeRootCommands = ''
+          chown 185:185 opt/spark/work-dir
+        '';
+        config = {
+          Entrypoint = [ "/opt/entrypoint.sh" ];
+          User = "185";
+          WorkingDir = "/opt/spark/work-dir";
+          Env = [
+            "SPARK_HOME=${sparkHome}"
+            "JAVA_HOME=${package.jdk}"
+            "SPARK_DIST_CLASSPATH=${distClasspath}"
+            "PATH=/bin:${package.jdk}/bin"
+          ];
+        };
+      };
+    # Its own file name in k3s's images folder: every version's image is
+    # spark.tar.zst.
+    in pkgs.runCommand "nixlab-spark-${package.version}.tar.zst" { } "ln -s ${image} $out";
+{% endif %}
 in
 {
   # Set by app-settings.nix (roles/nixos_base) from the host's application settings.
@@ -75,6 +157,20 @@ in
         ports.websecure.nodePort = {{ k3s.ingress.https_node_port }};
       };
     };
+
+{% endif %}
+{% if k3s.spark.images %}
+    # Spark's executors' image, for each version the cluster's Spark
+    # drivers run (docs/plans/SPARK.md, phase 5).
+    services.k3s.images = [ {% for i in k3s.spark.images %}(sparkImage { package = pkgs.{{ i.package }}; s3 = {{ i.s3 | lower }}; }) {% endfor %}];
+
+{% endif %}
+{% if k3s.spark.manifests %}
+    # Spark's namespace, its Role, and each Spark driver's service account
+    # and token (docs/plans/SPARK.md, phase 5, decision 13). The deploy
+    # removes the accounts of drivers no longer here.
+    services.k3s.manifests.nixlab-spark.content =
+      builtins.fromJSON ''{{ k3s.spark.manifests | to_json | replace("''", "'''") | replace("${", "''${") }}'';
 
 {% endif %}
     # containerd's images, the datastore and local volumes are on the data disk.

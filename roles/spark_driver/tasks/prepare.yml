@@ -2,6 +2,20 @@
 # from roles/host_deploy. Facts it sets land on the VM's inventory entry,
 # where configure.yml and verify.yml use them.
 
+# A Kubernetes driver with its own s3: (docs/plans/SPARK.md, decision 18)
+# has its S3 access key put in its secrets by hand, as a master's is
+# (decision 9): made on the S3 server, never by this deploy. Worked out
+# here: include_role's vars are evaluated in host_secrets' own role.
+- name: Note the secrets the driver needs
+  ansible.builtin.set_fact:
+    spark_driver_secrets_spec: >-
+      {{ (lookup('ansible.builtin.file', role_path ~ '/secrets.yaml') | from_yaml)
+         | combine({'S3_ACCESS_KEY_ID': {'hand': 'an access key of ' ~ (spark.s3.host or spark.s3.endpoint)
+                                                 ~ ' allowed to read and write bucket ' ~ spark.s3.bucket
+                                                 ~ ' (roles/spark_driver/README.md, S3 storage)'},
+                    'S3_SECRET_ACCESS_KEY': {'hand': 'that key\'s secret'}}
+                   if spark.manager == 'kubernetes' and spark.s3 else {}) }}
+
 # Its own: the Spark Connect token, made on its first deploy whether or not
 # connect is on, so turning it on later needs nothing by hand.
 - name: Read the host's Connect token
@@ -10,11 +24,20 @@
   vars:
     host_secrets_name: "{{ vm.name }}"
     host_secrets_missing_hint: "Copy roles/spark_driver/env.example there, or leave it out and the deploy makes the token."
+    host_secrets_spec: "{{ spark_driver_secrets_spec }}"
 
 - name: Note the host's Connect token
   ansible.builtin.set_fact:
     spark_connect_token: "{{ dotenv_values.SPARK_CONNECT_TOKEN | default('') }}"
   no_log: true
+
+# A standalone driver's S3 key is its master's, which read-secret.yml reads.
+- name: Note the driver's own S3 key
+  ansible.builtin.set_fact:
+    spark_s3_access_key: "{{ dotenv_values.S3_ACCESS_KEY_ID | default('') }}"
+    spark_s3_secret_key: "{{ dotenv_values.S3_SECRET_ACCESS_KEY | default('') }}"
+  no_log: true
+  when: spark.manager == 'kubernetes' and spark.s3 | length > 0
 
 - name: Check the host's Connect token
   ansible.builtin.assert:
@@ -27,7 +50,15 @@
     quiet: true
   no_log: true
 
+# A standalone cluster's shared secret, from its master.
 - name: Read the cluster's secret
   ansible.builtin.include_role:
     name: spark_common
     tasks_from: read-secret
+  when: spark.manager == 'standalone'
+
+# On Kubernetes, Spark makes a secret for each application; the driver
+# needs its service account's token instead (docs/plans/SPARK.md, phase 5).
+- name: Read the driver's token from its k3s cluster
+  ansible.builtin.include_tasks: kubernetes-token.yml
+  when: spark.manager == 'kubernetes'

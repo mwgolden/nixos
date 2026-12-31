@@ -201,3 +201,17 @@ hosts:
     proxy:
       - name: notebooks
         port: 8000
+  # A second driver, whose executors run on k3s-server's cluster
+  # (docs/plans/SPARK.md, phase 5): the k3s nodes then build Spark's image
+  # and the server ships its accounts, which are evaluated too.
+  - name: spark-k8s
+    type: spark_driver
+    vm_id: 9921
+    ip: 10.99.0.29
+    settings:
+      manager: kubernetes
+      cluster: k3s-server
+      connect: {auth: none}
+      # Its own S3 (SPARK.md, 5.8): the S3A jars here, in spark-submit's
+      # copy and in k3s-server's image.
+      s3: {endpoint: "https://s3.example.com", bucket: spark}

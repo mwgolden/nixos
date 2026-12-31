@@ -537,3 +537,150 @@ class ApiAccess(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Spark(Base):
+    """What a k3s cluster ships for Spark drivers that name it
+    (docs/plans/SPARK.md, phase 5, story 5.2)."""
+
+    def driver(self, name="batch", ip="10.1.0.42", network="lab", **settings):
+        entry = {"name": name, "type": "spark_driver", "vm_id": 900 + int(ip.rsplit(".", 1)[1]), "ip": ip,
+                 "settings": {"manager": "kubernetes", "cluster": "k3s-1", **settings}}
+        self.configs[network]["hosts"].append(entry)
+        return entry
+
+    def node(self, hid):
+        return k3s_filter.k3s_node(nc.network_config_inventory(self.configs), hid)["spark"]
+
+    def render(self, hid):
+        node = k3s_filter.k3s_node(nc.network_config_inventory(self.configs), hid)
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(pathlib.Path(ROOT) / "roles" / "k3s_common" / "templates")),
+                                 trim_blocks=True, keep_trailing_newline=True)
+        env.filters["to_json"] = __import__("json").dumps
+        return env.get_template("k3s.nix.j2").render(k3s=node, k3s_token_file="/etc/nixlab/k3s/token",
+                                                     k3s_agent_token_file="/etc/nixlab/k3s/agent-token")
+
+    def firewall(self, hid):
+        return k3s_filter.k3s_node(nc.network_config_inventory(self.configs), hid)["firewall"]
+
+    def test_no_driver(self):
+        self.cluster()
+        for hid in ("lab.k3s-1", "lab.k3s-a1"):
+            spark = self.node(hid)
+            self.assertEqual((spark["drivers"], spark["images"], spark["manifests"]), ([], [], []))
+        text = self.render("lab.k3s-1")
+        self.assertNotIn("sparkImage", text)
+        self.assertNotIn("nixlab-spark", text)
+
+    def test_a_driver(self):
+        self.cluster()
+        self.driver()
+        self.assertEqual(self.errors(), [])
+        spark = self.node("lab.k3s-1")
+        self.assertEqual(spark["drivers"], [{"name": "batch", "ip": "10.1.0.42", "account": "nixlab-batch",
+                                             "token": "nixlab-batch-token", "version": "4.0", "package": "spark_4_0",
+                                             "s3": False}])
+        self.assertEqual(spark["images"], [{"version": "4.0", "package": "spark_4_0", "s3": False}])
+        # Executors are pods: no port of the nodes' is opened for them.
+        self.assertEqual([r["name"] for r in self.firewall("lab.k3s-1")], ["k3s-kubelet", "k3s-flannel", "k3s-etcd"])
+
+    def test_agents_run_executors_too(self):
+        self.cluster()
+        self.driver()
+        spark = self.node("lab.k3s-a1")
+        self.assertEqual(spark["images"], [{"version": "4.0", "package": "spark_4_0", "s3": False}])
+        self.assertEqual(spark["manifests"], [], "only the first server ships the accounts")
+
+    def test_a_server_without_pods_runs_none(self):
+        self.cluster(server_settings={"workloads": False})
+        self.driver()
+        spark = self.node("lab.k3s-1")
+        self.assertEqual(spark["images"], [])
+        self.assertNotEqual(spark["manifests"], [], "it still ships the accounts")
+
+    def test_an_image_per_version(self):
+        self.cluster()
+        self.driver()
+        self.driver("adhoc", "10.1.0.43")
+        self.driver("old", "10.1.0.44", version="3.5")
+        spark = self.node("lab.k3s-a1")
+        self.assertEqual([d["name"] for d in spark["drivers"]], ["adhoc", "batch", "old"])
+        self.assertEqual(spark["images"], [{"version": "3.5", "package": "spark_3_5", "s3": False},
+                                           {"version": "4.0", "package": "spark_4_0", "s3": False}])
+
+    def test_s3_jars_where_a_driver_of_the_version_has_s3(self):
+        # SPARK.md decision 19: only those images carry the AWS SDK.
+        self.cluster()
+        self.driver(s3={"endpoint": "https://s3.example.com", "bucket": "spark"})
+        self.driver("adhoc", "10.1.0.43")
+        self.driver("old", "10.1.0.44", version="3.5")
+        spark = self.node("lab.k3s-a1")
+        self.assertEqual([(i["version"], i["s3"]) for i in spark["images"]], [("3.5", False), ("4.0", True)])
+        text = self.render("lab.k3s-a1")
+        self.assertIn("services.k3s.images = [ (sparkImage { package = pkgs.spark_3_5; s3 = false; }) "
+                      "(sparkImage { package = pkgs.spark_4_0; s3 = true; }) ];", text)
+        self.assertIn("ln -s ${pkgs.callPackage ./spark-s3a.nix { inherit package; }} opt/spark/s3a", text)
+
+    def test_only_its_own_drivers(self):
+        self.cluster()
+        self.add("lab", "k3s-x", "k3s_server", 932, "10.1.0.32")
+        self.driver(cluster="k3s-x")
+        self.assertEqual(self.node("lab.k3s-1")["drivers"], [])
+        self.assertEqual([d["name"] for d in self.node("lab.k3s-x")["drivers"]], ["batch"])
+
+    def test_the_accounts(self):
+        self.cluster()
+        self.driver()
+        manifests = self.node("lab.k3s-1")["manifests"]
+        kinds = [(m["kind"], m["metadata"]["name"]) for m in manifests]
+        self.assertEqual(kinds, [("Namespace", "spark"), ("Role", "spark"), ("ServiceAccount", "spark"),
+                                 ("RoleBinding", "spark"), ("ServiceAccount", "nixlab-batch"),
+                                 ("Secret", "nixlab-batch-token"), ("RoleBinding", "nixlab-batch")])
+        secret = manifests[5]
+        self.assertEqual(secret["type"], "kubernetes.io/service-account-token")
+        self.assertEqual(secret["metadata"]["annotations"], {"kubernetes.io/service-account.name": "nixlab-batch"})
+        # The deploy finds a driver's objects by this label.
+        for m in manifests[4:]:
+            self.assertEqual(m["metadata"]["labels"]["nixlab.io/spark-driver"], "batch")
+            self.assertEqual(m["metadata"]["namespace"], "spark")
+        self.assertEqual(manifests[6]["subjects"], [{"kind": "ServiceAccount", "name": "nixlab-batch",
+                                                    "namespace": "spark"}])
+        self.assertEqual(manifests[1]["rules"][0]["resources"],
+                         ["pods", "pods/log", "services", "configmaps", "persistentvolumeclaims"])
+
+    def test_template(self):
+        self.cluster()
+        self.driver()
+        server = self.render("lab.k3s-1")
+        self.assertIn("services.k3s.images = [ (sparkImage { package = pkgs.spark_4_0; s3 = false; }) ];", server)
+        self.assertIn('name = "nixlab/spark";', server)
+        # Spark's home and examples where Spark's own images have them, for
+        # --deploy-mode cluster from local:// (SPARK.md decision 17).
+        self.assertIn("${package}/examples", server)
+        self.assertIn('for f in ${sparkHome}/*; do ln -s "$f" opt/spark/; done', server)
+        self.assertIn("services.k3s.manifests.nixlab-spark.content =", server)
+        self.assertIn('"kubernetes.io/service-account.name": "nixlab-batch"', server)
+        agent = self.render("lab.k3s-a1")
+        self.assertIn("services.k3s.images = [ (sparkImage { package = pkgs.spark_4_0; s3 = false; }) ];", agent)
+        self.assertNotIn("nixlab-spark.content", agent)
+
+
+
+class SparkImageLinks(unittest.TestCase):
+    """roles/k3s_common/tasks/spark-images.yml reads tmpfiles' rules, which
+    quote their paths: the quote mustn't be taken as the link's name, or
+    every link looks stale and is removed (found live in SPARK.md 5.5)."""
+
+    def test_the_pattern_leaves_the_quote_out(self):
+        import re
+        import yaml
+        tasks = yaml.safe_load((pathlib.Path(ROOT) / "roles" / "k3s_common" / "tasks" / "spark-images.yml").read_text())
+        argv = next(t for t in tasks if t["name"].startswith("Read the Spark images"))["ansible.builtin.command"]["argv"]
+        pattern = argv[2].replace("[^ ']*", "[^ ']*")
+        rule = ("'L+' '/var/lib/rancher/k3s/agent/images/nixlab-spark-4.0.1.tar.zst' '-' '-' '-' '-' "
+                "/nix/store/x-nixlab-spark-4.0.1.tar.zst")
+        self.assertEqual(re.findall(pattern, rule), ["/var/lib/rancher/k3s/agent/images/nixlab-spark-4.0.1.tar.zst"])
+
+    def test_missing_links_are_put_back(self):
+        text = (pathlib.Path(ROOT) / "roles" / "k3s_common" / "tasks" / "spark-images.yml").read_text()
+        self.assertIn("systemd-tmpfiles, --create, --prefix=/var/lib/rancher/k3s/agent/images", text)

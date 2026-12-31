@@ -106,6 +106,8 @@ Some hosts' deploys read another host's secrets, on the same network, because th
 | k3s_agent | its cluster's first server's `K3S_AGENT_TOKEN` | to join the cluster |
 | spark_worker, spark_driver | its master's `SPARK_AUTH_SECRET` | every JVM of a cluster authenticates with it |
 
+A Spark driver whose executors run on a k3s cluster (`manager: kubernetes`) reads no store: its deploy reads its service account's token from the cluster's first server, where the cluster made it ([roles/spark_driver](../roles/spark_driver/README.md#executors-on-kubernetes)).
+
 Nothing is made for the reader, so the host it reads must be deployed first; deploys put it first anyway. A secret changed on the host that's read only reaches the readers on their next deploy, and the host's deploy names them when it sees the change.
 
 Secrets are never read across networks. A host that uses a service on another network gets its own copy of the credential, in its own network's store: its deploy stops before anything changes, naming the key to add (such as `CONN_SHARED_KAFKA_PASSWORD`) and where its value is on the other network (`bao kv get shared/kafka`), and goes on once it's there. Copy it again by hand when the other network's changes.

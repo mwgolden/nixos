@@ -38,6 +38,15 @@ SPARK_CLIENT_CONF_DIR = "/run/spark-client"
 # A Connect server with a token reads that copy with the token added too,
 # readable by the spark user only.
 SPARK_CONNECT_CONF_DIR = "/run/spark-connect"
+# A driver on Kubernetes (docs/plans/SPARK.md, phase 5): the cluster's CA,
+# which isn't a secret, for spark-submit to check the API against.
+SPARK_KUBERNETES_CA_FILE = "/etc/spark-kubernetes/ca.crt"
+# Its service account's token, made at boot from auth.env, readable by the
+# spark group: Spark reads it by path, as a token in the configuration
+# would be copied into a cluster-mode driver pod's config map (SPARK.md,
+# 5.9). Outside the client configuration's folder, whose files Spark also
+# ships to pods.
+SPARK_KUBERNETES_TOKEN_FILE = "/run/spark-kubernetes/token"
 
 
 def _range(first, last):
@@ -63,6 +72,7 @@ def spark_node(inventory, hid):
                     (the switch's check), conf_dir (what the server reads),
                     url (what clients connect to)}
       s3            {} or the cluster's S3 storage, from the master's s3:
+                    (a Kubernetes driver's own s3:, phase 5)
                     {endpoint (URL), bucket, region, path_style, host (the
                     host offering s3, or ""), network (its network, or "")}
       driver        {} or the ports of the applications run here: a driver
@@ -78,12 +88,25 @@ def spark_node(inventory, hid):
                     the secret in it (hosts that run applications)
       firewall      nixos_base_source_firewall rules: the ports only the
                     cluster's hosts may use (F2)
+      manager       standalone, or kubernetes for a driver whose
+                    executors run on a k3s cluster (phase 5)
+      kubernetes    {} or, with kubernetes: {first_name and first_id (the
+                    k3s cluster's first server), api_url, namespace,
+                    account and token_secret (the driver's service account
+                    and its token's Secret there), ca_file, token_file
+                    and token_dir (where it reads its token), image (the
+                    image's name; the tag is the package's version, in the
+                    template), cluster_cidr (its pods' addresses) and
+                    route_via (the first server's address: this host's
+                    route to them), nodes (the cluster's nodes' addresses)}
     It raises ValueError for a host that isn't in a Spark cluster."""
     nc = _nc()
     hosts = inventory["hosts"]
     vm = hosts.get(hid)
     if vm is None or vm["type"] not in nc.SPARK_DEFAULTS:
         raise ValueError(f"{hid} isn't a spark_master, spark_worker or spark_driver host.")
+    if nc.spark_on_kubernetes(vm):
+        return _kubernetes_driver(inventory, hid)
     cluster = nc.host_cluster(inventory, hid)
     if cluster is None:
         raise ValueError(f"{hid} isn't in a Spark cluster: its settings.cluster names no spark_master.")
@@ -149,49 +172,10 @@ def spark_node(inventory, hid):
 
     # A Spark Connect server (phase 2): with a token, Spark listens on
     # loopback and Caddy takes the port with TLS in front of it.
-    connect = {}
-    if kind == "driver" and isinstance(settings.get("connect"), dict):
-        auth = nc.spark_connect_auth(vm, vm["network"]["security"]["pki"]["provider"])
-        port = int(settings["connect"].get("port", nc.SPARK_CONNECT_DEFAULT_PORT))
-        tls = auth == "token"
-        bind = "127.0.0.1" if tls else vm["ip"]
-        name = vm.get("dns_name") or (vm.get("names") or [vm["ip"]])[0]
-        connect = {"port": port, "auth": auth, "tls": tls, "bind_address": bind,
-                   "health": f"tcp://{bind}:{port}",
-                   "conf_dir": SPARK_CONNECT_CONF_DIR if tls else SPARK_CLIENT_CONF_DIR,
-                   "url": f"sc://{name}:{port}/" + (";use_ssl=true" if tls else "")}
-        conf["spark.connect.grpc.binding.address"] = bind
-        conf["spark.connect.grpc.binding.port"] = port
+    connect = _connect(nc, vm, settings, conf) if kind == "driver" else {}
 
-    # S3 (phase 3), the master's for the whole cluster: from the host's
-    # contract (s3), or an endpoint as written.
-    s3 = {}
-    wanted = master_settings.get("s3") if isinstance(master_settings.get("s3"), dict) else {}
-    if wanted:
-        region = wanted.get("region") or ""
-        if wanted.get("host"):
-            target = nc.service_target(inventory, master["id"], wanted["host"])
-            e = nc.service_endpoint(inventory, target, "s3", hid)
-            # By name with TLS, which the certificate covers; by address
-            # without, which needs no DNS across networks.
-            url = f"https://{e['name']}:{e['port']}" if e["tls"] == "pki" else f"http://{e['address']}:{e['port']}"
-            region = region or e["extras"].get("region") or ""
-            network = hosts[target]["network"]["name"]
-        else:
-            url, network = str(wanted["endpoint"]).rstrip("/"), ""
-        s3 = {"endpoint": url, "bucket": str(wanted["bucket"]), "region": region or "us-east-1",
-              "path_style": wanted.get("path_style", True) is not False, "host": wanted.get("host") or "",
-              "network": network}
-        # Hadoop's S3A connector, for s3a:// paths. The access key isn't
-        # here: it's added to the client configuration at boot, outside the
-        # store, as the cluster's secret is.
-        conf.update({
-            "spark.hadoop.fs.s3a.endpoint": url,
-            "spark.hadoop.fs.s3a.endpoint.region": s3["region"],
-            "spark.hadoop.fs.s3a.path.style.access": s3["path_style"],
-            "spark.hadoop.fs.s3a.connection.ssl.enabled": url.startswith("https://"),
-            "spark.hadoop.fs.s3a.aws.credentials.provider": "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
-        })
+    # S3 (phase 3), the master's for the whole cluster.
+    s3 = _s3(nc, inventory, master_settings.get("s3"), master["id"], hid, conf)
 
     environment = {}
     if kind == "master":
@@ -265,6 +249,171 @@ def spark_node(inventory, hid):
         "client_conf_dir": SPARK_CLIENT_CONF_DIR,
         "workers": [hosts[n]["name"] for n in cluster["members"] if hosts[n]["type"] == "spark_worker"],
         "work_dir": SPARK_WORK_DIR,
+        "manager": "standalone",
+        "kubernetes": {},
+    }
+
+
+def _connect(nc, vm, settings, conf):
+    """A driver host's Spark Connect server (phase 2), or {}: with a
+    token, Spark listens on loopback and Caddy takes the port with TLS in
+    front of it. Adds Spark's own keys for it to conf."""
+    if not isinstance(settings.get("connect"), dict):
+        return {}
+    auth = nc.spark_connect_auth(vm, vm["network"]["security"]["pki"]["provider"])
+    port = int(settings["connect"].get("port", nc.SPARK_CONNECT_DEFAULT_PORT))
+    tls = auth == "token"
+    bind = "127.0.0.1" if tls else vm["ip"]
+    name = vm.get("dns_name") or (vm.get("names") or [vm["ip"]])[0]
+    conf["spark.connect.grpc.binding.address"] = bind
+    conf["spark.connect.grpc.binding.port"] = port
+    return {"port": port, "auth": auth, "tls": tls, "bind_address": bind,
+            "health": f"tcp://{bind}:{port}",
+            "conf_dir": SPARK_CONNECT_CONF_DIR if tls else SPARK_CLIENT_CONF_DIR,
+            "url": f"sc://{name}:{port}/" + (";use_ssl=true" if tls else "")}
+
+
+def _s3(nc, inventory, wanted, owner_id, hid, conf):
+    """The S3 storage of an s3: setting on host owner_id (a master's, or a
+    Kubernetes driver's own), as host hid uses it: {} or {endpoint (URL),
+    bucket, region, path_style, host, network}, from the host's contract
+    (s3) or an endpoint as written. Adds Hadoop's S3A keys to conf."""
+    if not isinstance(wanted, dict) or not wanted:
+        return {}
+    region = wanted.get("region") or ""
+    if wanted.get("host"):
+        target = nc.service_target(inventory, owner_id, wanted["host"])
+        e = nc.service_endpoint(inventory, target, "s3", hid)
+        # By name with TLS, which the certificate covers; by address
+        # without, which needs no DNS across networks.
+        url = f"https://{e['name']}:{e['port']}" if e["tls"] == "pki" else f"http://{e['address']}:{e['port']}"
+        region = region or e["extras"].get("region") or ""
+        network = inventory["hosts"][target]["network"]["name"]
+    else:
+        url, network = str(wanted["endpoint"]).rstrip("/"), ""
+    s3 = {"endpoint": url, "bucket": str(wanted["bucket"]), "region": region or "us-east-1",
+          "path_style": wanted.get("path_style", True) is not False, "host": wanted.get("host") or "",
+          "network": network}
+    # Hadoop's S3A connector, for s3a:// paths. The access key isn't
+    # here: it's added to the client configuration at boot, outside the
+    # store, as the cluster's secret is.
+    conf.update({
+        "spark.hadoop.fs.s3a.endpoint": url,
+        "spark.hadoop.fs.s3a.endpoint.region": s3["region"],
+        "spark.hadoop.fs.s3a.path.style.access": s3["path_style"],
+        "spark.hadoop.fs.s3a.connection.ssl.enabled": url.startswith("https://"),
+        "spark.hadoop.fs.s3a.aws.credentials.provider": "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
+    })
+    return s3
+
+
+def _kubernetes_driver(inventory, hid):
+    """spark_node for a driver whose executors run on a k3s cluster
+    (docs/plans/SPARK.md, phase 5): the same keys, from the driver's own
+    settings and the cluster's kubernetes-api, with no master. Executors
+    are pods (decision 11): they connect back to this host's ports from
+    their node's address, as flannel masquerades them, and this host
+    reaches them through a route to the pods' addresses by way of the
+    first server."""
+    nc = _nc()
+    hosts = inventory["hosts"]
+    vm = hosts[hid]
+    settings = dict(nc.SPARK_DEFAULTS["spark_driver"], **(vm.get("settings") or {}))
+    network = vm["network"]["name"]
+    target = nc.service_target(inventory, hid, settings.get("cluster"))
+    if target is None or hosts[target]["type"] != "k3s_server":
+        raise ValueError(f"{hid}'s settings.cluster names no k3s_server on network {network}.")
+    api = nc.service_endpoint(inventory, target, "kubernetes-api", hid)
+    k3s_cluster = nc.host_cluster(inventory, target)
+    version = str(settings.get("version") or nc.SPARK_DEFAULTS["spark_master"]["version"])
+    driver = {k: int(settings[k]) for k in nc.SPARK_DRIVER_DEFAULTS}
+    ranges = {what: (first, last) for what, first, last in nc.spark_port_ranges(vm)}
+    api_url = f"https://{api['address']}:{api['port']}"
+    account = nc.SPARK_KUBERNETES_ACCOUNT_PREFIX + vm["name"]
+    conf = {
+        "spark.master": f"k8s://{api_url}",
+        # Spark makes a secret for each application on Kubernetes, and
+        # hands it to its executors: no shared secret is needed.
+        "spark.authenticate": True,
+        "spark.network.crypto.enabled": True,
+        "spark.kubernetes.namespace": nc.SPARK_KUBERNETES_NAMESPACE,
+        # Built on every node that runs pods, never pulled (decision 12).
+        "spark.kubernetes.container.image.pullPolicy": "Never",
+        # A driver pod's own account (cluster mode); this host submits
+        # with its own token, which the client configuration adds.
+        "spark.kubernetes.authenticate.driver.serviceAccountName": "spark",
+        "spark.kubernetes.authenticate.caCertFile": SPARK_KUBERNETES_CA_FILE,
+        "spark.kubernetes.authenticate.submission.caCertFile": SPARK_KUBERNETES_CA_FILE,
+        # Its token, as the driver (client mode) and to submit a driver pod
+        # (cluster mode).
+        "spark.kubernetes.authenticate.oauthTokenFile": SPARK_KUBERNETES_TOKEN_FILE,
+        "spark.kubernetes.authenticate.submission.oauthTokenFile": SPARK_KUBERNETES_TOKEN_FILE,
+        # Not spark.driver.host or bindAddress, which Spark refuses with
+        # --deploy-mode cluster (decision 16): the template's clients give
+        # the host's address in SPARK_LOCAL_HOSTNAME, which both default to.
+        "spark.driver.port": driver["driver_port"],
+        "spark.driver.blockManager.port": driver["block_manager_port"],
+        "spark.ui.port": driver["ui_port"],
+        # The next port for each application at once. Executors have their
+        # pods' own addresses, so theirs needn't be fixed.
+        "spark.port.maxRetries": driver["max_apps"],
+    }
+    connect = _connect(nc, vm, settings, conf)
+    # Its own s3: (decision 18), as it has no master. --deploy-mode cluster
+    # uploads a local application there, for the driver pod to fetch.
+    s3 = _s3(nc, inventory, settings.get("s3"), hid, hid, conf)
+    if s3:
+        conf["spark.kubernetes.file.upload.path"] = f"s3a://{s3['bucket']}/nixlab-uploads/{vm['name']}"
+    nodes = sorted({hosts[n]["ip"] for n in (k3s_cluster or {"nodes": [target]})["nodes"]})
+    first = []
+    for key in ("driver_port", "block_manager_port"):
+        a, b = ranges[key]
+        first.append(f"{a}-{b}" if a != b else a)
+    # Executors connect back from the address of the node they run on.
+    firewall = [{"name": "spark-driver", "ports": first, "sources": nodes}]
+    ui_first, ui_last = ranges["ui_port"]
+    first_server = hosts[k3s_cluster["first"]] if k3s_cluster else hosts[target]
+    return {
+        "kind": "driver",
+        "manager": "kubernetes",
+        "first_name": first_server["name"],
+        "master_url": conf["spark.master"],
+        "master_address": api["address"],
+        "master_port": api["port"],
+        "master_ui_port": 0,
+        "version": version,
+        "package": "spark_" + version.replace(".", "_"),
+        "node_ip": vm["ip"],
+        "ui_port": driver["ui_port"],
+        "reverse_proxy_url": "",
+        "driver": driver,
+        "connect": connect,
+        "s3": s3,
+        "settings": conf,
+        "environment": {},
+        "open_ports": [connect["port"]] if connect else [],
+        "open_port_ranges": [{"from": ui_first, "to": ui_last}],
+        "listen_ports": sorted({port for a, b in ranges.values() for port in range(a, b + 1)}),
+        "firewall": firewall,
+        "auth_env_file": SPARK_AUTH_ENV_FILE,
+        "client_conf_dir": SPARK_CLIENT_CONF_DIR,
+        "workers": [],
+        "work_dir": SPARK_WORK_DIR,
+        "kubernetes": {
+            "first_name": first_server["name"],
+            "first_id": first_server["id"],
+            "api_url": api_url,
+            "namespace": nc.SPARK_KUBERNETES_NAMESPACE,
+            "account": account,
+            "token_secret": account + "-token",
+            "ca_file": SPARK_KUBERNETES_CA_FILE,
+            "token_file": SPARK_KUBERNETES_TOKEN_FILE,
+            "token_dir": SPARK_KUBERNETES_TOKEN_FILE.rsplit("/", 1)[0],
+            "image": nc.SPARK_KUBERNETES_IMAGE,
+            "cluster_cidr": str(dict(nc.K3S_DEFAULTS, **(first_server.get("settings") or {}))["cluster_cidr"]),
+            "route_via": first_server["ip"],
+            "nodes": nodes,
+        },
     }
 
 

@@ -668,10 +668,16 @@ class S3(Base):
         # The key isn't among the role's keys: the client configuration adds it at boot.
         self.assertFalse([k for k in settings if "access.key" in k or "secret.key" in k])
         text = Template.render(self, "home.batch")
-        for line in ('"spark.executor.extraClassPath" = "${s3aJars}/*";', "ln -s ${awsSdkBundle} $out/aws-sdk-bundle.jar",
-                     'echo "spark.hadoop.fs.s3a.access.key $S3_ACCESS_KEY_ID"',
-                     'url = "https://repo1.maven.org/maven2/software/amazon/awssdk/bundle/2.29.52/bundle-2.29.52.jar";'):
+        for line in ('s3aJars = pkgs.callPackage ./spark-s3a.nix { inherit package; };',
+                     's3aClassPath = "${s3aJars}/*";', '"spark.executor.extraClassPath" = s3aClassPath;',
+                     'echo "spark.hadoop.fs.s3a.access.key $S3_ACCESS_KEY_ID"'):
             self.assertIn(line, text)
+        # The jars themselves, one derivation for every host and image (decision 19).
+        module = (pathlib.Path(ROOT) / "modules" / "spark-s3a.nix").read_text()
+        for line in ("ln -s ${awsSdkBundle} $out/aws-sdk-bundle.jar",
+                     'url = "https://repo1.maven.org/maven2/software/amazon/awssdk/bundle/2.29.52/bundle-2.29.52.jar";',
+                     "cp ${package.hadoop}/share/hadoop/tools/lib/hadoop-aws-*.jar $out/"):
+            self.assertIn(line, module)
         # A worker has the jars too, at the same store path, for its executors.
         self.assertIn("s3aJars", Template.render(self, "home.spark-w1"))
 
@@ -710,3 +716,343 @@ class S3(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+TEMPLATES = {"default": "old",
+             "templates": {"old": {"vm_id": TEMPLATE_VM_ID, "release": "26.05"},
+                           "new": {"vm_id": 112, "release": "26.11"}}}
+
+
+class Kubernetes(Base):
+    """A driver whose executors run on a k3s cluster (docs/plans/SPARK.md,
+    phase 5, story 5.1)."""
+
+    def k3s(self, network="lab", **server):
+        self.add("k3s-1", "k3s_server", 950, "10.1.0.50", network, data_disk=dict(DISK), **server)
+        self.add("k3s-a1", "k3s_agent", 951, "10.1.0.51", network, data_disk=dict(DISK), settings={"cluster": "k3s-1"})
+
+    def driver(self, **settings):
+        return self.add("batch", "spark_driver", 942, "10.1.0.42",
+                        settings={"manager": "kubernetes", "cluster": "k3s-1", **settings})
+
+    def test_valid(self):
+        self.k3s()
+        self.driver()
+        self.assertEqual(self.errors(), [])
+
+    def test_with_connect_and_its_ports(self):
+        self.k3s()
+        self.driver(version="4.0", connect={"port": 15002, "auth": "none"})
+        self.assertEqual(self.errors(), [])
+
+    def test_not_in_a_spark_cluster(self):
+        self.k3s()
+        self.driver()
+        inv = nc.network_config_inventory(self.configs)
+        self.assertIsNone(nc.host_cluster(inv, "lab.batch"))
+        # Nor in the k3s cluster: it isn't one of its nodes.
+        self.assertNotIn("lab.batch", nc.host_cluster(inv, "lab.k3s-1")["nodes"])
+
+    def test_it_uses_the_api(self):
+        self.k3s()
+        self.driver()
+        inv = nc.network_config_inventory(self.configs)
+        edges = {(e["from"], e["to"], e["source"], e["port"]) for e in nc.host_relations(inv)}
+        self.assertIn(("lab.batch", "lab.k3s-1", "service", 6443), edges)
+        e = nc.service_endpoint(inv, "lab.k3s-1", "kubernetes-api", "lab.batch")
+        self.assertEqual((e["address"], e["port"], e["tls"], e["login"]["kind"]), ("10.1.0.50", 6443, "own", "none"))
+
+    def test_the_api_port_follows_the_server(self):
+        self.k3s(settings={"api_port": 7443})
+        self.driver()
+        inv = nc.network_config_inventory(self.configs)
+        self.assertEqual(nc.service_endpoint(inv, "lab.k3s-1", "kubernetes-api", "lab.batch")["port"], 7443)
+
+    def test_a_standalone_driver_naming_k3s(self):
+        self.k3s()
+        self.add("batch", "spark_driver", 942, "10.1.0.42", settings={"cluster": "k3s-1"})
+        self.assertError("settings.cluster is 'k3s-1', a k3s_server host; it must name a host of type spark_master. "
+                         "To run its executors on that k3s cluster, set manager: kubernetes.")
+
+    def test_kubernetes_naming_a_master(self):
+        self.cluster()
+        self.host("batch")["settings"]["manager"] = "kubernetes"
+        self.assertError("settings.cluster is 'spark', which doesn't offer kubernetes-api")
+
+    def test_needs_a_cluster(self):
+        self.add("batch", "spark_driver", 942, "10.1.0.42", settings={"manager": "kubernetes"})
+        self.assertError("settings.cluster must name the first server of the k3s cluster its executors run on")
+
+    def test_a_cluster_on_its_own_network(self):
+        self.k3s()
+        self.driver(cluster="home.k3s-1")
+        self.assertError("a driver's k3s cluster is on its own network")
+
+    def test_the_first_server(self):
+        self.k3s()
+        self.add("k3s-2", "k3s_server", 952, "10.1.0.52", data_disk=dict(DISK), settings={"join": "k3s-1"})
+        self.driver(cluster="k3s-2")
+        self.assertError("settings.cluster is 'k3s-2', which joins k3s-1. Name the cluster's first server instead")
+
+    def test_one_zone(self):
+        self.configs["lab"]["network"]["dmz"] = dict(DMZ)
+        self.k3s()
+        self.driver(connect={"port": 15002, "auth": "none"}).update(zone="dmz", ip="10.1.1.42")
+        self.assertError("it is in zone dmz, but its k3s cluster's first server k3s-1 is in zone lan")
+
+    def test_one_release(self):
+        self.k3s()
+        self.driver()["template"] = "new"
+        found = nc.network_config_errors(self.files, TEMPLATES, TEMPLATE_IP, app_settings=self.app_settings)
+        self.assertTrue(any("its template is release 26.11, but its k3s cluster's first server k3s-1 is on 26.05"
+                            in e for e in found), found)
+
+    def test_only_kubernetes_has_its_settings(self):
+        self.cluster(driver={"version": "4.0"})
+        self.assertError("settings.version is only for manager: kubernetes")
+
+    def test_connect_needs_spark_4(self):
+        self.k3s()
+        self.driver(version="3.5", connect={"port": 15002, "auth": "none"})
+        self.assertError("settings.connect needs Spark 4.0, but its settings.version is 3.5")
+
+    def test_a_kernel_follows_the_drivers_version(self):
+        self.k3s()
+        self.driver(version="4.0", connect={"port": 15002, "auth": "none"})
+        inv = nc.network_config_inventory(self.configs)
+        e = nc.service_endpoint(inv, "lab.batch", "spark-connect")
+        self.assertEqual(e["extras"]["version"], "4.0")
+
+    def test_the_schema_defaults_match(self):
+        props = nc.settings_schema("spark_driver")["properties"]
+        self.assertEqual(props["manager"]["default"], "standalone")
+        self.assertNotIn("kubernetes", props, "executors have their pods' own ports (decision 11)")
+
+    def test_a_name_that_fits_an_account(self):
+        self.k3s()
+        self.add("b" * 57, "spark_driver", 942, "10.1.0.42", settings={"manager": "kubernetes", "cluster": "k3s-1"})
+        self.assertError("its name is 57 characters, and its service account on the k3s cluster")
+
+
+class KubernetesNode(Kubernetes):
+    """spark_node and the template for a driver on Kubernetes (story 5.3)."""
+
+    def node(self, hid="lab.batch"):
+        return spark_filter.spark_node(nc.network_config_inventory(self.configs), hid)
+
+    def render(self, hid="lab.batch"):
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(pathlib.Path(ROOT) / "roles" / "spark_common" / "templates")),
+                                 trim_blocks=True, keep_trailing_newline=True)
+        env.filters["to_json"] = __import__("json").dumps
+        return env.get_template("spark.nix.j2").render(spark=self.node(hid), nixos_base_tls_dir="/etc/nixlab/tls")
+
+    def test_node(self):
+        self.k3s()
+        self.driver()
+        node = self.node()
+        self.assertEqual((node["kind"], node["manager"], node["first_name"], node["version"], node["package"]),
+                         ("driver", "kubernetes", "k3s-1", "4.0", "spark_4_0"))
+        self.assertEqual(node["master_url"], "k8s://https://10.1.0.50:6443")
+        conf = node["settings"]
+        for key, value in {"spark.master": "k8s://https://10.1.0.50:6443", "spark.kubernetes.namespace": "spark",
+                           "spark.kubernetes.container.image.pullPolicy": "Never",
+                           "spark.kubernetes.authenticate.driver.serviceAccountName": "spark",
+                           "spark.kubernetes.authenticate.caCertFile": "/etc/spark-kubernetes/ca.crt",
+                           "spark.driver.port": 7100, "spark.port.maxRetries": 4,
+                           "spark.authenticate": True, "spark.network.crypto.enabled": True}.items():
+            self.assertEqual(conf[key], value, key)
+        self.assertNotIn("spark.shuffle.service.enabled", conf)
+        # Executors have their pods' own addresses, so their ports aren't fixed.
+        self.assertNotIn("spark.blockManager.port", conf)
+        k8s = node["kubernetes"]
+        self.assertEqual((k8s["account"], k8s["token_secret"], k8s["first_id"], k8s["nodes"]),
+                         ("nixlab-batch", "nixlab-batch-token", "lab.k3s-1", ["10.1.0.50", "10.1.0.51"]))
+        self.assertEqual((k8s["cluster_cidr"], k8s["route_via"]), ("10.42.0.0/16", "10.1.0.50"))
+        # The token is read by path, from a file made at boot: never in the
+        # store, nor in a cluster-mode driver pod's config map (5.9).
+        self.assertEqual({k: v for k, v in conf.items() if "oauthToken" in k},
+                         {"spark.kubernetes.authenticate.oauthTokenFile": "/run/spark-kubernetes/token",
+                          "spark.kubernetes.authenticate.submission.oauthTokenFile": "/run/spark-kubernetes/token"})
+
+    def test_cluster_mode_takes_its_configuration(self):
+        # Spark refuses these with --deploy-mode cluster (decision 16): the
+        # clients give the host's address in their environment instead.
+        self.k3s()
+        self.driver()
+        conf = self.node()["settings"]
+        self.assertNotIn("spark.driver.host", conf)
+        self.assertNotIn("spark.driver.bindAddress", conf)
+        self.assertIn("export SPARK_LOCAL_HOSTNAME=10.1.0.42\n", self.render())
+
+    def test_executors_connect_back_from_the_nodes(self):
+        self.k3s()
+        self.driver()
+        self.assertEqual(self.node()["firewall"], [{"name": "spark-driver", "ports": ["7100-7103", "7200-7203"],
+                                                     "sources": ["10.1.0.50", "10.1.0.51"]}])
+        self.assertEqual(self.node()["open_port_ranges"], [{"from": 4040, "to": 4043}])
+
+    def test_the_route_follows_the_cluster(self):
+        self.k3s(settings={"cluster_cidr": "10.60.0.0/16"})
+        self.driver()
+        self.assertEqual(self.node()["kubernetes"]["cluster_cidr"], "10.60.0.0/16")
+        self.assertIn('{ address = "10.60.0.0"; prefixLength = 16; via = "10.1.0.50"; }', self.render())
+
+    def test_its_own_version(self):
+        self.k3s()
+        self.driver(version="3.5")
+        self.assertEqual(self.node()["package"], "spark_3_5")
+
+    def test_connect(self):
+        self.k3s()
+        self.driver(connect={"port": 15002, "auth": "none"})
+        node = self.node()
+        self.assertEqual(node["connect"]["url"], "sc://batch.lab.home.arpa:15002/")
+        self.assertEqual(node["open_ports"], [15002])
+        self.assertEqual(node["settings"]["spark.connect.grpc.binding.port"], 15002)
+
+    def test_template(self):
+        self.k3s()
+        self.driver()
+        text = self.render()
+        for line in ('"spark.kubernetes.container.image" = "nixlab/spark:${package.version}";',
+                     'networking.interfaces.ens18.ipv4.routes = [',
+                     '{ address = "10.42.0.0"; prefixLength = 16; via = "10.1.0.50"; }',
+                     """printf '%s' "$SPARK_KUBERNETES_TOKEN" > /run/spark-kubernetes/token.new""",
+                     "install -d -m 0750 -o root -g spark /run/spark-kubernetes",
+                     "settings = roleSettings // s3aSettings // kubernetesSettings // config.nixlab.spark.settings;"):
+            self.assertIn(line, text)
+        self.assertNotIn("spark.authenticate.secret $_SPARK_AUTH_SECRET", text)
+        self.assertNotIn("hostNetwork", text)
+        # No master or worker service on a driver host.
+        self.assertNotIn("master = {", text)
+
+    def test_the_cluster_ships_what_the_driver_names(self):
+        # The driver's account, image and namespace are the cluster's (k3s.py).
+        import k3s as k3s_filter
+        self.k3s()
+        self.driver()
+        inv = nc.network_config_inventory(self.configs)
+        shipped = k3s_filter.k3s_node(inv, "lab.k3s-1")["spark"]
+        node = self.node()["kubernetes"]
+        self.assertEqual((shipped["drivers"][0]["account"], shipped["drivers"][0]["token"], shipped["namespace"],
+                          shipped["image"]), (node["account"], node["token_secret"], node["namespace"], node["image"]))
+
+    def test_a_standalone_driver_is_unchanged(self):
+        self.cluster()
+        node = self.node()
+        self.assertEqual((node["manager"], node["kubernetes"]), ("standalone", {}))
+        self.assertIn('echo "spark.authenticate.secret $_SPARK_AUTH_SECRET"', self.render())
+        self.assertNotIn("ipv4.routes", self.render())
+
+
+class KubernetesS3(Kubernetes):
+    """A Kubernetes driver's own s3: (docs/plans/SPARK.md, decision 18,
+    story 5.7)."""
+
+    GARAGE = {"host": "home.garage", "bucket": "spark"}
+
+    def test_valid_with_its_reach(self):
+        self.k3s()
+        reach = [{"host": "home.garage", "port": 3900}]
+        self.driver(s3=dict(self.GARAGE))["reach"] = list(reach)
+        for name in ("k3s-1", "k3s-a1"):
+            # A node's reach: wants its uses: too, as a standalone worker's.
+            self.host(name).update(reach=list(reach), uses=[{"host": "home.garage"}])
+        self.assertEqual(self.errors(), [])
+        self.assertNoWarning("home.garage")
+
+    def test_an_endpoint(self):
+        self.k3s()
+        self.driver(s3={"endpoint": "https://s3.example.com", "bucket": "spark"})
+        self.assertEqual(self.errors(), [])
+
+    def test_its_settings_are_checked(self):
+        self.k3s()
+        self.driver(s3={"endpoint": "https://s3.example.com", "bucket": "Spark_Data"})
+        self.assertError("settings.s3.bucket must be a bucket name")
+
+    def test_it_uses_the_garage(self):
+        self.k3s()
+        self.driver(s3=dict(self.GARAGE))
+        inv = nc.network_config_inventory(self.configs)
+        edges = {(e["from"], e["to"], e["source"], e["port"]) for e in nc.host_relations(inv)}
+        self.assertIn(("lab.batch", "home.garage", "service", 3900), edges)
+        self.assertIn(("lab.batch", "lab.k3s-1", "service", 6443), edges)
+
+    def test_the_nodes_that_run_pods_reach_a_garage_elsewhere(self):
+        self.k3s()
+        self.add("k3s-2", "k3s_server", 952, "10.1.0.52", data_disk=dict(DISK),
+                 settings={"join": "k3s-1", "workloads": False})
+        self.driver(s3=dict(self.GARAGE))
+        for name in ("k3s-1", "k3s-a1"):
+            self.assertWarning(f"host {name} (network lab): Spark driver batch's storage is home.garage (its "
+                               "settings.s3), and its executors' pods here read and write there, from this node's "
+                               "address. Add {host: home.garage, port: 3900} to its reach:")
+        # A server that runs no pods needn't.
+        self.assertNoWarning("host k3s-2 (network lab): Spark driver batch's storage")
+        for name in ("k3s-1", "k3s-a1"):
+            self.host(name)["reach"] = [{"host": "home.garage", "port": 3900}]
+        self.assertNoWarning("Spark driver batch's storage")
+
+    def test_not_on_a_standalone_driver(self):
+        self.cluster(driver={"s3": {"endpoint": "https://s3.example.com", "bucket": "spark"}})
+        self.assertError("settings.s3 is set for the whole cluster on its first node, spark")
+
+
+class KubernetesS3Node(KubernetesNode):
+    """spark_node and the template for a Kubernetes driver with s3:
+    (docs/plans/SPARK.md, decisions 18 and 19, story 5.8)."""
+
+    def test_its_own_storage(self):
+        self.k3s()
+        self.driver(s3={"host": "home.garage", "bucket": "spark"})
+        node = self.node()
+        s3 = node["s3"]
+        self.assertEqual((s3["endpoint"], s3["bucket"], s3["region"], s3["network"]),
+                         ("http://192.168.1.15:3900", "spark", "garage", "home"))
+        conf = node["settings"]
+        self.assertEqual(conf["spark.hadoop.fs.s3a.endpoint"], "http://192.168.1.15:3900")
+        # --deploy-mode cluster uploads a local application there.
+        self.assertEqual(conf["spark.kubernetes.file.upload.path"], "s3a://spark/nixlab-uploads/batch")
+        self.assertFalse([k for k in conf if "access.key" in k or "secret.key" in k])
+
+    def test_none_without_s3(self):
+        self.k3s()
+        self.driver()
+        node = self.node()
+        self.assertEqual(node["s3"], {})
+        self.assertNotIn("spark.kubernetes.file.upload.path", node["settings"])
+        text = self.render()
+        self.assertNotIn("s3aJars", text)
+        self.assertNotIn("clientHome", text)
+        self.assertIn('exec ${package}/bin/${name} "$@"', text)
+
+    def test_template(self):
+        self.k3s()
+        self.driver(s3={"endpoint": "https://s3.example.com", "bucket": "spark"})
+        text = self.render()
+        for line in ("s3aJars = pkgs.callPackage ./spark-s3a.nix { inherit package; };",
+                     's3aClassPath = "${s3aJars}/*:/opt/spark/s3a/*";',
+                     '"spark.executor.extraClassPath" = s3aClassPath;',
+                     'settings = roleSettings // s3aSettings // kubernetesSettings // config.nixlab.spark.settings;',
+                     '"spark.kubernetes.container.image" = "nixlab/spark:${package.version}";',
+                     # spark-submit's own classpath, for the upload (decision 19):
+                     # every wrapper of the package's that sets it, in a Spark
+                     # home of the clients' own.
+                     """sed '/export SPARK_DIST_CLASSPATH=/s|$|:${s3aJars}/*|' "$f" > $out/bin/$n""",
+                     "grep -q '${s3aJars}' $out/bin/spark-class",
+                     "export SPARK_HOME=${clientHome}", 'exec ${clientHome}/bin/${name} "$@"',
+                     # Its own key, in the client configuration at boot.
+                     'echo "spark.hadoop.fs.s3a.access.key $S3_ACCESS_KEY_ID"',
+                     "mv /run/spark-kubernetes/token.new /run/spark-kubernetes/token"):
+            self.assertIn(line, text)
+
+    def test_a_standalone_cluster_keeps_its_classpath(self):
+        self.add("spark", "spark_master", 940, "10.1.0.40",
+                 settings={"s3": {"endpoint": "https://s3.example.com", "bucket": "spark"}})
+        self.add("spark-w1", "spark_worker", 941, "10.1.0.41", settings={"cluster": "spark"})
+        self.add("old", "spark_driver", 943, "10.1.0.43", settings={"cluster": "spark"})
+        text = self.render("lab.old")
+        self.assertIn('s3aClassPath = "${s3aJars}/*";', text)
+        self.assertNotIn("clientHome", text)
+        self.assertIn('echo "spark.authenticate.secret $_SPARK_AUTH_SECRET"', text)

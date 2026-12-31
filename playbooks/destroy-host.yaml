@@ -157,7 +157,7 @@
             or destroy_cluster.nodes | length == 1 or (force | default(false) | bool)
         fail_msg: >-
           {{ host }} is the first node of a cluster, and
-          {{ destroy_cluster.nodes[1:] | map('regex_replace', '^' ~ network ~ '\.', '') | join(', ') }}
+          {{ (destroy_cluster.nodes if destroy_cluster else [])[1:] | map('regex_replace', '^' ~ network ~ '\.', '') | join(', ') }}
           join or attach to it. Nothing was deleted. Destroy them first, or run again with
           -e force=true and the cluster goes with it.
         quiet: true

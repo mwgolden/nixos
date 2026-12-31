@@ -1,0 +1,72 @@
+# The first server, after the switch: Spark drivers' service accounts
+# (docs/plans/SPARK.md, phase 5, decision 13). Its manifests make the
+# spark namespace, a Role, and an account and token for each Spark driver
+# that names the cluster. Here: wait until Kubernetes has filled each
+# driver's token, which the driver's deploy reads; delete the accounts of
+# drivers no longer in the file; and with none left, remove the manifest,
+# which the NixOS module leaves in k3s's folder. Runs on the VM.
+
+# The module only links manifests in; one it no longer gives stays.
+- name: Remove Spark's manifest when no Spark driver names the cluster
+  ansible.builtin.file:
+    path: /var/lib/rancher/k3s/server/manifests/nixlab-spark.yaml
+    state: absent
+  when: not k3s.spark.manifests
+
+# k3s applies its manifests a little after it starts or they change.
+- name: Wait for each Spark driver's token
+  ansible.builtin.command:
+    argv: [k3s, kubectl, -n, "{{ k3s.spark.namespace }}", get, secret, "{{ item.token }}", -o, "jsonpath={.data.token}"]
+  register: k3s_spark_tokens
+  changed_when: false
+  failed_when: false
+  no_log: true
+  retries: 60
+  delay: 5
+  until: k3s_spark_tokens.rc == 0 and k3s_spark_tokens.stdout | length > 0
+  loop: "{{ k3s.spark.drivers }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Require each Spark driver's token
+  ansible.builtin.assert:
+    that:
+      - k3s_spark_tokens.results | rejectattr('stdout', 'truthy') | list | length == 0
+    fail_msg: >-
+      After 5 minutes, Kubernetes hasn't made a token for
+      {{ k3s_spark_tokens.results | rejectattr('stdout', 'truthy') | map(attribute='item.name') | join(', ') }}
+      in the {{ k3s.spark.namespace }} namespace. See k3s kubectl -n {{ k3s.spark.namespace }} get
+      serviceaccounts,secrets and journalctl -u k3s on {{ vm.name }}.
+    quiet: true
+  when: k3s.spark.drivers | length > 0
+
+- name: List the Spark drivers' accounts in the cluster
+  ansible.builtin.command:
+    argv: [k3s, kubectl, -n, "{{ k3s.spark.namespace }}", get, "serviceaccounts,secrets,rolebindings",
+           -l, nixlab.io/spark-driver,
+           -o, "jsonpath={range .items[*]}{.kind}/{.metadata.name}={.metadata.labels.nixlab\\.io/spark-driver}{\"\\n\"}{end}"]
+  register: k3s_spark_accounts
+  changed_when: false
+  failed_when: false
+
+- name: Note the accounts of drivers no longer in the file
+  ansible.builtin.set_fact:
+    k3s_spark_stale: >-
+      {{ k3s_spark_accounts.stdout_lines | select('search', '=')
+         | reject('search', '=(' ~ k3s_spark_names ~ ')$')
+         | map('regex_replace', '=.*$', '') | list }}
+  vars:
+    # The file's drivers, as a pattern; with none, one that matches nothing.
+    k3s_spark_names: "{{ k3s.spark.drivers | map(attribute='name') | map('regex_escape') | join('|') or '(?!)' }}"
+
+- name: Delete the accounts of drivers no longer in the file
+  ansible.builtin.command:
+    argv: [k3s, kubectl, -n, "{{ k3s.spark.namespace }}", delete, "{{ item }}"]
+  loop: "{{ k3s_spark_stale }}"
+
+- name: Say which accounts went
+  ansible.builtin.debug:
+    msg: >-
+      Deleted {{ k3s_spark_stale | join(', ') }}: their Spark drivers are no longer in
+      networks/{{ vm.network.name }}.yaml, so their tokens no longer work.
+  when: k3s_spark_stale | length > 0

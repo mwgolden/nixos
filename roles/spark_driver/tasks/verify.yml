@@ -4,8 +4,9 @@
 - name: Show how to run applications
   ansible.builtin.debug:
     msg: >-
-      {{ vm.name }} runs Spark applications on {{ spark.first_name }}'s cluster
-      ({{ spark.master_url }}), up to {{ spark.driver.max_apps }} at once: as the spark
+      {{ vm.name }} runs Spark applications on {{ spark.first_name }}'s {{ 'k3s ' if spark.manager == 'kubernetes' else '' }}cluster
+      ({{ spark.master_url }}{{ ', executors as pods in its ' ~ spark.kubernetes.namespace ~ ' namespace'
+      if spark.manager == 'kubernetes' else '' }}), up to {{ spark.driver.max_apps }} at once: as the spark
       user, or a member of the spark group, pyspark or spark-submit <script>.
       Each application's UI is on port {{ spark.driver.ui_port }} on, while it runs.
 

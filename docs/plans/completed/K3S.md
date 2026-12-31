@@ -252,7 +252,7 @@ Each story is committed and pushed when done. `scripts/run-tests.sh` passes afte
 
 ## 5. What the Spark plan gets
 
-Once phase 1 is done, and phase 4 for images, the [Spark plan](../SPARK.md)'s phase 5 becomes:
+Built as the [Spark plan](../SPARK.md#phase-5-executors-on-kubernetes)'s phase 5, which settled it differently in two places (its decisions 11 and 12): a driver on a VM drives the executors in client mode, with a route to the pods through the first server, and the nodes build the image from their own nixpkgs, with no registry. `--deploy-mode cluster` from the driver VM works as well (its stories 5.6 and 5.9), from the image or, with the driver's `s3:`, from a local file uploaded there. What was planned here:
 
 - **Where the cluster comes from.** `manager: kubernetes` on a `spark_driver` whose `cluster:` names a host offering `kubernetes-api`, instead of an `api:` URL. The first k3s server publishes that contract (address, 6443, k3s's CA). It gives a `host_relations` edge, and a service account token in the driver's secrets.
 - **Spark's namespace and permissions.** The `spark` namespace, its service account and RBAC, shipped by the k3s first server's `manifests` when a Spark driver names the cluster (decision 6).
