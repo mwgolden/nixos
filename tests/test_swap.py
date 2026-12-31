@@ -154,6 +154,53 @@ class Diagram(Base):
         self.assertNotIn("Swap", nd.network_diagram(inv, "lab", nd.network_diagram_deployed(inv)))
 
 
+def render_swap_nix(**values):
+    import jinja2
+    env = jinja2.Environment(trim_blocks=True, lstrip_blocks=False)
+    return env.from_string((ROOT / "modules" / "swap.nix.j2").read_text()).render(**values)
+
+
+class SwapNix(unittest.TestCase):
+    """modules/swap.nix.j2 (3.2)."""
+
+    def body(self, swap):
+        text = render_swap_nix(vm={"swap": nc.resolve_swap({"swap": swap}) if swap else {}})
+        return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+
+    def test_no_swap(self):
+        self.assertEqual(self.body(None).strip(), "{ }")
+        self.assertEqual("\n".join(l for l in render_swap_nix().splitlines() if not l.startswith("#")).strip(), "{ }")
+
+    def test_a_file(self):
+        body = self.body({"size_mb": 2048})
+        self.assertIn('swapDevices = [ { device = "/swapfile"; size = 2048; } ];', body)
+        self.assertNotIn("zramSwap", body)
+        self.assertNotIn("swappiness", body)
+
+    def test_swappiness(self):
+        self.assertIn('boot.kernel.sysctl."vm.swappiness" = 0;', self.body({"size_mb": 2048, "swappiness": 0}))
+
+    def test_zram(self):
+        body = self.body({"size_mb": 1024, "kind": "zram"})
+        self.assertIn("enable = true;", body)
+        self.assertIn("memoryPercent = 100;", body)
+        self.assertIn(f"memoryMax = {1024 * 1048576};", body)
+        self.assertNotIn("swapDevices", body)
+
+    def test_braces_balance(self):
+        for swap in (None, {"size_mb": 512}, {"size_mb": 512, "kind": "zram", "swappiness": 5}):
+            with self.subTest(swap=swap):
+                body = self.body(swap)
+                self.assertEqual(body.count("{"), body.count("}"))
+
+    def test_common_imports_it_and_every_writer_writes_it(self):
+        self.assertIn("./swap.nix", (ROOT / "modules" / "common.nix").read_text())
+        for path in ("roles/nixos_base/tasks/main.yml", "playbooks/tasks/ui-host-configure.yml",
+                     "proxmox/scripts/install-nix.yaml", "playbooks/check-eval.yaml", "playbooks/check-template.yaml"):
+            with self.subTest(path=path):
+                self.assertIn("swap.nix", (ROOT / path).read_text())
+
+
 class Move(unittest.TestCase):
     def test_a_move_keeps_swap(self):
         import sys

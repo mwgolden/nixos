@@ -260,6 +260,14 @@
             mode: "0644"
             force: false
 
+        # Likewise swap.nix (docs/plans/SWAP.md).
+        - name: Write swap.nix as a first deploy would
+          ansible.builtin.copy:
+            dest: /etc/nixos/swap.nix
+            content: "# Written by playbooks/check-template.yaml: a clone has no swap.\n{ }\n"
+            mode: "0644"
+            force: false
+
         - name: Write common.nix
           ansible.builtin.template:
             src: ../modules/common.nix

@@ -155,6 +155,7 @@
         - {src: roles/nixos_base/templates/openbao-client.nix.j2, dest: openbao-client.nix}
         - {src: roles/nixos_base/templates/source-firewall.nix.j2, dest: source-firewall.nix}
         - {src: modules/data-disk.nix.j2, dest: data-disk.nix}
+        - {src: modules/swap.nix.j2, dest: swap.nix}
       loop_control:
         label: "{{ item.dest }}"
       vars:
@@ -232,6 +233,7 @@
             - {name: pki-trust.nix, content: "{ }\n"}
             - {name: app-settings.nix, content: "{ }\n"}
             - {name: data-disk.nix, content: "{ }\n"}
+            - {name: swap.nix, content: "{ }\n"}
           loop_control:
             label: "{{ item.name }}"
 
