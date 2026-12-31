@@ -12,18 +12,23 @@ switch: npm packages under ~/.npm-global, uv tools under ~/.local, and
 install scripts fetched with curl wherever they put themselves. An npm or
 uv tool with repo: is installed from a GitHub repository's source instead
 of the registry, at ref: (docs/plans/GITHUB-TOOLS.md, "Source installs").
+A github tool is a prebuilt binary from a repository's releases, unpacked
+under ~/.local/share/nixlab/github and linked into ~/.local/bin
+(docs/plans/GITHUB-TOOLS.md, "Release binaries").
 """
 
+import fnmatch
 import hashlib
 import json
 import re
 import shlex
 
-KINDS = ("npm", "uv", "curl")
+KINDS = ("npm", "uv", "curl", "github")
 TOOL_KEYS = {
     "npm": {"npm", "version", "repo", "ref"},
     "uv": {"uv", "version", "with", "python", "repo", "ref"},
     "curl": {"curl", "creates"},
+    "github": {"github", "version", "asset", "bin"},
 }
 
 NPM_NAME_RE = re.compile(r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$")
@@ -52,6 +57,18 @@ REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 # which -e workstation_upgrade=true fetches again.
 FIXED_REF_RE = re.compile(r"^(?:[0-9a-f]{40}|v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?)$")
 GITHUB = "https://github.com"
+# A command put on PATH, and a glob for a release asset's name.
+COMMAND_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+ASSET_GLOB_RE = re.compile(r"^[A-Za-z0-9._*?+-]+$")
+# Names a release asset can give each architecture (ansible_architecture).
+ARCH_NAMES = {"x86_64": ("x86_64", "amd64", "x64"), "aarch64": ("aarch64", "arm64")}
+ARCHIVES = (".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".zip")
+# Endings of assets that aren't a program to run: checksums, signatures,
+# SBOMs, packages for other installers, and compressed single files,
+# which unarchive can't unpack.
+NOT_PROGRAMS = {"deb", "rpm", "apk", "appimage", "snap", "flatpak", "msi", "exe", "dmg", "pkg", "jar", "whl",
+                "sha256", "sha512", "sha1", "md5", "sum", "sha256sum", "sig", "asc", "pem", "crt", "cert",
+                "sbom", "spdx", "json", "jsonl", "intoto", "txt", "yaml", "yml", "gz", "xz", "bz2", "zst", "7z"}
 
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # Names the deploy sets itself, or that would break logins or Nix.
@@ -63,6 +80,7 @@ SECRET_ENV_PREFIX = "WORKSTATION_ENV_"
 NPM_PREFIX = ".npm-global"
 ENV_FILE = ".config/nixlab/env"
 SCRIPT_DIR = ".cache/nixlab"
+GITHUB_DIR = ".local/share/nixlab/github"
 # Written first in the env file, as they are (values already in shell
 # form). Later lines, from the host's settings, can override the ones that
 # aren't reserved.
@@ -93,6 +111,7 @@ def workstation_tools_errors(tools, where="settings.tools"):
         return [f"{where} must be a list."]
     errors = []
     seen = {}
+    commands = {}  # a command on PATH -> the tool that puts it there
     for index, tool in enumerate(tools):
         at = f"{where}[{index}]"
         if not isinstance(tool, dict):
@@ -100,7 +119,7 @@ def workstation_tools_errors(tools, where="settings.tools"):
             continue
         kinds = [k for k in KINDS if k in tool]
         if len(kinds) != 1:
-            errors.append(f"{at} must have exactly one of npm:, uv: or curl:.")
+            errors.append(f"{at} must have exactly one of npm:, uv:, curl: or github:.")
             continue
         kind = kinds[0]
         name = tool[kind]
@@ -122,6 +141,10 @@ def workstation_tools_errors(tools, where="settings.tools"):
                 errors.append(f"{at}: not a PyPI package name like ruff or httpie[socks]. "
                               "Put a version under version:, not in the name.")
             key = ("uv", pypi_normalize(name))
+        elif kind == "github":
+            if not REPO_RE.match(name) or name.split("/")[1] in (".", ".."):
+                errors.append(f"{at}: github must be a repository as owner/repo, such as BurntSushi/ripgrep.")
+            key = ("github", name.lower())
         else:
             if not URL_RE.match(name):
                 errors.append(f"{at}: curl must be an https:// URL of an install script.")
@@ -134,7 +157,9 @@ def workstation_tools_errors(tools, where="settings.tools"):
         if kind in ("npm", "uv"):
             errors.extend(_source_errors(tool, at))
 
-        if "version" in tool:
+        if kind == "github":
+            errors.extend(_github_errors(tool, at, commands))
+        elif "version" in tool:
             version = _version_text(tool["version"])
             pattern = NPM_VERSION_RE if kind == "npm" else UV_VERSION_RE
             example = "5.6.3" if kind == "npm" else "0.8.4"
@@ -191,6 +216,44 @@ def _source_errors(tool, at):
             errors.append(f"{at}: ref must be a tag, branch or commit such as v1.2.3, main or 9f1c2e7, "
                           f"not '{ref}'. Letters, digits and . _ + -, not starting with - or ., "
                           "and no / (branches like feature/x can't be used).")
+    return errors
+
+
+def _github_bin(tool):
+    """The commands a github tool puts on PATH: bin, or the repo's name."""
+    return list(tool.get("bin") or [str(tool["github"]).rsplit("/", 1)[-1]])
+
+
+def _github_errors(tool, at, commands):
+    """Problems with a github tool's version, asset and bin. commands
+    collects every tool's commands, so two can't share one."""
+    errors = []
+    if "version" in tool:
+        version = tool["version"]
+        if not isinstance(version, str):
+            errors.append(f"{at}: version must be quoted text, a release tag such as \"14.1.1\", "
+                          f"not {version!r}. YAML reads 0.10 as the number 0.1.")
+        elif not REF_RE.match(version) or ".." in version:
+            errors.append(f"{at}: version must be a release tag such as 14.1.1 or v14.1.1, not '{version}'.")
+    if "asset" in tool:
+        asset = tool["asset"]
+        if not isinstance(asset, str) or not ASSET_GLOB_RE.match(asset):
+            errors.append(f"{at}: asset must be a pattern for one release asset's name, such as "
+                          f"\"*linux_amd64.tar.gz\": letters, digits, . _ + - and the wildcards * and ?.")
+    names = tool.get("bin", None)
+    if names is not None and (not isinstance(names, list) or not names
+                              or not all(isinstance(n, str) for n in names)):
+        errors.append(f"{at}: bin must be a list of the commands to put on PATH, such as [rg].")
+        return errors
+    for name in _github_bin(tool):
+        if not COMMAND_RE.match(name):
+            errors.append(f"{at}: '{name}' can't be a command: letters, digits and . _ + -, not starting "
+                          "with . or -." + ("" if "bin" in tool else " Set bin: to the commands it has."))
+        elif name in commands:
+            errors.append(f"{at}: puts {name} on PATH, as {commands[name]} does already. "
+                          "Two tools can't share a command.")
+        else:
+            commands[name] = at
     return errors
 
 
@@ -325,13 +388,125 @@ def _normalize(tool):
         entry["python"] = tool.get("python")
     if kind == "curl":
         entry["creates"] = tool["creates"]
+    if kind == "github":
+        entry["version"] = tool.get("version")
+        entry["asset"] = tool.get("asset")
+        entry["bin"] = _github_bin(tool)
     return entry
 
 
 def _key(entry):
     if entry["kind"] == "uv":
         return ("uv", pypi_normalize(entry["name"]))
+    if entry["kind"] == "github":
+        return ("github", entry["name"].lower())
     return (entry["kind"], entry["name"])
+
+
+def workstation_github_version_matches(tag, version):
+    """Whether a release tag is a github tool's version: the same, or with
+    a leading v on one and not the other (decision 4), so 14.1.1 matches
+    v14.1.1."""
+    if tag is None or version is None:
+        return False
+    strip = lambda t: t[1:] if t[:1] in ("v", "V") and t[1:2].isdigit() else t
+    return tag == version or strip(tag) == strip(version)
+
+
+def _release_paths(entry):
+    """The API paths under /repos/<owner>/<repo>/ that give a github
+    tool's release, to try in order: its tag as written, then with or
+    without a leading v."""
+    version = entry["version"]
+    if not version:
+        return ["releases/latest"]
+    other = version[1:] if version[:1] in ("v", "V") and version[1:2].isdigit() else "v" + version
+    return [f"releases/tags/{version}", f"releases/tags/{other}"]
+
+
+def _github_item(entry, home):
+    name = entry["name"].lower()
+    return {"repo": entry["name"], "dir": f"{home.rstrip('/')}/{GITHUB_DIR}/{name}",
+            "releases": _release_paths(entry), "bin": entry["bin"]}
+
+
+def _asset_type(name):
+    """archive (with its format) or binary for an asset name, or None when
+    it isn't a program: a checksum, a package for another installer, ..."""
+    low = name.lower()
+    for ext in ARCHIVES:
+        if low.endswith(ext):
+            return "archive"
+    if "." in low and low.rsplit(".", 1)[1] in NOT_PROGRAMS:
+        return None
+    return "binary"
+
+
+def _linux_asset(name, tokens):
+    """Whether an asset is for Linux on one of tokens' architectures, and
+    a type the deploy can install: an archive, or a bare binary (nothing
+    with a dot after the architecture)."""
+    low = name.lower()
+    if "linux" not in low:
+        return False
+    for token in tokens:
+        match = re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", low)
+        if match:
+            if low.endswith(ARCHIVES):
+                return True
+            return "." not in low[match.end():]
+    return False
+
+
+def workstation_github_asset(release, tool, arch):
+    """The release asset to install for a github tool: {name, url,
+    api_url, sha256, type, tag, error}. url is the browser download, and
+    api_url the API's (for private repos, with a token). sha256 is the
+    API's digest, or None when the release has none. type is archive or
+    binary. error, when it isn't None, says why there's no asset, listing
+    the names to choose from."""
+    release = release if isinstance(release, dict) else {}
+    assets = [a for a in release.get("assets") or [] if isinstance(a, dict) and a.get("name")]
+    names = [a["name"] for a in assets]
+    repo, tag = tool.get("github"), release.get("tag_name")
+    listing = f"Its assets: {', '.join(names)}." if names else "It has no assets."
+    result = {"name": None, "url": None, "api_url": None, "sha256": None, "type": None, "tag": tag, "error": None}
+
+    pattern = tool.get("asset")
+    if pattern:
+        found = [a for a in assets if fnmatch.fnmatchcase(a["name"], pattern)]
+        if len(found) != 1:
+            result["error"] = (f"{repo} {tag}: asset: {pattern} matches {len(found) or 'none'} of the release's "
+                               f"assets{' (' + ', '.join(a['name'] for a in found) + ')' if found else ''}, "
+                               f"and must match one. {listing}")
+            return result
+        chosen = found[0]
+        if _asset_type(chosen["name"]) is None:
+            result["error"] = (f"{repo} {tag}: asset {chosen['name']} isn't a program or an archive the deploy "
+                               f"can unpack ({', '.join(ARCHIVES)}, or a bare binary). {listing}")
+            return result
+    else:
+        tokens = ARCH_NAMES.get(arch)
+        if not tokens:
+            result["error"] = (f"{repo} {tag}: the deploy doesn't know how release assets name the {arch} "
+                               f"architecture. Set asset: to the one to install. {listing}")
+            return result
+        found = [a for a in assets if _linux_asset(a["name"], tokens)]
+        musl = [a for a in found if "musl" in a["name"].lower()]
+        if len(found) > 1 and musl:
+            found = musl  # decision 3: static musl builds over glibc ones
+        if len(found) != 1:
+            which = (f"several Linux {arch} assets ({', '.join(a['name'] for a in found)})" if found
+                     else f"no Linux {arch} asset it can install")
+            result["error"] = f"{repo} {tag}: {which}. Set asset: to a pattern for the one to install. {listing}"
+            return result
+        chosen = found[0]
+
+    digest = chosen.get("digest")
+    result.update(name=chosen["name"], url=chosen.get("browser_download_url"), api_url=chosen.get("url"),
+                  sha256=digest.split(":", 1)[1] if isinstance(digest, str) and digest.startswith("sha256:") else None,
+                  type=_asset_type(chosen["name"]))
+    return result
 
 
 def _home_path(home, path):
@@ -360,7 +535,11 @@ def _fixed(entry):
 
 
 def _argv(action, entry, home):
+    """The command for an npm, uv or curl action. github tools are
+    installed by tasks (github.yml), not one command: None."""
     kind, name = entry["kind"], entry["name"]
+    if kind == "github":
+        return None
     source = _source(entry) if kind in ("npm", "uv") else None
     if kind == "npm":
         if action == "uninstall":
@@ -416,12 +595,13 @@ def workstation_tool_actions(tools, record, installed, upgrade, home):
 
     def add(action, entry, reason):
         item = {"action": action, "entry": entry, "reason": reason, "argv": None,
-                "script": None, "creates": None}
+                "script": None, "creates": None, "github": None}
         if action not in ("keep", "leave"):
             item["argv"] = _argv(action, entry, home)
         if entry["kind"] == "curl":
             item["script"] = _script(home, entry["name"])
             item["creates"] = _home_path(home, entry["creates"])
+        item["github"] = _github_item(entry, home) if entry["kind"] == "github" else None
         actions.append(item)
 
     for entry in entries:
@@ -434,6 +614,21 @@ def workstation_tool_actions(tools, record, installed, upgrade, home):
                 add("install", entry, "upgrade: running the script again")
             else:
                 add("keep", entry, "installed")
+            continue
+        if kind == "github":
+            tag = installed.get("github", {}).get(key[1])
+            if tag is None:
+                add("install", entry, "not installed")
+            elif entry["version"] and not workstation_github_version_matches(tag, entry["version"]):
+                add("install", entry, f"at {tag}, pinned to {entry['version']}")
+            elif before is None:
+                add("reinstall", entry, f"at {tag}, with no install record")
+            elif (before.get("asset"), before.get("bin")) != (entry["asset"], entry["bin"]):
+                add("reinstall", entry, "asset: or bin: changed")
+            elif upgrade and not entry["version"]:
+                add("upgrade", entry, f"at {tag}: the latest release, if it's newer")
+            else:
+                add("keep", entry, f"at {tag}")
             continue
 
         version = installed.get(kind, {}).get(key[1])
@@ -469,6 +664,9 @@ def workstation_tool_actions(tools, record, installed, upgrade, home):
         if kind == "curl":
             add("leave", entry, "removed from the list; its files stay, as the deploy "
                                 "doesn't know what the script wrote")
+        elif kind == "github":
+            if key[1] in installed.get("github", {}):
+                add("uninstall", entry, "removed from the list")
         elif not available.get(kind):
             add("leave", entry, f"removed from the list, but {kind} isn't installed anymore "
                                 f"to uninstall it")
@@ -490,6 +688,8 @@ def workstation_pin_errors(tools, installed):
         if entry["kind"] == "curl" or not entry["version"]:
             continue
         version = installed.get(entry["kind"], {}).get(_key(entry)[1])
+        if entry["kind"] == "github" and workstation_github_version_matches(version, entry["version"]):
+            continue
         if version != entry["version"]:
             errors.append(f"{entry['kind']}: {entry['name']} is at {version or 'nothing'}, "
                           f"pinned to {entry['version']}.")
@@ -506,7 +706,7 @@ def workstation_source_errors(tools, before, after):
     listed = {_key(e) for e in map(_normalize, tools)}
     for entry in map(_normalize, tools):
         kind = entry["kind"]
-        if kind == "curl" or not entry["repo"] or _key(entry)[1] in after.get(kind, {}):
+        if kind not in ("npm", "uv") or not entry["repo"] or _key(entry)[1] in after.get(kind, {}):
             continue
         new = sorted(n for n in after.get(kind, {}) if n not in before.get(kind, {}) and (kind, n) not in listed)
         if new:
@@ -527,7 +727,8 @@ def workstation_tool_versions(tools, installed):
             continue
         version = installed.get(entry["kind"], {}).get(_key(entry)[1], "not installed")
         pin = " (pinned)" if entry["version"] else ""
-        source = f" (from {entry['repo']}" + (f"@{entry['ref']}" if entry["ref"] else "") + ")" if entry["repo"] else ""
+        source = (f" (from {entry['repo']}" + (f"@{entry['ref']}" if entry["ref"] else "") + ")"
+                  if entry.get("repo") else "")
         lines.append(f"{entry['kind']}: {entry['name']} {version}{pin}{source}")
     return lines
 
@@ -546,5 +747,7 @@ class FilterModule:
             "workstation_tool_record": workstation_tool_record,
             "workstation_pin_errors": workstation_pin_errors,
             "workstation_source_errors": workstation_source_errors,
+            "workstation_github_asset": workstation_github_asset,
+            "workstation_github_version_matches": workstation_github_version_matches,
             "workstation_tool_versions": workstation_tool_versions,
         }

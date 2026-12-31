@@ -75,13 +75,18 @@ def _packages(host):
 
 
 def _tool(tool):
-    """A settings.tools entry: '<name>[@<version>] (<kind>)'. A curl tool
-    has no name, so it shows the path its script creates."""
+    """A settings.tools entry: '<name>[@<version>] (<kind>)', with
+    '<kind>, <repo>[@<ref>]' for an npm or uv tool from a repo. A curl
+    tool has no name, so it shows the path its script creates."""
     if "curl" in tool:
         return f"{tool.get('creates') or tool['curl']} (curl)"
-    kind = "npm" if "npm" in tool else "uv"
+    kind = next((k for k in ("npm", "uv", "github") if k in tool), None)
+    if kind is None:
+        return "? (unknown kind)"
     version = tool.get("version")
-    return f"{tool[kind]}{'@' + str(version) if version else ''} ({kind})"
+    repo = tool.get("repo") if kind != "github" else None
+    source = f", {repo}{'@' + str(tool['ref']) if tool.get('ref') else ''}" if repo else ""
+    return f"{tool[kind]}{'@' + str(version) if version else ''} ({kind}{source})"
 
 
 def _tools(host):

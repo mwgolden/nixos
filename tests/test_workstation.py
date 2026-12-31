@@ -442,6 +442,240 @@ class SourceInstalls(unittest.TestCase):
         self.assertEqual(ws.workstation_pin_errors(tools, inst), [])
 
 
+RELEASES = ROOT / "tests" / "fixtures" / "github-releases"
+
+
+def release(name):
+    return json.loads((RELEASES / f"{name}.json").read_text())
+
+
+class GithubChecks(unittest.TestCase):
+    def errors(self, tools):
+        return ws.workstation_tools_errors(tools)
+
+    def assertInvalid(self, tools, text):
+        errors = self.errors(tools)
+        self.assertTrue(any(text in e for e in errors), errors)
+
+    def test_valid(self):
+        self.assertEqual(self.errors([
+            {"github": "BurntSushi/ripgrep", "version": "14.1.1", "bin": ["rg"]},
+            {"github": "junegunn/fzf"},
+            {"github": "owner/tool", "asset": "*linux_amd64.tar.gz"},
+            {"github": "jqlang/jq", "version": "jq-1.7.1", "bin": ["jq"]},
+        ]), [])
+
+    def test_bad_repos(self):
+        for repo in ("ripgrep", "a/b/c", "owner/..", "https://github.com/a/b", "-a/b"):
+            self.assertInvalid([{"github": repo}], "github must be a repository")
+
+    def test_bad_versions(self):
+        for version in ("--x", "a b", "v1/2", "..", ""):
+            self.assertInvalid([{"github": "o/r", "version": version}], "version must be a release tag")
+        self.assertInvalid([{"github": "o/r", "version": 14.1}], "version must be quoted text")
+
+    def test_bad_assets(self):
+        for asset in ("a b", "x;y", "[a]*", "../x", 5):
+            self.assertInvalid([{"github": "o/r", "asset": asset}], "asset must be a pattern")
+
+    def test_bad_bins(self):
+        self.assertInvalid([{"github": "o/r", "bin": "rg"}], "bin must be a list")
+        self.assertInvalid([{"github": "o/r", "bin": []}], "bin must be a list")
+        for name in ("-rg", "a/b", "../x", ".hidden", "a b"):
+            self.assertInvalid([{"github": "o/r", "bin": [name]}], "can't be a command")
+        self.assertInvalid([{"github": "o/.dotfiles"}], "Set bin: to the commands it has")
+
+    def test_keys(self):
+        self.assertInvalid([{"github": "o/r", "ref": "main"}], "unknown setting ref")
+        self.assertInvalid([{"github": "o/r", "creates": "~/x"}], "unknown setting creates")
+
+    def test_two_tools_same_command(self):
+        self.assertInvalid([{"github": "BurntSushi/ripgrep", "bin": ["rg"]}, {"github": "fork/rg"}],
+                           "puts rg on PATH, as settings.tools[0] (github: BurntSushi/ripgrep) does already")
+        self.assertInvalid([{"github": "o/r", "bin": ["x", "x"]}], "puts x on PATH")
+
+    def test_listed_twice(self):
+        self.assertInvalid([{"github": "junegunn/fzf"}, {"github": "JuneGunn/FZF", "bin": ["fzf2"]}],
+                           "listed twice")
+
+
+class GithubAssets(unittest.TestCase):
+    """The asset choice, on real releases (tests/fixtures/github-releases)."""
+
+    def choose(self, name, tool, arch="x86_64"):
+        return ws.workstation_github_asset(release(name), tool, arch)
+
+    def test_ripgrep_musl_only_for_x86_64(self):
+        found = self.choose("BurntSushi_ripgrep", {"github": "BurntSushi/ripgrep"})
+        self.assertEqual((found["name"], found["type"], found["sha256"], found["error"]),
+                         ("ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz", "archive", None, None))
+        self.assertTrue(found["url"].startswith("https://github.com/BurntSushi/ripgrep/releases/download/"))
+        self.assertEqual(self.choose("BurntSushi_ripgrep", {"github": "BurntSushi/ripgrep"}, "aarch64")["name"],
+                         "ripgrep-14.1.1-aarch64-unknown-linux-gnu.tar.gz")
+
+    def test_fzf(self):
+        self.assertEqual(self.choose("junegunn_fzf", {"github": "junegunn/fzf"})["name"],
+                         "fzf-0.57.0-linux_amd64.tar.gz")
+        self.assertEqual(self.choose("junegunn_fzf", {"github": "junegunn/fzf"}, "aarch64")["name"],
+                         "fzf-0.57.0-linux_arm64.tar.gz")
+
+    def test_gh_skips_deb_and_rpm(self):
+        self.assertEqual(self.choose("cli_cli", {"github": "cli/cli", "bin": ["gh"]})["name"],
+                         "gh_2.63.0_linux_amd64.tar.gz")
+
+    def test_uv_prefers_musl_and_has_digests(self):
+        found = self.choose("astral-sh_uv", {"github": "astral-sh/uv"})
+        self.assertEqual(found["name"], "uv-x86_64-unknown-linux-musl.tar.gz")
+        self.assertRegex(found["sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(self.choose("astral-sh_uv", {"github": "astral-sh/uv"}, "aarch64")["name"],
+                         "uv-aarch64-unknown-linux-musl.tar.gz")
+
+    def test_jq_bare_binary(self):
+        found = self.choose("jqlang_jq", {"github": "jqlang/jq", "bin": ["jq"]})
+        self.assertEqual((found["name"], found["type"]), ("jq-linux-amd64", "binary"))
+        self.assertEqual(self.choose("jqlang_jq", {"github": "jqlang/jq"}, "aarch64")["name"], "jq-linux-arm64")
+
+    def test_asset_pattern(self):
+        found = self.choose("astral-sh_uv", {"github": "astral-sh/uv", "asset": "uv-x86_64-*-gnu.tar.gz"})
+        self.assertEqual((found["name"], found["error"]), ("uv-x86_64-unknown-linux-gnu.tar.gz", None))
+
+    def test_asset_matching_none_or_two(self):
+        none = self.choose("junegunn_fzf", {"github": "junegunn/fzf", "asset": "*mips*"})
+        self.assertIsNone(none["name"])
+        self.assertIn("asset: *mips* matches none of the release's assets", none["error"])
+        self.assertIn("fzf-0.57.0-linux_amd64.tar.gz", none["error"])
+        two = self.choose("astral-sh_uv", {"github": "astral-sh/uv", "asset": "uv-x86_64-unknown-linux-*.tar.gz"})
+        self.assertIn("matches 2 of the release's assets (uv-x86_64-unknown-linux-gnu.tar.gz, "
+                      "uv-x86_64-unknown-linux-musl.tar.gz)", two["error"])
+
+    def test_asset_that_isnt_a_program(self):
+        found = self.choose("cli_cli", {"github": "cli/cli", "asset": "*linux_amd64.deb"})
+        self.assertIn("isn't a program or an archive", found["error"])
+
+    def test_only_a_deb(self):
+        only_deb = {"tag_name": "v1.0", "assets": [
+            {"name": "tool_1.0_amd64.deb", "browser_download_url": "https://x/a.deb"},
+            {"name": "tool_1.0_linux_amd64.deb", "browser_download_url": "https://x/b.deb"},
+            {"name": "tool_1.0_linux_amd64.deb.sha256", "browser_download_url": "https://x/c"},
+            {"name": "tool_1.0_darwin_amd64.tar.gz", "browser_download_url": "https://x/d"}]}
+        found = ws.workstation_github_asset(only_deb, {"github": "o/tool"}, "x86_64")
+        self.assertIn("o/tool v1.0: no Linux x86_64 asset it can install. Set asset:", found["error"])
+
+    def test_several_without_musl(self):
+        several = {"tag_name": "v1", "assets": [{"name": "t-linux-amd64.tar.gz"}, {"name": "t-linux-amd64.zip"}]}
+        found = ws.workstation_github_asset(several, {"github": "o/t"}, "x86_64")
+        self.assertIn("several Linux x86_64 assets (t-linux-amd64.tar.gz, t-linux-amd64.zip)", found["error"])
+
+    def test_unknown_arch(self):
+        self.assertIn("doesn't know how release assets name the riscv64 architecture",
+                      self.choose("junegunn_fzf", {"github": "junegunn/fzf"}, "riscv64")["error"])
+
+    def test_no_assets(self):
+        self.assertIn("It has no assets", ws.workstation_github_asset({"tag_name": "v1", "assets": []},
+                                                                      {"github": "o/t"}, "x86_64")["error"])
+
+    def test_arch_names_need_boundaries(self):
+        rel = {"tag_name": "v1", "assets": [{"name": "t-linux64.tar.gz"}, {"name": "t-linux-ppc64.tar.gz"},
+                                             {"name": "t-linux-x64.tar.gz"}]}
+        self.assertEqual(ws.workstation_github_asset(rel, {"github": "o/t"}, "x86_64")["name"], "t-linux-x64.tar.gz")
+
+
+class GithubVersions(unittest.TestCase):
+    def test_leading_v(self):
+        m = ws.workstation_github_version_matches
+        self.assertTrue(m("v14.1.1", "14.1.1"))
+        self.assertTrue(m("14.1.1", "v14.1.1"))
+        self.assertTrue(m("14.1.1", "14.1.1"))
+        self.assertTrue(m("jq-1.7.1", "jq-1.7.1"))
+        self.assertFalse(m("v14.1.0", "14.1.1"))
+        self.assertFalse(m("jq-1.7.1", "1.7.1"))
+        self.assertFalse(m("version", "ersion"))
+        self.assertFalse(m(None, "1.0"))
+
+    def test_release_paths(self):
+        def paths(tool):
+            return ws.workstation_tool_actions([tool], [], installed(), False, HOME)[0]["github"]["releases"]
+        self.assertEqual(paths({"github": "o/r"}), ["releases/latest"])
+        self.assertEqual(paths({"github": "o/r", "version": "14.1.1"}),
+                         ["releases/tags/14.1.1", "releases/tags/v14.1.1"])
+        self.assertEqual(paths({"github": "o/r", "version": "v2.63.0"}),
+                         ["releases/tags/v2.63.0", "releases/tags/2.63.0"])
+
+
+def gh_installed(**tags):
+    inst = installed()
+    inst["github"] = {k.replace("__", "/"): v for k, v in tags.items()}
+    return inst
+
+
+class GithubActions(unittest.TestCase):
+    """The versions table in docs/plans/GITHUB-TOOLS.md, "Release binaries"."""
+
+    RG = {"github": "BurntSushi/ripgrep", "version": "14.1.1", "bin": ["rg"]}
+    FZF = {"github": "junegunn/fzf"}
+
+    def test_first_deploy(self):
+        actions = ws.workstation_tool_actions([self.RG, self.FZF], [], installed(), False, HOME)
+        self.assertEqual([(a["action"], a["argv"]) for a in actions], [("install", None), ("install", None)])
+        self.assertEqual(actions[0]["github"], {
+            "repo": "BurntSushi/ripgrep", "dir": "/home/dev/.local/share/nixlab/github/burntsushi/ripgrep",
+            "releases": ["releases/tags/14.1.1", "releases/tags/v14.1.1"], "bin": ["rg"]})
+        self.assertEqual(actions[1]["github"]["bin"], ["fzf"])
+
+    def test_later_deploys(self):
+        tools = [self.RG, self.FZF]
+        record = ws.workstation_tool_record(tools)
+        inst = gh_installed(burntsushi__ripgrep="14.1.1", junegunn__fzf="v0.57.0")
+        self.assertEqual(plan(tools, record, inst), [("keep", "BurntSushi/ripgrep"), ("keep", "junegunn/fzf")])
+        # A pin that differs from what's installed puts it back.
+        moved = gh_installed(burntsushi__ripgrep="14.1.0", junegunn__fzf="v0.57.0")
+        self.assertEqual(plan(tools, record, moved)[0], ("install", "BurntSushi/ripgrep"))
+
+    def test_upgrade(self):
+        tools = [self.RG, self.FZF]
+        record = ws.workstation_tool_record(tools)
+        inst = gh_installed(burntsushi__ripgrep="14.1.1", junegunn__fzf="v0.57.0")
+        self.assertEqual(plan(tools, record, inst, upgrade=True),
+                         [("keep", "BurntSushi/ripgrep"), ("upgrade", "junegunn/fzf")])
+
+    def test_changed_asset_or_bin_reinstalls(self):
+        record = ws.workstation_tool_record([self.RG, self.FZF])
+        inst = gh_installed(burntsushi__ripgrep="v14.1.1", junegunn__fzf="v0.57.0")
+        tools = [dict(self.RG, bin=["rg", "rg2"]), dict(self.FZF, asset="*linux_amd64.tar.gz")]
+        self.assertEqual(plan(tools, record, inst),
+                         [("reinstall", "BurntSushi/ripgrep"), ("reinstall", "junegunn/fzf")])
+
+    def test_default_bin_same_as_written(self):
+        record = ws.workstation_tool_record([self.FZF])
+        inst = gh_installed(junegunn__fzf="v0.57.0")
+        self.assertEqual(plan([dict(self.FZF, bin=["fzf"])], record, inst), [("keep", "junegunn/fzf")])
+
+    def test_no_record(self):
+        self.assertEqual(plan([self.FZF], [], gh_installed(junegunn__fzf="v0.57.0")), [("reinstall", "junegunn/fzf")])
+
+    def test_removed(self):
+        record = ws.workstation_tool_record([self.RG, self.FZF])
+        inst = gh_installed(junegunn__fzf="v0.57.0")
+        actions = ws.workstation_tool_actions([], record, inst, False, HOME)
+        self.assertEqual([(a["action"], a["entry"]["name"], a["argv"]) for a in actions],
+                         [("uninstall", "junegunn/fzf", None)])
+        self.assertEqual(actions[0]["github"]["dir"], "/home/dev/.local/share/nixlab/github/junegunn/fzf")
+
+    def test_names_compared_without_case(self):
+        record = ws.workstation_tool_record([self.FZF])
+        self.assertEqual(plan([{"github": "JuneGunn/fzf"}], record, gh_installed(junegunn__fzf="v0.57.0")),
+                         [("keep", "JuneGunn/fzf")])
+
+    def test_pins_and_versions(self):
+        tools = [self.RG, self.FZF]
+        inst = gh_installed(burntsushi__ripgrep="v14.1.1", junegunn__fzf="v0.57.0")
+        self.assertEqual(ws.workstation_pin_errors(tools, inst), [])
+        self.assertEqual(len(ws.workstation_pin_errors(tools, gh_installed(burntsushi__ripgrep="14.1.0"))), 1)
+        self.assertEqual(ws.workstation_tool_versions(tools, inst),
+                         ["github: BurntSushi/ripgrep v14.1.1 (pinned)", "github: junegunn/fzf v0.57.0"])
+        self.assertEqual(ws.workstation_source_errors(tools, inst, inst), [])
+
+
 class AfterInstall(unittest.TestCase):
     def test_pin_errors(self):
         tools = [{"npm": "typescript", "version": "5.6.3"}, {"uv": "ruff"}]

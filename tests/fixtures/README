@@ -7,3 +7,8 @@
 # commit (home, lab, workstation-lab, agent-developer), for the tests in
 # test_pki.py and test_security.py that need all of them. Real network
 # files are no longer committed (see networks/README.md).
+#
+# github-releases/ holds GitHub's API answers for a few real releases
+# (/repos/<owner>/<repo>/releases/tags/<tag>, fetched 2026-12-31), cut
+# down to the fields the deploy reads, for the asset choice in
+# test_workstation.py.

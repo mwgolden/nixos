@@ -1,0 +1,203 @@
+{
+ "tag_name": "14.1.1",
+ "draft": false,
+ "prerelease": false,
+ "assets": [
+  {
+   "name": "ripgrep-14.1.1-aarch64-apple-darwin.tar.gz",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-aarch64-apple-darwin.tar.gz",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191355384",
+   "digest": null,
+   "size": 1787248
+  },
+  {
+   "name": "ripgrep-14.1.1-aarch64-apple-darwin.tar.gz.sha256",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-aarch64-apple-darwin.tar.gz.sha256",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191355383",
+   "digest": null,
+   "size": 123
+  },
+  {
+   "name": "ripgrep-14.1.1-aarch64-unknown-linux-gnu.tar.gz",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-aarch64-unknown-linux-gnu.tar.gz",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354198",
+   "digest": null,
+   "size": 2047405
+  },
+  {
+   "name": "ripgrep-14.1.1-aarch64-unknown-linux-gnu.tar.gz.sha256",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-aarch64-unknown-linux-gnu.tar.gz.sha256",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354199",
+   "digest": null,
+   "size": 114
+  },
+  {
+   "name": "ripgrep-14.1.1-armv7-unknown-linux-gnueabihf.tar.gz",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-armv7-unknown-linux-gnueabihf.tar.gz",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354087",
+   "digest": null,
+   "size": 2039117
+  },
+  {
+   "name": "ripgrep-14.1.1-armv7-unknown-linux-gnueabihf.tar.gz.sha256",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-armv7-unknown-linux-gnueabihf.tar.gz.sha256",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354086",
+   "digest": null,
+   "size": 118
+  },
+  {
+   "name": "ripgrep-14.1.1-armv7-unknown-linux-musleabi.tar.gz",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-armv7-unknown-linux-musleabi.tar.gz",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354122",
+   "digest": null,
+   "size": 1952640
+  },
+  {
+   "name": "ripgrep-14.1.1-armv7-unknown-linux-musleabi.tar.gz.sha256",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-armv7-unknown-linux-musleabi.tar.gz.sha256",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354121",
+   "digest": null,
+   "size": 117
+  },
+  {
+   "name": "ripgrep-14.1.1-armv7-unknown-linux-musleabihf.tar.gz",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-armv7-unknown-linux-musleabihf.tar.gz",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354143",
+   "digest": null,
+   "size": 1956387
+  },
+  {
+   "name": "ripgrep-14.1.1-armv7-unknown-linux-musleabihf.tar.gz.sha256",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-armv7-unknown-linux-musleabihf.tar.gz.sha256",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354144",
+   "digest": null,
+   "size": 119
+  },
+  {
+   "name": "ripgrep-14.1.1-i686-pc-windows-msvc.zip",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-i686-pc-windows-msvc.zip",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354248",
+   "digest": null,
+   "size": 1918749
+  },
+  {
+   "name": "ripgrep-14.1.1-i686-pc-windows-msvc.zip.sha256",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-i686-pc-windows-msvc.zip.sha256",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354249",
+   "digest": null,
+   "size": 176
+  },
+  {
+   "name": "ripgrep-14.1.1-i686-unknown-linux-gnu.tar.gz",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-i686-unknown-linux-gnu.tar.gz",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354083",
+   "digest": null,
+   "size": 2357090
+  },
+  {
+   "name": "ripgrep-14.1.1-i686-unknown-linux-gnu.tar.gz.sha256",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-i686-unknown-linux-gnu.tar.gz.sha256",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354084",
+   "digest": null,
+   "size": 111
+  },
+  {
+   "name": "ripgrep-14.1.1-powerpc64-unknown-linux-gnu.tar.gz",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-powerpc64-unknown-linux-gnu.tar.gz",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354102",
+   "digest": null,
+   "size": 2397601
+  },
+  {
+   "name": "ripgrep-14.1.1-powerpc64-unknown-linux-gnu.tar.gz.sha256",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-powerpc64-unknown-linux-gnu.tar.gz.sha256",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354101",
+   "digest": null,
+   "size": 116
+  },
+  {
+   "name": "ripgrep-14.1.1-s390x-unknown-linux-gnu.tar.gz",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-s390x-unknown-linux-gnu.tar.gz",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354127",
+   "digest": null,
+   "size": 2712819
+  },
+  {
+   "name": "ripgrep-14.1.1-s390x-unknown-linux-gnu.tar.gz.sha256",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-s390x-unknown-linux-gnu.tar.gz.sha256",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354128",
+   "digest": null,
+   "size": 112
+  },
+  {
+   "name": "ripgrep-14.1.1-x86_64-apple-darwin.tar.gz",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-apple-darwin.tar.gz",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191353907",
+   "digest": null,
+   "size": 2082672
+  },
+  {
+   "name": "ripgrep-14.1.1-x86_64-apple-darwin.tar.gz.sha256",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-apple-darwin.tar.gz.sha256",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191353906",
+   "digest": null,
+   "size": 108
+  },
+  {
+   "name": "ripgrep-14.1.1-x86_64-pc-windows-gnu.zip",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-pc-windows-gnu.zip",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354126",
+   "digest": null,
+   "size": 10916507
+  },
+  {
+   "name": "ripgrep-14.1.1-x86_64-pc-windows-gnu.zip.sha256",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-pc-windows-gnu.zip.sha256",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354125",
+   "digest": null,
+   "size": 177
+  },
+  {
+   "name": "ripgrep-14.1.1-x86_64-pc-windows-msvc.zip",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-pc-windows-msvc.zip",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354245",
+   "digest": null,
+   "size": 2058893
+  },
+  {
+   "name": "ripgrep-14.1.1-x86_64-pc-windows-msvc.zip.sha256",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-pc-windows-msvc.zip.sha256",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354246",
+   "digest": null,
+   "size": 178
+  },
+  {
+   "name": "ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354314",
+   "digest": null,
+   "size": 2566310
+  },
+  {
+   "name": "ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz.sha256",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz.sha256",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354311",
+   "digest": null,
+   "size": 114
+  },
+  {
+   "name": "ripgrep_14.1.1-1_amd64.deb",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep_14.1.1-1_amd64.deb",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354450",
+   "digest": null,
+   "size": 1857320
+  },
+  {
+   "name": "ripgrep_14.1.1-1_amd64.deb.sha256",
+   "browser_download_url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep_14.1.1-1_amd64.deb.sha256",
+   "url": "https://api.github.com/repos/BurntSushi/ripgrep/releases/assets/191354449",
+   "digest": null,
+   "size": 93
+  }
+ ]
+}

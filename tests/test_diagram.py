@@ -244,6 +244,12 @@ class Software(unittest.TestCase):
         self.assertEqual(nd._tool({"npm": "typescript", "version": "5.6.3"}), "typescript@5.6.3 (npm)")
         self.assertEqual(nd._tool({"uv": "ruff", "version": "0.6.9"}), "ruff@0.6.9 (uv)")
         self.assertEqual(nd._tool({"curl": "https://example.com/i.sh", "creates": "~/bin/x"}), "~/bin/x (curl)")
+        self.assertEqual(nd._tool({"uv": "mytool", "repo": "owner/mytool", "ref": "v0.3.0"}),
+                         "mytool (uv, owner/mytool@v0.3.0)")
+        self.assertEqual(nd._tool({"npm": "n", "repo": "tj/n"}), "n (npm, tj/n)")
+        self.assertEqual(nd._tool({"github": "BurntSushi/ripgrep", "version": "14.1.1", "bin": ["rg"]}),
+                         "BurntSushi/ripgrep@14.1.1 (github)")
+        self.assertEqual(nd._tool({"pip": "x"}), "? (unknown kind)")
 
     def test_only_hosts_with_software(self):
         text = nd.network_diagram(inventory(full), "lab", nd.network_diagram_deployed(inventory(full)))
