@@ -36,7 +36,7 @@ Decisions 1–16 approved (2026-12-31).
   4. `run: [make, nosuchtarget]`: the deploy stopped with "run: make nosuchtarget failed in the checkout (exit 2): make: *** No rule to make target 'nosuchtarget'". The new folder was removed, and the previous build and its link still worked. This message is new; before, it showed the env-loading wrapper's command line.
 
   The network, its bridge and its file were removed afterwards.
-- [~] Phase 3c: Gitea servers. Code done (2026-12-31):
+- [x] Phase 3c: Gitea servers (2026-12-31), apart from one check left for the home redeploy (below):
   - Gitea's `offers.yml` has `git` (with `plain_when: {setting: https, is: false}`), beside `oci-registry`, now marked `default: true`.
   - `_workstation_uses` is in `SERVICE_USES`. A use may leave `ref` out (`default: true`): it then means the network's only host offering the service, resolved by `check_services` and `host_relations` (`_default_provider`, `service_default`).
   - Service edges carry the login kind, so `host_secrets_readers` counts one only for a `secrets` login.
@@ -52,7 +52,14 @@ Decisions 1–16 approved (2026-12-31).
   4. Fixed there: `get_url` has no `ca_path`, and the `~/.local/bin` check took the deploy's own links into the gitea folder for someone else's.
   5. Both gitea tools taken off the list: their links, folders, and the empty owner and host folders were gone.
 
-  The network, its bridge, its file and its secrets were removed afterwards. Not checked yet: `server: home.gitea` from an isolated network. The network has to use home's OpenBao PKI (`home.openbao`) to trust home's Gitea, which registers it with home's OpenBao. That needs your OK first.
+  The network, its bridge, its file and its secrets were removed afterwards.
+
+  **Left for the home redeploy:** using `server: home.gitea` from an isolated network. A test network has to use home's OpenBao PKI (`home.openbao`) to trust home's Gitea, and that needs home's OpenBao redeployed to give it an intermediate. You'll redeploy the home network, OpenBao included, yourself (2026-12-31). After that, on an isolated network with `security.pki: {provider: openbao, instance: home.openbao}` and upstream `home`:
+  1. A `gitea:` tool and a uv tool with `server: home.gitea`, and no `reach:`. Validation warns "Add {host: home.gitea, port: 3000} to its reach:", and the workstation's deploy stops in `prepare.yml` with the same entry.
+  2. With `reach: [{host: home.gitea, port: 3000}]`, then the router and the workstation redeployed: both install from `https://gitea.home.arpa:3000/`, with no certificate setting by hand.
+  3. With the entry removed and the router redeployed, the next workstation deploy stops in `prepare.yml` again.
+
+  Phase 5's step 8 (`ws` on home against home's Gitea) fits in the same redeploy.
 
 Revised 2026-12-31 against `main`: Gitea servers now go through the service contracts (`offers.yml`, `service_endpoint`, `SERVICE_USES`) instead of a filter taken from the gitea role. Home's Gitea address is corrected, and the upstream network's Gitea is in scope now that [UPSTREAM-REACH.md](completed/UPSTREAM-REACH.md) is done (decisions 15 and 16).
 
