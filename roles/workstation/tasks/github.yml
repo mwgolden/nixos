@@ -1,6 +1,7 @@
 # One github tool's action (workstation_gh, from workstation_tool_actions),
 # as the user. Included from tools.yml for each github tool with something
-# to do. See docs/plans/GITHUB-TOOLS.md, "Release binaries".
+# to do. See docs/plans/GITHUB-TOOLS.md, "Release binaries". Source
+# checkouts (source: true) are in github-source.yml, imported below.
 #
 # Each release is unpacked in its own folder under the tool's
 # (<workstation_github_dir>/<owner>/<repo>/<tag>), next to an installed
@@ -21,7 +22,9 @@
       ansible.builtin.stat:
         path: "{{ workstation_home }}/.local/bin/{{ item }}"
         follow: false
-      loop: "{{ ((workstation_gh_old.bin | default([])) + workstation_gh.github.bin) | unique }}"
+      loop: >-
+        {{ ((workstation_gh_old.commands | default(workstation_gh_old.bin | default([])))
+            + workstation_gh.github.commands) | unique }}
       register: workstation_gh_links_before
 
     # Only links into this tool's folder: anything else of the same name
@@ -42,8 +45,12 @@
         argv: [rmdir, --ignore-fail-on-non-empty, "{{ workstation_gh_dir | dirname }}"]
       changed_when: false
 
-- name: Install {{ workstation_gh.entry.name }}
-  when: workstation_gh.action != 'uninstall'
+- name: Check out {{ workstation_gh.entry.name }}
+  ansible.builtin.import_tasks: github-source.yml
+  when: workstation_gh.action != 'uninstall' and workstation_gh.github.source
+
+- name: Install {{ workstation_gh.entry.name }} from a release
+  when: workstation_gh.action != 'uninstall' and not workstation_gh.github.source
   block:
     # The tag as written first, then with or without a v (decision 4):
     # one call when the first is right.
@@ -155,28 +162,11 @@
             fail_msg: >-
               {{ workstation_gh.entry.name }} {{ workstation_gh_release.tag }}
               ({{ workstation_gh_release.asset.name }}): {{ workstation_gh_links.errors | join(' ') }}
-              The release installed before, if any, is unchanged.
+              What was installed before, if anything, is unchanged.
             quiet: true
 
-        - name: Look for the commands in ~/.local/bin
-          ansible.builtin.stat:
-            path: "{{ workstation_home }}/.local/bin/{{ item }}"
-            follow: false
-          loop: "{{ workstation_gh.github.bin }}"
-          register: workstation_gh_link_stats
-
-        # Decision 7: never replace what the user or another tool put there.
-        - name: Check nothing else has those names
-          ansible.builtin.assert:
-            that:
-              - workstation_gh_clashes | length == 0
-            fail_msg: >-
-              {{ workstation_gh.entry.name }}: {{ workstation_gh_clashes | join(' ') }}
-              The release installed before, if any, is unchanged.
-            quiet: true
-          vars:
-            workstation_gh_clashes: >-
-              {{ workstation_gh_link_stats.results | workstation_github_clashes(workstation_github_dir) }}
+        - name: Check ~/.local/bin
+          ansible.builtin.import_tasks: github-clashes.yml
 
         # Only when reinstalling the same release.
         - name: Remove an earlier copy of this release
@@ -193,51 +183,19 @@
               - "{{ workstation_gh_dir }}/{{ workstation_gh_release.folder }}"
           changed_when: true
 
-        - name: Link the commands into ~/.local/bin
-          ansible.builtin.file:
-            src: "{{ item.target }}"
-            dest: "{{ workstation_home }}/.local/bin/{{ item.name }}"
-            state: link
-            force: true
-          loop: "{{ workstation_gh_links.links }}"
-          loop_control:
-            label: "{{ item.name }} -> {{ item.target }}"
+        - name: Note what to record
+          ansible.builtin.set_fact:
+            workstation_gh_folder: "{{ workstation_gh_release.folder }}"
+            workstation_gh_record:
+              tag: "{{ workstation_gh_release.tag }}"
+              folder: "{{ workstation_gh_release.folder }}"
+              asset: "{{ workstation_gh_release.asset.name }}"
+              sha256: "{{ workstation_gh_release.asset.sha256 }}"
+              bin: "{{ workstation_gh.github.bin }}"
+              commands: "{{ workstation_gh.github.commands }}"
 
-        - name: Look at commands the previous release had and this one doesn't
-          ansible.builtin.stat:
-            path: "{{ workstation_home }}/.local/bin/{{ item }}"
-            follow: false
-          loop: "{{ (workstation_gh_old.bin | default([])) | difference(workstation_gh.github.bin) }}"
-          register: workstation_gh_stale
-
-        - name: Remove those commands
-          ansible.builtin.file:
-            path: "{{ item }}"
-            state: absent
-          loop: "{{ workstation_gh_stale.results | workstation_github_own_links(workstation_gh_dir) }}"
-
-        - name: Record the release
-          ansible.builtin.copy:
-            dest: "{{ workstation_gh_dir }}/installed"
-            content: >-
-              {{ {'tag': workstation_gh_release.tag, 'folder': workstation_gh_release.folder,
-                  'asset': workstation_gh_release.asset.name, 'sha256': workstation_gh_release.asset.sha256,
-                  'bin': workstation_gh.github.bin} | to_nice_json }}
-            mode: "0644"
-
-        - name: Find the releases this one replaces
-          ansible.builtin.find:
-            paths: "{{ workstation_gh_dir }}"
-            file_type: directory
-            hidden: true
-            excludes: ["{{ workstation_gh_release.folder }}"]
-          register: workstation_gh_replaced
-
-        - name: Remove the releases this one replaces
-          ansible.builtin.file:
-            path: "{{ item }}"
-            state: absent
-          loop: "{{ workstation_gh_replaced.files | map(attribute='path') | list }}"
+        - name: Link and record the release
+          ansible.builtin.import_tasks: github-link.yml
 
         - name: Remove the download
           ansible.builtin.file:
@@ -260,13 +218,13 @@
           ansible.builtin.file:
             path: "{{ workstation_gh_dir }}"
             state: absent
-          when: workstation_gh_old.tag is not defined
+          when: workstation_gh_old | length == 0
 
         - name: Remove the owner's folder if no other tool is in it
           ansible.builtin.command:
             argv: [rmdir, --ignore-fail-on-non-empty, "{{ workstation_gh_dir | dirname }}"]
           changed_when: false
-          when: workstation_gh_old.tag is not defined
+          when: workstation_gh_old | length == 0
 
         - name: Stop on the problem
           ansible.builtin.fail:

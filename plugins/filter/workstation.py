@@ -29,7 +29,7 @@ TOOL_KEYS = {
     "npm": {"npm", "version", "repo", "ref"},
     "uv": {"uv", "version", "with", "python", "repo", "ref"},
     "curl": {"curl", "creates"},
-    "github": {"github", "version", "asset", "bin"},
+    "github": {"github", "version", "asset", "bin", "source", "ref", "run"},
 }
 
 NPM_NAME_RE = re.compile(r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$")
@@ -56,11 +56,18 @@ REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 # Refs that don't move: a full commit hash, or one that looks like a
 # release (v1.2.3, 0.3.0, 2.0.0-rc1). Anything else is taken as a branch,
 # which -e workstation_upgrade=true fetches again.
+FULL_HASH_RE = re.compile(r"^[0-9a-f]{40}$")
 FIXED_REF_RE = re.compile(r"^(?:[0-9a-f]{40}|v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?)$")
 GITHUB = "https://github.com"
 # A command put on PATH, and a glob for a release asset's name.
 COMMAND_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 ASSET_GLOB_RE = re.compile(r"^[A-Za-z0-9._*?+-]+$")
+# A path inside a source checkout: relative, plain segments, no . or ..
+PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._+-]+$")
+# A github tool's keys, by whether it's a release (default) or a source
+# checkout (source: true).
+GITHUB_RELEASE_KEYS = {"github", "version", "asset", "bin"}
+GITHUB_SOURCE_KEYS = {"github", "source", "ref", "run", "bin"}
 # Names a release asset can give each architecture (ansible_architecture).
 ARCH_NAMES = {"x86_64": ("x86_64", "amd64", "x64"), "aarch64": ("aarch64", "arm64")}
 ARCHIVES = (".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".zip")
@@ -221,22 +228,86 @@ def _source_errors(tool, at):
 
 
 def _github_bin(tool):
-    """The commands a github tool puts on PATH: bin, or the repo's name."""
+    """A github tool's bin: the commands of a release (default: the repo's
+    name), or the paths in a source checkout (required)."""
+    if tool.get("source") is True:
+        return list(tool.get("bin") or [])
     return list(tool.get("bin") or [str(tool["github"]).rsplit("/", 1)[-1]])
+
+
+def _commands(entry):
+    """The commands a github tool puts on PATH: each bin's base name."""
+    return [b.rsplit("/", 1)[-1] for b in entry["bin"]]
+
+
+def _path_problem(path):
+    """Why path isn't a relative path inside a checkout, or None."""
+    if not isinstance(path, str) or not path or path.startswith("/"):
+        return "must be a path inside the checkout, relative to its top, such as bin/tool"
+    segments = path.split("/")
+    if any(seg in ("", ".", "..") or not PATH_SEGMENT_RE.match(seg) for seg in segments):
+        return "must be a plain path inside the checkout: letters, digits and . _ + - in each part, no . or .. parts"
+    return None
+
+
+def _github_source_errors(tool, at):
+    """Problems with a source checkout's keys, ref and run."""
+    errors = []
+    for key in sorted(set(tool) & (GITHUB_RELEASE_KEYS - GITHUB_SOURCE_KEYS)):
+        errors.append(f"{at}: {key} is for release binaries, not a source checkout (source: true). "
+                      "Use ref: for the tag, branch or commit to check out.")
+    if not tool.get("bin"):
+        errors.append(f"{at}: a source checkout needs bin:, the paths of its commands in the checkout, "
+                      "such as [bin/tool].")
+    if "ref" in tool:
+        ref = tool["ref"]
+        if not isinstance(ref, str):
+            errors.append(f"{at}: ref must be quoted text, a tag, branch or full commit hash, not {ref!r}.")
+        elif not REF_RE.match(ref) or ".." in ref or ref.endswith((".", ".lock")):
+            errors.append(f"{at}: ref must be a tag, branch or full commit hash such as v1.2.3 or main, "
+                          f"not '{ref}'. Letters, digits and . _ + -, not starting with - or ., and no /.")
+    if "run" in tool:
+        run = tool["run"]
+        if not isinstance(run, list) or not run or not all(isinstance(a, str) for a in run):
+            errors.append(f"{at}: run must be a list, the command and its arguments, such as [make, build]. "
+                          "It's never passed to a shell, so it can't be one string.")
+        else:
+            first = run[0]
+            if first.startswith("./"):
+                problem = _path_problem(first[2:])
+                if problem:
+                    errors.append(f"{at}: run's command {first} {problem}.")
+            elif not COMMAND_RE.match(first):
+                errors.append(f"{at}: run's command must be a command on the user's PATH, such as make, or a "
+                              f"path in the checkout starting with ./, not '{first}'.")
+            for arg in run[1:]:
+                if "\0" in arg or "\n" in arg or "\r" in arg:
+                    errors.append(f"{at}: run's arguments can't contain NUL or line breaks.")
+                    break
+    return errors
 
 
 def _github_errors(tool, at, commands):
     """Problems with a github tool's version, asset and bin. commands
     collects every tool's commands, so two can't share one."""
     errors = []
-    if "version" in tool:
+    source = tool.get("source", False)
+    if not isinstance(source, bool):
+        errors.append(f"{at}: source must be true or false, not {source!r}.")
+        return errors
+    if source:
+        errors.extend(_github_source_errors(tool, at))
+    for key in sorted(set(tool) & {"ref", "run"} if not source else ()):
+        errors.append(f"{at}: {key} goes with source: true, a checkout of the repo. "
+                      "A release takes version:.")
+    if "version" in tool and not source:
         version = tool["version"]
         if not isinstance(version, str):
             errors.append(f"{at}: version must be quoted text, a release tag such as \"14.1.1\", "
                           f"not {version!r}. YAML reads 0.10 as the number 0.1.")
         elif not REF_RE.match(version) or ".." in version:
             errors.append(f"{at}: version must be a release tag such as 14.1.1 or v14.1.1, not '{version}'.")
-    if "asset" in tool:
+    if "asset" in tool and not source:
         asset = tool["asset"]
         if not isinstance(asset, str) or not ASSET_GLOB_RE.match(asset):
             errors.append(f"{at}: asset must be a pattern for one release asset's name, such as "
@@ -244,9 +315,17 @@ def _github_errors(tool, at, commands):
     names = tool.get("bin", None)
     if names is not None and (not isinstance(names, list) or not names
                               or not all(isinstance(n, str) for n in names)):
-        errors.append(f"{at}: bin must be a list of the commands to put on PATH, such as [rg].")
+        errors.append(f"{at}: bin must be a list of the "
+                      + ("paths of its commands in the checkout, such as [bin/tool]." if source
+                         else "commands to put on PATH, such as [rg]."))
         return errors
-    for name in _github_bin(tool):
+    if source:
+        for path in names or []:
+            problem = _path_problem(path)
+            if problem:
+                errors.append(f"{at}: bin entry '{path}' {problem}.")
+                return errors
+    for name in ([p.rsplit("/", 1)[-1] for p in names or []] if source else _github_bin(tool)):
         if not COMMAND_RE.match(name):
             errors.append(f"{at}: '{name}' can't be a command: letters, digits and . _ + -, not starting "
                           "with . or -." + ("" if "bin" in tool else " Set bin: to the commands it has."))
@@ -391,15 +470,17 @@ def _github_installed_files(results, base):
             data = json.loads(base64.b64decode(result.get("content") or ""))
         except (ValueError, TypeError):
             continue
-        if isinstance(data, dict) and isinstance(data.get("tag"), str):
+        if isinstance(data, dict) and isinstance(data.get("commit" if data.get("source") else "tag"), str):
             found[f"{parts[0]}/{parts[1]}".lower()] = data
     return found
 
 
 def workstation_github_installed(results, base):
-    """{owner/repo: release tag} for workstation_installed.github, from
-    the slurped installed files under base (~/.local/share/nixlab/github)."""
-    return {key: data["tag"] for key, data in _github_installed_files(results, base).items()}
+    """{owner/repo: release tag, or a checkout's commit} for
+    workstation_installed.github, from the slurped installed files under
+    base (~/.local/share/nixlab/github)."""
+    return {key: data["commit"] if data.get("source") else data["tag"]
+            for key, data in _github_installed_files(results, base).items()}
 
 
 def workstation_github_installed_data(results, base):
@@ -491,6 +572,35 @@ def workstation_github_links(find_results, new_dir, final_dir):
     return {"links": links, "errors": errors}
 
 
+def workstation_github_checkout(commit, item):
+    """The folder a source checkout's commit is installed in: the commit,
+    plus a hash of run: when there is one, so a changed build gets a
+    folder of its own and the installed one stays until it's replaced."""
+    run = item["github"].get("run") or []
+    return commit + (f"-{hashlib.sha256(json.dumps(run).encode()).hexdigest()[:8]}" if run else "")
+
+
+def workstation_github_source_links(stats, item, folder):
+    """The symlinks for a source checkout's bin paths: {links: [{name,
+    target}], errors}. stats is a stat loop (follow: true) over the paths
+    joined to folder; each must be an executable file."""
+    links, errors = [], []
+    folder = folder.rstrip("/")
+    for path, result in zip(item["github"]["bin"], stats or []):
+        st = (result or {}).get("stat") or {}
+        name = path.rsplit("/", 1)[-1]
+        if not st.get("exists"):
+            errors.append(f"{path} isn't in the checkout" + (" after run:" if item["github"].get("run") else "")
+                          + ". Check bin: against the repo.")
+        elif not st.get("isreg"):
+            errors.append(f"{path} isn't a file.")
+        elif not st.get("xusr"):
+            errors.append(f"{path} isn't executable. Make it so in the repo, or with run:.")
+        else:
+            links.append({"name": name, "target": f"{folder}/{path}"})
+    return {"links": links, "errors": errors}
+
+
 def workstation_github_clashes(stats, base):
     """Commands a github tool can't link because ~/.local/bin already has
     something of that name the deploy didn't make (decision 7): a file,
@@ -536,8 +646,15 @@ def _normalize(tool):
     if kind == "curl":
         entry["creates"] = tool["creates"]
     if kind == "github":
-        entry["version"] = tool.get("version")
-        entry["asset"] = tool.get("asset")
+        entry["source"] = tool.get("source") is True
+        if entry["source"]:
+            entry["ref"] = tool.get("ref")
+            entry["run"] = list(tool.get("run") or [])
+            entry["version"] = None
+            entry["asset"] = None
+        else:
+            entry["version"] = tool.get("version")
+            entry["asset"] = tool.get("asset")
         entry["bin"] = _github_bin(tool)
     return entry
 
@@ -573,8 +690,13 @@ def _release_paths(entry):
 
 def _github_item(entry, home):
     name = entry["name"].lower()
-    return {"repo": entry["name"], "dir": f"{home.rstrip('/')}/{GITHUB_DIR}/{name}",
-            "releases": _release_paths(entry), "bin": entry["bin"]}
+    item = {"repo": entry["name"], "dir": f"{home.rstrip('/')}/{GITHUB_DIR}/{name}",
+            "releases": [] if entry.get("source") else _release_paths(entry), "bin": entry["bin"],
+            "commands": _commands(entry), "source": bool(entry.get("source"))}
+    if entry.get("source"):
+        item.update(url=f"{GITHUB}/{entry['name']}", ref=entry.get("ref"), run=entry.get("run") or [],
+                    run_line=" ".join(shlex.quote(a) for a in entry.get("run") or []))
+    return item
 
 
 def _asset_type(name):
@@ -762,6 +884,23 @@ def workstation_tool_actions(tools, record, installed, upgrade, home):
             else:
                 add("keep", entry, "installed")
             continue
+        if kind == "github" and entry["source"]:
+            commit = installed.get("github", {}).get(key[1])
+            ref = entry["ref"] or "the default branch"
+            if commit is None:
+                add("install", entry, "not installed")
+            elif before is None:
+                add("reinstall", entry, f"at {commit[:12]}, with no install record")
+            elif not before.get("source") or ((before.get("ref"), before.get("run"), before.get("bin"))
+                                              != (entry["ref"], entry["run"], entry["bin"])):
+                add("reinstall", entry, "source:, ref:, run: or bin: changed")
+            elif FULL_HASH_RE.match(entry["ref"] or "") and commit != entry["ref"]:
+                add("reinstall", entry, f"at {commit[:12]}, ref: is {entry['ref'][:12]}")
+            elif upgrade and not _fixed(entry):
+                add("upgrade", entry, f"at {commit[:12]}: fetching {ref} again")
+            else:
+                add("keep", entry, f"at {commit[:12]} ({ref})")
+            continue
         if kind == "github":
             tag = installed.get("github", {}).get(key[1])
             if tag is None:
@@ -770,8 +909,8 @@ def workstation_tool_actions(tools, record, installed, upgrade, home):
                 add("install", entry, f"at {tag}, pinned to {entry['version']}")
             elif before is None:
                 add("reinstall", entry, f"at {tag}, with no install record")
-            elif (before.get("asset"), before.get("bin")) != (entry["asset"], entry["bin"]):
-                add("reinstall", entry, "asset: or bin: changed")
+            elif before.get("source") or (before.get("asset"), before.get("bin")) != (entry["asset"], entry["bin"]):
+                add("reinstall", entry, "source:, asset: or bin: changed")
             elif upgrade and not entry["version"]:
                 add("upgrade", entry, f"at {tag}: the latest release, if it's newer")
             else:
@@ -873,6 +1012,9 @@ def workstation_tool_versions(tools, installed):
             lines.append(f"curl: {entry['name']} ({entry['creates']})")
             continue
         version = installed.get(entry["kind"], {}).get(_key(entry)[1], "not installed")
+        if entry["kind"] == "github" and entry["source"]:
+            lines.append(f"github: {entry['name']} {version[:12]} (source, {entry['ref'] or 'default branch'})")
+            continue
         pin = " (pinned)" if entry["version"] else ""
         source = (f" (from {entry['repo']}" + (f"@{entry['ref']}" if entry["ref"] else "") + ")"
                   if entry.get("repo") else "")
@@ -900,6 +1042,8 @@ class FilterModule:
             "workstation_github_installed_data": workstation_github_installed_data,
             "workstation_github_release": workstation_github_release,
             "workstation_github_links": workstation_github_links,
+            "workstation_github_checkout": workstation_github_checkout,
+            "workstation_github_source_links": workstation_github_source_links,
             "workstation_github_clashes": workstation_github_clashes,
             "workstation_github_own_links": workstation_github_own_links,
             "workstation_tool_versions": workstation_tool_versions,

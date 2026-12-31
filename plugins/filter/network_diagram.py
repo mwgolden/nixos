@@ -83,6 +83,8 @@ def _tool(tool):
     kind = next((k for k in ("npm", "uv", "github") if k in tool), None)
     if kind is None:
         return "? (unknown kind)"
+    if kind == "github" and tool.get("source") is True:
+        return f"{tool['github']}{'@' + str(tool['ref']) if tool.get('ref') else ''} (github source)"
     version = tool.get("version")
     repo = tool.get("repo") if kind != "github" else None
     source = f", {repo}{'@' + str(tool['ref']) if tool.get('ref') else ''}" if repo else ""

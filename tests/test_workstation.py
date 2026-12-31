@@ -487,7 +487,8 @@ class GithubChecks(unittest.TestCase):
         self.assertInvalid([{"github": "o/.dotfiles"}], "Set bin: to the commands it has")
 
     def test_keys(self):
-        self.assertInvalid([{"github": "o/r", "ref": "main"}], "unknown setting ref")
+        self.assertInvalid([{"github": "o/r", "ref": "main"}], "ref goes with source: true")
+        self.assertInvalid([{"github": "o/r", "run": ["make"]}], "run goes with source: true")
         self.assertInvalid([{"github": "o/r", "creates": "~/x"}], "unknown setting creates")
 
     def test_two_tools_same_command(self):
@@ -620,7 +621,8 @@ class GithubActions(unittest.TestCase):
         self.assertEqual([(a["action"], a["argv"]) for a in actions], [("install", None), ("install", None)])
         self.assertEqual(actions[0]["github"], {
             "repo": "BurntSushi/ripgrep", "dir": "/home/dev/.local/share/nixlab/github/burntsushi/ripgrep",
-            "releases": ["releases/tags/14.1.1", "releases/tags/v14.1.1"], "bin": ["rg"]})
+            "releases": ["releases/tags/14.1.1", "releases/tags/v14.1.1"], "bin": ["rg"], "commands": ["rg"],
+            "source": False})
         self.assertEqual(actions[1]["github"]["bin"], ["fzf"])
 
     def test_later_deploys(self):
@@ -808,6 +810,161 @@ class GithubInstalling(unittest.TestCase):
             {"skipped": True},
         ]
         self.assertEqual(ws.workstation_github_own_links(stats, tool_dir), ["/h/.local/bin/fzf"])
+
+
+class GithubSource(unittest.TestCase):
+    """Source checkouts (docs/plans/GITHUB-TOOLS.md, "Source checkouts")."""
+
+    SCRIPTS = {"github": "owner/shell-tools", "source": True, "ref": "v2.0.0", "bin": ["shell-tool", "bin/other"]}
+    BUILT = {"github": "antirez/kilo", "source": True, "ref": "master", "run": ["make"], "bin": ["kilo"]}
+    COMMIT = "9f1c2e7d" * 5
+
+    def errors(self, tools):
+        return ws.workstation_tools_errors(tools)
+
+    def assertInvalid(self, tools, text):
+        errors = self.errors(tools)
+        self.assertTrue(any(text in e for e in errors), errors)
+
+    def test_valid(self):
+        self.assertEqual(self.errors([
+            self.SCRIPTS, self.BUILT,
+            {"github": "o/a", "source": True, "bin": ["a.sh"]},
+            {"github": "o/b", "source": True, "ref": self.COMMIT, "run": ["./build.sh", "--prefix", "."],
+             "bin": ["out/b"]},
+            {"github": "o/c", "source": False, "version": "1.0", "bin": ["c"]},
+        ]), [])
+
+    def test_bin_required(self):
+        self.assertInvalid([{"github": "o/a", "source": True}], "a source checkout needs bin:")
+        self.assertInvalid([{"github": "o/a", "source": True, "bin": []}], "a source checkout needs bin:")
+
+    def test_release_keys_not_with_source(self):
+        self.assertInvalid([dict(self.SCRIPTS, version="2.0.0")], "version is for release binaries")
+        self.assertInvalid([dict(self.SCRIPTS, asset="*.tar.gz")], "asset is for release binaries")
+
+    def test_source_must_be_a_boolean(self):
+        self.assertInvalid([dict(self.SCRIPTS, source="yes")], "source must be true or false")
+
+    def test_run_must_be_a_list(self):
+        self.assertInvalid([dict(self.BUILT, run="make build")], "run must be a list")
+        self.assertInvalid([dict(self.BUILT, run=[])], "run must be a list")
+        self.assertInvalid([dict(self.BUILT, run=["make", 5])], "run must be a list")
+
+    def test_run_command(self):
+        for first in ("../x", "/bin/sh", "-x", "make build", "$(x)", "a;b"):
+            self.assertInvalid([dict(self.BUILT, run=[first])], "run's command")
+        for first in ("./../x", "./", "./a/../b", "./a//b"):
+            self.assertInvalid([dict(self.BUILT, run=[first])], "run's command")
+        self.assertInvalid([dict(self.BUILT, run=["make", "a\nb"])], "can't contain NUL or line breaks")
+        self.assertEqual(self.errors([dict(self.BUILT, run=["bash", "-c", "make && echo ok", "a b"])]), [])
+
+    def test_bin_paths(self):
+        for path in ("../x", "/etc/passwd", "a/../b", "./a", "a//b", "a/", "a b", ".."):
+            self.assertInvalid([dict(self.SCRIPTS, bin=[path])], "bin entry")
+        self.assertInvalid([dict(self.SCRIPTS, bin=["bin/.hidden"])], "can't be a command")
+
+    def test_same_base_name_twice(self):
+        self.assertInvalid([dict(self.SCRIPTS, bin=["tool", "bin/tool"])], "puts tool on PATH")
+        self.assertInvalid([self.SCRIPTS, {"github": "o/x", "bin": ["other"]}], "puts other on PATH")
+
+    def test_ref(self):
+        for ref in ("feature/x", "--upload-pack=x", "a b", ".."):
+            self.assertInvalid([dict(self.SCRIPTS, ref=ref)], "ref must be a tag, branch or full commit hash")
+
+    def test_commands_and_record(self):
+        record = ws.workstation_tool_record([self.SCRIPTS])[0]
+        self.assertEqual(record, {"kind": "github", "name": "owner/shell-tools", "source": True, "ref": "v2.0.0",
+                                  "run": [], "version": None, "asset": None, "bin": ["shell-tool", "bin/other"]})
+        item = ws.workstation_tool_actions([self.BUILT], [], installed(), False, HOME)[0]["github"]
+        self.assertEqual((item["source"], item["url"], item["ref"], item["run"], item["commands"], item["releases"]),
+                         (True, "https://github.com/antirez/kilo", "master", ["make"], ["kilo"], []))
+        scripts = ws.workstation_tool_actions([self.SCRIPTS], [], installed(), False, HOME)[0]["github"]
+        self.assertEqual(scripts["commands"], ["shell-tool", "other"])
+        quoted = ws.workstation_tool_actions([dict(self.BUILT, run=["make", "a b"])], [], installed(), False, HOME)
+        self.assertEqual(quoted[0]["github"]["run_line"], "make 'a b'")
+
+    def actions(self, tools, record, commits, upgrade=False):
+        inst = gh_installed(**{k.replace("/", "__"): v for k, v in commits.items()})
+        return [(a["action"], a["entry"]["name"]) for a in ws.workstation_tool_actions(tools, record, inst, upgrade, HOME)]
+
+    def test_versions_table(self):
+        tools = [self.SCRIPTS, self.BUILT]
+        record = ws.workstation_tool_record(tools)
+        commits = {"owner/shell-tools": self.COMMIT, "antirez/kilo": "a" * 40}
+        self.assertEqual(self.actions(tools, [], {}), [("install", "owner/shell-tools"), ("install", "antirez/kilo")])
+        self.assertEqual(self.actions(tools, record, commits), [("keep", "owner/shell-tools"), ("keep", "antirez/kilo")])
+        # A tag doesn't move; a branch is fetched again.
+        self.assertEqual(self.actions(tools, record, commits, upgrade=True),
+                         [("keep", "owner/shell-tools"), ("upgrade", "antirez/kilo")])
+        default_branch = [dict(self.SCRIPTS, ref=None)]
+        self.assertEqual(self.actions(default_branch, ws.workstation_tool_record(default_branch), commits, True),
+                         [("upgrade", "owner/shell-tools")])
+
+    def test_changes_reinstall(self):
+        record = ws.workstation_tool_record([self.BUILT])
+        commits = {"antirez/kilo": "a" * 40}
+        for changed in (dict(self.BUILT, run=["make", "kilo"]), dict(self.BUILT, ref="v1"),
+                        dict(self.BUILT, bin=["kilo", "kilo2"])):
+            self.assertEqual(self.actions([changed], record, commits), [("reinstall", "antirez/kilo")])
+        self.assertEqual(self.actions([self.BUILT], [], commits), [("reinstall", "antirez/kilo")])
+
+    def test_full_hash_must_match(self):
+        tool = [dict(self.SCRIPTS, ref=self.COMMIT)]
+        record = ws.workstation_tool_record(tool)
+        self.assertEqual(self.actions(tool, record, {"owner/shell-tools": self.COMMIT}), [("keep", "owner/shell-tools")])
+        self.assertEqual(self.actions(tool, record, {"owner/shell-tools": "b" * 40}),
+                         [("reinstall", "owner/shell-tools")])
+        self.assertEqual(self.actions(tool, record, {"owner/shell-tools": self.COMMIT}, True),
+                         [("keep", "owner/shell-tools")])
+
+    def test_release_and_source_swap(self):
+        release = {"github": "antirez/kilo", "bin": ["kilo"]}
+        commits = {"antirez/kilo": "a" * 40}
+        self.assertEqual(self.actions([release], ws.workstation_tool_record([self.BUILT]), commits),
+                         [("reinstall", "antirez/kilo")])
+        self.assertEqual(self.actions([self.BUILT], ws.workstation_tool_record([release]), commits),
+                         [("reinstall", "antirez/kilo")])
+
+    def test_removed(self):
+        record = ws.workstation_tool_record([self.BUILT])
+        self.assertEqual(self.actions([], record, {"antirez/kilo": "a" * 40}), [("uninstall", "antirez/kilo")])
+
+    def test_installed_files(self):
+        base = "/home/dev/.local/share/nixlab/github"
+        results = [slurped(f"{base}/antirez/kilo/installed", {"source": True, "ref": "master", "commit": "c" * 40}),
+                   slurped(f"{base}/o/bad/installed", {"source": True, "tag": "v1"})]
+        self.assertEqual(ws.workstation_github_installed(results, base), {"antirez/kilo": "c" * 40})
+
+    def test_versions_line(self):
+        inst = gh_installed(antirez__kilo="c" * 40)
+        self.assertEqual(ws.workstation_tool_versions([self.BUILT], inst),
+                         ["github: antirez/kilo cccccccccccc (source, master)"])
+        self.assertEqual(ws.workstation_pin_errors([self.BUILT], inst), [])
+
+    def item(self, tool):
+        return ws.workstation_tool_actions([tool], [], installed(), False, HOME)[0]
+
+    def test_checkout_folder(self):
+        self.assertEqual(ws.workstation_github_checkout(self.COMMIT, self.item(self.SCRIPTS)), self.COMMIT)
+        built = ws.workstation_github_checkout(self.COMMIT, self.item(self.BUILT))
+        self.assertRegex(built, rf"^{self.COMMIT}-[0-9a-f]{{8}}$")
+        self.assertNotEqual(built, ws.workstation_github_checkout(self.COMMIT, self.item(dict(self.BUILT, run=["make", "x"]))))
+
+    def test_source_links(self):
+        item = self.item(dict(self.SCRIPTS, bin=["shell-tool", "bin/other", "README", "lib/x", "gone"]))
+        stats = [{"stat": {"exists": True, "isreg": True, "xusr": True}},
+                 {"stat": {"exists": True, "isreg": True, "xusr": True}},
+                 {"stat": {"exists": True, "isreg": True, "xusr": False}},
+                 {"stat": {"exists": True, "isreg": False, "isdir": True}},
+                 {"stat": {"exists": False}}]
+        out = ws.workstation_github_source_links(stats, item, "/h/c/abc/")
+        self.assertEqual(out["links"], [{"name": "shell-tool", "target": "/h/c/abc/shell-tool"},
+                                        {"name": "other", "target": "/h/c/abc/bin/other"}])
+        self.assertEqual(out["errors"], ["README isn't executable. Make it so in the repo, or with run:.",
+                                         "lib/x isn't a file.", "gone isn't in the checkout. Check bin: against the repo."])
+        built = ws.workstation_github_source_links([{"stat": {"exists": False}}], self.item(self.BUILT), "/f")
+        self.assertEqual(built["errors"], ["kilo isn't in the checkout after run:. Check bin: against the repo."])
 
 
 class AfterInstall(unittest.TestCase):

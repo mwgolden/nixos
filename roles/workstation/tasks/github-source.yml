@@ -1,0 +1,206 @@
+# A source checkout (source: true) of workstation_gh's repo, as the user.
+# Imported by github.yml. See docs/plans/GITHUB-TOOLS.md, "Source
+# checkouts".
+#
+# The ref is fetched into a fresh folder (depth 1, no submodules) and
+# renamed after its commit, plus a hash of run: when there is one
+# (workstation_github_checkout). run: runs there, once, never through a
+# shell. Each bin path must then be an executable file, linked into
+# ~/.local/bin by its base name. A failure removes the new folder and
+# leaves the previous checkout and its links as they were.
+
+- name: Fetch {{ workstation_gh.entry.name }} at {{ workstation_gh.github.ref | default('', true) or 'its default branch' }}
+  block:
+    # Facts last as long as the play: start this tool from nothing.
+    - name: Forget the previous tool's checkout
+      ansible.builtin.set_fact:
+        workstation_gh_new: false
+        workstation_gh_folder: ""
+        workstation_gh_commit_id: ""
+
+    - name: Make an empty folder to clone into
+      ansible.builtin.file:
+        path: "{{ workstation_gh_unpack }}"
+        state: absent
+
+    - name: Make the folder to clone into
+      ansible.builtin.file:
+        path: "{{ workstation_gh_unpack }}"
+        state: directory
+        mode: "0755"
+
+    # GitHub lets a tag, a branch or a full commit hash be fetched by name,
+    # so all three take this path. GIT_TERMINAL_PROMPT=0: a private repo
+    # without a token fails instead of waiting for a password.
+    - name: Start an empty repository
+      ansible.builtin.command:
+        argv: [git, -C, "{{ workstation_gh_unpack }}", init, -q]
+      environment: "{{ workstation_task_env }}"
+      changed_when: false
+
+    - name: Fetch the ref
+      ansible.builtin.command:
+        argv: [git, -C, "{{ workstation_gh_unpack }}", fetch, --depth, "1", --no-tags, -q,
+               "{{ workstation_gh.github.url }}", "{{ workstation_gh.github.ref or 'HEAD' }}"]
+      environment: "{{ workstation_task_env | combine({'GIT_TERMINAL_PROMPT': '0'}) }}"
+      changed_when: false
+
+    - name: Check out what was fetched
+      ansible.builtin.command:
+        argv: [git, -C, "{{ workstation_gh_unpack }}", checkout, -q, --detach, FETCH_HEAD]
+      environment: "{{ workstation_task_env }}"
+      changed_when: false
+
+    - name: Read the commit
+      ansible.builtin.command:
+        argv: [git, -C, "{{ workstation_gh_unpack }}", rev-parse, HEAD]
+      environment: "{{ workstation_task_env }}"
+      register: workstation_gh_commit
+      changed_when: false
+
+    - name: Note the checkout's folder
+      ansible.builtin.set_fact:
+        workstation_gh_commit_id: "{{ workstation_gh_commit.stdout | trim }}"
+        workstation_gh_folder: "{{ workstation_gh_commit.stdout | trim | workstation_github_checkout(workstation_gh) }}"
+
+    - name: Look for that checkout already installed
+      ansible.builtin.stat:
+        path: "{{ workstation_gh_dir }}/{{ workstation_gh_folder }}"
+      register: workstation_gh_target
+
+    - name: Note whether the checkout is new
+      ansible.builtin.set_fact:
+        workstation_gh_new: "{{ not workstation_gh_target.stat.exists }}"
+        workstation_gh_unmoved: >-
+          {{ workstation_gh.action == 'upgrade' and workstation_gh_target.stat.exists
+             and workstation_gh_old.folder | default('') == workstation_gh_folder }}
+
+    - name: Note that {{ workstation_gh.entry.name }} hasn't moved
+      ansible.builtin.debug:
+        msg: >-
+          {{ workstation_gh.entry.name }} {{ workstation_gh.github.ref or 'default branch' }} is still at
+          {{ workstation_gh_commit_id[:12] }}, as installed.
+      when: workstation_gh_unmoved | bool
+
+    # The same commit and run: are installed already (a changed bin:, or a
+    # ref that names the installed commit): the clone isn't needed.
+    - name: Drop the clone
+      ansible.builtin.file:
+        path: "{{ workstation_gh_unpack }}"
+        state: absent
+      when: not workstation_gh_new | bool
+
+    - name: Move the checkout into place
+      ansible.builtin.command:
+        argv:
+          - mv
+          - --no-target-directory
+          - "{{ workstation_gh_unpack }}"
+          - "{{ workstation_gh_dir }}/{{ workstation_gh_folder }}"
+      changed_when: true
+      when: workstation_gh_new | bool
+
+    # With the env file loaded, as for npm and uv tools, so the user's
+    # packages (make, go, a compiler) are on PATH.
+    - name: Build it with run ({{ workstation_gh.github.run_line | default('') }})
+      ansible.builtin.command:
+        argv: "{{ workstation_as_user + workstation_gh.github.run }}"
+        chdir: "{{ workstation_gh_dir }}/{{ workstation_gh_folder }}"
+      environment: "{{ workstation_task_env }}"
+      register: workstation_gh_run
+      changed_when: true
+      when: workstation_gh_new | bool and workstation_gh.github.run | length > 0
+
+    - name: Look at the commands in the checkout
+      ansible.builtin.stat:
+        path: "{{ workstation_gh_dir }}/{{ workstation_gh_folder }}/{{ item }}"
+        follow: true
+      loop: "{{ workstation_gh.github.bin }}"
+      register: workstation_gh_bin_stats
+      when: not workstation_gh_unmoved | bool
+
+    - name: Note the links to make
+      ansible.builtin.set_fact:
+        workstation_gh_links: >-
+          {{ workstation_gh_bin_stats.results | workstation_github_source_links(
+               workstation_gh, workstation_gh_dir ~ '/' ~ workstation_gh_folder) }}
+      when: not workstation_gh_unmoved | bool
+
+    - name: Check each command is in the checkout
+      ansible.builtin.assert:
+        that:
+          - workstation_gh_links.errors | length == 0
+        fail_msg: >-
+          {{ workstation_gh.entry.name }} at {{ workstation_gh_commit_id[:12] }}:
+          {{ workstation_gh_links.errors | join(' ') }}
+          What was installed before, if anything, is unchanged.
+        quiet: true
+      when: not workstation_gh_unmoved | bool
+
+    - name: Check ~/.local/bin
+      ansible.builtin.import_tasks: github-clashes.yml
+      when: not workstation_gh_unmoved | bool
+
+    - name: Note what to record
+      ansible.builtin.set_fact:
+        workstation_gh_record:
+          source: true
+          ref: "{{ workstation_gh.github.ref }}"
+          commit: "{{ workstation_gh_commit_id }}"
+          folder: "{{ workstation_gh_folder }}"
+          run: "{{ workstation_gh.github.run }}"
+          bin: "{{ workstation_gh.github.bin }}"
+          commands: "{{ workstation_gh.github.commands }}"
+      when: not workstation_gh_unmoved | bool
+
+    - name: Link and record the checkout
+      ansible.builtin.import_tasks: github-link.yml
+      when: not workstation_gh_unmoved | bool
+
+    - name: Drop the clone of the same commit
+      ansible.builtin.file:
+        path: "{{ workstation_gh_unpack }}"
+        state: absent
+      when: workstation_gh_unmoved | bool
+
+  rescue:
+    - name: Remove the half-done checkout
+      ansible.builtin.file:
+        path: "{{ workstation_gh_unpack }}"
+        state: absent
+
+    # Only a folder this run made: never the installed checkout.
+    - name: Remove the new checkout
+      ansible.builtin.file:
+        path: "{{ workstation_gh_dir }}/{{ workstation_gh_folder }}"
+        state: absent
+      when:
+        - workstation_gh_new | bool
+        - workstation_gh_folder | length > 0
+        - workstation_gh_folder != workstation_gh_old.folder | default('')
+
+    - name: Remove the tool's folder if nothing was ever installed there
+      ansible.builtin.file:
+        path: "{{ workstation_gh_dir }}"
+        state: absent
+      when: workstation_gh_old | length == 0
+
+    - name: Remove the owner's folder if no other tool is in it
+      ansible.builtin.command:
+        argv: [rmdir, --ignore-fail-on-non-empty, "{{ workstation_gh_dir | dirname }}"]
+      changed_when: false
+      when: workstation_gh_old | length == 0
+
+    - name: Stop on the problem
+      ansible.builtin.fail:
+        msg: >-
+          {% set problem = ansible_failed_result.msg | default('the checkout failed') %}
+          {%- if not problem.startswith(workstation_gh.entry.name) %}{{ workstation_gh.entry.name
+          }}{{ (' at ' ~ workstation_gh_commit_id[:12]) if workstation_gh_commit_id else '' }}: {% endif %}{{ problem }}
+          {%- if ansible_failed_result.cmd is defined %} ({{ ansible_failed_result.cmd[-6:] | join(' ') }}){% endif %}
+          {%- if ansible_failed_result.stderr_lines | default([]) | length > 0 %}
+          {{ ansible_failed_result.stderr_lines[-12:] | join(' / ') }}{% endif %}
+          {%- if 'fetch' in ansible_failed_result.cmd | default([]) %}
+          The ref must be a tag, a branch, or a commit's full 40-character hash, and the repo public
+          (or WORKSTATION_GITHUB_TOKEN set).{% endif %}
+          {%- if 'is unchanged' not in problem %} What was installed before, if anything, is unchanged.{% endif %}

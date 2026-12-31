@@ -250,6 +250,8 @@ class Software(unittest.TestCase):
         self.assertEqual(nd._tool({"github": "BurntSushi/ripgrep", "version": "14.1.1", "bin": ["rg"]}),
                          "BurntSushi/ripgrep@14.1.1 (github)")
         self.assertEqual(nd._tool({"pip": "x"}), "? (unknown kind)")
+        self.assertEqual(nd._tool({"github": "antirez/kilo", "source": True, "ref": "master", "bin": ["kilo"]}),
+                         "antirez/kilo@master (github source)")
 
     def test_only_hosts_with_software(self):
         text = nd.network_diagram(inventory(full), "lab", nd.network_diagram_deployed(inventory(full)))
