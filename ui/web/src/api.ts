@@ -1018,6 +1018,12 @@ export const api = {
     call<VpnSuggestion>(`/api/networks/${encodeURIComponent(name)}/vpn/suggest`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }),
     }),
+  // A VPN peer's client file (docs/plans/NETWORK-FEATURES-UI.md, section 4): a key the deploy made needs an admin and a code.
+  vpnClient: (name: string, peer: string, code: string) =>
+    call<{ peer: string; own_key: boolean; file: string; text: string; qr_svg: string | null }>(
+      `/api/networks/${encodeURIComponent(name)}/vpn/peers/${encodeURIComponent(peer)}/client`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),
+      }),
   newNetwork: (body: Record<string, unknown>) =>
     call<{ name: string; valid: boolean; errors: string[]; warnings: string[]; other_errors: string[]; text: string }>("/api/new-network", {
       method: "POST",

@@ -845,6 +845,43 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             raise HTTPException(404, f"{networks.label(name)} isn't an isolated network.")
         return out
 
+    @api.post("/api/networks/{name}/vpn/peers/{peer}/client")
+    def vpn_client(name: str, peer: str, request: StepUpRequest, raw: Request):
+        """A VPN peer's client file, as the router's last deploy here wrote it
+        (docs/plans/NETWORK-FEATURES-UI.md, section 4). A peer that brought its
+        own key has a file with a placeholder for it, nothing secret: to
+        operators. A key the deploy made is in its file: to admins, with a
+        fresh code, and logged in ui-state/secrets.log without the file."""
+        require_name(name)
+        found = networks._isolated(name)
+        if found is None:
+            raise HTTPException(404, f"{networks.label(name)} isn't an isolated network.")
+        _, _, router = found
+        vpn = ((router or {}).get("settings") or {}).get("vpn")
+        peers = vpn.get("peers") if isinstance(vpn, dict) and isinstance(vpn.get("peers"), list) else []
+        entry = next((p for p in peers if isinstance(p, dict) and p.get("name") == peer), None)
+        if entry is None or not re.fullmatch(r"[a-z0-9-]+", peer):
+            raise HTTPException(404, f"{networks.label(name)}'s VPN has no peer {peer}.")
+        own_key = bool(entry.get("public_key"))
+        session = raw.scope["state"]["session"]
+        if not own_key:
+            if not has_role(session["role"], "admin"):
+                raise HTTPException(403, f"{peer}'s client file holds its private key: showing it needs the admin role.")
+            refused = step_up(raw, request.code)
+            if refused:
+                return refused
+        folder = pathlib.Path(root) / "secrets" / name / "vpn"
+        path = folder / f"{peer}.conf"
+        if not path.is_file():
+            raise HTTPException(404, f"There's no {peer}.conf in secrets/{name}/vpn/ here: the router's deploy writes it, on the "
+                                     "machine that runs the deploy. Deploy the router from here, or copy it from where it ran.")
+        text = path.read_text()
+        if not own_key:
+            host_secrets._log(who(raw)[0], f"{name}.{(router or {}).get('name', '')}", "show VPN client file", [f"vpn/{peer}.conf"])
+        # For the WireGuard apps: made now, kept nowhere (None without qrencode).
+        return JSONResponse({"peer": peer, "own_key": own_key, "file": f"secrets/{name}/vpn/{peer}.conf", "text": text,
+                             "qr_svg": totp.qr(text, "SVG")}, headers={"Cache-Control": "no-store"})
+
     def new_network_text(r):
         """The file for a new network, made with the editor (no YAML is built by hand)."""
         net = {"name": r.name, "type": r.type, "bridge": r.bridge, "cidr": r.cidr, "gateway": r.gateway,

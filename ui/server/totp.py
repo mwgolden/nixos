@@ -68,10 +68,11 @@ def uri(secret, account, issuer="nixlab"):
 def qr(text, kind="ANSIUTF8"):
     """text as a QR code from the qrencode tool (ANSIUTF8 for a terminal,
     SVG for a page), or None when it isn't installed. Then the secret is
-    typed into the app instead."""
+    typed into the app instead. The text goes to qrencode on its standard
+    input, never its command line, which other users can list."""
     tool = shutil.which("qrencode")
     if not tool:
         return None
-    result = subprocess.run([tool, "-t", kind, "-o", "-", text], capture_output=True, text=True, timeout=10,
+    result = subprocess.run([tool, "-t", kind, "-o", "-"], input=text, capture_output=True, text=True, timeout=10,
                             check=False)
     return result.stdout if result.returncode == 0 else None

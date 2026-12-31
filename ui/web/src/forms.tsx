@@ -897,7 +897,39 @@ export function pgSuggestions(schemas: Schemas, settings: Json, props: Record<st
   return { "postgres-packages": entry.packages, "postgres-sql": [...sql].sort() };
 }
 
-export function HostFields({ index, host, schemas, netType, netTemplate, onChange, problems = [], hosts = [], upstream }: {
+/** A block of the file other than a host's settings, such as the network's
+ * dmz: or the router's settings.vpn (docs/plans/NETWORK-FEATURES-UI.md): its
+ * schema's settings at path, as HostFields draws a host's. keys: only these. */
+export function BlockFields({ props, values, path, onChange, problems = [], keys }: {
+  props: Record<string, SchemaProp>;
+  values: Json;
+  path: Path;
+  onChange: (changes: Change[]) => void;
+  problems?: string[];
+  keys?: string[];
+}) {
+  const [advanced, setAdvanced] = useState(false);
+  const settings = values ?? {};
+  const ctx: Ctx = { settings, hosts: [], problems, onChange, suggestions: {} };
+  const entries = Object.entries(props).filter(([k, p]) => supported(p) && (!keys || keys.includes(k)));
+  const shown = entries.filter(([k, p]) => isSet(settings[k]) || advanced || !p["x-advanced"]);
+  const hidden = entries.length - shown.length;
+  return (
+    <>
+      <div className="field-grid">
+        {shown.map(([key, prop]) => <Setting key={key} name={key} prop={prop} value={settings[key]} path={[...path, key]} ctx={ctx} />)}
+      </div>
+      {(hidden > 0 || advanced) && (
+        <button type="button" className="link-button" onClick={() => setAdvanced(!advanced)} aria-expanded={advanced}>
+          {advanced ? "Hide advanced settings" : `Show advanced settings (${hidden})`}
+        </button>
+      )}
+    </>
+  );
+}
+
+export function HostFields({ index, host, schemas, netType, netTemplate, onChange, problems = [], hosts = [], upstream, skip = [] }: {
+  skip?: string[]; // settings shown elsewhere: the router's vpn, in the VPN's panel
   index: number;
   host: Json;
   schemas: Schemas;
@@ -928,14 +960,14 @@ export function HostFields({ index, host, schemas, netType, netTemplate, onChang
   }, [wantsUpstream, upstream]);
   const ctx: Ctx = { settings, hosts, problems, onChange, host, hostPath: path, upstream, upstreamHosts,
                      suggestions: type === "postgres" ? pgSuggestions(schemas, settings, props, host?.template ?? netTemplate) : {} };
-  const entries = Object.entries(props).filter(([, p]) => supported(p));
+  const entries = Object.entries(props).filter(([k, p]) => supported(p) && !skip.includes(k));
   const shown = entries.filter(([k, p]) => isSet(settings[k]) || (applies(p, settings, props) && (advanced || !p["x-advanced"])));
   // The host's own advanced field: template (docs/plans/completed/NIXOS-TEMPLATES.md, 3.3).
   const templateHidden = !isSet(host?.template) && !advanced;
   const hiddenAdvanced = entries.filter(([k, p]) => p["x-advanced"] && !isSet(settings[k]) && applies(p, settings, props)).length
     + (!isSet(host?.template) ? 1 : 0);
   const fallback = netTemplate ? `${netTemplate}, the network's` : schemas.default_template;
-  const complex = Object.entries(props).filter(([k, p]) => !supported(p) && isSet(settings[k]));
+  const complex = Object.entries(props).filter(([k, p]) => !supported(p) && isSet(settings[k]) && !skip.includes(k));
   const extra = Object.keys(settings).filter((k) => !props[k]);
   const hostProblem = (key: string) => {
     const m = problems.find((p) => new RegExp(`\\b${key}\\b`).test(p) && !p.includes("settings."));

@@ -78,6 +78,16 @@ class TestUri(unittest.TestCase):
         self.assertEqual(query, {"secret": "ABCDEF", "issuer": "nixlab", "algorithm": "SHA1",
                                  "digits": "6", "period": "30"})
 
+    def test_qr_text_goes_on_stdin(self):
+        # A VPN client file holds a private key: never on qrencode's command line.
+        done = unittest.mock.Mock(returncode=0, stdout="<svg/>")
+        with unittest.mock.patch("shutil.which", return_value="/usr/bin/qrencode"), \
+                unittest.mock.patch("subprocess.run", return_value=done) as run:
+            self.assertEqual(totp.qr("PrivateKey = secret", "SVG"), "<svg/>")
+        args, kwargs = run.call_args
+        self.assertEqual(args[0], ["/usr/bin/qrencode", "-t", "SVG", "-o", "-"])
+        self.assertEqual(kwargs["input"], "PrivateKey = secret")
+
     def test_qr_without_qrencode(self):
         with unittest.mock.patch("shutil.which", return_value=None):
             self.assertIsNone(totp.qr("otpauth://x"))

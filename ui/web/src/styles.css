@@ -221,6 +221,11 @@ td.wrap { white-space: normal; }
 .g-group.group-transit, .g-group-text.group-transit { --zone: var(--zone-transit); }
 .g-group > rect { fill: color-mix(in srgb, var(--zone) 6%, transparent); stroke: var(--zone); stroke-width: 1.5; }
 .g-group-text .g-group-title { font-weight: 600; font-size: 13px; fill: var(--zone); }
+/* The DMZ group opens its panel (parts.ts): from its box or its title. */
+.g-group.live > rect, .g-group-text.live { cursor: pointer; }
+.g-group.selected > rect { stroke: var(--accent); stroke-width: 3; }
+.g-group-text.live:focus-visible { outline: none; }
+.g-group-text.live:focus-visible .g-group-title { text-decoration: underline; }
 .g-group-text .g-line, .g-node .g-line { fill: var(--muted); }
 
 .g-node .g-body { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
@@ -890,6 +895,15 @@ dialog.drop-dialog label small { display: block; margin-top: 2px; }
 dialog.drop-dialog .drop-sources { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
 dialog.drop-dialog .drop-sources > label { margin-top: 0; }
 dialog.drop-dialog .drop-sources small { display: block; }
+/* The VPN panel's peers (diagram/VpnPanel.tsx), and a peer's client file. */
+.part-panel td.actions-cell { display: flex; gap: 6px; justify-content: flex-end; }
+dialog.client-file { max-width: 520px; }
+dialog.client-file pre.client-text { max-height: 260px; overflow: auto; font-size: 12px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
+dialog.client-file img.client-qr { display: block; width: 220px; height: 220px; margin: 8px auto; background: #fff; padding: 8px; border-radius: 6px; }
+.part-panel table.peers { width: 100%; border-collapse: collapse; margin: 6px 0 10px; }
+.part-panel table.peers th, .part-panel table.peers td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+.part-panel .peer-form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.part-panel .peer-form label small { display: block; margin-top: 2px; }
 dialog.drop-dialog .drop-peer { margin: 14px 0 0; padding: 4px 12px 10px; border: 1px solid var(--border); border-radius: 6px; }
 dialog.drop-dialog .drop-peer legend { padding: 0 4px; color: var(--muted); font-size: 0.9em; }
 dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6px 8px; font: inherit; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }

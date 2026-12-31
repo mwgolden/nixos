@@ -57,14 +57,14 @@ Settled while building:
 - [x] Phase 2: the Network palette items and their dialogs
   - [x] N2.1: the Network section and the DMZ item, its targets, changes and dialog
   - [x] N2.2: the VPN item, its targets, changes and dialog
-- [ ] Phase 3: the DMZ and VPN panels
-  - [ ] N3.1: selecting the DMZ group and the VPN node (`<network>/dmz`, `<network>/vpn`), by pointer and keyboard
-  - [ ] N3.2: the DMZ panel
-  - [ ] N3.3: the VPN panel, with its peers
-  - [ ] N3.4: the router panel's DMZ and VPN lines
-- [ ] Phase 4: client files for VPN peers
-  - [ ] N4.1: the client file endpoint, guarded for generated keys
-  - [ ] N4.2: Client file… in the VPN panel: text, download and QR code
+- [x] Phase 3: the DMZ and VPN panels
+  - [x] N3.1: selecting the DMZ group and the VPN node (`<network>/dmz`, `<network>/vpn`), by pointer and keyboard
+  - [x] N3.2: the DMZ panel
+  - [x] N3.3: the VPN panel, with its peers
+  - [x] N3.4: the router panel's DMZ and VPN lines
+- [x] Phase 4: client files for VPN peers
+  - [x] N4.1: the client file endpoint, guarded for generated keys
+  - [x] N4.2: Client file… in the VPN panel: text, download and QR code
 - [ ] Phase 5: the editor's Form tab and the new-network form
   - [ ] N5.1: the `dmz` and `vpn` sections in the editor's Form tab
   - [ ] N5.2: "With a DMZ" in the new-network form
