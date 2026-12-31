@@ -375,7 +375,7 @@ The target layout, reached in stages (see [PLAN.md](plans/completed/PLAN.md)):
 ├── roles/
 │   ├── proxmox_vm/              # clone, data disks (one slot each), NICs, start
 │   ├── proxmox_vm_remove/       # guarded VM deletion
-│   ├── nixos_base/              # common.nix, network.nix, data-disk.nix (formats and mounts data disks), placement, switch
+│   ├── nixos_base/              # common.nix, network.nix, data-disk.nix (formats and mounts data disks), swap.nix, placement, switch
 │   ├── dotenv/                  # reads secrets files
 │   ├── host_secrets/            # a host's secrets: its file, or the network's OpenBao;
 │   │                            # made from roles/<type>/secrets.yaml when missing

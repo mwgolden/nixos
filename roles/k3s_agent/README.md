@@ -35,6 +35,10 @@ Keys of k3s's agent `config.yaml` go in `app-settings/<network>/<host>.yaml`, as
 
 Its data disk is mounted at `/var/lib/rancher`, where it keeps its data. It can grow (raise `size_gb` and redeploy) but can't be removed: it goes only with the host. To mount it elsewhere, give it a `mount`; it is then bound onto `/var/lib/rancher` too, so the service doesn't change. A host can have more disks under `data_disks:`, each mounted where it says. See [Data disks](../../networks/README.md#data-disks).
 
+## No swap
+
+A k3s node can't have `swap:`: kubelet won't start with swap on (its `failSwapOn` is true), so validation refuses it ([Swap](../../networks/README.md#swap)). Give the node more `memory_mb` instead.
+
 ## Files
 
 | File | What it is |

@@ -12,7 +12,7 @@ Two kinds of role live here:
 | `host_deploy` | Deploys one host: runs the steps below, calling into its host type role |
 | `proxmox_vm` | Clones the template, or updates an existing VM, and adds its data disk and network cards, and sets its CPU type, cores and memory (restarting it only with `-e proxmox_vm_restart=true`). A new clone's net0 goes on its own bridge and its cloud-init address is set before its first start |
 | `proxmox_vm_remove` | Deletes a VM and its disks |
-| `nixos_base` | Finds the VM, checks it's the right one, installs `common.nix`, `network.nix` and `data-disk.nix`, formats and mounts the data disks, and switches to the new configuration |
+| `nixos_base` | Finds the VM, checks it's the right one, installs `common.nix`, `network.nix`, `data-disk.nix` and `swap.nix`, formats and mounts the data disks, and switches to the new configuration, turning swap off before and making it after when it changes |
 | `isolated_bridge` | Creates and removes the Proxmox bridges of isolated networks |
 | `network_verify` | Checks the whole network after a deploy. See its [README](network_verify/README.md) |
 | `host_secrets` | Reads a host's secrets: `secrets/<network>/<host>.env`, or the network's OpenBao host when it has one, importing the file there first. See [secrets/README.md](../secrets/README.md#networks-with-an-openbao-host) |
@@ -188,6 +188,10 @@ A host may read another host's secrets on its own network, when its network file
 ### Data disk
 
 A type that keeps data on its own disk gets one when its host has `data_disk:`. Give the type its path in `DATA_DISK_MOUNTS` in `plugins/filter/network_config.py`, such as `/var/lib/<type>`, and add it to `DATA_DISK_TYPES` if it can't run without the disk. `nixos_base` formats the disk and mounts it there with `nofail`, in `/etc/nixos/data-disk.nix`; the role doesn't mount it. The role's service requires the mount unit (`var-lib-<type>.mount`, or `RequiresMountsFor`), so it fails rather than writing to the root disk. `vm.data_disk` is that disk (`slot`, `serial`, `size_gb`, `storage`, `mount`); the VM sees it as `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<type>-data` ([docs/plans/completed/DATA-DISK.md](../docs/plans/completed/DATA-DISK.md)).
+
+### Swap
+
+A host's `swap:` needs nothing from its role. `nixos_base` writes `/etc/nixos/swap.nix` from `vm.swap` (`modules/swap.nix.j2`), and `swap-before.yml` and `swap-after.yml` around the switch turn swap off, make, resize and check it ([docs/plans/SWAP.md](../docs/plans/SWAP.md)). A type whose service can't run with swap on, as kubelet can't, goes in `SWAP_REFUSED_TYPES` in `plugins/filter/network_config.py`, with the reason validation gives.
 
 ### What the tasks can use
 

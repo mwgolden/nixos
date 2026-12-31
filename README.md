@@ -424,6 +424,7 @@ The deploy:
 3. Finds the VM. A new clone boots on its own address: the template reads it from the VM's cloud-init drive ([proxmox/template/first-address.py](proxmox/template/first-address.py)). An existing VM is found at the address its last deploy recorded in its Proxmox notes.
 4. Checks that the VM's MAC address matches Proxmox's before changing anything. If another machine already has the address, this stops the deploy.
 5. Installs its NixOS configuration, with the same static address, and runs `nixos-rebuild switch`. A VM whose entry moved to another address or network moves there now.
+   Swap that goes or changes size ([networks/README.md](networks/README.md#swap)) is turned off just before the switch, when it fits in memory, and made, resized or deleted after it.
    The switch also sets the VM's running host name to its own: NixOS writes the new name to `/etc/hostname` but leaves the running one, the template's `nixos`, until a reboot.
 6. Records the new address in its Proxmox notes, as `nixlab-address: <ip> on <bridge>`, then checks that its service answers. On an isolated network it also records the VM's DNS name, as `nixlab-dns: postgres.lab.home.arpa`. That name only works from VMs on that network. Other lines in the notes are kept.
 

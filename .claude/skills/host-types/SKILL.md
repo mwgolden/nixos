@@ -24,6 +24,7 @@ Ask or work out:
 | `ip` | in the zone's subnet, outside DHCP, not the gateway, not in the home file's `reserved`, unique across all networks. |
 | `zone` | `lan` (default) or `dmz`, only on an isolated network with a `dmz:` block. Published hosts belong in the DMZ; validation warns otherwise. |
 | `data_disk` / `data_disks` | required for the types in `DATA_DISK_TYPES`, optional for any other (`size_gb`, `storage`, optional `mount` and `remove`; up to 8 in `data_disks`, appended only). It can grow, never shrink. A service's disk can't be removed; others are marked `remove: true` and removed with `playbooks/remove-data-disk.yaml` (networks/README.md, Data disks). |
+| `swap` | optional: `{size_mb, kind (file or zram), swappiness}`, refused on `SWAP_REFUSED_TYPES` (k3s nodes, the transit gateway). Off unless set (networks/README.md, Swap). |
 | `settings:` | only what the type's schema lists, `networks/schema/<type>.json`: ports, HTTPS, URLs, what the project works things out from. |
 | application settings | everything else in the application's own config, in `app-settings/<network>/<host>.yaml` beside the file, for the types with `roles/<type>/app-settings.yml` (see `networks/README.md#application-settings`). Never secrets there. |
 | `proxy:` / `expose:` / `reach:` | web routes through the network's proxy; router port forwards (isolated networks); DMZ → LAN or `<upstream>.<host>` access. |

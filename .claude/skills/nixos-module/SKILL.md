@@ -17,6 +17,7 @@ The VMs don't use a flake. `flake.nix` only builds the installer ISO (`installer
 | `common.nix` | `modules/common.nix` | **rendered as a Jinja template** (it fills in the deployment SSH key) |
 | `network.nix` | `modules/network.nix.j2` | template: host name, static address, gateway, DNS |
 | `ssh-trust.nix`, `openbao-client.nix`, `pki-trust.nix` | `roles/nixos_base/templates/` | template; `{ }` when the network doesn't use them |
+| `data-disk.nix`, `swap.nix` | `modules/data-disk.nix.j2`, `modules/swap.nix.j2` | template, from `vm.data_disks` and `vm.swap`; `{ }` without |
 | `configuration.nix` | `roles/<type>/files/configuration.nix` | **copied as is**, with no templating |
 | `<type>.nix` | `roles/<type>/templates/<type>.nix.j2` | template, for anything that depends on settings |
 
@@ -50,6 +51,7 @@ A file that needs `config` or `lib` becomes a function (`{ config, lib, ... }:`)
 - **Open ports with `networking.firewall.allowedTCPPorts`.** The firewall is on and SSH is already open. Every port you open must also be in the role's `tasks/ports.yml`, or `verify-network` reports it.
 - **Bind anything internal to `127.0.0.1`**, such as health and metrics endpoints the deploy itself checks. Loopback-only ports don't count in `ports.yml`.
 - **Data disks:** don't mount them in the role. `nixos_base` writes `/etc/nixos/data-disk.nix` (from `modules/data-disk.nix.j2`, imported by `common.nix`), which mounts the type's disk at its path in `DATA_DISK_MOUNTS` with `nofail`. Give the service `requires` and `after` on that mount unit, or `RequiresMountsFor`. Without the mount, the service should fail rather than write to the root disk.
+- **Swap:** don't set `swapDevices`, `zramSwap` or `vm.swappiness` in a role. `nixos_base` writes `/etc/nixos/swap.nix` from the host's `swap:` (`modules/swap.nix.j2`, imported by `common.nix`; `{ }` without), and its deploy resizes and checks it (docs/plans/SWAP.md). A type that can't run with swap goes in `SWAP_REFUSED_TYPES`. A file that `common.nix` imports must be written everywhere `data-disk.nix` is: `nixos_base`, `ui-host-configure.yml`, `install-nix.yaml`, `check-eval.yaml` and `check-template.yaml`.
 - **Check generated config files at build time** when the program can do it. `roles/nats/templates/nats.nix.j2` runs `nats-server -t` in a `pkgs.runCommand` with stand-in secrets. A bad setting then fails `nixos-rebuild build` instead of a running service.
 - **Never change `system.stateVersion`** in `common.nix`. It decides data formats such as the PostgreSQL major version.
 - To override what a NixOS module sets, use `lib.mkForce` with a comment saying why (see `nats.nix.j2` and `roles/openbao/files/configuration.nix`).
