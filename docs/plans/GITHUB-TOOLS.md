@@ -16,7 +16,9 @@ The web UI's host panel gets a form for a workstation's `tools`, covering the ex
 
 ## Progress
 
-Not started. Waiting on the decisions in section 3.
+Decisions 1–16 approved (2026-12-31).
+
+- [x] Phase 1: source installs. `repo:` and `ref:` on npm and uv tools: the checks, `uv tool install --from '<name> @ git+https://github.com/<repo>[@<ref>]' <name>` and `npm install --global github:<repo>[#<ref>]`, a reinstall when `repo` or `ref` changes (or the package was installed by hand), upgrades only for refs that move, and `workstation_source_errors` after installing. Unit tests in `tests/test_workstation.py` (`SourceInstalls`). Checked by hand with uv 0.11 and npm (node:22): uv refuses a package whose name differs from `uv:` (`Package name ... does not match`), so the after-install check matters for npm. `uv tool upgrade` and `uv tool install --reinstall` both fetch a branch's current commit, and npm fetches it on every install. uv asks GitHub's API for a branch's commit (`/repos/<owner>/<repo>/commits/<ref>`), which counts against the 60-an-hour limit. Not checked live on a VM yet: phase 5 does that.
 
 Revised 2026-12-31 against `main`: Gitea servers now go through the service contracts (`offers.yml`, `service_endpoint`, `SERVICE_USES`) instead of a filter taken from the gitea role. Home's Gitea address is corrected, and the upstream network's Gitea is in scope now that [UPSTREAM-REACH.md](completed/UPSTREAM-REACH.md) is done (decisions 15 and 16).
 

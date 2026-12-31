@@ -9,7 +9,9 @@ Used from roles/workstation:
 
 Tools are installed in the user's home, as the user, after the NixOS
 switch: npm packages under ~/.npm-global, uv tools under ~/.local, and
-install scripts fetched with curl wherever they put themselves.
+install scripts fetched with curl wherever they put themselves. An npm or
+uv tool with repo: is installed from a GitHub repository's source instead
+of the registry, at ref: (docs/plans/GITHUB-TOOLS.md, "Source installs").
 """
 
 import hashlib
@@ -19,8 +21,8 @@ import shlex
 
 KINDS = ("npm", "uv", "curl")
 TOOL_KEYS = {
-    "npm": {"npm", "version"},
-    "uv": {"uv", "version", "with", "python"},
+    "npm": {"npm", "version", "repo", "ref"},
+    "uv": {"uv", "version", "with", "python", "repo", "ref"},
     "curl": {"curl", "creates"},
 }
 
@@ -39,6 +41,17 @@ UV_VERSION_RE = re.compile(r"^\d+(?:\.\d+)*(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.
 PYTHON_RE = re.compile(r"^3\.\d+(?:\.\d+)?$")
 URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(?::\d+)?(?:/[A-Za-z0-9._~%!$&()*+,;=:@/?-]*)?$")
 CREATES_RE = re.compile(r"^~/[A-Za-z0-9._+-]+(?:/[A-Za-z0-9._+-]+)*$")
+# A GitHub repository, owner/repo: GitHub's own rules for the owner, and
+# the name's characters.
+REPO_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
+# A tag, branch or commit: no /, spaces, or leading - (so it can't read as
+# an option to git). Commands are argv lists, never a shell.
+REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+# Refs that don't move: a full commit hash, or one that looks like a
+# release (v1.2.3, 0.3.0, 2.0.0-rc1). Anything else is taken as a branch,
+# which -e workstation_upgrade=true fetches again.
+FIXED_REF_RE = re.compile(r"^(?:[0-9a-f]{40}|v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?)$")
+GITHUB = "https://github.com"
 
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # Names the deploy sets itself, or that would break logins or Nix.
@@ -118,6 +131,9 @@ def workstation_tools_errors(tools, where="settings.tools"):
                               "such as ~/.local/bin/tool. The deploy runs the script only when it's missing.")
             key = ("curl", name)
 
+        if kind in ("npm", "uv"):
+            errors.extend(_source_errors(tool, at))
+
         if "version" in tool:
             version = _version_text(tool["version"])
             pattern = NPM_VERSION_RE if kind == "npm" else UV_VERSION_RE
@@ -147,6 +163,34 @@ def workstation_tools_errors(tools, where="settings.tools"):
             errors.append(f"{at}: listed twice, also as {seen[key]}.")
         else:
             seen[key] = at
+    return errors
+
+
+def _source_errors(tool, at):
+    """Problems with repo: and ref: on an npm or uv tool."""
+    errors = []
+    if "repo" not in tool:
+        if "ref" in tool:
+            errors.append(f"{at}: ref goes with repo:, the GitHub repository to install from. "
+                          "Without repo:, set version: instead.")
+        return errors
+    repo = tool["repo"]
+    if not isinstance(repo, str) or not REPO_RE.match(repo) or repo.split("/")[1] in (".", ".."):
+        errors.append(f"{at}: repo must be a GitHub repository as owner/repo, such as astral-sh/ruff, "
+                      f"not {repo!r}.")
+    elif repo.endswith(".git"):
+        errors.append(f"{at}: repo is owner/repo, without .git: {repo[:-4]}.")
+    if "version" in tool:
+        errors.append(f"{at}: version doesn't go with repo:. The version is what ref: points at: "
+                      "set ref: to a tag, such as v1.2.3.")
+    if "ref" in tool:
+        ref = tool["ref"]
+        if not isinstance(ref, str):
+            errors.append(f"{at}: ref must be quoted text, a tag, branch or commit, not {ref!r}.")
+        elif not REF_RE.match(ref) or ".." in ref or ref.endswith((".", ".lock")):
+            errors.append(f"{at}: ref must be a tag, branch or commit such as v1.2.3, main or 9f1c2e7, "
+                          f"not '{ref}'. Letters, digits and . _ + -, not starting with - or ., "
+                          "and no / (branches like feature/x can't be used).")
     return errors
 
 
@@ -274,6 +318,8 @@ def _normalize(tool):
     entry = {"kind": kind, "name": tool[kind]}
     if kind in ("npm", "uv"):
         entry["version"] = tool.get("version")
+        entry["repo"] = tool.get("repo")
+        entry["ref"] = tool.get("ref")
     if kind == "uv":
         entry["with"] = list(tool.get("with") or [])
         entry["python"] = tool.get("python")
@@ -296,17 +342,38 @@ def _script(home, url):
     return f"{home.rstrip('/')}/{SCRIPT_DIR}/{hashlib.sha256(url.encode()).hexdigest()[:16]}.sh"
 
 
+def _source(entry):
+    """Where an npm or uv tool with repo: is installed from, as its
+    package manager writes it; None without repo:."""
+    repo, ref = entry.get("repo"), entry.get("ref")
+    if not repo:
+        return None
+    if entry["kind"] == "npm":
+        return f"github:{repo}" + (f"#{ref}" if ref else "")
+    return f"git+{GITHUB}/{repo}" + (f"@{ref}" if ref else "")
+
+
+def _fixed(entry):
+    """Whether a tool installed from a repo stays where it is: its ref is
+    a full commit hash or looks like a release tag."""
+    return bool(entry.get("ref") and FIXED_REF_RE.match(entry["ref"]))
+
+
 def _argv(action, entry, home):
     kind, name = entry["kind"], entry["name"]
+    source = _source(entry) if kind in ("npm", "uv") else None
     if kind == "npm":
         if action == "uninstall":
             return ["npm", "uninstall", "--global", name]
-        target = name + (f"@{entry['version']}" if entry["version"] else
-                         "@latest" if action == "upgrade" else "")
+        # npm fetches a repo's ref again each time, so an upgrade is an install.
+        target = source or name + (f"@{entry['version']}" if entry["version"] else
+                                   "@latest" if action == "upgrade" else "")
         return ["npm", "install", "--global", "--no-fund", "--no-audit", target]
     if kind == "uv":
         if action == "uninstall":
             return ["uv", "tool", "uninstall", pypi_normalize(name)]
+        # uv keeps where a tool came from, so this fetches a repo's branch
+        # again, and moves a PyPI tool to its latest release.
         if action == "upgrade":
             return ["uv", "tool", "upgrade", pypi_normalize(name)]
         argv = ["uv", "tool", "install"]
@@ -316,7 +383,12 @@ def _argv(action, entry, home):
             argv += ["--python", entry["python"]]
         for w in entry["with"]:
             argv += ["--with", w]
-        argv.append(name + (f"=={entry['version']}" if entry["version"] else ""))
+        if source:
+            # The requirement keeps any extras; uv refuses the install when
+            # the repo's package has another name.
+            argv += ["--from", f"{name} @ {source}", name.split("[", 1)[0]]
+        else:
+            argv.append(name + (f"=={entry['version']}" if entry["version"] else ""))
         return argv
     return ["bash", _script(home, name)]
 
@@ -366,8 +438,14 @@ def workstation_tool_actions(tools, record, installed, upgrade, home):
 
         version = installed.get(kind, {}).get(key[1])
         pinned = entry["version"]
+        source = _source(entry)
         if version is None:
             add("install", entry, "not installed")
+        elif source and before is None:
+            # Installed, but not by the deploy: it may be from the registry.
+            add("reinstall", entry, f"at {version}, installing from {source}")
+        elif before is not None and (before.get("repo"), before.get("ref")) != (entry["repo"], entry["ref"]):
+            add("reinstall", entry, f"repo: or ref: changed, installing from {source or 'the registry'}")
         elif pinned and version != pinned:
             add("reinstall" if kind == "uv" else "install", entry,
                 f"at {version}, pinned to {pinned}")
@@ -376,8 +454,10 @@ def workstation_tool_actions(tools, record, installed, upgrade, home):
                 or (before is not None and (before.get("with") or [], before.get("python"))
                     != (entry["with"], entry["python"]))):
             add("reinstall", entry, "with: or python: changed")
+        elif upgrade and source and _fixed(entry):
+            add("keep", entry, f"at {version}, from {source}, which doesn't move")
         elif upgrade and not pinned:
-            add("upgrade", entry, f"upgrade from {version}")
+            add("upgrade", entry, f"upgrade from {version}" + (f", from {source}" if source else ""))
         else:
             add("keep", entry, f"at {version}")
 
@@ -416,6 +496,28 @@ def workstation_pin_errors(tools, installed):
     return errors
 
 
+def workstation_source_errors(tools, before, after):
+    """npm and uv tools with repo: that aren't installed under their name
+    after the deploy, as messages. The name must be the repo's package
+    name, which is what npm ls and uv tool list report; otherwise every
+    deploy would install it again. before and after are
+    workstation_installed from before and after installing."""
+    errors = []
+    listed = {_key(e) for e in map(_normalize, tools)}
+    for entry in map(_normalize, tools):
+        kind = entry["kind"]
+        if kind == "curl" or not entry["repo"] or _key(entry)[1] in after.get(kind, {}):
+            continue
+        new = sorted(n for n in after.get(kind, {}) if n not in before.get(kind, {}) and (kind, n) not in listed)
+        if new:
+            errors.append(f"{kind}: {entry['name']} from {entry['repo']} installed as {', '.join(new)}. "
+                          f"Set {kind}: to that, the repo's package name.")
+        else:
+            errors.append(f"{kind}: {entry['name']} from {entry['repo']} isn't installed under that name. "
+                          f"Set {kind}: to the repo's package name.")
+    return errors
+
+
 def workstation_tool_versions(tools, installed):
     """One line per npm and uv tool: its name and installed version."""
     lines = []
@@ -425,7 +527,8 @@ def workstation_tool_versions(tools, installed):
             continue
         version = installed.get(entry["kind"], {}).get(_key(entry)[1], "not installed")
         pin = " (pinned)" if entry["version"] else ""
-        lines.append(f"{entry['kind']}: {entry['name']} {version}{pin}")
+        source = f" (from {entry['repo']}" + (f"@{entry['ref']}" if entry["ref"] else "") + ")" if entry["repo"] else ""
+        lines.append(f"{entry['kind']}: {entry['name']} {version}{pin}{source}")
     return lines
 
 
@@ -442,5 +545,6 @@ class FilterModule:
             "workstation_tool_actions": workstation_tool_actions,
             "workstation_tool_record": workstation_tool_record,
             "workstation_pin_errors": workstation_pin_errors,
+            "workstation_source_errors": workstation_source_errors,
             "workstation_tool_versions": workstation_tool_versions,
         }

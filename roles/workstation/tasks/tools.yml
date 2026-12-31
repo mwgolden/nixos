@@ -128,9 +128,26 @@
     group: users
     mode: "0600"
 
+- name: Note what was installed before
+  ansible.builtin.set_fact:
+    workstation_installed_before: "{{ workstation_installed }}"
+
 - name: Find what is installed now
   ansible.builtin.include_tasks: tools-installed.yml
   when: workstation_tool_plan | selectattr('argv') | list | length > 0
+
+# npm installs a repo's package under the name in its package.json,
+# whatever the tool's npm: says (uv refuses instead). Unchecked, every
+# deploy would install it again.
+- name: Check the tools from repos are installed under their names
+  ansible.builtin.assert:
+    that:
+      - workstation_source_problems | length == 0
+    fail_msg: "{{ workstation_source_problems }}"
+    quiet: true
+  vars:
+    workstation_source_problems: >-
+      {{ workstation_tools | workstation_source_errors(workstation_installed_before, workstation_installed) }}
 
 - name: Check the pinned tools
   ansible.builtin.assert:

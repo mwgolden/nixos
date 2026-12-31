@@ -89,6 +89,38 @@ class ToolChecks(unittest.TestCase):
         self.assertInvalid([{"uv": "llm", "python": 3.12}], "python must be")
         self.assertInvalid([{"uv": "llm", "python": "2.7"}], "python must be")
 
+    def test_source_installs(self):
+        self.assertValid([
+            {"uv": "mytool", "repo": "owner/mytool", "ref": "v0.3.0"},
+            {"uv": "httpie[socks]", "repo": "httpie/cli"},
+            {"npm": "@scope/thing", "repo": "owner/thing", "ref": "9f1c2e7"},
+            {"npm": "n", "repo": "tj/n", "ref": "master"},
+            {"uv": "x", "repo": "a-b/x.y_z", "ref": "2.0.0+build.1"},
+        ])
+
+    def test_repo_with_version(self):
+        self.assertInvalid([{"uv": "mytool", "repo": "owner/mytool", "version": "0.3.0"}],
+                           "version doesn't go with repo")
+
+    def test_ref_without_repo(self):
+        self.assertInvalid([{"npm": "typescript", "ref": "v5.6.3"}], "ref goes with repo")
+
+    def test_bad_repos(self):
+        for repo in ("owner", "owner/repo/extra", "-owner/repo", "owner/..", "owner/.",
+                     "owner/re po", "https://github.com/owner/repo", "o;x/repo", 5):
+            self.assertInvalid([{"uv": "x", "repo": repo}], "repo must be a GitHub repository")
+        self.assertInvalid([{"uv": "x", "repo": "owner/repo.git"}], "without .git")
+
+    def test_bad_refs(self):
+        for ref in ("--upload-pack=x", "-x", "a b", "feature/x", "..", "a..b", ".hidden", "main.lock",
+                    "v1.", "a;b", "$(x)", ""):
+            self.assertInvalid([{"uv": "x", "repo": "owner/x", "ref": ref}], "ref must be a tag")
+        self.assertInvalid([{"uv": "x", "repo": "owner/x", "ref": 1.2}], "ref must be quoted text")
+
+    def test_repo_not_on_curl(self):
+        self.assertInvalid([{"curl": "https://example.com/i.sh", "creates": "~/.local/bin/i",
+                             "repo": "owner/x"}], "unknown setting repo")
+
     def test_duplicates(self):
         self.assertInvalid([{"uv": "ruff"}, {"uv": "Ruff"}], "listed twice")
         self.assertInvalid([{"uv": "my_tool"}, {"uv": "my-tool"}], "listed twice")
@@ -299,6 +331,115 @@ class Actions(unittest.TestCase):
                                               [], installed(), False, HOME)
         self.assertEqual(actions[0]["argv"],
                          ["uv", "tool", "install", "--python", "3.12", "httpie[socks]==3.2.4"])
+
+
+class SourceInstalls(unittest.TestCase):
+    """repo: and ref: on npm and uv tools (docs/plans/GITHUB-TOOLS.md, "Source installs")."""
+
+    UV_TAG = {"uv": "mytool", "repo": "owner/mytool", "ref": "v0.3.0"}
+    UV_BRANCH = {"uv": "mytool", "repo": "owner/mytool", "ref": "main"}
+    NPM_HASH = {"npm": "@scope/thing", "repo": "owner/thing", "ref": "9f1c2e7d" * 5}
+    NPM_DEFAULT = {"npm": "n", "repo": "tj/n"}
+
+    def actions(self, tools, record=None, inst=None, upgrade=False):
+        return [(a["action"], a["argv"])
+                for a in ws.workstation_tool_actions(tools, record or [], inst or installed(), upgrade, HOME)]
+
+    def test_commands(self):
+        self.assertEqual(self.actions([self.UV_TAG, self.NPM_HASH, self.NPM_DEFAULT]), [
+            ("install", ["uv", "tool", "install", "--from",
+                         "mytool @ git+https://github.com/owner/mytool@v0.3.0", "mytool"]),
+            ("install", ["npm", "install", "--global", "--no-fund", "--no-audit",
+                         "github:owner/thing#" + "9f1c2e7d" * 5]),
+            ("install", ["npm", "install", "--global", "--no-fund", "--no-audit", "github:tj/n"])])
+
+    def test_uv_extras_with_and_python(self):
+        tool = {"uv": "httpie[socks]", "repo": "httpie/cli", "with": ["rich"], "python": "3.12"}
+        self.assertEqual(self.actions([tool])[0][1], [
+            "uv", "tool", "install", "--python", "3.12", "--with", "rich",
+            "--from", "httpie[socks] @ git+https://github.com/httpie/cli", "httpie"])
+
+    def test_installed_by_the_deploy_kept(self):
+        tools = [self.UV_TAG, self.NPM_DEFAULT]
+        inst = installed(uv={"mytool": "0.3.0"}, npm={"n": "10.1.0"})
+        self.assertEqual(plan(tools, ws.workstation_tool_record(tools), inst), [("keep", "mytool"), ("keep", "n")])
+
+    def test_hand_installed_reinstalled_from_repo_once_listed(self):
+        actions = self.actions([self.UV_TAG], inst=installed(uv={"mytool": "0.2.0"}))
+        self.assertEqual(actions, [("reinstall", ["uv", "tool", "install", "--reinstall", "--from",
+                                                  "mytool @ git+https://github.com/owner/mytool@v0.3.0", "mytool"])])
+
+    def test_changed_ref_reinstalls(self):
+        record = ws.workstation_tool_record([self.UV_BRANCH, self.NPM_DEFAULT])
+        tools = [self.UV_TAG, dict(self.NPM_DEFAULT, ref="v10.1.0")]
+        inst = installed(uv={"mytool": "0.3.0"}, npm={"n": "10.1.0"})
+        self.assertEqual(self.actions(tools, record, inst), [
+            ("reinstall", ["uv", "tool", "install", "--reinstall", "--from",
+                           "mytool @ git+https://github.com/owner/mytool@v0.3.0", "mytool"]),
+            ("reinstall", ["npm", "install", "--global", "--no-fund", "--no-audit", "github:tj/n#v10.1.0"])])
+
+    def test_changed_repo_reinstalls(self):
+        record = ws.workstation_tool_record([self.UV_TAG])
+        tools = [dict(self.UV_TAG, repo="fork/mytool")]
+        self.assertEqual(plan(tools, record, installed(uv={"mytool": "0.3.0"})), [("reinstall", "mytool")])
+
+    def test_repo_removed_reinstalls_from_registry(self):
+        record = ws.workstation_tool_record([self.UV_TAG, self.NPM_DEFAULT])
+        inst = installed(uv={"mytool": "0.3.0"}, npm={"n": "10.1.0"})
+        self.assertEqual(self.actions([{"uv": "mytool"}, {"npm": "n"}], record, inst), [
+            ("reinstall", ["uv", "tool", "install", "--reinstall", "mytool"]),
+            ("reinstall", ["npm", "install", "--global", "--no-fund", "--no-audit", "n"])])
+
+    def test_record_before_repo_existed(self):
+        """A record written before repo: existed has no repo or ref keys."""
+        record = [{"kind": "uv", "name": "ruff", "version": None, "with": [], "python": None}]
+        inst = installed(uv={"ruff": "0.8.4", "mytool": "0.3.0"})
+        self.assertEqual(plan([{"uv": "ruff"}], record, inst), [("keep", "ruff")])
+        self.assertEqual(plan([{"uv": "ruff", "repo": "astral-sh/ruff"}], record, inst), [("reinstall", "ruff")])
+
+    def test_fixed_refs_not_upgraded(self):
+        tools = [self.UV_TAG, self.NPM_HASH, {"uv": "other", "repo": "o/other", "ref": "1.2.3-rc1"}]
+        inst = installed(uv={"mytool": "0.3.0", "other": "1.2.3rc1"}, npm={"@scope/thing": "1.0.0"})
+        self.assertEqual([a for a, _ in self.actions(tools, ws.workstation_tool_record(tools), inst, upgrade=True)],
+                         ["keep", "keep", "keep"])
+
+    def test_branches_left_alone_then_upgraded(self):
+        tools = [self.UV_BRANCH, self.NPM_DEFAULT, {"uv": "short", "repo": "o/short", "ref": "9f1c2e7"}]
+        record = ws.workstation_tool_record(tools)
+        inst = installed(uv={"mytool": "0.3.0", "short": "1.0"}, npm={"n": "10.1.0"})
+        self.assertEqual([a for a, _ in self.actions(tools, record, inst)], ["keep", "keep", "keep"])
+        self.assertEqual(self.actions(tools, record, inst, upgrade=True), [
+            ("upgrade", ["uv", "tool", "upgrade", "mytool"]),
+            ("upgrade", ["npm", "install", "--global", "--no-fund", "--no-audit", "github:tj/n"]),
+            ("upgrade", ["uv", "tool", "upgrade", "short"])])
+
+    def test_removed_uninstalled_by_name(self):
+        record = ws.workstation_tool_record([self.UV_TAG, self.NPM_DEFAULT])
+        inst = installed(uv={"mytool": "0.3.0"}, npm={"n": "10.1.0"})
+        self.assertEqual(self.actions([], record, inst), [
+            ("uninstall", ["uv", "tool", "uninstall", "mytool"]),
+            ("uninstall", ["npm", "uninstall", "--global", "n"])])
+
+    def test_hand_installed_same_name_not_uninstalled(self):
+        inst = installed(uv={"mytool": "0.3.0"}, npm={"n": "10.1.0"})
+        self.assertEqual(plan([], [], inst), [])
+
+    def test_installed_under_another_name(self):
+        tools = [{"npm": "notn", "repo": "tj/n"}, {"npm": "typescript"}]
+        before = installed(npm={"prettier": "3.0.0"})
+        after = installed(npm={"prettier": "3.0.0", "n": "10.1.0", "typescript": "5.6.3"})
+        self.assertEqual(ws.workstation_source_errors(tools, before, after),
+                         ["npm: notn from tj/n installed as n. Set npm: to that, the repo's package name."])
+        self.assertEqual(len(ws.workstation_source_errors(tools, before, before)), 1)
+        good = [{"npm": "n", "repo": "tj/n"}]
+        self.assertEqual(ws.workstation_source_errors(good, before, after), [])
+
+    def test_versions_and_pins(self):
+        tools = [self.UV_TAG, self.NPM_DEFAULT]
+        inst = installed(uv={"mytool": "0.3.0"}, npm={"n": "10.1.0"})
+        self.assertEqual(ws.workstation_tool_versions(tools, inst),
+                         ["uv: mytool 0.3.0 (from owner/mytool@v0.3.0)", "npm: n 10.1.0 (from tj/n)"])
+        self.assertEqual(ws.workstation_pin_errors(tools, inst), [])
 
 
 class AfterInstall(unittest.TestCase):
