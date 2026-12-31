@@ -100,6 +100,17 @@
   loop: "{{ router_interfaces }}"
   loop_control:
     label: "{{ item.name }}"
+  register: router_addresses_put
+
+# dnsmasq (bind-dynamic) is meant to pick up an address put on after it
+# started, as after the switch above, but once missed one: a DMZ added back
+# to a running router had DNS only on the card's link-local address
+# (docs/plans/NETWORK-FEATURES-UI.md, N0.1). So it's restarted onto them.
+- name: Restart dnsmasq onto the addresses just put on
+  ansible.builtin.systemd_service:
+    name: dnsmasq.service
+    state: restarted
+  when: router_addresses_put is changed
 
 # The LAN and DMZ can't be reached from here, so check the router's side.
 - name: Check the internal addresses

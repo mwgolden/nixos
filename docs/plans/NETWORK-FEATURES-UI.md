@@ -18,10 +18,36 @@ Like every palette change, it edits the draft of the network file. Nothing is de
 
 ## Progress
 
-Started 2026-12-31. Each story is committed and pushed on its own. The user approved the live stories (N0.1, N6.2) on throwaway test networks.
+Started 2026-12-31. The user approved the live stories (N0.1, N6.2) on throwaway test networks. The live test held commits back (its network file breaks one example test while it's in `networks/`), so phases 1 to 5 were built during it and committed after its cleanup, one commit per phase (phases 3 and 4 in one, as the VPN panel holds both).
 
-- [ ] Phase 0: check adding, changing and removing a DMZ and a VPN on a running network
-  - [ ] N0.1: the DMZ and VPN cases on a throwaway network ([phase 0](#phase-0-the-running-network-cases), steps 1–9)
+N0.1, live on the test network (2026-12-31): test-router, test-web on the LAN, then test-proxy, from a copy of `networks/examples/test.yaml` without its `dmz:` block. Checked:
+  - A `dmz:` block added to the running network, the router deployed alone: it made vmbr6, hotplugged net2, and `ens20` took its address without a reboot; DNS answered on the DMZ address.
+  - test-proxy added in the DMZ with an external route to test-web, `deploy-network`: the route answered 200 through the router's 443.
+  - `dmz.bridge` moved to vmbr7, `deploy-network`: the router's card moved, and the proxy's deploy looked for it on its old bridge (a 60-second timeout, ignored), moved its card to vmbr7 and found it. The route still answered; vmbr6 stayed on Proxmox.
+  - The DMZ removed and the proxy moved to the LAN in one change, `deploy-network`: **failed**. The router went first and dropped its DMZ address, so the proxy's deploy could reach it neither at its old address nor at its new one (its card was moved, its system wasn't). Recovered by putting the DMZ back, and then, as in the replay below, done in order.
+  - Replayed in order: with the DMZ removed from the file but test-proxy still on vmbr7, the router's deploy refused before changing anything, naming test-proxy; with the DMZ back, test-proxy's deploy moved it to the LAN; then without the DMZ, the router's deploy passed its check and took net2 off. `verify-network` passed.
+  - `settings.vpn` added with two peers: laptop (the deploy made its key) and phone (its own `public_key`, made apart): `wg show` listed both, and the folder held laptop's key pair and both client files. Connecting with laptop's file from a container here didn't run: the container couldn't make a kernel WireGuard interface, so this step proved nothing about a connection; that's left to N6.2.
+  - laptop removed: `wg0` dropped it, and its `.key`, `.pub` and `.conf` were deleted (N1.5). Added again under the same name, it got a new key.
+  - `endpoint: vpn-test.example`: both client files said `Endpoint = vpn-test.example:51820`, laptop's file changed, and the router's key didn't.
+  - `settings.vpn` removed: `wg0` was gone and nothing listened on 51820; the folder was kept, the router's key included (decision 7). `verify-network` passed.
+  - The network was destroyed, the bridges made for it (vmbr6, vmbr7) removed and vmbr2, there before, kept; its file deleted, and `secrets/test/` put back as it was before the test.
+
+  Fixed while doing it:
+  - A removed DMZ's card stayed on the router: `nics_absent` only named the transit card (net3). It names net2 too now, when the network has no DMZ.
+  - The router's deploy refuses to take its DMZ away while a VM still has a card on the DMZ's bridge (`router_dmz_stranded`), and says to deploy those hosts first. The DMZ panel, the editor and `networks/README.md` give the order: move the hosts, save, deploy them, then remove the DMZ and deploy the router.
+  - With the DMZ added back to a running router, dnsmasq listened on `ens20`'s link-local address but not on 10.9.1.1: it had restarted with the switch, before the deploy put the address on, and `bind-dynamic` missed it (in the first add it hadn't). The deploy restarts dnsmasq when it puts an address on.
+  - Not this plan's: two skipped transit tasks rendered their names from a missing bridge (`Look up << error 1 … >>`); they're named plainly now.
+
+Settled while building:
+  - **Decision 1**: the selections are `<network>/dmz` and `<network>/vpn`; `parts.ts` has `partOf` and `isHostSelection`, and the workbench opens the DMZ's, the VPN's or a host's panel from it.
+  - **Decision 5**: the deploy's token can list the node's bridges (`GET /nodes/{node}/network` answered during N0.1), but suggestions still avoid only the files' bridges, as `suggest_new` does: a bridge a file doesn't name may still be one someone made by hand.
+  - **The VPN's form**: the router schema's `vpn` was already one the settings form can draw (its peers are a list of mappings of strings), so the router's card in the editor edits it as it is (N5.1). The router's panel leaves it out and points to the VPN's panel (N3.4).
+  - **YAML of a block** (N1.3): the `yaml` change also takes a key's path, such as `["network", "dmz"]`, two keys deep at least, and `editor.blocks_yaml` cuts the DMZ's and the router's VPN's blocks out for the panels. Deleting a block ruamel had given the comment lines after it now gives them to the key before it.
+  - **QR codes** (N4.2): the server's `totp.qr` (qrencode) makes them, now with the text on its standard input, never its command line; the response has `qr_svg`, made then and kept nowhere, and the dialog shows it as an image. No QR library in the browser.
+  - **`suggest_new`** also avoids VPN subnets now, and suggests a DMZ (N5.2).
+
+- [x] Phase 0: check adding, changing and removing a DMZ and a VPN on a running network
+  - [x] N0.1: the DMZ and VPN cases on a throwaway network ([phase 0](#phase-0-the-running-network-cases), steps 1–9)
 - [ ] Phase 1: the server side (schemas, suggestions, model fields, peer key cleanup)
   - [ ] N1.1: `networks/schema/network/dmz.json` and the `vpn` descriptions in `router.json`, served by `api.schema()`, with tests that keep them equal to the validator's keys
   - [ ] N1.2: `suggest_dmz` and `suggest_vpn`, and their endpoints
@@ -174,8 +200,8 @@ The QR code is drawn in the browser from the text the endpoint returned. It's ne
 | Add | router: bridge, card (hotplugged), rules, DNS | "Deploy the router, then the hosts you put in it." |
 | `dhcp`, `reserved` | router only | "Deploy the router." |
 | `cidr`, `gateway` | validation refuses every DMZ host whose address is outside the new subnet, so each needs a new `ip` first; then router, then each host (a re-address) | Lists the hosts that need a new address, before the change is made |
-| `bridge` | router's card moves to the new bridge; each DMZ host's `net0` moves on its own deploy | "Every DMZ host loses its network until it's redeployed. The old bridge stays." (phase 0 checks the host side) |
-| Remove | refused with hosts in it; router's card removed; bridge kept | as above |
+| `bridge` | router's card moves to the new bridge; each DMZ host's `net0` moves on its own deploy, which looks for it on the old bridge first (a 60-second wait), then moves its card (N0.1) | "Every DMZ host loses its network until it's redeployed. The old bridge stays." |
+| Remove | refused with hosts in it; router's card removed (net2 in `nics_absent`, N0.1); bridge kept. The hosts' moves to the LAN must be **deployed** before the DMZ goes: a host's deploy finds it at its old address through the router's DMZ card. The router's deploy refuses while a VM still has a card on the DMZ's bridge, and names them (N0.1) | "Move them to the LAN, save and deploy each, then remove the DMZ and deploy the router." |
 
 ### The VPN
 

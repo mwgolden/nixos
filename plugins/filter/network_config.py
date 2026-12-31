@@ -4501,8 +4501,8 @@ def network_config_inventory(network_configs):
                attached to a transit gateway; a transit gateway's trunk
                card (net1, with trunks)
       nics_absent
-               cards to take off: a router's net3 when its network isn't
-               attached to a transit gateway
+               cards to take off: a router's net2 when its network has no
+               DMZ, and its net3 when it isn't attached to a transit gateway
       expose   ports forwarded to it from its router's WAN address
       reached_from
                the isolated networks whose upstream rules name it:
@@ -4752,8 +4752,10 @@ def network_config_inventory(network_configs):
                     "via_router": attach_net["router_id"] if attach_net["type"] == "isolated" else "",
                 },
                 "nics": _nics(net, is_router, is_tgw),
-                # A router's transit card, once its network is detached.
-                "nics_absent": ["net3"] if is_router and not net["transit"] else [],
+                # A router's DMZ card once its DMZ is removed, and its transit
+                # card once its network is detached.
+                "nics_absent": ((["net2"] if is_router and not net["dmz"] else [])
+                                + (["net3"] if is_router and not net["transit"] else [])),
                 "expose": _expose_entries(
                     h, (network_configs.get(config["network"].get("upstream")) or {}).get("hosts") or []),
                 # From app-settings/<network>/<host>.yaml, and the option
@@ -6982,6 +6984,22 @@ def proxmox_bridge_users(vms, bridge):
     return users
 
 
+def router_dmz_stranded(vms, router_vmid):
+    """When a router's deploy takes its DMZ card (net2) away: the names of
+    the other VMs still with a card on that card's bridge, sorted. Their
+    old address goes with the router's card, so their deploy couldn't find
+    them; each is deployed first, while the router still has its DMZ
+    (docs/plans/NETWORK-FEATURES-UI.md, N0.1). [] when the router has no
+    net2."""
+    router = next((v for v in vms if str(v.get("vmid")) == str(router_vmid)), None)
+    net2 = str(((router or {}).get("config") or {}).get("net2") or "")
+    found = re.search(r"(^|,)bridge=([^,]+)", net2)
+    if not found:
+        return []
+    others = [v for v in vms if str(v.get("vmid")) != str(router_vmid)]
+    return sorted(proxmox_bridge_users(others, found.group(2)))
+
+
 # Deployment checks (roles/network_verify)
 
 def nixlab_ssh_args(router_wan_ip, key_path):
@@ -7349,6 +7367,7 @@ class FilterModule:
             "network_config_ownership": network_config_ownership,
             "network_config_destroy_order": network_config_destroy_order,
             "proxmox_bridge_users": proxmox_bridge_users,
+            "router_dmz_stranded": router_dmz_stranded,
             "nixlab_ssh_args": nixlab_ssh_args,
             "unexpected_listeners": unexpected_listeners,
             "blocked_targets": blocked_targets,
