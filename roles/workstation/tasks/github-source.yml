@@ -109,6 +109,20 @@
       environment: "{{ workstation_task_env }}"
       register: workstation_gh_run
       changed_when: true
+      failed_when: false
+      when: workstation_gh_new | bool and workstation_gh.github.run | length > 0
+
+    - name: Check run succeeded
+      ansible.builtin.assert:
+        that:
+          - workstation_gh_run.rc | default(0) == 0
+        fail_msg: >-
+          {{ workstation_gh.entry.name }} at {{ workstation_gh_commit_id[:12] }}: run: {{ workstation_gh.github.run_line }}
+          failed in the checkout (exit {{ workstation_gh_run.rc | default('?') }}):
+          {{ ((workstation_gh_run.stderr_lines | default([])) or (workstation_gh_run.stdout_lines | default([])))[-12:]
+             | join(' / ') }}
+          The new checkout is removed; what was installed before, if anything, is unchanged.
+        quiet: true
       when: workstation_gh_new | bool and workstation_gh.github.run | length > 0
 
     - name: Look at the commands in the checkout
