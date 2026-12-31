@@ -18,15 +18,33 @@ Like every palette change, it edits the draft of the network file. Nothing is de
 
 ## Progress
 
-Not started.
+Started 2026-12-31. Each story is committed and pushed on its own. The user approved the live stories (N0.1, N6.2) on throwaway test networks.
 
 - [ ] Phase 0: check adding, changing and removing a DMZ and a VPN on a running network
+  - [ ] N0.1: the DMZ and VPN cases on a throwaway network ([phase 0](#phase-0-the-running-network-cases), steps 1–9)
 - [ ] Phase 1: the server side (schemas, suggestions, model fields, peer key cleanup)
+  - [ ] N1.1: `networks/schema/network/dmz.json` and the `vpn` descriptions in `router.json`, served by `api.schema()`, with tests that keep them equal to the validator's keys
+  - [ ] N1.2: `suggest_dmz` and `suggest_vpn`, and their endpoints
+  - [ ] N1.3: the editor's `set` and `delete` of `network.dmz` and the router's `settings.vpn`, keeping comments
+  - [ ] N1.4: the diagram model's new fields (the DMZ group's hosts and rules, the VPN node's settings and peers, the router's `dmz` and `vpn`)
+  - [ ] N1.5: the router's deploy deletes the key files of peers no longer listed (decision 7)
 - [ ] Phase 2: the Network palette items and their dialogs
+  - [ ] N2.1: the Network section and the DMZ item, its targets, changes and dialog
+  - [ ] N2.2: the VPN item, its targets, changes and dialog
 - [ ] Phase 3: the DMZ and VPN panels
+  - [ ] N3.1: selecting the DMZ group and the VPN node (`<network>/dmz`, `<network>/vpn`), by pointer and keyboard
+  - [ ] N3.2: the DMZ panel
+  - [ ] N3.3: the VPN panel, with its peers
+  - [ ] N3.4: the router panel's DMZ and VPN lines
 - [ ] Phase 4: client files for VPN peers
+  - [ ] N4.1: the client file endpoint, guarded for generated keys
+  - [ ] N4.2: Client file… in the VPN panel: text, download and QR code
 - [ ] Phase 5: the editor's Form tab and the new-network form
+  - [ ] N5.1: the `dmz` and `vpn` sections in the editor's Form tab
+  - [ ] N5.2: "With a DMZ" in the new-network form
 - [ ] Phase 6: docs and a live check
+  - [ ] N6.1: the docs and skills
+  - [ ] N6.2: the live check from the UI ([phase 6](#phase-6-docs-and-a-live-check))
 
 ## 1. Why "like a host", and where they aren't one
 
