@@ -109,7 +109,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
   return (
     <>
       <div className={`network-work${selected ? " with-panel" : ""}${editable && d.model.type !== "transit" ? " with-palette" : ""}${drag?.moved ? " dragging" : ""}`}>
-        {editable && d.model.type !== "transit" && <Palette schemas={schemas!}
+        {editable && d.model.type !== "transit" && <Palette schemas={schemas!} isolated={d.model.type === "isolated"}
                               upstream={d.model.type === "isolated" && typeof data?.network?.upstream === "string" ? data.network.upstream : null}
                               transit={d.model.nodes.find((n) => n.kind === "transit")?.network ?? null}
                               onPointerDown={startDrag} onAdd={(item) => setDialog({ item, target: null })} />}
@@ -141,7 +141,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
                            onClose={() => setDialog(null)} />
       )}
       {dialog && dialog.item.kind !== "use" && schemas && data && (
-        <DropDialog item={dialog.item} target={dialog.target} model={d.model} data={data} schemas={schemas}
+        <DropDialog item={dialog.item} target={dialog.target} model={d.model} data={data} text={draft.yaml} schemas={schemas}
                     onSubmit={(target, form) => draft.change(changesFor(dialog.item, target, form, data))}
                     onClose={() => setDialog(null)} />
       )}

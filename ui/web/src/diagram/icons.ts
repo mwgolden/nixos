@@ -116,6 +116,9 @@ export function paletteIcon(item: { kind: string; type?: string }): Icon {
     // A shield: a DMZ host let through to the LAN.
     case "reach": return g("M8 2 13 4v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z M6 8h4 M8.5 6.5 10 8l-1.5 1.5");
     case "upstream_reach": return GLYPHS.upstream;
+    // A second box beside the network's: a DMZ.
+    case "dmz": return g("M2 4h5v8H2z M9 4h5v8H9z M7 8h2");
+    case "vpn": return GLYPHS.vpn;
     // Two links of a chain: one host depends on another.
     case "use": return g("M6.5 9.5 9.5 6.5 M7 4.5l1-1a2.8 2.8 0 0 1 4 4l-1 1 M9 11.5l-1 1a2.8 2.8 0 0 1-4-4l1-1");
     default: return GLYPHS.empty;

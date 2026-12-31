@@ -890,6 +890,8 @@ dialog.drop-dialog label small { display: block; margin-top: 2px; }
 dialog.drop-dialog .drop-sources { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
 dialog.drop-dialog .drop-sources > label { margin-top: 0; }
 dialog.drop-dialog .drop-sources small { display: block; }
+dialog.drop-dialog .drop-peer { margin: 14px 0 0; padding: 4px 12px 10px; border: 1px solid var(--border); border-radius: 6px; }
+dialog.drop-dialog .drop-peer legend { padding: 0 4px; color: var(--muted); font-size: 0.9em; }
 dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6px 8px; font: inherit; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
 @media (max-width: 900px) {
   .palette { flex-basis: auto; width: auto; max-height: none; min-height: 0; border-right: 1px solid var(--border); border-bottom: 0; border-radius: 10px 10px 0 0; }

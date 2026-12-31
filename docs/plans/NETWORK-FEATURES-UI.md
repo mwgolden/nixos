@@ -54,9 +54,9 @@ Settled while building:
   - [x] N1.3: the editor's `set` and `delete` of `network.dmz` and the router's `settings.vpn`, keeping comments
   - [x] N1.4: the diagram model's new fields (the DMZ group's hosts and rules, the VPN node's settings and peers, the router's `dmz` and `vpn`)
   - [x] N1.5: the router's deploy deletes the key files of peers no longer listed (decision 7)
-- [ ] Phase 2: the Network palette items and their dialogs
-  - [ ] N2.1: the Network section and the DMZ item, its targets, changes and dialog
-  - [ ] N2.2: the VPN item, its targets, changes and dialog
+- [x] Phase 2: the Network palette items and their dialogs
+  - [x] N2.1: the Network section and the DMZ item, its targets, changes and dialog
+  - [x] N2.2: the VPN item, its targets, changes and dialog
 - [ ] Phase 3: the DMZ and VPN panels
   - [ ] N3.1: selecting the DMZ group and the VPN node (`<network>/dmz`, `<network>/vpn`), by pointer and keyboard
   - [ ] N3.2: the DMZ panel
