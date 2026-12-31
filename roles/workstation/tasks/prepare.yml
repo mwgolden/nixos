@@ -142,14 +142,75 @@
   ansible.builtin.assert:
     that:
       - workstation_tool_problems | length == 0
-    fail_msg: "{{ workstation_tool_problems }}"
+    fail_msg: "In networks/{{ vm.network.name }}.yaml, host {{ vm.name }}: {{ workstation_tool_problems | join(' ') }}"
     quiet: true
   vars:
     workstation_tool_problems: >-
-      {{ (workstation_tools | workstation_tools_errors(
-            'settings.tools of ' ~ vm.name ~ ' in networks/' ~ vm.network.name ~ '.yaml'))
+      {{ (workstation_tools | workstation_tools_errors)
          + (workstation_tools | workstation_package_manager_errors(workstation_packages,
             'settings of ' ~ vm.name ~ ' in networks/' ~ vm.network.name ~ '.yaml')) }}
+
+# The gitea hosts the tools install from (docs/plans/GITHUB-TOOLS.md,
+# "Gitea servers"): their addresses from the network files, and whatever
+# would stop them working (plain HTTP, an untrusted certificate, no reach:
+# entry from an isolated network), before anything changes.
+- name: Work out the Gitea servers
+  ansible.builtin.set_fact:
+    workstation_gitea: "{{ nixlab | workstation_gitea_servers(vm.id, workstation_tools) }}"
+
+- name: Check the Gitea servers
+  ansible.builtin.assert:
+    that:
+      - workstation_gitea.problems | length == 0
+    fail_msg: >-
+      In networks/{{ vm.network.name }}.yaml, host {{ vm.name }}: {{ workstation_gitea.problems | join(' ') }}
+    quiet: true
+
+- name: Note the Gitea servers
+  ansible.builtin.set_fact:
+    workstation_gitea_servers: "{{ workstation_gitea.servers }}"
+    workstation_proxy_cas: "{{ workstation_gitea.proxy_cas }}"
+
+# WORKSTATION_GITEA_TOKEN_<host ID>, or WORKSTATION_GITEA_TOKEN with one
+# server: for private repos. Kept out of the env file, and never shown.
+- name: Read the Gitea tokens
+  ansible.builtin.set_fact:
+    workstation_gitea_tokens: "{{ dotenv_values | workstation_gitea_tokens(workstation_gitea_servers) }}"
+  no_log: true
+
+- name: Check the Gitea tokens
+  ansible.builtin.assert:
+    that:
+      - workstation_gitea_tokens.problems | length == 0
+    fail_msg: "In {{ host_secrets_where }}: {{ workstation_gitea_tokens.problems | join(' ') }}"
+    quiet: true
+
+- name: Note the tokens
+  ansible.builtin.set_fact:
+    workstation_gitea_token_map: "{{ workstation_gitea_tokens.tokens }}"
+    # For private GitHub repos and GitHub's rate limit (decision 2).
+    workstation_github_token: "{{ dotenv_values.WORKSTATION_GITHUB_TOKEN | default('') }}"
+  no_log: true
+
+# A route through a proxy on a network without a PKI has the proxy's own
+# certificate authority, which the proxy's deploy writes here.
+- name: Look for the proxies' certificate authorities
+  ansible.builtin.stat:
+    path: "{{ role_path }}/../../secrets/{{ item.network }}/{{ item.proxy }}-ca.crt"
+  loop: "{{ workstation_proxy_cas }}"
+  register: workstation_proxy_ca_stats
+
+- name: Check the proxies' certificate authorities are there
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+    fail_msg: >-
+      {{ vm.name }} installs tools from a Gitea behind {{ item.item.proxy }}, whose certificate authority isn't
+      in secrets/{{ item.item.network }}/{{ item.item.proxy }}-ca.crt yet. Deploy {{ item.item.proxy }} first.
+    quiet: true
+  loop: "{{ workstation_proxy_ca_stats.results }}"
+  loop_control:
+    label: "{{ item.item.proxy }}"
 
 # The user can log in with a certificate when the network trusts an SSH user
 # CA whose public key is here (nixos_base only installs the trust then) and

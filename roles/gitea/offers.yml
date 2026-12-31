@@ -1,11 +1,21 @@
 # What a gitea host offers other hosts (docs/plans/NEW-ROLES-DEVELOPMENT.md,
 # F8). Other roles learn about it only from this file, through the
-# service_endpoint filter. Its container registry is served by Gitea's web
-# server: through a proxy route when it has one (service_endpoint's
-# routes), with its own certificate on a home network with an OpenBao PKI,
-# else plain HTTP. Pulling private images needs a token made by hand.
+# service_endpoint filter. Both services are Gitea's web server: through a
+# proxy route when it has one (service_endpoint's routes), with its own
+# certificate on a home network with an OpenBao PKI, else plain HTTP.
 services:
+  # Its container registry. Pulling private images needs a token made by
+  # hand. The service a consumer gets by naming only the host.
   oci-registry:
     port: http_port
     tls: pki_on_home
+    login: hand
+    default: true
+  # Repositories over HTTPS, and their releases through the API: what a
+  # workstation installs tools from (docs/plans/GITHUB-TOOLS.md, "Gitea
+  # servers"). Private repos need a token made by hand.
+  git:
+    port: http_port
+    tls: pki_on_home
+    plain_when: {setting: https, is: false}
     login: hand

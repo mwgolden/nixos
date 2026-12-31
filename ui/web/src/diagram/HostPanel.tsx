@@ -320,7 +320,8 @@ function Settings({ tab, name, draft, canEdit, model, hostId, network, appPendin
       <fieldset className="plain" disabled={!canEdit}>
         <HostFields index={index} host={hosts[index]} schemas={schemas} netType={String(state.data?.network?.type ?? "")}
                     netTemplate={typeof state.data?.network?.template === "string" ? state.data.network.template : undefined}
-                    onChange={draft.change} problems={[...problems, ...warnings]} hosts={hosts} />
+                    onChange={draft.change} problems={[...problems, ...warnings]} hosts={hosts}
+                    upstream={state.data?.network?.type === "isolated" && upstream ? upstream : undefined} />
       </fieldset>
       <h3>Traffic</h3>
       {traffic.length === 0 ? <p className="muted small">No forwarded or blocked traffic involves {name}.</p> : (

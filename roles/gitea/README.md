@@ -147,6 +147,10 @@ Forwarded addresses only work from home. VMs inside the network can't reach the 
 
 With a route, Gitea also requires HTTPS for its login cookie, and trusts the client addresses the proxy passes on. Direct `http://` access on port 3000 still works inside the network, but logins need HTTPS.
 
+### Tools for workstations
+
+A workstation on the same network, or on an isolated network whose upstream this is, can install tools from Gitea's repositories and releases (`gitea:` tools, and uv and npm tools with `repo:` and `server:`; see [the workstation's README](../workstation/README.md#from-a-gitea)). It finds Gitea through the `git` service in [offers.yml](offers.yml), at the proxy's route or, when Gitea serves HTTPS itself, at `https://<its DNS name>:<http_port>/`. It needs HTTPS either way. Validation checks that, and Gitea is deployed before the workstations that use it.
+
 ## Data disk
 
 Repositories, LFS files, attachments, the SQLite database, Gitea's settings and the `gitea` user's SSH keys are all on the data disk.

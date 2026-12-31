@@ -1,0 +1,196 @@
+{
+ "tag_name": "jq-1.7.1",
+ "draft": false,
+ "prerelease": false,
+ "assets": [
+  {
+   "name": "jq-1.7.1.tar.gz",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-1.7.1.tar.gz",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140520983",
+   "digest": null,
+   "size": 1950645
+  },
+  {
+   "name": "jq-1.7.1.zip",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-1.7.1.zip",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140520985",
+   "digest": null,
+   "size": 2122908
+  },
+  {
+   "name": "jq-linux-amd64",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140520984",
+   "digest": null,
+   "size": 2319424
+  },
+  {
+   "name": "jq-linux-arm64",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-arm64",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140520982",
+   "digest": null,
+   "size": 1709616
+  },
+  {
+   "name": "jq-linux-armel",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-armel",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140520981",
+   "digest": null,
+   "size": 1680824
+  },
+  {
+   "name": "jq-linux-armhf",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-armhf",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140520988",
+   "digest": null,
+   "size": 1324676
+  },
+  {
+   "name": "jq-linux-i386",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-i386",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140520989",
+   "digest": null,
+   "size": 2111236
+  },
+  {
+   "name": "jq-linux-mips",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-mips",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140520990",
+   "digest": null,
+   "size": 1973496
+  },
+  {
+   "name": "jq-linux-mips64",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-mips64",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140520991",
+   "digest": null,
+   "size": 2011736
+  },
+  {
+   "name": "jq-linux-mips64el",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-mips64el",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140520992",
+   "digest": null,
+   "size": 2015832
+  },
+  {
+   "name": "jq-linux-mips64r6",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-mips64r6",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140520996",
+   "digest": null,
+   "size": 1942016
+  },
+  {
+   "name": "jq-linux-mips64r6el",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-mips64r6el",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140520997",
+   "digest": null,
+   "size": 1942016
+  },
+  {
+   "name": "jq-linux-mipsel",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-mipsel",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140520999",
+   "digest": null,
+   "size": 1977592
+  },
+  {
+   "name": "jq-linux-mipsr6",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-mipsr6",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140521000",
+   "digest": null,
+   "size": 1907776
+  },
+  {
+   "name": "jq-linux-mipsr6el",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-mipsr6el",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140521002",
+   "digest": null,
+   "size": 1907776
+  },
+  {
+   "name": "jq-linux-powerpc",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-powerpc",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140521003",
+   "digest": null,
+   "size": 2188468
+  },
+  {
+   "name": "jq-linux-ppc64el",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-ppc64el",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140521005",
+   "digest": null,
+   "size": 2389992
+  },
+  {
+   "name": "jq-linux-riscv64",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-riscv64",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140521006",
+   "digest": null,
+   "size": 1374992
+  },
+  {
+   "name": "jq-linux-s390x",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-s390x",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140521007",
+   "digest": null,
+   "size": 1877608
+  },
+  {
+   "name": "jq-linux64",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux64",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140521008",
+   "digest": null,
+   "size": 2319424
+  },
+  {
+   "name": "jq-macos-amd64",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-macos-amd64",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140521009",
+   "digest": null,
+   "size": 851328
+  },
+  {
+   "name": "jq-macos-arm64",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-macos-arm64",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140521010",
+   "digest": null,
+   "size": 807984
+  },
+  {
+   "name": "jq-osx-amd64",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-osx-amd64",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140521011",
+   "digest": null,
+   "size": 851328
+  },
+  {
+   "name": "jq-win64.exe",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-win64.exe",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140521014",
+   "digest": null,
+   "size": 985088
+  },
+  {
+   "name": "jq-windows-amd64.exe",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-windows-amd64.exe",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140521015",
+   "digest": null,
+   "size": 985088
+  },
+  {
+   "name": "jq-windows-i386.exe",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-windows-i386.exe",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140521016",
+   "digest": null,
+   "size": 1027584
+  },
+  {
+   "name": "sha256sum.txt",
+   "browser_download_url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/sha256sum.txt",
+   "url": "https://api.github.com/repos/jqlang/jq/releases/assets/140521017",
+   "digest": null,
+   "size": 2129
+  }
+ ]
+}

@@ -1,5 +1,6 @@
 # Reads which npm and uv tools are installed for the user, at which
-# versions, and which curl tools' creates paths exist. Sets
+# versions, which curl tools' creates paths exist, and which github
+# releases the deploy installed (their installed files). Sets
 # workstation_installed for the workstation_tool_actions filter.
 # Included from tools.yml, before and after installing.
 
@@ -54,14 +55,56 @@
     label: "{{ item.creates }}"
   register: workstation_curl_stats
 
+- name: Find the github tools' install files
+  ansible.builtin.find:
+    paths: "{{ workstation_github_dir }}"
+    patterns: installed
+    file_type: file
+    recurse: true
+    depth: 3
+  register: workstation_github_found
+
+- name: Read the github tools' install files
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop: "{{ workstation_github_found.files | map(attribute='path') | list }}"
+  register: workstation_github_files
+
+- name: Find the gitea tools' install files
+  ansible.builtin.find:
+    paths: "{{ workstation_gitea_dir }}"
+    patterns: installed
+    file_type: file
+    recurse: true
+    depth: 4
+  register: workstation_gitea_found
+
+- name: Read the gitea tools' install files
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop: "{{ workstation_gitea_found.files | map(attribute='path') | list }}"
+  register: workstation_gitea_files
+
 - name: Note what is installed
   ansible.builtin.set_fact:
+    workstation_github_records: >-
+      {{ workstation_github_files.results | default([])
+         | workstation_github_installed_data(workstation_github_dir) }}
+    workstation_gitea_records: >-
+      {{ workstation_gitea_files.results | default([])
+         | workstation_github_installed_data(workstation_gitea_dir, 3) }}
     workstation_installed:
       npm: "{{ workstation_npm_ls.stdout | default('') | workstation_npm_installed }}"
       uv: "{{ workstation_uv_list.stdout | default('') | workstation_uv_installed }}"
       curl: >-
         {{ dict(workstation_curl_stats.results | map(attribute='item') | map(attribute='curl')
                 | zip(workstation_curl_stats.results | map(attribute='stat') | map(attribute='exists'))) }}
+      github: >-
+        {{ workstation_github_files.results | default([])
+           | workstation_github_installed(workstation_github_dir) }}
+      gitea: >-
+        {{ workstation_gitea_files.results | default([])
+           | workstation_github_installed(workstation_gitea_dir, 3) }}
       available:
         npm: "{{ 'npm' in workstation_found.stdout_lines }}"
         uv: "{{ 'uv' in workstation_found.stdout_lines }}"

@@ -244,6 +244,19 @@ class Software(unittest.TestCase):
         self.assertEqual(nd._tool({"npm": "typescript", "version": "5.6.3"}), "typescript@5.6.3 (npm)")
         self.assertEqual(nd._tool({"uv": "ruff", "version": "0.6.9"}), "ruff@0.6.9 (uv)")
         self.assertEqual(nd._tool({"curl": "https://example.com/i.sh", "creates": "~/bin/x"}), "~/bin/x (curl)")
+        self.assertEqual(nd._tool({"uv": "mytool", "repo": "owner/mytool", "ref": "v0.3.0"}),
+                         "mytool (uv, owner/mytool@v0.3.0)")
+        self.assertEqual(nd._tool({"npm": "n", "repo": "tj/n"}), "n (npm, tj/n)")
+        self.assertEqual(nd._tool({"github": "BurntSushi/ripgrep", "version": "14.1.1", "bin": ["rg"]}),
+                         "BurntSushi/ripgrep@14.1.1 (github)")
+        self.assertEqual(nd._tool({"pip": "x"}), "? (unknown kind)")
+        self.assertEqual(nd._tool({"github": "antirez/kilo", "source": True, "ref": "master", "bin": ["kilo"]}),
+                         "antirez/kilo@master (github source)")
+        self.assertEqual(nd._tool({"gitea": "me/t", "version": "0.2.0"}), "me/t@0.2.0 (gitea default)")
+        self.assertEqual(nd._tool({"gitea": "me/s", "server": "home.gitea", "source": True, "ref": "main"}),
+                         "me/s@main (gitea home.gitea source)")
+        self.assertEqual(nd._tool({"uv": "mypkg", "repo": "me/mypkg", "server": "gitea", "ref": "v1"}),
+                         "mypkg (uv, gitea:me/mypkg@v1)")
 
     def test_only_hosts_with_software(self):
         text = nd.network_diagram(inventory(full), "lab", nd.network_diagram_deployed(inventory(full)))

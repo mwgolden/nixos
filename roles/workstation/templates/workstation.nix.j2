@@ -21,6 +21,17 @@
     ];
   };
 
+{% if workstation_proxy_cas %}
+  # The certificate authorities of proxies in front of the Gitea hosts its
+  # tools come from (secrets/<network>/<proxy>-ca.crt): those networks have
+  # no security.pki.
+  security.pki.certificateFiles = [
+{% for ca in workstation_proxy_cas %}
+    ./workstation-ca-{{ ca.network }}-{{ ca.proxy }}.crt
+{% endfor %}
+  ];
+
+{% endif %}
   # Ports forwarded to this VM by its expose: entries in the network file.
   networking.firewall.allowedTCPPorts = [ {{ workstation_exposed_tcp_ports | join(' ') }} ];
   networking.firewall.allowedUDPPorts = [ {{ workstation_exposed_udp_ports | join(' ') }} ];

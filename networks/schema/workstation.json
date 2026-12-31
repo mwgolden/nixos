@@ -38,9 +38,201 @@
     },
     "tools": {
       "type": "array",
-      "description": "Tools installed in the user's home with npm, uv or curl. See roles/workstation/README.md.",
+      "description": "Tools installed in the user's home: npm and uv packages (from the registry, or a repo's source with repo:), install scripts with curl, and release binaries or source checkouts from GitHub (github:) or a gitea host (gitea:). See roles/workstation/README.md.",
       "items": {
-        "type": "object"
+        "type": "object",
+        "x-kinds": {
+          "npm": {
+            "label": "npm",
+            "properties": {
+              "npm": {
+                "type": "string",
+                "description": "The npm package, such as typescript or @scope/name. With repo, the repo's own package name."
+              },
+              "version": {
+                "type": "string",
+                "description": "One exact version, such as 5.6.3. Default: the latest when installed. Not with repo."
+              },
+              "repo": {
+                "type": "string",
+                "description": "Install from this repository's source instead of the registry: owner/repo, on GitHub, or on the Gitea in server. Example: astral-sh/ruff."
+              },
+              "ref": {
+                "type": "string",
+                "description": "With repo: the tag, branch or commit to install, such as v1.2.3, main or 9f1c2e7. Default: the default branch. A branch is fetched again only with workstation_upgrade."
+              },
+              "server": {
+                "type": "string",
+                "description": "With repo: the gitea host the repository is on, such as gitea, or home.gitea on the upstream network (which needs a reach: entry). Default: GitHub.",
+                "x-host-ref": "gitea",
+                "x-upstream": true,
+                "default": "GitHub"
+              }
+            }
+          },
+          "uv": {
+            "label": "uv",
+            "properties": {
+              "uv": {
+                "type": "string",
+                "description": "The PyPI package, such as ruff or httpie[socks]. With repo, the repo's own package name."
+              },
+              "version": {
+                "type": "string",
+                "description": "One exact version, such as 0.8.4. Default: the latest when installed. Not with repo."
+              },
+              "with": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "More packages in the tool's environment, such as llm-anthropic==0.12. Their commands aren't put on PATH."
+              },
+              "python": {
+                "type": "string",
+                "description": "The Python version for this tool, such as 3.12. Default: uv's choice."
+              },
+              "repo": {
+                "type": "string",
+                "description": "Install from this repository's source instead of the registry: owner/repo, on GitHub, or on the Gitea in server. Example: astral-sh/ruff."
+              },
+              "ref": {
+                "type": "string",
+                "description": "With repo: the tag, branch or commit to install, such as v1.2.3, main or 9f1c2e7. Default: the default branch. A branch is fetched again only with workstation_upgrade."
+              },
+              "server": {
+                "type": "string",
+                "description": "With repo: the gitea host the repository is on, such as gitea, or home.gitea on the upstream network (which needs a reach: entry). Default: GitHub.",
+                "x-host-ref": "gitea",
+                "x-upstream": true,
+                "default": "GitHub"
+              }
+            }
+          },
+          "curl": {
+            "label": "curl",
+            "properties": {
+              "curl": {
+                "type": "string",
+                "description": "The https:// URL of an install script, run with bash as the user."
+              },
+              "creates": {
+                "type": "string",
+                "description": "The path in the user's home the script makes, such as ~/.local/bin/tool. The script runs only while it's missing."
+              }
+            }
+          },
+          "github": {
+            "label": "GitHub",
+            "properties": {
+              "github": {
+                "type": "string",
+                "description": "The repository on GitHub, as owner/repo, such as BurntSushi/ripgrep."
+              },
+              "source": {
+                "type": "boolean",
+                "default": false,
+                "description": "Check out the repository's source instead of installing a release: for repos with no releases. Needs bin, the paths of its commands in the checkout."
+              },
+              "version": {
+                "type": "string",
+                "description": "A release tag, such as 14.1.1 (also finds v14.1.1). Default: the latest release when installed. -e workstation_upgrade=true moves an unpinned tool to the latest.",
+                "x-visible-if": {
+                  "source": false
+                }
+              },
+              "asset": {
+                "type": "string",
+                "description": "A pattern for the release asset to install, such as *linux_amd64.tar.gz. Only when the deploy can't choose one itself: its error lists the assets.",
+                "x-visible-if": {
+                  "source": false
+                }
+              },
+              "ref": {
+                "type": "string",
+                "description": "The tag, branch or full commit hash to check out, such as v2.0.0 or main. Default: the default branch. A branch is fetched again only with workstation_upgrade.",
+                "x-visible-if": {
+                  "source": true
+                }
+              },
+              "run": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "A command to run once in the checkout, with its arguments, such as make, build. Never passed to a shell. Its build tools must be in packages.",
+                "x-visible-if": {
+                  "source": true
+                }
+              },
+              "bin": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The commands to put on PATH: for a release, names of programs in it (default: the repo's name, such as rg for ripgrep); for a checkout, paths in it, such as bin/tool, linked by their base names."
+              }
+            }
+          },
+          "gitea": {
+            "label": "Gitea",
+            "properties": {
+              "gitea": {
+                "type": "string",
+                "description": "The repository on the Gitea, as owner/repo, such as me/mytool."
+              },
+              "server": {
+                "type": "string",
+                "description": "The gitea host the repository is on, such as gitea, or home.gitea on the upstream network (which needs a reach: entry). Default: this network's only gitea host.",
+                "x-host-ref": "gitea",
+                "x-upstream": true
+              },
+              "source": {
+                "type": "boolean",
+                "default": false,
+                "description": "Check out the repository's source instead of installing a release: for repos with no releases. Needs bin, the paths of its commands in the checkout."
+              },
+              "version": {
+                "type": "string",
+                "description": "A release tag, such as 14.1.1 (also finds v14.1.1). Default: the latest release when installed. -e workstation_upgrade=true moves an unpinned tool to the latest.",
+                "x-visible-if": {
+                  "source": false
+                }
+              },
+              "asset": {
+                "type": "string",
+                "description": "A pattern for the release asset to install, such as *linux_amd64.tar.gz. Only when the deploy can't choose one itself: its error lists the assets.",
+                "x-visible-if": {
+                  "source": false
+                }
+              },
+              "ref": {
+                "type": "string",
+                "description": "The tag, branch or full commit hash to check out, such as v2.0.0 or main. Default: the default branch. A branch is fetched again only with workstation_upgrade.",
+                "x-visible-if": {
+                  "source": true
+                }
+              },
+              "run": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "A command to run once in the checkout, with its arguments, such as make, build. Never passed to a shell. Its build tools must be in packages.",
+                "x-visible-if": {
+                  "source": true
+                }
+              },
+              "bin": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The commands to put on PATH: for a release, names of programs in it (default: the repo's name, such as rg for ripgrep); for a checkout, paths in it, such as bin/tool, linked by their base names."
+              }
+            }
+          }
+        }
       },
       "default": []
     }

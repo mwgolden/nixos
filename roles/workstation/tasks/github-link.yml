@@ -1,0 +1,51 @@
+# The last steps of installing a github tool, once its folder
+# (workstation_gh_folder, in workstation_gh_dir) is in place and checked:
+# link workstation_gh_links into ~/.local/bin, drop the links the previous
+# install had and this one doesn't, write the installed file
+# (workstation_gh_record) and remove the folders this one replaces.
+# Imported by github.yml and github-source.yml.
+
+- name: Link the commands into ~/.local/bin
+  ansible.builtin.file:
+    src: "{{ item.target }}"
+    dest: "{{ workstation_home }}/.local/bin/{{ item.name }}"
+    state: link
+    force: true
+  loop: "{{ workstation_gh_links.links }}"
+  loop_control:
+    label: "{{ item.name }} -> {{ item.target }}"
+
+- name: Look at commands the previous install had and this one doesn't
+  ansible.builtin.stat:
+    path: "{{ workstation_home }}/.local/bin/{{ item }}"
+    follow: false
+  loop: >-
+    {{ (workstation_gh_old.commands | default(workstation_gh_old.bin | default([])))
+       | difference(workstation_gh.github.commands) }}
+  register: workstation_gh_stale
+
+- name: Remove those commands
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ workstation_gh_stale.results | workstation_github_own_links(workstation_gh_dir) }}"
+
+- name: Record what is installed
+  ansible.builtin.copy:
+    dest: "{{ workstation_gh_dir }}/installed"
+    content: "{{ workstation_gh_record | to_nice_json }}\n"
+    mode: "0644"
+
+- name: Find the folders this install replaces
+  ansible.builtin.find:
+    paths: "{{ workstation_gh_dir }}"
+    file_type: directory
+    hidden: true
+    excludes: ["{{ workstation_gh_folder }}"]
+  register: workstation_gh_replaced
+
+- name: Remove the folders this install replaces
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ workstation_gh_replaced.files | map(attribute='path') | list }}"

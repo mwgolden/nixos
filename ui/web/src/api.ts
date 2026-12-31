@@ -118,6 +118,14 @@ export interface SchemaProp {
   "x-units"?: string[];
   "x-host-ref"?: string | string[]; // the name of a host of this type (or of one of these) on the network
   "x-suggest"?: "postgres-packages" | "postgres-sql"; // a list of names, with suggestions from a catalogue
+  "x-upstream"?: boolean; // with x-host-ref: the upstream network's hosts of that type too, as <upstream>.<host>
+  "x-kinds"?: Record<string, ToolKind>; // on a list's items: its kinds of entry (settings.tools)
+}
+
+/** One kind of entry in a list with x-kinds: its label and its keys, the one that names the kind first. */
+export interface ToolKind {
+  label: string;
+  properties: Record<string, SchemaProp>;
 }
 
 /** One release's and major version's PostgreSQL extensions (roles/postgres/extensions.<release>.json). */

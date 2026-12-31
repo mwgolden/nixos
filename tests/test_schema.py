@@ -50,6 +50,9 @@ class SchemaFiles(unittest.TestCase):
                 for other, value in (prop.get("x-visible-if") or {}).items():
                     self.assertIn(other, props, f"{at}: x-visible-if names {other}")
                     self.assertTrue(isinstance(value, bool) or value in (props[other].get("enum") or [value]), at)
+                if "x-upstream" in prop:
+                    self.assertIs(prop["x-upstream"], True, at)
+                    self.assertIn("x-host-ref", prop, f"{at}: x-upstream widens an x-host-ref")
                 if "x-host-ref" in prop:
                     ref = prop["x-host-ref"]
                     for kind in ref if isinstance(ref, list) else [ref]:
@@ -66,9 +69,28 @@ class SchemaFiles(unittest.TestCase):
                     self.assertEqual((prop.get("items") or {}).get("type"), "string", f"{at}: x-suggest is for lists of names")
                 walk(prop.get("properties") or {}, at)
                 walk((prop.get("items") or {}).get("properties") or {}, f"{at}[]")
-                walk((prop.get("items") or {}).get("properties") or {}, f"{at}[]")
+                for name, kind in ((prop.get("items") or {}).get("x-kinds") or {}).items():
+                    walk(kind["properties"], f"{at}[{name}]")
         for kind in nc.HOST_TYPES:
             walk(nc.settings_schema(kind)["properties"], kind)
+
+    def test_tool_kinds_match_the_deploy(self):
+        """x-kinds on settings.tools (the web UI's tools form) has each kind
+        workstation.py knows, with the keys it takes, the kind's own key
+        first (docs/plans/GITHUB-TOOLS.md, decision 10)."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ws_for_schema", ROOT / "plugins" / "filter" / "workstation.py")
+        ws = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ws)
+        kinds = nc.settings_schema("workstation")["properties"]["tools"]["items"]["x-kinds"]
+        self.assertEqual(list(kinds), list(ws.KINDS))
+        for name, kind in kinds.items():
+            self.assertEqual(set(kind["properties"]), ws.TOOL_KEYS[name], name)
+            self.assertEqual(next(iter(kind["properties"])), name, name)
+            self.assertTrue(kind.get("label"), name)
+            for key, prop in kind["properties"].items():
+                self.assertIn("type", prop, f"{name}.{key}")
+                self.assertIn("description", prop, f"{name}.{key}")
 
     def test_covers_every_role_default(self):
         # A setting added to a role's defaults must be added to its schema.

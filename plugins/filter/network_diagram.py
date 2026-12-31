@@ -75,13 +75,28 @@ def _packages(host):
 
 
 def _tool(tool):
-    """A settings.tools entry: '<name>[@<version>] (<kind>)'. A curl tool
-    has no name, so it shows the path its script creates."""
+    """A settings.tools entry: '<name>[@<version>] (<kind>)', with
+    '<kind>, <repo>[@<ref>]' for an npm or uv tool from a repo (and its
+    gitea server, '<server>:<repo>'), 'github source' or 'gitea <server>
+    [source]' for those kinds. A curl tool has no name, so it shows the
+    path its script creates."""
     if "curl" in tool:
         return f"{tool.get('creates') or tool['curl']} (curl)"
-    kind = "npm" if "npm" in tool else "uv"
+    kind = next((k for k in ("npm", "uv", "github", "gitea") if k in tool), None)
+    if kind is None:
+        return "? (unknown kind)"
+    at_ref = f"@{tool['ref']}" if tool.get("ref") else ""
+    if kind in ("github", "gitea"):
+        label = "github" if kind == "github" else f"gitea {tool.get('server') or 'default'}"
+        if tool.get("source") is True:
+            return f"{tool[kind]}{at_ref} ({label} source)"
+        version = tool.get("version")
+        return f"{tool[kind]}{'@' + str(version) if version else ''} ({label})"
     version = tool.get("version")
-    return f"{tool[kind]}{'@' + str(version) if version else ''} ({kind})"
+    repo = tool.get("repo")
+    server = f"{tool['server']}:" if tool.get("server") else ""
+    source = f", {server}{repo}{at_ref}" if repo else ""
+    return f"{tool[kind]}{'@' + str(version) if version else ''} ({kind}{source})"
 
 
 def _tools(host):

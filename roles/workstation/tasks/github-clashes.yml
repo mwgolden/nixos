@@ -1,0 +1,23 @@
+# Decision 7: a github tool never replaces what the user or another tool
+# put in ~/.local/bin. Imported by github.yml and github-source.yml before
+# anything is moved or linked, for workstation_gh's commands.
+
+- name: Look for the commands in ~/.local/bin
+  ansible.builtin.stat:
+    path: "{{ workstation_home }}/.local/bin/{{ item }}"
+    follow: false
+  loop: "{{ workstation_gh.github.commands }}"
+  register: workstation_gh_link_stats
+
+- name: Check nothing else has those names
+  ansible.builtin.assert:
+    that:
+      - workstation_gh_clashes | length == 0
+    fail_msg: >-
+      {{ workstation_gh.entry.name }}: {{ workstation_gh_clashes | join(' ') }}
+      What was installed before, if anything, is unchanged.
+    quiet: true
+  vars:
+    workstation_gh_clashes: >-
+      {{ workstation_gh_link_stats.results
+         | workstation_github_clashes([workstation_github_dir, workstation_gitea_dir]) }}
