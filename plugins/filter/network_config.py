@@ -83,7 +83,7 @@ def network_config_cpu_type_errors(value, where="cpu_type in site/proxmox.yaml")
 CORES_RANGE = (1, 64)
 MEMORY_MB_RANGE = (512, 262144)
 
-HOST_KEYS = {"name", "type", "vm_id", "ip", "wan_ip", "full_clone", "cpu", "cores", "memory_mb",
+HOST_KEYS = {"name", "type", "vm_id", "ip", "wan_ip", "full_clone", "cpu", "cores", "memory_mb", "swap",
              "data_disk", "data_disks", "settings", "expose", "proxy", "zone", "reach", "core", "aliases", "uses",
              "uses_ignore", "template", "skip_release_check"}
 ZONES = ("lan", "dmz")
@@ -207,6 +207,31 @@ _MOUNT_SYSTEM_TREES = ("/nix", "/boot", "/etc", "/usr", "/bin", "/sbin", "/lib",
                        "/dev", "/run", "/tmp")
 # Nor exactly on these, whose files a fresh disk would hide (and /home/<user>).
 _MOUNT_HIDING = ("/var", "/var/lib", "/root", "/home")
+
+
+# Swap (docs/plans/completed/SWAP.md): a file on the root disk, or zram.
+SWAP_KEYS = {"size_mb", "kind", "swappiness"}
+SWAP_KINDS = ("file", "zram")
+SWAP_SIZE_MB_RANGE = (256, 65536)
+SWAPPINESS_RANGE = (0, 200)
+# The file's path. On the root disk, never under a data disk's mount.
+SWAP_FILE = "/swapfile"
+# Kubelet won't start with swap on (failSwapOn), so these refuse it.
+SWAP_REFUSED_TYPES = {"k3s_server": "kubelet won't start with swap on (its failSwapOn is true)",
+                      "k3s_agent": "kubelet won't start with swap on (its failSwapOn is true)",
+                      TRANSIT_GATEWAY: "it is a transit network's only host, with nothing to swap"}
+
+
+def resolve_swap(host):
+    """vm.swap: {kind, size_mb, swappiness (None when not set), path ("" for
+    zram)}, or {} when the host has no swap:. Of a host that passed the checks."""
+    swap = host.get("swap")
+    if not isinstance(swap, dict):
+        return {}
+    kind = swap.get("kind", "file")
+    return {"kind": kind, "size_mb": int(swap["size_mb"]),
+            "swappiness": int(swap["swappiness"]) if swap.get("swappiness") is not None else None,
+            "path": SWAP_FILE if kind == "file" else ""}
 
 
 def _path_within(path, top):
@@ -1000,6 +1025,38 @@ class _Checker:
                     self.error(where, f"{what_a} and {what_b} are inside one another; data disks "
                                       "can't be mounted inside each other.")
 
+    def check_swap(self, where, host, kind):
+        """swap: (docs/plans/completed/SWAP.md, 3.1)."""
+        swap = host["swap"]
+        if kind in SWAP_REFUSED_TYPES:
+            self.error(where, f"a {kind} host can't have swap: {SWAP_REFUSED_TYPES[kind]}. Remove swap:.")
+            return
+        if not isinstance(swap, dict):
+            self.error(where, "swap must be a mapping, such as swap: {size_mb: 2048}.")
+            return
+        unknown = sorted(set(swap) - SWAP_KEYS, key=str)
+        if unknown:
+            self.error(where, f"swap has keys it doesn't use: {', '.join(map(str, unknown))}. "
+                              f"It takes {', '.join(sorted(SWAP_KEYS))}.")
+        kind_of = swap.get("kind", "file")
+        if kind_of not in SWAP_KINDS:
+            self.error(where, f"swap.kind must be {' or '.join(SWAP_KINDS)}, not {kind_of!r}.")
+        for key, (low, high), required in (("size_mb", SWAP_SIZE_MB_RANGE, True),
+                                           ("swappiness", SWAPPINESS_RANGE, False)):
+            if key not in swap:
+                if required:
+                    self.error(where, f"swap needs size_mb, from {low} to {high}.")
+                continue
+            value = swap[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                self.error(where, f"swap.{key} must be a whole number from {low} to {high}, "
+                                  f"without quotes; not {value!r}.")
+        size, memory = swap.get("size_mb"), host.get("memory_mb")
+        if (kind_of == "zram" and isinstance(size, int) and not isinstance(size, bool)
+                and isinstance(memory, int) and not isinstance(memory, bool) and size > memory):
+            self.warn(where, f"swap.size_mb ({size}) is more than memory_mb ({memory}): zram keeps its "
+                             "compressed pages in the VM's own memory, so it can't usefully be larger.")
+
     def check_template_name(self, where, key, value):
         """template: on a network or a host names a declared template."""
         if not isinstance(value, str) or not TEMPLATE_NAME_RE.match(value):
@@ -1375,6 +1432,9 @@ class _Checker:
 
         if kind != TRANSIT_GATEWAY:
             self.check_data_disks(where, host, kind)
+
+        if "swap" in host:
+            self.check_swap(where, host, kind)
 
         if not isinstance(host.get("settings", {}), dict):
             self.error(where, "settings must be a mapping.")
@@ -4006,7 +4066,7 @@ HARDWARE_OPTIONS = {
 }
 
 
-def proxmox_hardware_state(pending, keys=("cpu", "cores", "memory")):
+def proxmox_hardware_state(pending, keys=("cpu", "cores", "memory"), disks=()):
     """A VM's hardware options from GET /nodes/<node>/qemu/<vmid>/pending: a
     list of {key, value, pending, delete}. Returns
       options  {key: {current, next, pending}}: what the VM runs with, what
@@ -4015,7 +4075,12 @@ def proxmox_hardware_state(pending, keys=("cpu", "cores", "memory")):
       changes  text for each that differs, such as "cores 2 -> 4"
     Values are text, normalized: a cpu like "cputype=host,flags=+aes" is
     "host", and a missing option is Proxmox's default (kvm64, 1 core,
-    512 MB)."""
+    512 MB).
+
+    disks are slots, such as scsi0, whose discard option is reported too,
+    as "<slot>.discard" (docs/plans/completed/DISCARD.md, 3.2): Proxmox changes it on
+    a running VM only at its next stop and start. A disk that doesn't run
+    yet (only pending, or being deleted) isn't counted."""
     entries = {e.get("key"): e for e in pending or [] if isinstance(e, dict)}
     options, changes = {}, []
     for key in keys:
@@ -4032,6 +4097,15 @@ def proxmox_hardware_state(pending, keys=("cpu", "cores", "memory")):
         if upcoming != current:
             unit = " MB" if key == "memory" else ""
             changes.append(f"{key} {current} -> {upcoming}{unit}")
+    for slot in disks or ():
+        entry = entries.get(slot, {})
+        if entry.get("value") in (None, "") or entry.get("delete"):
+            continue
+        current = _disk_options(entry["value"]).get("discard", "ignore")
+        upcoming = _disk_options(entry["pending"]).get("discard", "ignore") if "pending" in entry else current
+        options[f"{slot}.discard"] = {"current": current, "next": upcoming, "pending": upcoming != current}
+        if upcoming != current:
+            changes.append(f"{slot} discard {current} -> {upcoming}")
     return {"options": options, "pending": bool(changes), "changes": changes}
 
 
@@ -4045,6 +4119,76 @@ def proxmox_hardware_changes(state, wanted):
         if state["options"][key]["next"] != norm(value):
             changes[key] = str(value)
     return changes
+
+
+def _disk_options(value):
+    """A Proxmox drive's options, such as "local-lvm:vm-114-disk-1,serial=x,
+    size=40G" -> {serial: x, size: 40G}. The volume, before the first comma,
+    isn't one of them."""
+    options = {}
+    for part in str(value or "").split(",")[1:]:
+        key, _, val = part.partition("=")
+        options[key.strip()] = val.strip()
+    return options
+
+
+def _disk_volume(value):
+    """The volume a Proxmox drive names, such as local-lvm:vm-114-disk-1, or
+    "" when it names none: local-lvm:20, which would make a new 20 GB disk,
+    or a bare word such as none."""
+    volume = str(value or "").split(",", 1)[0].strip()
+    storage, colon, name = volume.partition(":")
+    if not colon or not storage or not name or name.isdigit():
+        return ""
+    return volume
+
+
+def _next_value(entry):
+    """A /pending entry's value after the next stop and start."""
+    return entry.get("pending") if "pending" in entry else entry.get("value")
+
+
+def proxmox_disk_discard_changes(pending, slots):
+    """The drives to send so that each disk in slots passes the guest's
+    TRIM to the storage (docs/plans/completed/DISCARD.md, 3.2): {changes, problems}.
+    pending is GET /nodes/<node>/qemu/<vmid>/pending; slots are scsi0 and
+    the data disks in use. changes maps a slot to its own value with
+    discard=on, keeping its volume, serial, size and other options, so only
+    that option changes. Only scsi0 to scsi8 are changed, never an unused
+    volume or an ide slot. A slot that is empty, being deleted, a CD-ROM or
+    the cloud-init drive, or already discard=on next, is left out.
+
+    problems, when there are any, mean nothing may be sent: a template VM,
+    or a drive that names no volume, which sent back would make a new disk
+    rather than change this one."""
+    entries = {e.get("key"): e for e in pending or [] if isinstance(e, dict)}
+    template = entries.get("template", {})
+    if str(_next_value(template) or "0") == "1" or str(template.get("value") or "0") == "1":
+        return {"changes": {}, "problems": ["the VM is a template; its disks' options are never changed."]}
+    changes, problems = {}, []
+    allowed = {f"scsi{n}" for n in range(0, DATA_DISKS_MAX + 1)}
+    for slot in slots or ():
+        entry = entries.get(slot)
+        if slot not in allowed or not entry or entry.get("delete"):
+            continue
+        value = str(_next_value(entry) or "")
+        if not value or "media=cdrom" in value or "cloudinit" in value.split(",", 1)[0]:
+            continue
+        if not _disk_volume(value):
+            problems.append(f"{slot} is {value!r}, which names no volume, so its options weren't changed.")
+            continue
+        if _disk_options(value).get("discard") == "on":
+            continue
+        parts = [p for p in value.split(",") if p.partition("=")[0].strip() != "discard"]
+        changes[slot] = ",".join(parts[:1] + ["discard=on"] + parts[1:])
+    return {"changes": {} if problems else changes, "problems": problems}
+
+
+def proxmox_disk_volumes(pending, slots):
+    """The volume each slot has next ({slot: volume}), to check that changing
+    a drive's options left it on the same volume."""
+    entries = {e.get("key"): e for e in pending or [] if isinstance(e, dict)}
+    return {slot: _disk_volume(_next_value(entries[slot])) for slot in slots or () if slot in entries}
 
 
 def proxmox_hardware_wanted(cpu_type, cores, memory_mb):
@@ -4489,6 +4633,8 @@ def network_config_inventory(network_configs):
                 # 0 means not set: the VM keeps what it has.
                 "cores": int(h.get("cores", 0)),
                 "memory_mb": int(h.get("memory_mb", 0)),
+                # {} without swap: (resolve_swap, docs/plans/completed/SWAP.md).
+                "swap": resolve_swap(h),
                 "settings": h.get("settings") or {},
                 # Each disk with its slot, serial and mount (resolve_data_disks).
                 # data_disk is the first, the service's disk: {} when there's
@@ -7004,6 +7150,8 @@ class FilterModule:
             "proxmox_hardware_state": proxmox_hardware_state,
             "proxmox_hardware_changes": proxmox_hardware_changes,
             "proxmox_hardware_wanted": proxmox_hardware_wanted,
+            "proxmox_disk_discard_changes": proxmox_disk_discard_changes,
+            "proxmox_disk_volumes": proxmox_disk_volumes,
             "proxmox_has_cloudinit": proxmox_has_cloudinit,
             "proxmox_data_disk_slots": proxmox_data_disk_slots,
             "proxmox_data_disk_removable": proxmox_data_disk_removable,

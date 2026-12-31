@@ -577,6 +577,54 @@ export function DataDisks({ host, path, type, schemas, onChange, problems }: {
   );
 }
 
+/** The changes for one swap: key set to v (undefined to clear it). Clearing size_mb takes swap: out. */
+export function swapChanges(host: Json, path: Path, key: string, v: Json | undefined): Change[] {
+  const swap = host?.swap && typeof host.swap === "object" ? host.swap : null;
+  if (key === "size_mb" && v === undefined) return swap ? [del([...path, "swap"])] : [];
+  if (!swap) return v === undefined ? [] : [set([...path, "swap"], { [key]: v })];
+  return [v === undefined ? del([...path, "swap", key]) : set([...path, "swap", key], v)];
+}
+
+/**
+ * A host's swap (docs/plans/completed/SWAP.md): swap: {size_mb, kind, swappiness}. Empty size means no
+ * swap, and takes the whole entry out; kind and swappiness only show once there is a size. Not offered on
+ * the types that refuse it (k3s nodes).
+ */
+export function Swap({ host, path, onChange, problems }: {
+  host: Json; path: Path; onChange: (changes: Change[]) => void; problems: string[];
+}) {
+  const swap = host?.swap && typeof host.swap === "object" ? host.swap : null;
+  const problem = problems.find((m) => /\bswap\b/.test(m)) ?? null;
+  const commit = (key: string) => (v: Json | undefined) => {
+    const changes = swapChanges(host, path, key, v);
+    if (changes.length) onChange(changes);
+  };
+  const tip = [
+    "A swap file, /swapfile on the root disk, or zram: compressed swap in the VM's own memory.",
+    "A deploy checks a new or larger file fits on the root disk, and turns swap off only when what it holds fits in memory.",
+    "Swap doesn't replace enough memory_mb: a host that swaps all the time is slow.",
+  ];
+  return (
+    <fieldset className={`subform field wide${problem ? " has-problem" : ""}`}>
+      <legend className="field-label"><span className="label">swap</span><Tip label="swap" lines={tip} /></legend>
+      {problem && <small className="field-problem">{problem}</small>}
+      <div className="field-grid">
+        <Field spec={{ label: "size_mb", kind: "int", placeholder: "no swap", help: "Its size in MB, 256 to 65536. Empty: no swap." }}
+               value={swap?.size_mb} onCommit={commit("size_mb")} />
+        {swap && (
+          <>
+            <Field spec={{ label: "kind", kind: "select", options: ["file", "zram"], placeholder: "file",
+                           help: "file: /swapfile on the root disk. zram: compressed, in memory." }}
+                   value={swap.kind} onCommit={commit("kind")} />
+            <Field spec={{ label: "swappiness", kind: "int", placeholder: "60", help: "vm.swappiness, 0 to 200. Lower swaps later." }}
+                   value={swap.swappiness} onCommit={commit("swappiness")} />
+          </>
+        )}
+      </div>
+    </fieldset>
+  );
+}
+
 /** A mapping of names to text, such as environment variables. */
 function KeyValues({ name, tip, value, path, ctx, reset, problem }: {
   name: string; tip: string[]; value: Record<string, Json>; path: Path; ctx: Ctx; reset?: () => void; problem: string | null;
@@ -721,6 +769,9 @@ export function HostFields({ index, host, schemas, netType, netTemplate, onChang
         )}
         {type !== "transit_gateway" && (
           <DataDisks host={host} path={path} type={type} schemas={schemas} onChange={onChange} problems={problems} />
+        )}
+        {!(schemas.swap_refused_types ?? []).includes(type) && (
+          <Swap host={host} path={path} onChange={onChange} problems={problems} />
         )}
         {!templateHidden && (
           <Field spec={templateSpec(schemas, fallback,

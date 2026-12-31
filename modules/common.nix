@@ -24,9 +24,10 @@ in
   # was first installed with, written once by the template's install or the
   # first deploy (roles/nixos_base/tasks/state-version.yml) and never changed.
   # data-disk.nix mounts the host's data disks ({ } without any;
-  # docs/plans/completed/DATA-DISK.md).
+  # docs/plans/completed/DATA-DISK.md), and swap.nix sets its swap ({ }
+  # without; docs/plans/completed/SWAP.md).
   imports = [ ./ssh-trust.nix ./openbao-client.nix ./pki-trust.nix ./app-settings.nix ./state-version.nix
-              ./data-disk.nix ];
+              ./data-disk.nix ./swap.nix ];
 
   environment.systemPackages = with pkgs; [
               python3
@@ -45,6 +46,12 @@ in
   boot.loader.grub.device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0";
 
   services.openssh.enable = true;
+
+  # Weekly TRIM of every mounted filesystem. With discard=on on each disk
+  # (set by roles/proxmox_vm), the space freed by deleted files goes back
+  # to the Proxmox thin pool (docs/plans/completed/DISCARD.md). NixOS's default is
+  # true already; set here so it doesn't depend on a release's default.
+  services.fstrim.enable = true;
 
   users.users.admin = {
     isNormalUser = true;

@@ -296,7 +296,7 @@ class Diagram(unittest.TestCase):
                                 "hardware": {"cpu": None, "cores": None, "memory_mb": None,
                                          "data_disks": [{"size_gb": 40, "mount": "/var/lib/gitea", "default": True,
                                                          "remove": False}],
-                                             "template": None}})
+                                             "swap": None, "template": None}})
         self.assertIn({"from": "h_web", "to": "up_h_gitea", "kind": "flow", "lines": ["reach tcp 3000, tcp 22"]},
                       model["edges"])
         self.assertNotIn("up_h_gitea", model["pending"])

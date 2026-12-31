@@ -63,6 +63,7 @@ ansible-playbook playbooks/validate-network.yaml -e network_config_check_proxmox
 | `aliases` | no | More names for a host on a home network, each `<alias>.home.arpa`, such as `[git]` for a gitea host. A home host is `<name>.home.arpa` in any case. Each name goes in its TLS and SSH host certificates; add a DNS record for each on your home router, which the deploy lists. Names and aliases are unique across home networks, and can't be a network's name (whose domain is `<network>.home.arpa`) or `nixlab` (the web UI's). A new or changed name needs the network's OpenBao deployed first, which signs home's intermediate for exactly these names. Only on home networks. |
 | `cores` | no | CPU cores, 1 to 64 and no more than the Proxmox node has. Not set: the VM keeps what it has; a new VM gets its template's (`cores` in `site/templates.yaml`, else the settings', 2). |
 | `memory_mb` | no | Memory in MB, 512 to 262144. Not set: the VM keeps what it has; a new VM gets its template's (`memory_mb` in `site/templates.yaml`, else the settings', 4096). |
+| `swap` | no; not on k3s_server, k3s_agent or transit_gateway | [Swap](#swap): `size_mb` (256 to 65536), and optionally `kind` (`file`, the default, or `zram`) and `swappiness` (0 to 200). Not set: no swap. |
 | `data_disk` | postgres, gitea, garage, nats, openbao, monitoring, k3s_server, k3s_agent, jupyter, spark_worker, rabbitmq, kafka; optional for every other type | One [data disk](#data-disks): `size_gb`, `storage`, and optionally `mount` and `remove`. It can grow but never shrink. |
 | `data_disks` | no | Up to 8 [data disks](#data-disks), instead of `data_disk`: a list of the same mappings. The first is the one `data_disk` would be; every later one needs a `mount`. Entries only go at the end. |
 | `expose` | no, isolated networks only | Ports forwarded to this host from its router's WAN address. Each entry has `port` (on the host), and optionally `wan_port` (on the router, defaults to `port`), `proto` (`tcp` or `udp`, defaults to `tcp`), `name` (needed when a host has more than one) and `from`, the only sources that may use it: host IDs on the upstream (`home.ws`), addresses and subnets. Without `from`, anyone that reaches the router's WAN address may. Redeploy the router after changing these. See [Limiting a port forward](#limiting-a-port-forward). |
@@ -93,7 +94,7 @@ Each VM gets the CPU type in its host's `cpu:`, else its template's `cpu_type` i
 
 `x86-64-v3` and `x86-64-v4` aren't allowed: they need AVX2, which the Proxmox node `com` doesn't have, so the VM wouldn't start. Software that requires AVX2 can't run on this node in any VM.
 
-A new VM gets its type, cores and memory before its first start. An existing VM gets a change to any of them on its next deploy, but Proxmox applies it only when the VM is stopped and started; a reboot inside the guest isn't enough. The deploy reports the waiting change and leaves the VM running. To restart it during the deploy:
+A new VM gets its type, cores and memory before its first start. An existing VM gets a change to any of them, or `discard=on` on a disk ([freed space](#freed-space-goes-back-to-the-pool)), on its next deploy, but Proxmox applies it only when the VM is stopped and started; a reboot inside the guest isn't enough. The deploy reports the waiting change and leaves the VM running. To restart it during the deploy:
 
 ```bash
 ansible-playbook playbooks/deploy-host.yaml -e network=lab -e host=ws -e proxmox_vm_restart=true
@@ -160,6 +161,40 @@ It lists the disks, asks you to type the host name, sets the system without them
 - **The entry stays** as a placeholder, so the disks after it keep their slots. A placeholder at the end of the list can be deleted; a later disk can take a placeholder's place.
 - **Never removed:** the VM's system disk (`scsi0`, which a linked clone shares with its template), its cloud-init drive, or the disk a service keeps its data on. That last can grow, but only goes with the host (`destroy-host.yaml`).
 - **Deleting an entry** whose disk is still attached, instead of marking it, stops the next deploy, which names the disk. Put the entry back with `remove: true`.
+
+### Freed space goes back to the pool
+
+Every disk, the system disk and each data disk, has `discard=on` in Proxmox, and every VM runs NixOS's weekly `fstrim`. So the space of a deleted file, an old Nix store path or a removed swap file is given back to the thin pool (`local-lvm`) within a week, rather than staying allocated until the VM is destroyed ([docs/plans/completed/DISCARD.md](../docs/plans/completed/DISCARD.md)). To do it now, on the VM: `sudo systemctl start fstrim.service`.
+
+- **Nothing that exists is touched.** TRIM only covers blocks the filesystem already holds as free: files, disk sizes, kept volumes and snapshots stay as they are.
+- **A deleted file can't be undeleted** once the weekly run has passed. Backups are the way back.
+- **A VM deployed before this** gets `discard=on` at its next deploy, but Proxmox applies it only at the VM's next stop and start, like a change of cores ([CPU type, cores and memory](#cpu-type-cores-and-memory)). Until then the deploy reports `scsi0 discard ignore -> on`. `-e proxmox_vm_restart=true` applies it.
+
+## Swap
+
+No host has swap unless its entry asks for it ([docs/plans/completed/SWAP.md](../docs/plans/completed/SWAP.md)):
+
+```yaml
+  - name: spark1
+    type: spark_worker
+    memory_mb: 8192
+    swap: {size_mb: 4096}                 # a 4 GB file, /swapfile, on the root disk
+
+  - name: dev
+    type: workstation
+    swap: {kind: zram, size_mb: 2048}     # up to 2 GB of compressed swap in memory
+
+  - name: db
+    type: postgres
+    swap: {size_mb: 2048, swappiness: 10} # swap only under pressure
+```
+
+- **A file** (`kind: file`, the default) is `/swapfile` on the VM's root disk, never on a data disk. Before a new or larger file, the deploy checks it fits with 2 GB left over for the Nix store, and stops before the switch, with the host as it was, if it doesn't: use a smaller `size_mb`, `kind: zram`, or a larger OS disk (the template's `disk_size_gb`).
+- **zram** is compressed swap in the VM's own memory, so it needs no disk. `size_mb` is the most memory it may take; more than `memory_mb` is warned about, and the VM's memory caps it.
+- **`swappiness`** sets `vm.swappiness`: lower swaps later. Taking it out leaves the running value until the VM restarts.
+- **Changing or removing swap:** the deploy turns the old swap off first, and only when what it holds fits back in memory. If it doesn't, the deploy stops before the switch, with the host as it was: deploy again when the host is quieter. A file that is no longer wanted is deleted, and its space goes back to the pool at the next weekly TRIM ([freed space](#freed-space-goes-back-to-the-pool)).
+- **Not on k3s nodes:** kubelet won't start with swap on. **Nor on the transit gateway.**
+- Swap is no substitute for enough `memory_mb`: a host that swaps all the time is slow. It helps a host through a peak, such as a build or a Spark job, without the OOM killer stopping a process.
 
 ## Templates
 
@@ -591,6 +626,7 @@ Checked in the files, by [plugins/filter/network_config.py](../plugins/filter/ne
 - [Application settings](#application-settings): each file's network and host exist and its type takes them; the file's shape; no key the role sets, no secret-looking key, no value that reads a secret.
 - No `settings:` that moved to application settings (gitea's `migrations_*`).
 - [Data disks](#data-disks): `data_disk` or `data_disks`, not both; 1 to 8 disks, each with `size_gb` and `storage`; a `mount` on every disk after the first; mounts that are absolute paths outside the system's folders, unique, and not inside one another or the service's path; `remove: true` never on a service's disk.
+- [Swap](#swap): only `size_mb`, `kind` and `swappiness`, each in range; never on k3s nodes or the transit gateway.
 - A [transit network](#transit-networks): exactly one host, a `transit_gateway` (and that type nowhere else); its attachments are isolated networks, each attached once, to one gateway at most, with a unique VLAN from 2 to 4094 and a `/30` link inside `cidr` that overlaps no other; each names an existing table, and propagates only a DMZ it has; propagations name attachments; static routes stay inside an attached network's subnets and give either `attachment` or `blackhole: true`; no table has two routes to one prefix. A `reach:` or `uses:` across it is accepted only when the tables route both ways, and never to a router, an `openbao` host or the gateway.
 
 Reported as warnings, which stop only deploys of the host they name:
@@ -606,6 +642,7 @@ Reported as warnings, which don't stop a deploy:
 - A data disk on a type that doesn't use one, mounted at `/data` because it names no `mount`.
 - A cluster with an even number of voting nodes; a k3s API forwarded without `from:`; a k3s node with less than 2048 MB of memory.
 - A transit network's route table that no attachment is associated with.
+- [Swap](#swap) in zram larger than the host's `memory_mb`.
 - In the web UI's checks, before a save: each host whose template the change moves.
 
 - A host's `settings:` against its type's schema in [schema/](schema/) (`<type>.json`, JSON Schema): a setting the role doesn't know, which it would ignore (often a typo), or a value of the wrong type or outside its range. They're warnings because all the files are checked together, so an error in one would stop deploys of every network. Settings the checks above already validate, such as an `openbao` host's `tls` and `pki`, are reported there, as errors.

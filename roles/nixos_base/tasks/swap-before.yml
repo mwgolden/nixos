@@ -1,0 +1,27 @@
+# Before the switch: turns off the swap that goes or changes size, and
+# stops the deploy, with nothing changed, when what that swap holds won't
+# fit in memory or a new or larger file won't fit on the root disk
+# (docs/plans/completed/SWAP.md, 3.3 and 3.4). Included by switch.yml. Uses vm.swap.
+
+- name: Read {{ vm.name }}'s swap
+  ansible.builtin.script: swap-state.sh
+  register: nixos_base_swap_read
+  changed_when: false
+
+- name: Note what changes in the swap
+  ansible.builtin.set_fact:
+    nixos_base_swap_before: "{{ nixos_base_swap_read.stdout | swap_state | swap_before(vm.swap | default({})) }}"
+
+- name: Check {{ vm.name }}'s swap can change
+  ansible.builtin.assert:
+    that:
+      - nixos_base_swap_before.problem | length == 0
+    fail_msg: "{{ vm.name }}'s swap: {{ nixos_base_swap_before.problem }}"
+    quiet: true
+
+# Its pages move back into memory. The switch, or swap-after.yml, turns on
+# what vm.swap asks for.
+- name: Turn off the swap that goes or changes size
+  ansible.builtin.command:
+    argv: [swapoff, "{{ item }}"]
+  loop: "{{ nixos_base_swap_before.swapoff }}"

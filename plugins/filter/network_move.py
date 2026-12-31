@@ -67,7 +67,7 @@ REFUSED_TYPES = {
 
 # Keys of a host entry the move keeps as they are.
 KEPT_KEYS = ("name", "type", "vm_id", "template", "skip_release_check", "cores", "memory_mb", "cpu",
-             "full_clone", "data_disk", "data_disks")
+             "full_clone", "data_disk", "data_disks", "swap")
 
 
 class MoveError(Exception):

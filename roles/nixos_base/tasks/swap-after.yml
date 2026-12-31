@@ -1,0 +1,41 @@
+# After the switch: makes or resizes the swap file, resets zram0, turns
+# them on, and deletes a swap file no longer wanted; then checks the swap
+# is as vm.swap says (docs/plans/completed/SWAP.md, 3.3 and 3.4). Included by
+# switch.yml, after swap-before.yml turned off what goes or changes size.
+# NixOS doesn't do this itself: mkswap-swapfile isn't restarted by a switch.
+
+- name: Read {{ vm.name }}'s swap after the switch
+  ansible.builtin.script: swap-state.sh
+  register: nixos_base_swap_read
+  changed_when: false
+
+- name: Note what the swap still needs
+  ansible.builtin.set_fact:
+    nixos_base_swap_after: "{{ nixos_base_swap_read.stdout | swap_state | swap_after(vm.swap | default({})) }}"
+
+- name: Make and turn on the swap
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop: "{{ nixos_base_swap_after.commands }}"
+  loop_control:
+    label: "{{ item | join(' ') }}"
+
+- name: Delete the swap file no longer used
+  ansible.builtin.file:
+    path: /swapfile
+    state: absent
+  when: nixos_base_swap_after.remove_file | bool
+
+- name: Read {{ vm.name }}'s swap again
+  ansible.builtin.script: swap-state.sh
+  register: nixos_base_swap_read
+  changed_when: false
+
+- name: Check {{ vm.name }}'s swap
+  ansible.builtin.assert:
+    that:
+      - nixos_base_swap_problems | length == 0
+    fail_msg: "{{ vm.name }}'s swap isn't as its network file says: {{ nixos_base_swap_problems | join('; ') }}."
+    quiet: true
+  vars:
+    nixos_base_swap_problems: "{{ nixos_base_swap_read.stdout | swap_state | swap_problems(vm.swap | default({})) }}"

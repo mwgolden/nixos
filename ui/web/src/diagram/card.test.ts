@@ -207,6 +207,15 @@ describe("cards from the model's fields", () => {
     expect(hardwareText(hw([disk(100, "/data", true), disk(500, "/archive", false, true)]))).toBe("template size · data 100 GB");
   });
 
+  it("names the swap", () => {
+    const hw = (swap: { kind: "file" | "zram"; size_mb: number } | null) =>
+      ({ cpu: null, cores: 2, memory_mb: null, data_disks: [], template: null,
+         swap: swap && { ...swap, swappiness: null, path: swap.kind === "file" ? "/swapfile" : "" } });
+    expect(hardwareText(hw(null))).toBe("2 cores");
+    expect(hardwareText(hw({ kind: "file", size_mb: 2048 }))).toBe("2 cores · swap 2 GB");
+    expect(hardwareText(hw({ kind: "zram", size_mb: 1536 }))).toBe("2 cores · zram 1536 MB");
+  });
+
   it("marks an internal route", () => {
     expect(tileOf({ kind: "route", name: "api", proto: "tcp", port: 8080, fqdn: "api.lab", external: false }).sub).toBe("api.lab (internal)");
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Schemas } from "./api";
-import { addDiskChanges, deleteLastDiskChanges, hostDisks, pgSuggestions } from "./forms";
+import { addDiskChanges, deleteLastDiskChanges, hostDisks, pgSuggestions, swapChanges } from "./forms";
 
 const entry = (packages: string[], sql: Record<string, string[]>) => ({ packages, contrib: ["pg_stat_statements", "plpgsql"], sql });
 const schemas = {
@@ -57,5 +57,22 @@ describe("data disk edits (docs/plans/completed/DATA-DISK.md)", () => {
       { op: "delete", path: [...path, "data_disks"] }, { op: "set", path: [...path, "data_disk"], value: one }]);
     expect(deleteLastDiskChanges({ data_disks: [one, two, two] }, path)).toEqual([
       { op: "delete", path: [...path, "data_disks", 2] }]);
+  });
+});
+
+describe("swap", () => {
+  const path = ["hosts", 3];
+  it("starts swap: with the first value set", () => {
+    expect(swapChanges({}, path, "size_mb", 2048)).toEqual([{ op: "set", path: [...path, "swap"], value: { size_mb: 2048 } }]);
+    expect(swapChanges({}, path, "size_mb", undefined)).toEqual([]);
+  });
+  it("sets and clears its keys", () => {
+    const host = { swap: { size_mb: 2048 } };
+    expect(swapChanges(host, path, "kind", "zram")).toEqual([{ op: "set", path: [...path, "swap", "kind"], value: "zram" }]);
+    expect(swapChanges(host, path, "swappiness", undefined)).toEqual([{ op: "delete", path: [...path, "swap", "swappiness"] }]);
+  });
+  it("takes swap: out when the size is cleared", () => {
+    expect(swapChanges({ swap: { size_mb: 2048, kind: "zram" } }, path, "size_mb", undefined))
+      .toEqual([{ op: "delete", path: [...path, "swap"] }]);
   });
 });

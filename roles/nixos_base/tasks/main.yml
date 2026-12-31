@@ -80,6 +80,13 @@
     dest: /etc/nixos/data-disk.nix
     mode: "0644"
 
+# The host's swap (swap.nix, imported by common.nix; docs/plans/completed/SWAP.md).
+- name: Install the swap settings
+  ansible.builtin.template:
+    src: "{{ role_path }}/../../modules/swap.nix.j2"
+    dest: /etc/nixos/swap.nix
+    mode: "0644"
+
 - name: Install network configuration
   ansible.builtin.template:
     src: "{{ role_path }}/../../modules/network.nix.j2"
