@@ -255,6 +255,8 @@ hosts:
     #     port: 3890
 ```
 
+In the web UI, drop the palette's **DMZ** (its Network section) on the router, or use its **Add…**: it suggests a bridge and a subnet no network uses, the /24 after the LAN's where that's free. Then save and deploy the router, which makes the bridge and hotplugs its card. Selecting the DMZ group on the topology opens its panel: its settings, its hosts and what they may reach on the LAN, its block as YAML, **Deploy router**, and **Remove DMZ**, refused while hosts are in it. The editor's Form tab has the same settings, and the new-network form a **With a DMZ** box. Changing the DMZ's `bridge` moves the router's card on its next deploy, and each DMZ host's on its own (its deploy looks for it on the old bridge first, then moves it); the old bridge stays on Proxmox. Removing the DMZ takes the router's card off on its next deploy; the bridge stays, as `destroy-network` leaves bridges unless `remove_bridge=true`. Move its hosts out first, in their own save and deploy: a host's deploy finds it at its old address through the router's DMZ card, so the router must still have it. The router's deploy refuses to drop the DMZ while a VM still has a card on its bridge, and names them.
+
 | From → to | LAN | DMZ | Home / private networks | Internet |
 |---|---|---|---|---|
 | LAN | yes | yes | only upstream rules | yes |

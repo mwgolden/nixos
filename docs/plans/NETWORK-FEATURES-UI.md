@@ -69,7 +69,7 @@ Settled while building:
   - [x] N5.1: the `dmz` and `vpn` sections in the editor's Form tab
   - [x] N5.2: "With a DMZ" in the new-network form
 - [ ] Phase 6: docs and a live check
-  - [ ] N6.1: the docs and skills
+  - [x] N6.1: the docs and skills
   - [ ] N6.2: the live check from the UI ([phase 6](#phase-6-docs-and-a-live-check))
 
 ## 1. Why "like a host", and where they aren't one

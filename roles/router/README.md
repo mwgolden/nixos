@@ -234,6 +234,8 @@ Then redeploy the router. The deploy:
 
 Only the devices you connect from are peers. The network's VMs are reached through the router, so they are never listed.
 
+In the web UI, drop the palette's **VPN** (its Network section) on the router, or use its **Add…**: it suggests a subnet and a port no network uses, and can add a first device. Selecting the VPN on the topology opens its panel: its subnet, port and endpoint, its **Peers** (add one, with the next free address, or remove one), its block as YAML, **Deploy router** and **Remove VPN**. A new peer's device makes its own key by default: paste its public key (`wg genkey | tee key | wg pubkey`, or the WireGuard app's key pair), and no private key passes through the UI. **Client file…** shows a peer's file as text, a download and a QR code for the WireGuard apps. For a key the deploy made, the file holds the private key: only admins see it, with a fresh code, and each showing is logged in `ui-state/secrets.log` without the file. The UI has only the files of deploys it ran.
+
 ### Connecting a client
 
 Use the peer's file from `secrets/<network>/vpn/`, such as `secrets/lab/vpn/laptop.conf`. Use the method that matches the device:

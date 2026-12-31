@@ -81,7 +81,7 @@ Reuse these before writing new CSS:
   1. The button is `button.danger`, disabled until the header's **Allow destroy** switch (`DestroyArmed`) is on, with `title={DESTROY_OFF_TITLE}` while it's off.
   2. `ConfirmDialog` from `Runs.tsx`: type the name, plus a fresh TOTP code when the session asks for one. The safe button comes first and says what you keep ("Keep it"). The dangerous one names the action ("Destroy lab").
   3. Turn the switch off again once the action starts.
-- **Secrets never reach the browser.** Unseal keys, tokens and `init.json` stay on the server. Passwords and TOTP codes go to the server once and are never stored in state longer than the form needs them. Don't log responses to the console.
+- **Secrets never reach the browser**, except through the guarded showings: the Secrets tab's **Show…** and a VPN peer's **Client file…** with a key the deploy made, both for admins, with a fresh code, logged in `ui-state/secrets.log` without the values, `Cache-Control: no-store`, and kept only in the dialog's state. Unseal keys, tokens and `init.json` stay on the server. Passwords and TOTP codes go to the server once and are never stored in state longer than the form needs them. Don't log responses to the console.
 - Destructive or account-changing admin actions can ask for a fresh TOTP code (`autoComplete="one-time-code"`, `inputMode="numeric"`). By default the login's code counts for the session (`LOGIN_STEPS_UP` in `ui/server/access.py`), and `/api/session` says `asks_code: false`: show a code field only when `useAsksCode()` (`Role.tsx`) is true, and don't require one otherwise.
 
 ## Writing on the page
@@ -103,7 +103,7 @@ Write in the same voice as the READMEs: short, plain sentences that say what is 
 
 ## Topology, panel, drafts and runs
 
-- The topology is SVG drawn by React from `network_diagram_model`, in `src/diagram/` (`NetworkGraph.tsx`, `layout.ts`, `state.ts`); d3 only zooms and pans. The `d3-network-diagram` skill covers it, the host panel (`HostPanel.tsx`), the palette and drag and drop (`Palette.tsx`, `drop.ts`, `Workbench.tsx`). Its look is the `.g-*` classes under `/* Topology */` in `styles.css`. Layout and grouping come from the server's model: change those in `plugins/filter/network_diagram.py`, with its tests (`tests/test_diagram.py`).
+- The topology is SVG drawn by React from `network_diagram_model`, in `src/diagram/` (`NetworkGraph.tsx`, `layout.ts`, `state.ts`); d3 only zooms and pans. The `d3-network-diagram` skill covers it, the host panel (`HostPanel.tsx`), the DMZ's and VPN's panels (`DmzPanel.tsx`, `VpnPanel.tsx`, `PartPanel.tsx`), the palette and drag and drop (`Palette.tsx`, `drop.ts`, `Workbench.tsx`). Its look is the `.g-*` classes under `/* Topology */` in `styles.css`. Layout and grouping come from the server's model: change those in `plugins/filter/network_diagram.py`, with its tests (`tests/test_diagram.py`).
 - Form controls come from the schemas in `src/forms.tsx` (`HostFields`, `Field`), with the `x-` hints described in networks/README.md. Edits go through a draft (`useDraft` in `src/draft.tsx`): queued previews, undo and redo, save. Never build YAML in the browser.
 - Saving goes through the review drawer (`src/Review.tsx`), which also takes a change to a release and a deploy. Runs open in the run console (`src/RunConsole.tsx`, `useStartRun` in `Runs.tsx`).
 - Admin screens are tabs of `src/Admin.tsx` (`#/admin/<tab>`).
