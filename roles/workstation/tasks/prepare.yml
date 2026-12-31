@@ -142,12 +142,11 @@
   ansible.builtin.assert:
     that:
       - workstation_tool_problems | length == 0
-    fail_msg: "{{ workstation_tool_problems }}"
+    fail_msg: "In networks/{{ vm.network.name }}.yaml, host {{ vm.name }}: {{ workstation_tool_problems | join(' ') }}"
     quiet: true
   vars:
     workstation_tool_problems: >-
-      {{ (workstation_tools | workstation_tools_errors(
-            'settings.tools of ' ~ vm.name ~ ' in networks/' ~ vm.network.name ~ '.yaml'))
+      {{ (workstation_tools | workstation_tools_errors)
          + (workstation_tools | workstation_package_manager_errors(workstation_packages,
             'settings of ' ~ vm.name ~ ' in networks/' ~ vm.network.name ~ '.yaml')) }}
 

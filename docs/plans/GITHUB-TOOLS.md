@@ -68,6 +68,25 @@ Decisions 1–16 approved (2026-12-31).
   - The diagram labels `owner/repo@version (gitea <server>)`, `(gitea <server> source)` and `(uv, <server>:<repo>@<ref>)`.
   - Docs: `workstation.json`'s `tools` description, the workstation README ("From GitHub", "From a Gitea", "Python and Node packages from a repo", the kinds, versions and files tables, removal), `env.example`'s tokens, and a note in gitea's README.
   - The GitHub token is covered by unit tests only, since this checkout has no GitHub token to try. Phase 5's step 10 checks it live.
+- [x] Phase 4b: the web UI's tools form (2026-12-31).
+  - Messages: `workstation_tools_errors` now starts a message about one key with its path, such as `settings.tools[2].ref must be …` (`_place`), and one about the whole entry with `settings.tools[2] (uv: x): …`. `prepare.yml` puts the file and host in front.
+  - Checker: it runs `workstation_tools_errors` for every workstation as warnings (`check_workstation_tools`), with `tools` in `SETTINGS_CHECKED_ELSEWHERE`.
+  - Schema: `x-kinds` on `tools.items` in `workstation.json`, with each kind's keys and their form descriptions. `x-visible-if` on `source` in the GitHub and Gitea kinds. `x-host-ref: gitea` with `x-upstream: true` on `server`, and `default: GitHub` on uv's and npm's `server`, which the picker shows as "default (GitHub)". `tests/test_schema.py` ties `x-kinds` to `KINDS` and `TOOL_KEYS`, and its walk goes into each kind. The "Form hints" table in `networks/README.md` has `x-kinds` and `x-upstream`.
+  - Form: `KindList` in `forms.tsx`.
+    - An add row: kind, then name, with **Add** disabled until the name is typed.
+    - A card per tool, with a badge for its kind, a summary line, ↑/↓ and Remove, and its kind's fields. `x-visible-if` reads the tool's own keys, and `ref`/`server` show on npm and uv tools only with `repo`.
+    - The "runs code" note on curl, GitHub and Gitea cards, and `run` shown as one command line.
+    - The entry's own problem on its card. An entry the form can't edit is shown read-only, for the YAML tab.
+    - The server picker lists the upstream network's gitea hosts. `HostPanel` passes the upstream, and the form fetches the overview only for a schema with `x-upstream`.
+    - **Add reach** takes the entry the checker's warning asks for.
+  - Helpers tested with Vitest in `forms.test.ts`, against the real schema. Typecheck, Vitest, and the build with its contrast check pass in the node image. `ui/README.md` describes the form.
+  - Checked in a headless harness (removed afterwards), with the checker's real messages for a lab workstation:
+    - the five starting tools, with the two-kind entry read-only and the bad `ref` flagged at its field;
+    - the checkout's fields and its `make build` line, and `home.gitea (upstream)` among the server's options;
+    - one tool of each kind added, a version edited, a tool moved and one removed, and **Add reach** adding `{host: home.gitea, port: 3000}` and then going;
+    - screenshots at 560px and 400px wide.
+
+    Fixed there: uv's and npm's server picker said "default (gitea)" where no server means GitHub. Not checked in the real UI with a server, or saved through the Review drawer: phase 5, step 9.
 
 Revised 2026-12-31 against `main`: Gitea servers now go through the service contracts (`offers.yml`, `service_endpoint`, `SERVICE_USES`) instead of a filter taken from the gitea role. Home's Gitea address is corrected, and the upstream network's Gitea is in scope now that [UPSTREAM-REACH.md](completed/UPSTREAM-REACH.md) is done (decisions 15 and 16).
 

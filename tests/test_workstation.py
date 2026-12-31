@@ -82,9 +82,9 @@ class ToolChecks(unittest.TestCase):
 
     def test_curl(self):
         self.assertInvalid([{"curl": "http://example.com/i.sh", "creates": "~/x"}], "https://")
-        self.assertInvalid([{"curl": "https://example.com/i.sh"}], "needs creates")
-        self.assertInvalid([{"curl": "https://example.com/i.sh", "creates": "/usr/bin/x"}], "needs creates")
-        self.assertInvalid([{"curl": "https://example.com/i.sh", "creates": "~/../root/x"}], "needs creates")
+        self.assertInvalid([{"curl": "https://example.com/i.sh"}], "settings.tools[0].creates must be a path in the user's home")
+        self.assertInvalid([{"curl": "https://example.com/i.sh", "creates": "/usr/bin/x"}], "settings.tools[0].creates must be a path in the user's home")
+        self.assertInvalid([{"curl": "https://example.com/i.sh", "creates": "~/../root/x"}], "settings.tools[0].creates must be a path in the user's home")
 
     def test_python(self):
         self.assertInvalid([{"uv": "llm", "python": 3.12}], "python must be")
@@ -121,6 +121,21 @@ class ToolChecks(unittest.TestCase):
     def test_repo_not_on_curl(self):
         self.assertInvalid([{"curl": "https://example.com/i.sh", "creates": "~/.local/bin/i",
                              "repo": "owner/x"}], "unknown setting repo")
+
+    def test_messages_start_with_the_key_they_are_about(self):
+        """The web UI puts each message at its field (docs/plans/GITHUB-TOOLS.md,
+        "Problems at the fields"): "settings.tools[i].<key> ...", or the
+        entry's own "settings.tools[i] (<kind>: <name>): ..." for the rest."""
+        errors = ws.workstation_tools_errors([
+            {"uv": "ruff", "version": "0.1"},
+            {"github": "o/r", "ref": "main", "bin": ["-x"]},
+            {"uv": "ruff", "pip": "x"},
+            {"pip": "x"},
+        ])
+        self.assertEqual([e.split(" ", 1)[0] for e in errors], [
+            "settings.tools[1].ref", "settings.tools[1].bin", "settings.tools[2]", "settings.tools[2]", "settings.tools[3]"])
+        self.assertIn("settings.tools[2] (uv: ruff): unknown setting pip.", errors[2])
+        self.assertIn("settings.tools[2] (uv: ruff): listed twice, also as settings.tools[0] (uv: ruff).", errors[3])
 
     def test_duplicates(self):
         self.assertInvalid([{"uv": "ruff"}, {"uv": "Ruff"}], "listed twice")
@@ -838,8 +853,8 @@ class GithubSource(unittest.TestCase):
         ]), [])
 
     def test_bin_required(self):
-        self.assertInvalid([{"github": "o/a", "source": True}], "a source checkout needs bin:")
-        self.assertInvalid([{"github": "o/a", "source": True, "bin": []}], "a source checkout needs bin:")
+        self.assertInvalid([{"github": "o/a", "source": True}], "settings.tools[0].bin is needed for a source checkout")
+        self.assertInvalid([{"github": "o/a", "source": True, "bin": []}], "settings.tools[0].bin is needed for a source checkout")
 
     def test_release_keys_not_with_source(self):
         self.assertInvalid([dict(self.SCRIPTS, version="2.0.0")], "version is for release binaries")
@@ -855,10 +870,10 @@ class GithubSource(unittest.TestCase):
 
     def test_run_command(self):
         for first in ("../x", "/bin/sh", "-x", "make build", "$(x)", "a;b"):
-            self.assertInvalid([dict(self.BUILT, run=[first])], "run's command")
+            self.assertInvalid([dict(self.BUILT, run=[first])], "settings.tools[0].run must start with a command")
         for first in ("./../x", "./", "./a/../b", "./a//b"):
-            self.assertInvalid([dict(self.BUILT, run=[first])], "run's command")
-        self.assertInvalid([dict(self.BUILT, run=["make", "a\nb"])], "can't contain NUL or line breaks")
+            self.assertInvalid([dict(self.BUILT, run=[first])], "settings.tools[0].run starts with")
+        self.assertInvalid([dict(self.BUILT, run=["make", "a\nb"])], "settings.tools[0].run can't have NUL or line breaks")
         self.assertEqual(self.errors([dict(self.BUILT, run=["bash", "-c", "make && echo ok", "a b"])]), [])
 
     def test_bin_paths(self):

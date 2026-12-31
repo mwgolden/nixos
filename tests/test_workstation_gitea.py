@@ -169,6 +169,21 @@ class Validation(unittest.TestCase):
         self.assertTrue(any("a workstation installs tools from a gitea on its own network." in e for e in errors), errors)
 
 
+class ToolWarnings(unittest.TestCase):
+    """Decision 11: the network checker runs workstation_tools_errors as warnings."""
+
+    def test_a_bad_tool_is_a_warning_at_its_field(self):
+        errors, warnings = problems(configs(tools=[{"uv": "ruff"}, {"uv": "x", "repo": "o/x", "ref": "feature/x"}]))
+        self.assertEqual([e for e in errors if "settings.tools" in e], [])
+        self.assertTrue(any(w.startswith("host ws (network home): settings.tools[1].ref must be a tag") for w in warnings),
+                        warnings)
+
+    def test_tools_not_also_checked_by_the_schema(self):
+        _, warnings = problems(configs(tools=[{"uv": 5}]))
+        self.assertEqual([w for w in warnings if "settings.tools" in w],
+                         ["host ws (network home): settings.tools[0].uv must be a string."])
+
+
 class Servers(unittest.TestCase):
     def test_home(self):
         out = servers(configs())

@@ -8,7 +8,7 @@
 // shows as the placeholder, and the reset arrow removes a value again.
 
 import { useEffect, useId, useState, type ReactNode } from "react";
-import type { Change, SchemaProp, Schemas } from "./api";
+import { api, type Change, type SchemaProp, type Schemas, type ToolKind } from "./api";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Json = any;
@@ -165,6 +165,10 @@ export function Field({ spec, value, onCommit, problem }: {
 interface Ctx {
   settings: Json; // the host's settings, for x-visible-if
   hosts: Json[]; // every host in the draft, for x-host-ref
+  hostPath?: Path; // the host's entry, for edits beside its settings (a tool's reach: entry)
+  host?: Json;
+  upstream?: string; // an isolated network's upstream, for x-upstream
+  upstreamHosts?: Json[]; // its hosts, from the overview (name, type), for x-upstream
   suggestions: Record<string, string[]>; // names for x-suggest fields, by hint
   problems: string[]; // the checks' messages about this host
   onChange: (changes: Change[]) => void;
@@ -195,6 +199,7 @@ export function supported(prop: SchemaProp): boolean {
   if (t.length === 1 && ["boolean", "integer", "string", "number"].includes(t[0])) return true;
   if (t.includes("integer") && t.includes("string") && t.length === 2) return true;
   if (t[0] === "array" && prop.items) {
+    if (prop.items["x-kinds"]) return true;
     if (typesOf(prop.items)[0] === "string") return true;
     return !!prop.items.properties && Object.values(prop.items.properties).every(supported);
   }
@@ -218,13 +223,22 @@ function Setting({ name, prop, value, path, ctx }: { name: string; prop: SchemaP
     const ref = prop["x-host-ref"];
     const kinds: string[] = Array.isArray(ref) ? ref : [ref];
     const names = ctx.hosts.filter((h) => kinds.includes(h?.type as string) && typeof h?.name === "string").map((h) => h.name as string);
+    // x-upstream: the upstream network's hosts of that type too, by host ID (they need a reach: entry).
+    const upstream = prop["x-upstream"] && ctx.upstream
+      ? (ctx.upstreamHosts ?? []).filter((h) => kinds.includes(h?.type as string) && typeof h?.name === "string")
+          .map((h) => `${ctx.upstream}.${h.name}`)
+      : [];
     const current = isSet(value) ? String(value) : "";
-    const options = current !== "" && !names.includes(current) ? [...names, current] : names;
+    const known = [...names, ...upstream];
+    const options = current !== "" && !known.includes(current) ? [...known, current] : known;
     return (
       <Shell id={id} label={name} tip={tip} onReset={reset} problem={problem}>
         <select id={id} value={current} onChange={(e) => commit(e.target.value === "" ? undefined : e.target.value)}>
-          <option value="">{names.length === 1 ? `default (${names[0]})` : `default`}</option>
-          {options.map((n) => <option key={n} value={n}>{n}{names.includes(n) ? "" : " (not on this network)"}</option>)}
+          <option value="">{typeof prop.default === "string" ? `default (${prop.default})`
+                            : names.length === 1 ? `default (${names[0]})` : `default`}</option>
+          {options.map((n) => (
+            <option key={n} value={n}>{n}{names.includes(n) ? "" : upstream.includes(n) ? " (upstream)" : " (not on this network)"}</option>
+          ))}
         </select>
       </Shell>
     );
@@ -288,6 +302,10 @@ function Setting({ name, prop, value, path, ctx }: { name: string; prop: SchemaP
                onRemove={(i) => ctx.onChange([del([...path, i])])} />
       </Shell>
     );
+  }
+  if (t[0] === "array" && prop.items?.["x-kinds"]) {
+    return <KindList name={name} kinds={prop.items["x-kinds"]} tip={tip} value={value} path={path} ctx={ctx} reset={reset}
+                     problem={problem} />;
   }
   if (t[0] === "array" && prop.items?.properties) {
     return <ObjectList name={name} prop={prop} tip={tip} value={value} path={path} ctx={ctx} reset={reset} problem={problem} />;
@@ -466,6 +484,178 @@ function ObjectList({ name, prop, tip, value, path, ctx, reset, problem }: {
       <button type="button" className="small-button" onClick={() => ctx.onChange([{ op: "append", path, value: {} }])}>
         Add to {name}
       </button>
+    </fieldset>
+  );
+}
+
+// Lists of entries in kinds (x-kinds): a workstation's tools
+// (docs/plans/GITHUB-TOOLS.md, "Web UI: the tools form in the host panel").
+
+/** What the add row offers: a kind, and for github and gitea, a release or a checkout. */
+export const TOOL_CHOICES: { id: string; kind: string; source?: boolean; label: string; name: string }[] = [
+  { id: "npm", kind: "npm", label: "npm", name: "package, such as typescript" },
+  { id: "uv", kind: "uv", label: "uv", name: "package, such as ruff" },
+  { id: "curl", kind: "curl", label: "curl", name: "https:// URL of an install script" },
+  { id: "github", kind: "github", label: "GitHub release", name: "owner/repo, such as BurntSushi/ripgrep" },
+  { id: "github-source", kind: "github", source: true, label: "GitHub source", name: "owner/repo" },
+  { id: "gitea", kind: "gitea", label: "Gitea release", name: "owner/repo on the Gitea" },
+  { id: "gitea-source", kind: "gitea", source: true, label: "Gitea source", name: "owner/repo on the Gitea" },
+];
+
+/** The one kind an entry has (the key naming it), or null with none or several. */
+export function toolKind(item: Json, kinds: Record<string, ToolKind>): string | null {
+  const found = typeof item === "object" && item && !Array.isArray(item) ? Object.keys(kinds).filter((k) => k in item) : [];
+  return found.length === 1 ? found[0] : null;
+}
+
+/** Why the form can't edit an entry, or null: a kind of its own, and only that kind's keys. */
+export function toolMisfit(item: Json, kinds: Record<string, ToolKind>): string | null {
+  const kind = toolKind(item, kinds);
+  if (!kind) return `It needs exactly one of ${Object.keys(kinds).join(", ")}.`;
+  const extra = Object.keys(item).filter((k) => !(k in kinds[kind].properties));
+  return extra.length ? `A ${kind} tool doesn't take ${extra.join(", ")}.` : null;
+}
+
+/** An argv list as one line, quoting what has spaces or quotes, so its order and arguments show. */
+export function runLine(argv: unknown[]): string {
+  return argv.map((a) => {
+    const s = String(a);
+    return s === "" || /[\s'"\\$`]/.test(s) ? `'${s.replace(/'/g, `'\\''`)}'` : s;
+  }).join(" ");
+}
+
+/** A tool's card heading: kind, name, what it's pinned to, and its commands, such as
+ * "GitHub · BurntSushi/ripgrep @14.1.1 → rg". */
+export function toolSummary(item: Json, kinds: Record<string, ToolKind>): string {
+  const kind = toolKind(item, kinds);
+  if (!kind) return "Unknown kind";
+  const label = (kinds[kind].label ?? kind) + (item.source === true ? " source" : "");
+  const pin = item.version ?? item.ref;
+  const from = item.repo ? ` from ${item.server ? `${item.server}:` : ""}${item.repo}` : "";
+  const on = kind === "gitea" && item.server ? ` on ${item.server}` : "";
+  const bin = Array.isArray(item.bin) && item.bin.length ? ` → ${item.bin.map((b: unknown) => String(b).split("/").pop()).join(", ")}` : "";
+  return `${label} · ${String(item[kind])}${from}${on}${isSet(pin) ? ` @${pin}` : ""}${bin}`;
+}
+
+/** The entry the add row appends: {<kind>: <name>}, with source: true for a checkout. */
+export function newTool(choiceId: string, name: string): Json {
+  const choice = TOOL_CHOICES.find((c) => c.id === choiceId)!;
+  return choice.source ? { [choice.kind]: name, source: true } : { [choice.kind]: name };
+}
+
+/** The reach: entry the checks ask for in a message ("Add {host: home.gitea, port: 3000} to its reach:"), or null. */
+export function reachAsked(message: string | null): { host: string; port: number } | null {
+  const m = message ? /Add \{host: ([A-Za-z0-9.-]+), port: (\d+)\} to its reach:/.exec(message) : null;
+  return m ? { host: m[1], port: Number(m[2]) } : null;
+}
+
+/** Kinds whose tools run code from their source on the VM, as the user. */
+const RUNS_CODE = ["curl", "github", "gitea"];
+
+/** A list whose items come in kinds (x-kinds), such as settings.tools: added by kind, each a card with its
+ * kind's fields. An entry the form can't show (two kinds, or a key its kind doesn't take) is read-only. */
+function KindList({ name, kinds, tip, value, path, ctx, reset, problem }: {
+  name: string; kinds: Record<string, ToolKind>; tip: string[]; value: Json; path: Path; ctx: Ctx; reset?: () => void;
+  problem: string | null;
+}) {
+  const items: Json[] = Array.isArray(value) ? value : [];
+  const choices = TOOL_CHOICES.filter((c) => c.kind in kinds);
+  const [choice, setChoice] = useState(choices[0]?.id ?? "");
+  const [text, setText] = useState("");
+  const addId = useId();
+  const swap = (i: number, j: number) => ctx.onChange([set([...path, i], items[j]), set([...path, j], items[i])]);
+  const add = () => {
+    const v = text.trim();
+    if (!v) return;
+    ctx.onChange([Array.isArray(value) ? { op: "append", path, value: newTool(choice, v) } : set(path, [newTool(choice, v)])]);
+    setText("");
+  };
+  const user = typeof ctx.settings?.user === "string" ? ctx.settings.user : "the user";
+  const placeholder = choices.find((c) => c.id === choice)?.name;
+  return (
+    <fieldset className={`subform field wide${problem ? " has-problem" : ""}`}>
+      <legend className="field-label">
+        <span className="label">{name}</span><Tip label={name} lines={tip} />
+        {reset && <button type="button" className="reset" onClick={reset} title="Remove the list from the file"
+                          aria-label={`Remove ${name}`}>↺</button>}
+      </legend>
+      {problem && <small className="field-problem">{problem}</small>}
+      {items.length === 0 && <p className="muted small">None.</p>}
+      {items.map((item, i) => {
+        const at = [...path, i];
+        const kind = toolKind(item, kinds);
+        const misfit = toolMisfit(item, kinds);
+        const summary = toolSummary(item, kinds);
+        const entryProblem = problemAt(ctx.problems, at);
+        const props = kind ? kinds[kind].properties : {};
+        const fromRepo = isSet(item?.repo);
+        // ref and server only mean something with repo: on npm and uv tools.
+        const shown = Object.entries(props).filter(([k, p]) =>
+          isSet(item?.[k]) || ((kind !== "npm" && kind !== "uv") || !["ref", "server"].includes(k) || fromRepo) && applies(p, item, props));
+        const serverProblem = problemAt(ctx.problems, [...at, "server"]);
+        const reach = reachAsked(serverProblem);
+        const reachList: Json[] = Array.isArray(ctx.host?.reach) ? ctx.host.reach : [];
+        const hasReach = reach && reachList.some((r) => r?.host === reach.host && Number(r?.port) === reach.port);
+        return (
+          <div key={i} className={`subcard tool-card${entryProblem ? " has-problem" : ""}`}>
+            <div className="subcard-head">
+              <span className="tool-title">
+                {kind && <span className="badge">{kinds[kind].label}{item.source === true ? " source" : ""}</span>}
+                <code>{summary.split(" · ").slice(1).join(" · ") || summary}</code>
+              </span>
+              <span className="actions">
+                <button type="button" className="small-button" disabled={i === 0} onClick={() => swap(i, i - 1)}
+                        aria-label={`Move ${summary} up`}>↑</button>
+                <button type="button" className="small-button" disabled={i === items.length - 1} onClick={() => swap(i, i + 1)}
+                        aria-label={`Move ${summary} down`}>↓</button>
+                <button type="button" className="small-button danger" onClick={() => ctx.onChange([del(at)])}
+                        aria-label={`Remove ${summary}`}>Remove</button>
+              </span>
+            </div>
+            {entryProblem && <small className="field-problem" role="status">{entryProblem}</small>}
+            {misfit ? (
+              <div className="tool-misfit">
+                <pre className="snippet">{JSON.stringify(item)}</pre>
+                <p className="muted small">{misfit} The form can't edit it: change it in the YAML tab. It stays in the file as it is.</p>
+              </div>
+            ) : (
+              <>
+                {kind && RUNS_CODE.includes(kind) && (
+                  <p className="muted small">Runs code from this source as <code>{user}</code> on every deploy that installs it.</p>
+                )}
+                {Array.isArray(item?.run) && item.run.length > 0 && (
+                  <p className="small">run: <code>{runLine(item.run)}</code></p>
+                )}
+                <div className="field-grid">
+                  {shown.map(([k, p]) => (
+                    <Setting key={k} name={k} prop={p} value={item?.[k]} path={[...at, k]} ctx={ctx} />
+                  ))}
+                </div>
+                {reach && !hasReach && ctx.hostPath && (
+                  <p className="small">
+                    <button type="button" className="small-button"
+                            onClick={() => ctx.onChange([Array.isArray(ctx.host?.reach)
+                              ? { op: "append", path: [...ctx.hostPath!, "reach"], value: reach }
+                              : set([...ctx.hostPath!, "reach"], [reach])])}>
+                      Add reach
+                    </button>{" "}
+                    <span className="muted">adds <code>{`{host: ${reach.host}, port: ${reach.port}}`}</code> to this host's reach:</span>
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        );
+      })}
+      <div className="tool-add">
+        <select aria-label={`Kind of ${name} entry`} value={choice} onChange={(e) => setChoice(e.target.value)}>
+          {choices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+        </select>
+        <input id={addId} value={text} placeholder={placeholder} spellCheck={false} aria-label={`New ${name} entry's name`}
+               onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
+        <button type="button" className="small-button" disabled={!text.trim()} onClick={add}
+                title={text.trim() ? undefined : "Type the name first"}>Add</button>
+      </div>
     </fieldset>
   );
 }
@@ -707,7 +897,7 @@ export function pgSuggestions(schemas: Schemas, settings: Json, props: Record<st
   return { "postgres-packages": entry.packages, "postgres-sql": [...sql].sort() };
 }
 
-export function HostFields({ index, host, schemas, netType, netTemplate, onChange, problems = [], hosts = [] }: {
+export function HostFields({ index, host, schemas, netType, netTemplate, onChange, problems = [], hosts = [], upstream }: {
   index: number;
   host: Json;
   schemas: Schemas;
@@ -716,8 +906,10 @@ export function HostFields({ index, host, schemas, netType, netTemplate, onChang
   onChange: (changes: Change[]) => void;
   problems?: string[]; // the checks' messages about this host, shown at their fields
   hosts?: Json[]; // the network's hosts, for settings that name one
+  upstream?: string; // an isolated network's upstream, whose hosts x-upstream fields offer
 }) {
   const [advanced, setAdvanced] = useState(false);
+  const [upstreamHosts, setUpstreamHosts] = useState<Json[]>([]);
   const path = ["hosts", index];
   const setAt = (sub: Path) => (value: Json | undefined) =>
     onChange([value === undefined ? del([...path, ...sub]) : set([...path, ...sub], value)]);
@@ -725,7 +917,16 @@ export function HostFields({ index, host, schemas, netType, netTemplate, onChang
   const schema = schemas.settings[type];
   const props = schema?.properties ?? {};
   const settings = host?.settings ?? {};
-  const ctx: Ctx = { settings, hosts, problems, onChange,
+  // Only a schema with an x-upstream field needs the upstream's hosts: fetched once, when it's shown.
+  const wantsUpstream = !!upstream && JSON.stringify(schema ?? {}).includes('"x-upstream"');
+  useEffect(() => {
+    if (!wantsUpstream) return;
+    let live = true;
+    api.networks().then((o) => { if (live) setUpstreamHosts(o.networks.find((n) => n.name === upstream)?.hosts ?? []); })
+      .catch(() => { if (live) setUpstreamHosts([]); });
+    return () => { live = false; };
+  }, [wantsUpstream, upstream]);
+  const ctx: Ctx = { settings, hosts, problems, onChange, host, hostPath: path, upstream, upstreamHosts,
                      suggestions: type === "postgres" ? pgSuggestions(schemas, settings, props, host?.template ?? netTemplate) : {} };
   const entries = Object.entries(props).filter(([, p]) => supported(p));
   const shown = entries.filter(([k, p]) => isSet(settings[k]) || (applies(p, settings, props) && (advanced || !p["x-advanced"])));

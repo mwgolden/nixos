@@ -175,6 +175,8 @@ SETTINGS_CHECKED_ELSEWHERE = {
     "openbao": {"tls", "ssh_user_ca", "ssh_host_ca", "pki", "kv_mounts"},
     "postgres": {"allowed_networks", "extensions", "create_extensions"},
     "router": {"vpn"},
+    # workstation.py's own checks, as warnings (check_workstation_tools).
+    "workstation": {"tools"},
 }
 _SCHEMAS = {}
 
@@ -1447,6 +1449,8 @@ class _Checker:
             if schema is not None:
                 for problem in schema_problems(schema, settings, "settings", SETTINGS_CHECKED_ELSEWHERE.get(kind, ())):
                     self.warn(where, problem)
+            if kind == "workstation":
+                self.check_workstation_tools(where, settings)
             if kind == "postgres":
                 self.check_allowed_networks(where, settings)
                 self.check_postgres_extensions(where, settings)
@@ -3058,6 +3062,15 @@ class _Checker:
                 self.warn(where, "it has no proxy: route, and its hub only takes connections from the network's "
                                  "proxy, so nothing can reach it.")
 
+    def check_workstation_tools(self, where, settings):
+        """A workstation's settings.tools, checked by workstation.py as its
+        deploy checks them (docs/plans/GITHUB-TOOLS.md, decision 11): as
+        warnings, so one workstation's mistake doesn't stop saving the file
+        or deploying the network's other hosts. Its own deploy still stops."""
+        if "tools" in settings:
+            for problem in _workstation_module().workstation_tools_errors(settings["tools"]):
+                self.warn(where, problem)
+
     def check_workstation_gitea(self, net, hosts):
         """The Gitea a workstation's tools come from (docs/plans/GITHUB-TOOLS.md,
         "Gitea servers"; check_services says whether it exists and offers
@@ -3945,6 +3958,22 @@ def _transit_module():
         spec.loader.exec_module(module)
         _TRANSIT.append(module)
     return _TRANSIT[0]
+
+
+_WORKSTATION = []
+
+
+def _workstation_module():
+    """workstation.py beside this file, loaded as _transit_module loads
+    transit.py, once."""
+    if not _WORKSTATION:
+        import importlib.util
+        path = pathlib.Path(__file__).resolve().parent / "workstation.py"
+        spec = importlib.util.spec_from_file_location("nixlab_workstation", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _WORKSTATION.append(module)
+    return _WORKSTATION[0]
 
 
 def template_proxmox_errors(network_configs, vms, templates, allow_unchecked=False):

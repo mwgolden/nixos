@@ -383,6 +383,13 @@ fieldset.subform > button.small-button { align-self: flex-start; }
 fieldset.subform { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px 12px; margin: 0; min-width: 0; }
 fieldset.subform > legend { padding: 0 4px; }
 .subcard { border: 1px dashed var(--border); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+/* A workstation's tools (KindList): the kind as a badge before the name, an add row of kind, name and Add. */
+.tool-title { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.tool-title .badge { border: 1px solid var(--border); color: var(--muted); }
+.subcard.tool-card.has-problem { border-color: var(--warn); }
+.tool-misfit pre.snippet { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.tool-add input { flex: 1 1 180px; min-width: 0; }
 .subcard-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .subcard-head .actions { margin: 0; gap: 4px; }
 /* A data disk's row in the host form; one marked remove: true is struck through (docs/plans/completed/DATA-DISK.md). */

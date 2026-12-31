@@ -130,8 +130,24 @@ def _version_text(value):
 
 # Checks
 
+def _place(message, label, base, kind):
+    """A tool's message about one of its keys, written from that key's
+    path so the web UI can put it at the field: "settings.tools[2].ref
+    must be ..." rather than "settings.tools[2] (uv: x): ref must be ...".
+    Others stay about the whole entry."""
+    if not message.startswith(label + ": "):
+        return message
+    text = message[len(label) + 2:]
+    word, _, rest = text.partition(" ")
+    if word in TOOL_KEYS[kind] and rest:
+        return f"{base}.{word} {rest}"
+    return message
+
+
 def workstation_tools_errors(tools, where="settings.tools"):
-    """Problems with settings.tools, as messages. Empty when valid."""
+    """Problems with settings.tools, as messages. Empty when valid. A
+    problem with one key starts with its path (settings.tools[2].ref);
+    one with the whole entry starts with settings.tools[2] (kind: name)."""
     if not isinstance(tools, list):
         return [f"{where} must be a list."]
     errors = []
@@ -148,22 +164,23 @@ def workstation_tools_errors(tools, where="settings.tools"):
             continue
         kind = kinds[0]
         name = tool[kind]
-        at = f"{at} ({kind}: {name})"
+        base, at = at, f"{at} ({kind}: {name})"
+        first = len(errors)
         for key in sorted(set(tool) - TOOL_KEYS[kind]):
             errors.append(f"{at}: unknown setting {key}. A {kind} tool takes "
                           f"{', '.join(sorted(TOOL_KEYS[kind] - {kind}))}.")
         if not isinstance(name, str):
-            errors.append(f"{at}: {kind} must be a string.")
+            errors.append(_place(f"{at}: {kind} must be a string.", at, base, kind))
             continue
 
         if kind == "npm":
             if not NPM_NAME_RE.match(name):
-                errors.append(f"{at}: not an npm package name like typescript or @scope/name. "
+                errors.append(f"{at}: npm must be an npm package name like typescript or @scope/name. "
                               "Put a version under version:, not in the name.")
             key = ("npm", name)
         elif kind == "uv":
             if not UV_NAME_RE.match(name):
-                errors.append(f"{at}: not a PyPI package name like ruff or httpie[socks]. "
+                errors.append(f"{at}: uv must be a PyPI package name like ruff or httpie[socks]. "
                               "Put a version under version:, not in the name.")
             key = ("uv", pypi_normalize(name))
         elif kind == "github":
@@ -179,7 +196,7 @@ def workstation_tools_errors(tools, where="settings.tools"):
                 errors.append(f"{at}: curl must be an https:// URL of an install script.")
             creates = tool.get("creates")
             if not isinstance(creates, str) or not CREATES_RE.match(creates) or "/../" in creates + "/":
-                errors.append(f"{at}: needs creates:, a path in the user's home starting with ~/, "
+                errors.append(f"{at}: creates must be a path in the user's home starting with ~/, "
                               "such as ~/.local/bin/tool. The deploy runs the script only when it's missing.")
             key = ("curl", name)
 
@@ -224,6 +241,7 @@ def workstation_tools_errors(tools, where="settings.tools"):
             errors.append(f"{at}: listed twice, also as {seen[key]}.")
         else:
             seen[key] = at
+        errors[first:] = [_place(m, at, base, kind) for m in errors[first:]]
     return errors
 
 
@@ -287,8 +305,8 @@ def _github_source_errors(tool, at):
         errors.append(f"{at}: {key} is for release binaries, not a source checkout (source: true). "
                       "Use ref: for the tag, branch or commit to check out.")
     if not tool.get("bin"):
-        errors.append(f"{at}: a source checkout needs bin:, the paths of its commands in the checkout, "
-                      "such as [bin/tool].")
+        errors.append(f"{at}: bin is needed for a source checkout: the paths of its commands in the "
+                      "checkout, such as [bin/tool].")
     if "ref" in tool:
         ref = tool["ref"]
         if not isinstance(ref, str):
@@ -306,13 +324,13 @@ def _github_source_errors(tool, at):
             if first.startswith("./"):
                 problem = _path_problem(first[2:])
                 if problem:
-                    errors.append(f"{at}: run's command {first} {problem}.")
+                    errors.append(f"{at}: run starts with {first}, which {problem}.")
             elif not COMMAND_RE.match(first):
-                errors.append(f"{at}: run's command must be a command on the user's PATH, such as make, or a "
+                errors.append(f"{at}: run must start with a command on the user's PATH, such as make, or a "
                               f"path in the checkout starting with ./, not '{first}'.")
             for arg in run[1:]:
                 if "\0" in arg or "\n" in arg or "\r" in arg:
-                    errors.append(f"{at}: run's arguments can't contain NUL or line breaks.")
+                    errors.append(f"{at}: run can't have NUL or line breaks in its arguments.")
                     break
     return errors
 
@@ -357,10 +375,10 @@ def _github_errors(tool, at, commands):
                 return errors
     for name in ([p.rsplit("/", 1)[-1] for p in names or []] if source else _github_bin(tool)):
         if not COMMAND_RE.match(name):
-            errors.append(f"{at}: '{name}' can't be a command: letters, digits and . _ + -, not starting "
+            errors.append(f"{at}: bin has '{name}', which can't be a command: letters, digits and . _ + -, not starting "
                           "with . or -." + ("" if "bin" in tool else " Set bin: to the commands it has."))
         elif name in commands:
-            errors.append(f"{at}: puts {name} on PATH, as {commands[name]} does already. "
+            errors.append(f"{at}: bin puts {name} on PATH, as {commands[name]} does already. "
                           "Two tools can't share a command.")
         else:
             commands[name] = at

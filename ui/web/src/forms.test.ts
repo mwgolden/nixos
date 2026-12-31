@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Schemas } from "./api";
-import { addDiskChanges, deleteLastDiskChanges, hostDisks, pgSuggestions, swapChanges } from "./forms";
+import { addDiskChanges, deleteLastDiskChanges, hostDisks, newTool, pgSuggestions, reachAsked, runLine, swapChanges,
+         toolKind, toolMisfit, toolSummary } from "./forms";
+
+// The real schema, so the form is tested against the kinds the deploy knows (tests/test_schema.py ties them).
+const workstation = Object.values(import.meta.glob("../../../networks/schema/workstation.json",
+                                                    { eager: true, import: "default" }))[0];
 
 const entry = (packages: string[], sql: Record<string, string[]>) => ({ packages, contrib: ["pg_stat_statements", "plpgsql"], sql });
 const schemas = {
@@ -74,5 +79,46 @@ describe("swap", () => {
   it("takes swap: out when the size is cleared", () => {
     expect(swapChanges({ swap: { size_mb: 2048, kind: "zram" } }, path, "size_mb", undefined))
       .toEqual([{ op: "delete", path: [...path, "swap"] }]);
+  });
+});
+
+describe("the tools form (x-kinds)", () => {
+  const kinds = (workstation as any).properties.tools.items["x-kinds"];
+
+  it("knows each entry's kind, and which it can't edit", () => {
+    expect(toolKind({ uv: "ruff" }, kinds)).toBe("uv");
+    expect(toolKind({ uv: "ruff", npm: "x" }, kinds)).toBeNull();
+    expect(toolKind("ruff", kinds)).toBeNull();
+    expect(toolMisfit({ github: "o/r", bin: ["rg"] }, kinds)).toBeNull();
+    expect(toolMisfit({ uv: "ruff", npm: "x" }, kinds)).toMatch(/exactly one of npm, uv, curl, github, gitea/);
+    expect(toolMisfit({ github: "o/r", creates: "~/x" }, kinds)).toBe("A github tool doesn't take creates.");
+  });
+
+  it("heads each card with what it installs", () => {
+    expect(toolSummary({ github: "BurntSushi/ripgrep", version: "14.1.1", bin: ["rg"] }, kinds))
+      .toBe("GitHub · BurntSushi/ripgrep @14.1.1 → rg");
+    expect(toolSummary({ gitea: "me/s", server: "home.gitea", source: true, ref: "main", bin: ["bin/s"] }, kinds))
+      .toBe("Gitea source · me/s on home.gitea @main → s");
+    expect(toolSummary({ uv: "mypkg", repo: "me/mypkg", server: "gitea", ref: "v1" }, kinds))
+      .toBe("uv · mypkg from gitea:me/mypkg @v1");
+  });
+
+  it("shows run as one command line, quoting what needs it", () => {
+    expect(runLine(["make", "build"])).toBe("make build");
+    expect(runLine(["./build.sh", "--prefix", "a b", "it's", ""])).toBe("./build.sh --prefix 'a b' 'it'\\''s' ''");
+  });
+
+  it("adds a tool by kind, a checkout with source: true", () => {
+    expect(newTool("npm", "typescript")).toEqual({ npm: "typescript" });
+    expect(newTool("github-source", "o/r")).toEqual({ github: "o/r", source: true });
+    expect(newTool("gitea", "me/t")).toEqual({ gitea: "me/t" });
+  });
+
+  it("reads the reach: entry the checks ask for", () => {
+    expect(reachAsked("host ws (network lab): settings.tools[0].server is home.gitea, on the upstream network, whose "
+      + "connections the router drops without a reach: entry, so the workstation's deploy will stop. "
+      + "Add {host: home.gitea, port: 3000} to its reach:.")).toEqual({ host: "home.gitea", port: 3000 });
+    expect(reachAsked("settings.tools[0].ref must be a tag")).toBeNull();
+    expect(reachAsked(null)).toBeNull();
   });
 });
