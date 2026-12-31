@@ -4066,7 +4066,7 @@ HARDWARE_OPTIONS = {
 }
 
 
-def proxmox_hardware_state(pending, keys=("cpu", "cores", "memory")):
+def proxmox_hardware_state(pending, keys=("cpu", "cores", "memory"), disks=()):
     """A VM's hardware options from GET /nodes/<node>/qemu/<vmid>/pending: a
     list of {key, value, pending, delete}. Returns
       options  {key: {current, next, pending}}: what the VM runs with, what
@@ -4075,7 +4075,12 @@ def proxmox_hardware_state(pending, keys=("cpu", "cores", "memory")):
       changes  text for each that differs, such as "cores 2 -> 4"
     Values are text, normalized: a cpu like "cputype=host,flags=+aes" is
     "host", and a missing option is Proxmox's default (kvm64, 1 core,
-    512 MB)."""
+    512 MB).
+
+    disks are slots, such as scsi0, whose discard option is reported too,
+    as "<slot>.discard" (docs/plans/DISCARD.md, 3.2): Proxmox changes it on
+    a running VM only at its next stop and start. A disk that doesn't run
+    yet (only pending, or being deleted) isn't counted."""
     entries = {e.get("key"): e for e in pending or [] if isinstance(e, dict)}
     options, changes = {}, []
     for key in keys:
@@ -4092,6 +4097,15 @@ def proxmox_hardware_state(pending, keys=("cpu", "cores", "memory")):
         if upcoming != current:
             unit = " MB" if key == "memory" else ""
             changes.append(f"{key} {current} -> {upcoming}{unit}")
+    for slot in disks or ():
+        entry = entries.get(slot, {})
+        if entry.get("value") in (None, "") or entry.get("delete"):
+            continue
+        current = _disk_options(entry["value"]).get("discard", "ignore")
+        upcoming = _disk_options(entry["pending"]).get("discard", "ignore") if "pending" in entry else current
+        options[f"{slot}.discard"] = {"current": current, "next": upcoming, "pending": upcoming != current}
+        if upcoming != current:
+            changes.append(f"{slot} discard {current} -> {upcoming}")
     return {"options": options, "pending": bool(changes), "changes": changes}
 
 
@@ -4105,6 +4119,76 @@ def proxmox_hardware_changes(state, wanted):
         if state["options"][key]["next"] != norm(value):
             changes[key] = str(value)
     return changes
+
+
+def _disk_options(value):
+    """A Proxmox drive's options, such as "local-lvm:vm-114-disk-1,serial=x,
+    size=40G" -> {serial: x, size: 40G}. The volume, before the first comma,
+    isn't one of them."""
+    options = {}
+    for part in str(value or "").split(",")[1:]:
+        key, _, val = part.partition("=")
+        options[key.strip()] = val.strip()
+    return options
+
+
+def _disk_volume(value):
+    """The volume a Proxmox drive names, such as local-lvm:vm-114-disk-1, or
+    "" when it names none: local-lvm:20, which would make a new 20 GB disk,
+    or a bare word such as none."""
+    volume = str(value or "").split(",", 1)[0].strip()
+    storage, colon, name = volume.partition(":")
+    if not colon or not storage or not name or name.isdigit():
+        return ""
+    return volume
+
+
+def _next_value(entry):
+    """A /pending entry's value after the next stop and start."""
+    return entry.get("pending") if "pending" in entry else entry.get("value")
+
+
+def proxmox_disk_discard_changes(pending, slots):
+    """The drives to send so that each disk in slots passes the guest's
+    TRIM to the storage (docs/plans/DISCARD.md, 3.2): {changes, problems}.
+    pending is GET /nodes/<node>/qemu/<vmid>/pending; slots are scsi0 and
+    the data disks in use. changes maps a slot to its own value with
+    discard=on, keeping its volume, serial, size and other options, so only
+    that option changes. Only scsi0 to scsi8 are changed, never an unused
+    volume or an ide slot. A slot that is empty, being deleted, a CD-ROM or
+    the cloud-init drive, or already discard=on next, is left out.
+
+    problems, when there are any, mean nothing may be sent: a template VM,
+    or a drive that names no volume, which sent back would make a new disk
+    rather than change this one."""
+    entries = {e.get("key"): e for e in pending or [] if isinstance(e, dict)}
+    template = entries.get("template", {})
+    if str(_next_value(template) or "0") == "1" or str(template.get("value") or "0") == "1":
+        return {"changes": {}, "problems": ["the VM is a template; its disks' options are never changed."]}
+    changes, problems = {}, []
+    allowed = {f"scsi{n}" for n in range(0, DATA_DISKS_MAX + 1)}
+    for slot in slots or ():
+        entry = entries.get(slot)
+        if slot not in allowed or not entry or entry.get("delete"):
+            continue
+        value = str(_next_value(entry) or "")
+        if not value or "media=cdrom" in value or "cloudinit" in value.split(",", 1)[0]:
+            continue
+        if not _disk_volume(value):
+            problems.append(f"{slot} is {value!r}, which names no volume, so its options weren't changed.")
+            continue
+        if _disk_options(value).get("discard") == "on":
+            continue
+        parts = [p for p in value.split(",") if p.partition("=")[0].strip() != "discard"]
+        changes[slot] = ",".join(parts[:1] + ["discard=on"] + parts[1:])
+    return {"changes": {} if problems else changes, "problems": problems}
+
+
+def proxmox_disk_volumes(pending, slots):
+    """The volume each slot has next ({slot: volume}), to check that changing
+    a drive's options left it on the same volume."""
+    entries = {e.get("key"): e for e in pending or [] if isinstance(e, dict)}
+    return {slot: _disk_volume(_next_value(entries[slot])) for slot in slots or () if slot in entries}
 
 
 def proxmox_hardware_wanted(cpu_type, cores, memory_mb):
@@ -7066,6 +7150,8 @@ class FilterModule:
             "proxmox_hardware_state": proxmox_hardware_state,
             "proxmox_hardware_changes": proxmox_hardware_changes,
             "proxmox_hardware_wanted": proxmox_hardware_wanted,
+            "proxmox_disk_discard_changes": proxmox_disk_discard_changes,
+            "proxmox_disk_volumes": proxmox_disk_volumes,
             "proxmox_has_cloudinit": proxmox_has_cloudinit,
             "proxmox_data_disk_slots": proxmox_data_disk_slots,
             "proxmox_data_disk_removable": proxmox_data_disk_removable,
