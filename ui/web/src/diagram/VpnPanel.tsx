@@ -46,7 +46,9 @@ export function VpnPanel({ network, model, draft, canEdit, canRun, onDeploy, onC
   const remove = () => {
     if (window.confirm(`Remove the VPN from ${router.name}? The router's next deploy takes wg0 down and every client stops working. `
       + "Its keys stay in the secrets folder.")) {
-      draft.change([{ op: "delete", path }]);
+      // The whole settings: when the VPN was all the router had, not an empty settings: {}.
+      const others = Object.keys(hosts[router.index]?.settings ?? {}).filter((k) => k !== "vpn");
+      draft.change([{ op: "delete", path: others.length ? path : ["hosts", router.index, "settings"] }]);
       onClose();
     }
   };

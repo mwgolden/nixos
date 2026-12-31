@@ -18,7 +18,7 @@ Like every palette change, it edits the draft of the network file. Nothing is de
 
 ## Progress
 
-Started 2026-12-31. The user approved the live stories (N0.1, N6.2) on throwaway test networks. The live test held commits back (its network file breaks one example test while it's in `networks/`), so phases 1 to 5 were built during it and committed after its cleanup, one commit per phase (phases 3 and 4 in one, as the VPN panel holds both).
+Done 2026-12-31: every story below. Started 2026-12-31. The user approved the live stories (N0.1, N6.2) on throwaway test networks. The live test held commits back (its network file breaks one example test while it's in `networks/`), so phases 1 to 5 were built during it and committed after its cleanup, one commit per phase (phases 3 and 4 in one, as the VPN panel holds both).
 
 N0.1, live on the test network (2026-12-31): test-router, test-web on the LAN, then test-proxy, from a copy of `networks/examples/test.yaml` without its `dmz:` block. Checked:
   - A `dmz:` block added to the running network, the router deployed alone: it made vmbr6, hotplugged net2, and `ens20` took its address without a reboot; DNS answered on the DMZ address.
@@ -37,6 +37,19 @@ N0.1, live on the test network (2026-12-31): test-router, test-web on the LAN, t
   - The router's deploy refuses to take its DMZ away while a VM still has a card on the DMZ's bridge (`router_dmz_stranded`), and says to deploy those hosts first. The DMZ panel, the editor and `networks/README.md` give the order: move the hosts, save, deploy them, then remove the DMZ and deploy the router.
   - With the DMZ added back to a running router, dnsmasq listened on `ens20`'s link-local address but not on 10.9.1.1: it had restarted with the switch, before the deploy put the address on, and `bind-dynamic` missed it (in the first add it hadn't). The deploy restarts dnsmasq when it puts an address on.
   - Not this plan's: two skipped transit tasks rendered their names from a missing bridge (`Look up << error 1 … >>`); they're named plainly now.
+
+N6.2, live from the web UI (2026-12-31): the UI server from this branch on 127.0.0.1, with a throwaway admin account, driven in headless Chrome over its DevTools protocol (clicks and typing in the page, as a person would). Checked:
+  - **New network…** made `test` (isolated, vmbr2, 10.4.0.0/24, router VM 901 at 192.168.1.90) with its router and no DMZ. The palette's Network section had **DMZ** and **VPN**.
+  - **Add DMZ…** suggested vmbr6 and 10.4.1.0/24, the /24 after the LAN's; the DMZ group appeared on the draft's diagram. A webserver was added to the LAN and a proxy to the DMZ from the palette, a web route made external, and **Add VPN…** suggested 10.204.0.0/24 and port 51820, with a first device, phone, whose key was made apart and only its public key pasted. **Review and save…** wrote the file as asked.
+  - **Deploy network** from the page: the first run stopped at test-web's first switch (`logrotate-checkconf` couldn't read `/var/log/nginx`, not this plan's; the same role deployed cleanly in N0.1); the second deployed all four hosts, and the external route answered 200.
+  - Selecting the VPN node opened its panel. **Add peer…** added laptop with a key the deploy makes; saved, the panel's **Deploy router** ran `deploy-host` for the router.
+  - **Client file…** gave phone's file (its placeholder, not logged) and laptop's (its private key; logged in `ui-state/secrets.log` as `show VPN client file`, without the file). No code was asked, as the login's code counts for the session by default (`LOGIN_STEPS_UP`), and no QR code was drawn, as `qrencode` isn't installed here: the dialog said both. With each file (phone's with its own private key put in), a container here (userspace WireGuard; the file's `DNS =` line left out, which the container can't apply) got a handshake, pinged test-web and fetched its page over the VPN: 200.
+  - **Remove** on laptop, saved, **Deploy router**: `wg0` listed only phone, and laptop's three files were deleted.
+  - **Remove VPN…**, and the proxy moved to the LAN in its panel's settings, saved, **Deploy network**: `wg0` was gone, and the proxy's deploy found it in the DMZ and moved it. Selecting the DMZ group's title opened its panel, its **Remove DMZ…** enabled with no host left in it; saved, the router's **Deploy host** passed the check of N0.1 and took net2 off. **Verify** passed.
+  - The network was destroyed, vmbr6 removed and vmbr2 kept, its file deleted, `secrets/test/` put back as it was, and the throwaway account, server, browser and the copies of the client files deleted.
+
+  Fixed while doing it:
+  - **Remove VPN…** left `settings: {}` on a router whose only setting was the VPN; it deletes `settings:` then.
 
 Settled while building:
   - **Decision 1**: the selections are `<network>/dmz` and `<network>/vpn`; `parts.ts` has `partOf` and `isHostSelection`, and the workbench opens the DMZ's, the VPN's or a host's panel from it.
@@ -68,9 +81,9 @@ Settled while building:
 - [x] Phase 5: the editor's Form tab and the new-network form
   - [x] N5.1: the `dmz` and `vpn` sections in the editor's Form tab
   - [x] N5.2: "With a DMZ" in the new-network form
-- [ ] Phase 6: docs and a live check
+- [x] Phase 6: docs and a live check
   - [x] N6.1: the docs and skills
-  - [ ] N6.2: the live check from the UI ([phase 6](#phase-6-docs-and-a-live-check))
+  - [x] N6.2: the live check from the UI ([phase 6](#phase-6-docs-and-a-live-check))
 
 ## 1. Why "like a host", and where they aren't one
 
