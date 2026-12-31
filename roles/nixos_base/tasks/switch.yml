@@ -116,7 +116,7 @@
 
 # Swap that goes or changes size is turned off first, when it fits in
 # memory; the deploy stops here otherwise, with nothing changed
-# (docs/plans/SWAP.md, 3.3).
+# (docs/plans/completed/SWAP.md, 3.3).
 - name: Get {{ vm.name | default(inventory_hostname) }}'s swap ready for the switch
   ansible.builtin.include_tasks: swap-before.yml
   when:

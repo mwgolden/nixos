@@ -1,7 +1,7 @@
 # Before the switch: turns off the swap that goes or changes size, and
 # stops the deploy, with nothing changed, when what that swap holds won't
 # fit in memory or a new or larger file won't fit on the root disk
-# (docs/plans/SWAP.md, 3.3 and 3.4). Included by switch.yml. Uses vm.swap.
+# (docs/plans/completed/SWAP.md, 3.3 and 3.4). Included by switch.yml. Uses vm.swap.
 
 - name: Read {{ vm.name }}'s swap
   ansible.builtin.script: swap-state.sh

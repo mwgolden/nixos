@@ -52,7 +52,7 @@ hosts:
     data_disks:
       - {size_gb: 10, storage: local-lvm, mount: /srv/pg}
       - {size_gb: 10, storage: local-lvm, mount: /srv/backups}
-    # A swap file with its swappiness (docs/plans/SWAP.md).
+    # A swap file with its swappiness (docs/plans/completed/SWAP.md).
     swap: {size_mb: 2048, swappiness: 10}
   - name: gitea
     type: gitea
@@ -112,7 +112,7 @@ hosts:
     data_disks:
       - {size_gb: 10, storage: local-lvm, mount: /data}
       - {size_gb: 10, storage: local-lvm, mount: /archive}
-    # zram (docs/plans/SWAP.md).
+    # zram (docs/plans/completed/SWAP.md).
     swap: {kind: zram, size_mb: 1024}
   - name: k3s-server
     type: k3s_server

@@ -133,7 +133,7 @@ export interface Schemas {
   data_disk_mounts?: Record<string, string>; // each type's path for its first disk (docs/plans/completed/DATA-DISK.md)
   data_disk_default_mount?: string; // the first disk's mount on other types
   data_disks_max?: number; // how many data disks a host may have
-  swap_refused_types?: string[]; // types that can't have swap: (docs/plans/SWAP.md)
+  swap_refused_types?: string[]; // types that can't have swap: (docs/plans/completed/SWAP.md)
   settings: Record<string, { description: string; properties: Record<string, SchemaProp> }>;
   app_settings?: Record<string, AppSettingsSpec>; // the types that take application settings
   next_vm_id: number;
@@ -200,7 +200,7 @@ export interface DiagramHardware {
   cores: number | null;
   memory_mb: number | null;
   data_disks: DiagramDisk[]; // in slot order
-  swap?: DiagramSwap | null; // null without swap: (docs/plans/SWAP.md)
+  swap?: DiagramSwap | null; // null without swap: (docs/plans/completed/SWAP.md)
   template: string | null;
 }
 

@@ -1,4 +1,4 @@
-"""What a deploy does about a host's swap (docs/plans/SWAP.md, 3.3 and 3.4).
+"""What a deploy does about a host's swap (docs/plans/completed/SWAP.md, 3.3 and 3.4).
 
 Used by roles/nixos_base/tasks/swap-before.yml and swap-after.yml, which read
 the VM's state with roles/nixos_base/files/swap-state.sh, and by

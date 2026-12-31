@@ -225,7 +225,7 @@ def _hardware(h):
             "data_disks": [{"size_gb": d["size_gb"], "mount": d["mount"], "default": d["mount"] == (
                 d["service_path"] or ("/data" if d["slot"] == "scsi1" else None)), "remove": d["remove"]}
                 for d in h.get("data_disks") or []],
-            # {kind, size_mb, swappiness, path}, or None (docs/plans/SWAP.md).
+            # {kind, size_mb, swappiness, path}, or None (docs/plans/completed/SWAP.md).
             "swap": h.get("swap") or None,
             "template": h.get("template")}
 
@@ -679,7 +679,7 @@ def network_diagram(inventory, network, deployed):
 
     out += ["", "## Hosts", ""]
     # A Swap column only when a host has swap, so other networks' docs
-    # don't change (docs/plans/SWAP.md).
+    # don't change (docs/plans/completed/SWAP.md).
     with_swap = any(h.get("swap") for h in hosts)
     out += _table(["Host", "Type", "VM ID", "Zone", "Address", "Ports", "Data disk"]
                   + (["Swap"] if with_swap else []) + ["Deployed"],

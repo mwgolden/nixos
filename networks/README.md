@@ -164,7 +164,7 @@ It lists the disks, asks you to type the host name, sets the system without them
 
 ## Swap
 
-No host has swap unless its entry asks for it ([docs/plans/SWAP.md](../docs/plans/SWAP.md)):
+No host has swap unless its entry asks for it ([docs/plans/completed/SWAP.md](../docs/plans/completed/SWAP.md)):
 
 ```yaml
   - name: spark1

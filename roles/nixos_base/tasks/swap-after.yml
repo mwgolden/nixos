@@ -1,6 +1,6 @@
 # After the switch: makes or resizes the swap file, resets zram0, turns
 # them on, and deletes a swap file no longer wanted; then checks the swap
-# is as vm.swap says (docs/plans/SWAP.md, 3.3 and 3.4). Included by
+# is as vm.swap says (docs/plans/completed/SWAP.md, 3.3 and 3.4). Included by
 # switch.yml, after swap-before.yml turned off what goes or changes size.
 # NixOS doesn't do this itself: mkswap-swapfile isn't restarted by a switch.
 

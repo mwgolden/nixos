@@ -1,6 +1,6 @@
 # Plan: swap on a host, set in its network file
 
-No VM has swap today. The template's installer ([install-nix.yaml](../../proxmox/scripts/install-nix.yaml)) makes a BIOS boot partition and one ext4 root partition across the whole 20 GB OS disk (`disk_size_gb` in [proxmox/defaults.yaml](../../proxmox/defaults.yaml)). Nothing in `modules/`, `nixos_base` or any role sets `swapDevices` or `zramSwap`. When a host runs out of memory, the kernel's OOM killer stops a process. The only remedy is more `memory_mb`, which needs a restart and comes out of the node's memory whether it's used or not.
+No VM has swap today. The template's installer ([install-nix.yaml](../../../proxmox/scripts/install-nix.yaml)) makes a BIOS boot partition and one ext4 root partition across the whole 20 GB OS disk (`disk_size_gb` in [proxmox/defaults.yaml](../../../proxmox/defaults.yaml)). Nothing in `modules/`, `nixos_base` or any role sets `swapDevices` or `zramSwap`. When a host runs out of memory, the kernel's OOM killer stops a process. The only remedy is more `memory_mb`, which needs a restart and comes out of the node's memory whether it's used or not.
 
 This plan adds one optional host key, `swap:`, that gives a host a swap file on its root disk, or compressed swap in memory (zram). It is off unless set, so no existing host changes.
 
@@ -31,12 +31,12 @@ This plan adds one optional host key, `swap:`, that gives a host a swap file on 
 | Area | Today | Gap |
 |---|---|---|
 | Template disk | `sda1` BIOS boot, `sda2` ext4 root to 100%. Every clone starts from it. | No swap partition, and adding one would mean repartitioning every clone. A file on the root disk needs no repartitioning. |
-| Network file | `cpu`, `cores`, `memory_mb` per host (`HOST_KEYS`, [network_config.py:86](../../plugins/filter/network_config.py#L86)), checked at [network_config.py:1363](../../plugins/filter/network_config.py#L1363). | No swap key. |
+| Network file | `cpu`, `cores`, `memory_mb` per host (`HOST_KEYS`, [network_config.py:86](../../../plugins/filter/network_config.py#L86)), checked at [network_config.py:1363](../../../plugins/filter/network_config.py#L1363). | No swap key. |
 | Per-host Nix | `nixos_base` writes `/etc/nixos/data-disk.nix` from `modules/data-disk.nix.j2`. `common.nix` imports it. The UI host, the template installer, `check-template` and `check-eval` write it too. | Nothing for swap. A `swap.nix` follows the same path. |
 | k3s | `k3s_common` runs kubelet with its defaults. | Kubelet refuses to start with swap on (`failSwapOn` is true by default). |
-| OpenBao | The NixOS unit already turns off swap for the service ([configuration.nix:33](../../roles/openbao/files/configuration.nix#L33)). | None: swap on the host doesn't put OpenBao's memory on disk. |
+| OpenBao | The NixOS unit already turns off swap for the service ([configuration.nix:33](../../../roles/openbao/files/configuration.nix#L33)). | None: swap on the host doesn't put OpenBao's memory on disk. |
 | Capacity warning | `network_config_capacity_warnings` adds up `memory_mb` against the node. | Swap uses no node memory (a file) or comes out of `memory_mb` (zram), so the warning stays as it is. |
-| Web UI | `cpu`, `cores`, `memory_mb` in the host form ([forms.tsx:714](../../ui/web/src/forms.tsx#L714)), in the hardware data and on cards. | No swap field. |
+| Web UI | `cpu`, `cores`, `memory_mb` in the host form ([forms.tsx:714](../../../ui/web/src/forms.tsx#L714)), in the hardware data and on cards. | No swap field. |
 
 ## 2. The network file
 
@@ -123,8 +123,8 @@ A host deployed before this plan has no `/swapfile`, so step 3 does nothing ther
 
 ## 4. Docs
 
-- [networks/README.md](../../networks/README.md): the `swap` row in the host keys table, and a short **Swap** section: file or zram, where the file goes, the free-space check, removing it, why k3s hosts can't have it, and that swap doesn't replace enough `memory_mb`.
-- [roles/README.md](../../roles/README.md) and the `nixos-module` skill: `swap.nix` next to `data-disk.nix`.
+- [networks/README.md](../../../networks/README.md): the `swap` row in the host keys table, and a short **Swap** section: file or zram, where the file goes, the free-space check, removing it, why k3s hosts can't have it, and that swap doesn't replace enough `memory_mb`.
+- [roles/README.md](../../../roles/README.md) and the `nixos-module` skill: `swap.nix` next to `data-disk.nix`.
 - `roles/k3s_server` and `roles/k3s_agent` READMEs: no swap, and why.
 - The `host-types` skill: `swap:` in what a host can set.
 - `docs/ARCHITECTURE.md` if it lists the files in `/etc/nixos`.

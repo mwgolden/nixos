@@ -1,4 +1,4 @@
-"""Tests for swap (docs/plans/SWAP.md): the swap: key's checks, vm.swap in
+"""Tests for swap (docs/plans/completed/SWAP.md): the swap: key's checks, vm.swap in
 the model, and how the diagram shows it.
 
     .venv/bin/python -m unittest discover -s tests -p test_swap.py

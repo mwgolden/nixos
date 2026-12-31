@@ -209,7 +209,7 @@ _MOUNT_SYSTEM_TREES = ("/nix", "/boot", "/etc", "/usr", "/bin", "/sbin", "/lib",
 _MOUNT_HIDING = ("/var", "/var/lib", "/root", "/home")
 
 
-# Swap (docs/plans/SWAP.md): a file on the root disk, or zram.
+# Swap (docs/plans/completed/SWAP.md): a file on the root disk, or zram.
 SWAP_KEYS = {"size_mb", "kind", "swappiness"}
 SWAP_KINDS = ("file", "zram")
 SWAP_SIZE_MB_RANGE = (256, 65536)
@@ -1026,7 +1026,7 @@ class _Checker:
                                       "can't be mounted inside each other.")
 
     def check_swap(self, where, host, kind):
-        """swap: (docs/plans/SWAP.md, 3.1)."""
+        """swap: (docs/plans/completed/SWAP.md, 3.1)."""
         swap = host["swap"]
         if kind in SWAP_REFUSED_TYPES:
             self.error(where, f"a {kind} host can't have swap: {SWAP_REFUSED_TYPES[kind]}. Remove swap:.")
@@ -4549,7 +4549,7 @@ def network_config_inventory(network_configs):
                 # 0 means not set: the VM keeps what it has.
                 "cores": int(h.get("cores", 0)),
                 "memory_mb": int(h.get("memory_mb", 0)),
-                # {} without swap: (resolve_swap, docs/plans/SWAP.md).
+                # {} without swap: (resolve_swap, docs/plans/completed/SWAP.md).
                 "swap": resolve_swap(h),
                 "settings": h.get("settings") or {},
                 # Each disk with its slot, serial and mount (resolve_data_disks).

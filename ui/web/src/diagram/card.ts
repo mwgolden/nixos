@@ -89,7 +89,7 @@ export function hardwareText(hw: DiagramHardware): string {
   return [size, hw.cpu && `cpu ${hw.cpu}`, disksText(hw), swapText(hw)].filter(Boolean).join(" · ");
 }
 
-/** The swap in a few words: "swap 2 GB", or "zram 1 GB" (docs/plans/SWAP.md). */
+/** The swap in a few words: "swap 2 GB", or "zram 1 GB" (docs/plans/completed/SWAP.md). */
 function swapText(hw: DiagramHardware): string | null {
   if (!hw.swap) return null;
   const mb = hw.swap.size_mb;

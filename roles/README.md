@@ -191,7 +191,7 @@ A type that keeps data on its own disk gets one when its host has `data_disk:`. 
 
 ### Swap
 
-A host's `swap:` needs nothing from its role. `nixos_base` writes `/etc/nixos/swap.nix` from `vm.swap` (`modules/swap.nix.j2`), and `swap-before.yml` and `swap-after.yml` around the switch turn swap off, make, resize and check it ([docs/plans/SWAP.md](../docs/plans/SWAP.md)). A type whose service can't run with swap on, as kubelet can't, goes in `SWAP_REFUSED_TYPES` in `plugins/filter/network_config.py`, with the reason validation gives.
+A host's `swap:` needs nothing from its role. `nixos_base` writes `/etc/nixos/swap.nix` from `vm.swap` (`modules/swap.nix.j2`), and `swap-before.yml` and `swap-after.yml` around the switch turn swap off, make, resize and check it ([docs/plans/completed/SWAP.md](../docs/plans/completed/SWAP.md)). A type whose service can't run with swap on, as kubelet can't, goes in `SWAP_REFUSED_TYPES` in `plugins/filter/network_config.py`, with the reason validation gives.
 
 ### What the tasks can use
 

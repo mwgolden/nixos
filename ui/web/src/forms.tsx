@@ -586,8 +586,9 @@ export function swapChanges(host: Json, path: Path, key: string, v: Json | undef
 }
 
 /**
- * A host's swap (docs/plans/SWAP.md): swap: {size_mb, kind, swappiness}. Empty size means no swap, and takes the whole
- * entry out; kind and swappiness only show once there is a size. Not offered on the types that refuse it (k3s nodes).
+ * A host's swap (docs/plans/completed/SWAP.md): swap: {size_mb, kind, swappiness}. Empty size means no
+ * swap, and takes the whole entry out; kind and swappiness only show once there is a size. Not offered on
+ * the types that refuse it (k3s nodes).
  */
 export function Swap({ host, path, onChange, problems }: {
   host: Json; path: Path; onChange: (changes: Change[]) => void; problems: string[];

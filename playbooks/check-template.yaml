@@ -260,7 +260,7 @@
             mode: "0644"
             force: false
 
-        # Likewise swap.nix (docs/plans/SWAP.md).
+        # Likewise swap.nix (docs/plans/completed/SWAP.md).
         - name: Write swap.nix as a first deploy would
           ansible.builtin.copy:
             dest: /etc/nixos/swap.nix
