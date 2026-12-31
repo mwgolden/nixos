@@ -7,9 +7,9 @@
 #                         config), or none if it was just cloned
 #   proxmox_vm_new_clone  true if the VM was just cloned
 #   proxmox_vm_config     the VM's configuration once it is running
-#   proxmox_vm_hardware   {options, pending, changes}: its CPU type, cores
-#                         and memory now and after its next stop and start
-#                         (only when any of them is set; see hardware.yml)
+#   proxmox_vm_hardware   {options, pending, changes}: its CPU type, cores,
+#                         memory and disks' discard now and after its next
+#                         stop and start (see hardware.yml)
 
 - name: Check required environment variables
   ansible.builtin.assert:
@@ -227,15 +227,17 @@
       loop: "{{ proxmox_vm_nics_absent | reject('equalto', 'net0') | list }}"
       when: not proxmox_vm_new_clone
 
-    # Before the first start of a new clone, so it boots with them.
-    - name: Set the CPU type, cores and memory of the {{ proxmox_vm_name }} VM
+    # Before the first start of a new clone, so it boots with them. Also
+    # discard=on on the OS disk and each data disk in use, so the guest's
+    # weekly TRIM gives freed space back to the pool
+    # (docs/plans/DISCARD.md, 3.2).
+    - name: Set the CPU type, cores, memory and disk options of the {{ proxmox_vm_name }} VM
       ansible.builtin.include_tasks: hardware.yml
       vars:
         proxmox_vm_hardware_wanted: >-
           {{ proxmox_vm_cpu_type | proxmox_hardware_wanted(proxmox_vm_cores, proxmox_vm_memory_mb) }}
-      when: >-
-        proxmox_vm_cpu_type | proxmox_hardware_wanted(proxmox_vm_cores, proxmox_vm_memory_mb)
-        | length > 0
+        proxmox_vm_hardware_disks: >-
+          {{ ['scsi0'] + (proxmox_vm_disks | rejectattr('remove', 'true') | map(attribute='slot') | list) }}
 
     # Only when asked: a redeploy for another change shouldn't take a
     # service down. A clean shutdown, never a forced stop.

@@ -1,8 +1,9 @@
 # Sets the VM's CPU type, cores and memory where they differ from
-# proxmox_vm_hardware_wanted, in one request, and works out whether a change
-# is waiting for the VM to be stopped and started. Proxmox applies these to
-# a stopped VM at once, and to a running one only on its next start: a
-# reboot from inside the guest isn't enough.
+# proxmox_vm_hardware_wanted, and discard=on on each disk in
+# proxmox_vm_hardware_disks (docs/plans/DISCARD.md, 3.2), in one request,
+# and works out whether a change is waiting for the VM to be stopped and
+# started. Proxmox applies these to a stopped VM at once, and to a running
+# one only on its next start: a reboot from inside the guest isn't enough.
 #
 # Included from main.yml, on localhost. Sets proxmox_vm_hardware from the
 # proxmox_hardware_state filter: {options, pending, changes}.
@@ -23,10 +24,29 @@
 # sent again on every deploy.
 - name: Note the hardware of VM {{ proxmox_vm_id }}
   ansible.builtin.set_fact:
-    proxmox_vm_hardware: "{{ proxmox_vm_pending_before.json.data | proxmox_hardware_state }}"
+    proxmox_vm_hardware: >-
+      {{ proxmox_vm_pending_before.json.data | proxmox_hardware_state(disks=proxmox_vm_hardware_disks | default([])) }}
+    proxmox_vm_disk_discard: >-
+      {{ proxmox_vm_pending_before.json.data | proxmox_disk_discard_changes(proxmox_vm_hardware_disks | default([])) }}
+    proxmox_vm_disk_volumes_before: >-
+      {{ proxmox_vm_pending_before.json.data | proxmox_disk_volumes(proxmox_vm_hardware_disks | default([])) }}
+
+# Each drive is sent back as it is, with discard=on: a drive that names no
+# volume would make a new disk instead, so nothing is sent then.
+- name: Check the disk options of VM {{ proxmox_vm_id }} can change
+  ansible.builtin.assert:
+    that:
+      - proxmox_vm_disk_discard.problems | length == 0
+    fail_msg: >-
+      VM {{ proxmox_vm_id }} ({{ proxmox_vm_name }}): {{ proxmox_vm_disk_discard.problems | join(' ') }}
+      Nothing was sent to Proxmox. Look at the VM's Hardware tab.
+    quiet: true
+
+- name: Note what to send to VM {{ proxmox_vm_id }}
+  ansible.builtin.set_fact:
     proxmox_vm_hardware_send: >-
-      {{ proxmox_vm_pending_before.json.data | proxmox_hardware_state
-         | proxmox_hardware_changes(proxmox_vm_hardware_wanted) }}
+      {{ proxmox_vm_hardware | proxmox_hardware_changes(proxmox_vm_hardware_wanted)
+         | combine(proxmox_vm_disk_discard.changes) }}
 
 # Like api-set.yml, but a refusal is reported: the request carries the
 # token, so its own output stays hidden.
@@ -58,8 +78,9 @@
       if (proxmox_vm_hardware_set.json.message | default('')) else '' }}).
       {% if proxmox_vm_hardware_set.status == 403 %}The API token needs
       {{ ((['VM.Config.CPU'] if ('cpu' in proxmox_vm_hardware_send or 'cores' in proxmox_vm_hardware_send) else [])
-          + (['VM.Config.Memory'] if 'memory' in proxmox_vm_hardware_send else [])) | join(' and ') }}
-      on /vms (both are in PVEVMAdmin). Check with: pveum user token permissions
+          + (['VM.Config.Memory'] if 'memory' in proxmox_vm_hardware_send else [])
+          + (['VM.Config.Disk'] if proxmox_vm_disk_discard.changes | length > 0 else [])) | join(' and ') }}
+      on /vms (all are in PVEVMAdmin). Check with: pveum user token permissions
       {{ proxmox_api_user }} {{ proxmox_api_token_id }} --path /vms/{{ proxmox_vm_id }}{% endif %}
     quiet: true
   when: proxmox_vm_hardware_set is not skipped
@@ -79,5 +100,27 @@
 
 - name: Note the hardware of VM {{ proxmox_vm_id }} after the change
   ansible.builtin.set_fact:
-    proxmox_vm_hardware: "{{ proxmox_vm_pending_after.json.data | proxmox_hardware_state }}"
+    proxmox_vm_hardware: >-
+      {{ proxmox_vm_pending_after.json.data | proxmox_hardware_state(disks=proxmox_vm_hardware_disks | default([])) }}
   when: proxmox_vm_pending_after is not skipped
+
+# Only the option was meant to change: each disk must still be on its own
+# volume, and have discard=on next.
+- name: Check VM {{ proxmox_vm_id }}'s disks kept their volumes
+  ansible.builtin.assert:
+    that:
+      - >-
+        proxmox_vm_pending_after.json.data | proxmox_disk_volumes(proxmox_vm_hardware_disks | default([]))
+        == proxmox_vm_disk_volumes_before
+      - >-
+        proxmox_vm_pending_after.json.data | proxmox_disk_discard_changes(proxmox_vm_hardware_disks | default([]))
+        == {'changes': {}, 'problems': []}
+    fail_msg: >-
+      After setting discard=on, VM {{ proxmox_vm_id }} ({{ proxmox_vm_name }}) has the disks
+      {{ proxmox_vm_pending_after.json.data | proxmox_disk_volumes(proxmox_vm_hardware_disks | default([])) }}
+      next, where it had {{ proxmox_vm_disk_volumes_before }}, or a disk still without
+      discard=on. Look at the VM's Hardware tab in Proxmox before deploying again.
+    quiet: true
+  when:
+    - proxmox_vm_pending_after is not skipped
+    - proxmox_vm_disk_discard.changes | length > 0

@@ -2,9 +2,24 @@
 work out which drives to change and report the change as waiting for a stop
 and start."""
 
+import os
 import unittest
 
+import yaml
+
 from test_network_config import network_config as nc
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def tasks(path):
+    with open(os.path.join(ROOT, path)) as f:
+        return yaml.safe_load(f)
+
+
+def named(task_list, start):
+    """The first task whose name starts with start."""
+    return next(t for t in task_list if str(t.get("name", "")).startswith(start))
 
 OS = "local-lvm:base-9011-disk-0/vm-902-disk-0,size=20G"
 DATA = "local-lvm:vm-902-disk-1,serial=test-ws-data,size=10G"
@@ -119,6 +134,42 @@ class State(unittest.TestCase):
         # proxmox_hardware_changes only compares the keys a deploy wants.
         state = nc.proxmox_hardware_state(pending(scsi0=(OS, OS + ",discard=on"), cores=2), disks=["scsi0"])
         self.assertEqual(nc.proxmox_hardware_changes(state, {"cores": "2"}), {})
+
+
+class Wiring(unittest.TestCase):
+    def test_main_passes_scsi0_and_the_data_disks_in_use(self):
+        block = named(tasks("roles/proxmox_vm/tasks/main.yml"), "Create or update VM")["block"]
+        include = named(block, "Set the CPU type, cores, memory and disk options")
+        self.assertEqual(include["ansible.builtin.include_tasks"], "hardware.yml")
+        self.assertNotIn("when", include)  # scsi0 is always there to check
+        disks = include["vars"]["proxmox_vm_hardware_disks"]
+        self.assertIn("['scsi0']", disks)
+        self.assertIn("rejectattr('remove', 'true')", disks)
+
+    def test_hardware_sends_the_disk_changes_and_checks_them(self):
+        hw = tasks("roles/proxmox_vm/tasks/hardware.yml")
+        note = named(hw, "Note the hardware of VM")["ansible.builtin.set_fact"]
+        self.assertIn("disks=proxmox_vm_hardware_disks", note["proxmox_vm_hardware"])
+        self.assertIn("proxmox_disk_discard_changes", note["proxmox_vm_disk_discard"])
+        check = named(hw, "Check the disk options of VM")
+        self.assertIn("proxmox_vm_disk_discard.problems | length == 0", check["ansible.builtin.assert"]["that"])
+        send = named(hw, "Note what to send")["ansible.builtin.set_fact"]["proxmox_vm_hardware_send"]
+        self.assertIn("combine(proxmox_vm_disk_discard.changes)", send)
+        names = [t["name"] for t in hw]
+        self.assertLess(names.index(check["name"]), names.index(next(n for n in names if n.startswith("Set "))))
+        after = named(hw, "Check VM {{ proxmox_vm_id }}'s disks kept their volumes")
+        self.assertIn("proxmox_vm_disk_volumes_before", " ".join(after["ansible.builtin.assert"]["that"]))
+        refusal = named(hw, "Require the change to be accepted")["ansible.builtin.assert"]["fail_msg"]
+        self.assertIn("VM.Config.Disk", refusal)
+
+    def test_new_data_disks_have_discard(self):
+        add = named(tasks("roles/proxmox_vm/tasks/data-disk.yml"), "Add data disk")
+        self.assertEqual(add["community.proxmox.proxmox_disk"]["discard"], "on")
+
+    def test_the_template_disk_has_discard(self):
+        play = tasks("proxmox/scripts/create-template.yaml")
+        create = next(t for p in play for t in p.get("tasks", []) if t.get("name") == "Create NixOS VM")
+        self.assertTrue(create["community.proxmox.proxmox_kvm"]["scsi"]["scsi0"].endswith(",discard=on"))
 
 
 if __name__ == "__main__":
