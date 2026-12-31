@@ -151,18 +151,6 @@
          + (workstation_tools | workstation_package_manager_errors(workstation_packages,
             'settings of ' ~ vm.name ~ ' in networks/' ~ vm.network.name ~ '.yaml')) }}
 
-# Until the deploy installs them (docs/plans/GITHUB-TOOLS.md, phase 3),
-# github tools are checked but would be skipped: stop rather than leave
-# them out without a word.
-- name: Stop on github tools, which aren't installed yet
-  ansible.builtin.assert:
-    that:
-      - workstation_tools | selectattr('github', 'defined') | list | length == 0
-    fail_msg: >-
-      settings.tools of {{ vm.name }} in networks/{{ vm.network.name }}.yaml has github: tools,
-      which this version of the deploy doesn't install yet. Remove them for now.
-    quiet: true
-
 # The user can log in with a certificate when the network trusts an SSH user
 # CA whose public key is here (nixos_base only installs the trust then) and
 # gives the user a principal. Empty when it can't.

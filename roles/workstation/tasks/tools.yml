@@ -21,6 +21,8 @@
     - path: .local
     - path: .local/bin
     - path: .local/share
+    - path: .local/share/nixlab
+    - path: .local/share/nixlab/github
     - path: .local/state
     - path: .local/state/nixlab
       mode: "0700"
@@ -90,6 +92,29 @@
   loop_control:
     label: "{{ item.action }} {{ item.entry.kind }}: {{ item.entry.name }} ({{ item.reason }})"
 
+# github tools are a release to read, an asset to fetch and unpack, and
+# links to make, so each has its own tasks. Tools with nothing to do make
+# no calls to GitHub.
+- name: Note the architecture, for github tools' release assets
+  ansible.builtin.command:
+    argv: [uname, -m]
+  register: workstation_arch
+  changed_when: false
+  when: workstation_github_work | length > 0
+  vars:
+    workstation_github_work: "{{ workstation_tool_plan | selectattr('github') | rejectattr('action', 'equalto', 'keep') | list }}"
+
+- name: Install, upgrade or remove the github tools
+  ansible.builtin.include_tasks:
+    file: github.yml
+    apply:
+      become: true
+      become_user: "{{ workstation_user }}"
+  loop: "{{ workstation_tool_plan | selectattr('github') | rejectattr('action', 'equalto', 'keep') | list }}"
+  loop_control:
+    loop_var: workstation_gh
+    label: "{{ workstation_gh.action }} github: {{ workstation_gh.entry.name }} ({{ workstation_gh.reason }})"
+
 - name: Look for what the install scripts made
   ansible.builtin.stat:
     path: "{{ item.creates }}"
@@ -134,7 +159,7 @@
 
 - name: Find what is installed now
   ansible.builtin.include_tasks: tools-installed.yml
-  when: workstation_tool_plan | selectattr('argv') | list | length > 0
+  when: workstation_tool_plan | rejectattr('action', 'in', ['keep', 'leave']) | list | length > 0
 
 # npm installs a repo's package under the name in its package.json,
 # whatever the tool's npm: says (uv refuses instead). Unchecked, every

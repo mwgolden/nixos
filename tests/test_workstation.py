@@ -4,6 +4,7 @@ settings.environment, and what the deploy installs, upgrades or removes.
     .venv/bin/python -m unittest discover -s tests
 """
 
+import base64
 import importlib.util
 import json
 import pathlib
@@ -674,6 +675,139 @@ class GithubActions(unittest.TestCase):
         self.assertEqual(ws.workstation_tool_versions(tools, inst),
                          ["github: BurntSushi/ripgrep v14.1.1 (pinned)", "github: junegunn/fzf v0.57.0"])
         self.assertEqual(ws.workstation_source_errors(tools, inst, inst), [])
+
+
+def slurped(path, data):
+    content = data if isinstance(data, str) else json.dumps(data)
+    return {"source": path, "content": base64.b64encode(content.encode()).decode()}
+
+
+class GithubInstalling(unittest.TestCase):
+    """The filters roles/workstation/tasks/github.yml and tools-installed.yml use."""
+
+    BASE = "/home/dev/.local/share/nixlab/github"
+
+    def item(self, tool, action="install", installed=None):
+        record = ws.workstation_tool_record([tool]) if installed else []
+        inst = gh_installed(**{k.replace("/", "__"): v for k, v in (installed or {}).items()})
+        actions = ws.workstation_tool_actions([tool], record, inst, action == "upgrade", HOME)
+        return actions[0]
+
+    def test_installed_files(self):
+        results = [
+            slurped(f"{self.BASE}/burntsushi/ripgrep/installed", {"tag": "14.1.1", "folder": "14.1.1", "bin": ["rg"]}),
+            slurped(f"{self.BASE}/junegunn/fzf/installed", "not json"),
+            slurped(f"{self.BASE}/a/b/c/installed", {"tag": "x"}),
+            slurped(f"{self.BASE}/x/y/installed", {"folder": "no tag"}),
+            slurped("/elsewhere/o/r/installed", {"tag": "1"}),
+        ]
+        self.assertEqual(ws.workstation_github_installed(results, self.BASE), {"burntsushi/ripgrep": "14.1.1"})
+        self.assertEqual(ws.workstation_github_installed_data(results, self.BASE + "/")["burntsushi/ripgrep"]["bin"],
+                         ["rg"])
+        self.assertEqual(ws.workstation_github_installed([], self.BASE), {})
+
+    def answer(self, status, body=None):
+        return {"status": status, "json": body}
+
+    def test_release_found(self):
+        item = self.item({"github": "BurntSushi/ripgrep", "version": "14.1.1", "bin": ["rg"]})
+        out = ws.workstation_github_release([self.answer(200, release("BurntSushi_ripgrep")), {"skipped": True}],
+                                            item, "x86_64", None, HOME)
+        self.assertIsNone(out["error"])
+        self.assertEqual((out["tag"], out["folder"], out["skip"], out["unchecked"]), ("14.1.1", "14.1.1", False, True))
+        self.assertEqual(out["asset"]["name"], "ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz")
+        self.assertRegex(out["download"],
+                         r"^/home/dev/\.cache/nixlab/github-[0-9a-f]{16}-ripgrep-14\.1\.1-x86_64-unknown-linux-musl\.tar\.gz$")
+
+    def test_release_with_v_on_second_try(self):
+        item = self.item({"github": "junegunn/fzf", "version": "0.57.0"})
+        out = ws.workstation_github_release([self.answer(404, {"message": "Not Found"}),
+                                             self.answer(200, release("junegunn_fzf"))], item, "x86_64", None, HOME)
+        self.assertEqual((out["tag"], out["error"]), ("v0.57.0", None))
+
+    def test_no_such_release(self):
+        item = self.item({"github": "junegunn/fzf", "version": "0.99.0"})
+        out = ws.workstation_github_release([self.answer(404), self.answer(404)], item, "x86_64", None, HOME)
+        self.assertEqual(out["error"], "junegunn/fzf: no release tagged 0.99.0, v0.99.0 (GitHub answered 404, 404). "
+                                       "Check version: against the repo's releases.")
+        latest = ws.workstation_github_release([self.answer(404), {"skipped": True}],
+                                               self.item({"github": "o/none"}), "x86_64", None, HOME)
+        self.assertIn("o/none: no latest release (GitHub answered 404)", latest["error"])
+
+    def test_rate_limited(self):
+        out = ws.workstation_github_release([self.answer(403, {"message": "API rate limit exceeded for 1.2.3.4."})],
+                                            self.item({"github": "junegunn/fzf"}), "x86_64", None, HOME)
+        self.assertIn("GitHub refused the request (403: API rate limit exceeded", out["error"])
+        self.assertIn("WORKSTATION_GITHUB_TOKEN", out["error"])
+
+    def test_asset_problem_passed_on(self):
+        out = ws.workstation_github_release([self.answer(200, release("junegunn_fzf"))],
+                                            self.item({"github": "junegunn/fzf", "asset": "*.deb"}), "x86_64", None, HOME)
+        self.assertIn("asset: *.deb matches none", out["error"])
+
+    def test_upgrade_to_the_same_release_skipped(self):
+        item = self.item({"github": "junegunn/fzf"}, "upgrade", installed={"junegunn/fzf": "v0.57.0"})
+        self.assertEqual(item["action"], "upgrade")
+        out = ws.workstation_github_release([self.answer(200, release("junegunn_fzf"))], item, "x86_64", "v0.57.0", HOME)
+        self.assertTrue(out["skip"])
+        newer = ws.workstation_github_release([self.answer(200, release("junegunn_fzf"))], item, "x86_64", "v0.56.0", HOME)
+        self.assertFalse(newer["skip"])
+
+    def test_digest_checked(self):
+        out = ws.workstation_github_release([self.answer(200, release("astral-sh_uv"))],
+                                            self.item({"github": "astral-sh/uv", "bin": ["uv", "uvx"]}), "x86_64", None, HOME)
+        self.assertFalse(out["unchecked"])
+
+    def test_odd_tags_get_a_safe_folder(self):
+        odd = dict(release("junegunn_fzf"), tag_name="release/2024 v1")
+        out = ws.workstation_github_release([self.answer(200, odd)], self.item({"github": "junegunn/fzf"}), "x86_64",
+                                            None, HOME)
+        self.assertRegex(out["folder"], r"^tag-[0-9a-f]{16}$")
+
+    def test_links(self):
+        new, final = "/h/.unpacking", "/h/14.1.1"
+        found = [
+            {"item": "rg", "files": [{"path": f"{new}/ripgrep-14.1.1/rg", "mode": "0755"}]},
+            {"item": "gh", "files": [{"path": f"{new}/a/gh", "mode": "0755"}, {"path": f"{new}/b/gh", "mode": "0775"}]},
+            {"item": "doc", "files": [{"path": f"{new}/doc", "mode": "0644"}]},
+            {"item": "none", "files": []},
+        ]
+        out = ws.workstation_github_links(found, new + "/", final)
+        self.assertEqual(out["links"], [{"name": "rg", "target": "/h/14.1.1/ripgrep-14.1.1/rg"}])
+        self.assertEqual(out["errors"], [
+            "gh: several programs of that name in the release (a/gh, b/gh). The deploy can't tell which to put on PATH.",
+            "doc: no program of that name in the release (doc isn't executable). Set bin: to the commands it has.",
+            "none: no program of that name in the release. Set bin: to the commands it has."])
+
+    def test_clashes(self):
+        stats = [
+            {"item": "rg", "stat": {"exists": False}},
+            {"item": "fzf", "stat": {"exists": True, "islnk": True, "path": "/h/.local/bin/fzf",
+                                     "lnk_target": self.BASE + "/junegunn/fzf/v0.57.0/fzf"}},
+            {"item": "ruff", "stat": {"exists": True, "islnk": True, "path": "/h/.local/bin/ruff",
+                                      "lnk_target": "/h/.local/share/uv/tools/ruff/bin/ruff"}},
+            {"item": "jq", "stat": {"exists": True, "islnk": False, "path": "/h/.local/bin/jq"}},
+        ]
+        self.assertEqual(ws.workstation_github_clashes(stats, self.BASE), [
+            "/h/.local/bin/ruff is a symlink to /h/.local/share/uv/tools/ruff/bin/ruff, which this deploy didn't make. "
+            "Remove or rename it, or leave the command out of bin:.",
+            "/h/.local/bin/jq is a file, which this deploy didn't make. Remove or rename it, or leave the command "
+            "out of bin:."])
+        # Another github tool's folder only shares the prefix: not ours.
+        self.assertEqual(len(ws.workstation_github_clashes(
+            [{"item": "x", "stat": {"exists": True, "islnk": True, "path": "/p",
+                                    "lnk_target": self.BASE + "-other/x"}}], self.BASE)), 1)
+
+    def test_own_links(self):
+        tool_dir = self.BASE + "/junegunn/fzf"
+        stats = [
+            {"stat": {"exists": True, "islnk": True, "path": "/h/.local/bin/fzf", "lnk_target": tool_dir + "/v1/fzf"}},
+            {"stat": {"exists": True, "islnk": True, "path": "/h/.local/bin/fz", "lnk_target": tool_dir + "-fork/fz"}},
+            {"stat": {"exists": True, "islnk": False, "path": "/h/.local/bin/x"}},
+            {"stat": {"exists": False}},
+            {"skipped": True},
+        ]
+        self.assertEqual(ws.workstation_github_own_links(stats, tool_dir), ["/h/.local/bin/fzf"])
 
 
 class AfterInstall(unittest.TestCase):

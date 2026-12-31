@@ -1,0 +1,262 @@
+# One github tool's action (workstation_gh, from workstation_tool_actions),
+# as the user. Included from tools.yml for each github tool with something
+# to do. See docs/plans/GITHUB-TOOLS.md, "Release binaries".
+#
+# Each release is unpacked in its own folder under the tool's
+# (<workstation_github_dir>/<owner>/<repo>/<tag>), next to an installed
+# file saying which release it is. ~/.local/bin/<command> links point into
+# it. The new release is unpacked beside the old one and the links moved
+# over, so a failed install leaves the previous release working.
+
+- name: Note what the deploy installed for {{ workstation_gh.entry.name }}
+  ansible.builtin.set_fact:
+    workstation_gh_dir: "{{ workstation_gh.github.dir }}"
+    workstation_gh_old: "{{ workstation_github_records[workstation_gh.entry.name | lower] | default({}) }}"
+    workstation_gh_unpack: "{{ workstation_gh.github.dir }}/.unpacking"
+
+- name: Remove {{ workstation_gh.entry.name }}
+  when: workstation_gh.action == 'uninstall'
+  block:
+    - name: Look at the commands it put on PATH
+      ansible.builtin.stat:
+        path: "{{ workstation_home }}/.local/bin/{{ item }}"
+        follow: false
+      loop: "{{ ((workstation_gh_old.bin | default([])) + workstation_gh.github.bin) | unique }}"
+      register: workstation_gh_links_before
+
+    # Only links into this tool's folder: anything else of the same name
+    # isn't the deploy's.
+    - name: Remove its commands
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ workstation_gh_links_before.results | workstation_github_own_links(workstation_gh_dir) }}"
+
+    - name: Remove its folder
+      ansible.builtin.file:
+        path: "{{ workstation_gh_dir }}"
+        state: absent
+
+- name: Install {{ workstation_gh.entry.name }}
+  when: workstation_gh.action != 'uninstall'
+  block:
+    # The tag as written first, then with or without a v (decision 4):
+    # one call when the first is right.
+    - name: Read the release from GitHub
+      ansible.builtin.uri:
+        url: "{{ workstation_github_api }}/repos/{{ workstation_gh.github.repo }}/{{ workstation_gh.github.releases[0] }}"
+        headers: &workstation_gh_headers
+          Accept: application/vnd.github+json
+          X-GitHub-Api-Version: "2022-11-28"
+        return_content: true
+        status_code: [200, 403, 404, 429]
+      register: workstation_gh_answer_first
+
+    - name: Read the release with or without a leading v
+      ansible.builtin.uri:
+        url: "{{ workstation_github_api }}/repos/{{ workstation_gh.github.repo }}/{{ workstation_gh.github.releases[1] }}"
+        headers: *workstation_gh_headers
+        return_content: true
+        status_code: [200, 403, 404, 429]
+      register: workstation_gh_answer_second
+      when: workstation_gh_answer_first.status == 404 and workstation_gh.github.releases | length > 1
+
+    - name: Choose the release asset
+      ansible.builtin.set_fact:
+        workstation_gh_release: >-
+          {{ [workstation_gh_answer_first, workstation_gh_answer_second]
+             | workstation_github_release(workstation_gh, workstation_arch.stdout | trim,
+                                          workstation_gh_old.tag | default(none), workstation_home) }}
+
+    - name: Check there is one asset to install
+      ansible.builtin.assert:
+        that:
+          - workstation_gh_release.error is none
+        fail_msg: "{{ workstation_gh_release.error }} Nothing was changed for this tool."
+        quiet: true
+
+    - name: Note that {{ workstation_gh.entry.name }} is at the latest release
+      ansible.builtin.debug:
+        msg: "{{ workstation_gh.entry.name }} {{ workstation_gh_release.tag }} is the latest release, as installed."
+      when: workstation_gh_release.skip | bool
+
+    - name: Unpack and link {{ workstation_gh.entry.name }}
+      when: not workstation_gh_release.skip | bool
+      block:
+        # Decision 5: older releases have no digest, so they can't be checked.
+        - name: Say the download can't be checked
+          ansible.builtin.debug:
+            msg: >-
+              {{ workstation_gh.entry.name }} {{ workstation_gh_release.tag }}: GitHub gives no sha256
+              digest for {{ workstation_gh_release.asset.name }}, so the download isn't checked.
+          when: workstation_gh_release.unchecked | bool
+
+        - name: Download the release asset
+          ansible.builtin.get_url:
+            url: "{{ workstation_gh_release.asset.url }}"
+            dest: "{{ workstation_gh_release.download }}"
+            checksum: >-
+              {{ ('sha256:' ~ workstation_gh_release.asset.sha256)
+                 if workstation_gh_release.asset.sha256 else omit }}
+            mode: "0600"
+
+        - name: Make an empty folder to unpack into
+          ansible.builtin.file:
+            path: "{{ workstation_gh_unpack }}"
+            state: absent
+
+        - name: Make the folder to unpack into
+          ansible.builtin.file:
+            path: "{{ workstation_gh_unpack }}"
+            state: directory
+            mode: "0755"
+
+        - name: Unpack the archive
+          ansible.builtin.unarchive:
+            src: "{{ workstation_gh_release.download }}"
+            dest: "{{ workstation_gh_unpack }}"
+            remote_src: true
+          when: workstation_gh_release.asset.type == 'archive'
+
+        - name: Put the binary in place as {{ workstation_gh.github.bin[0] }}
+          ansible.builtin.copy:
+            src: "{{ workstation_gh_release.download }}"
+            dest: "{{ workstation_gh_unpack }}/{{ workstation_gh.github.bin[0] }}"
+            remote_src: true
+            mode: "0755"
+          when: workstation_gh_release.asset.type == 'binary'
+
+        # Archives put the program at the top, under bin/, or in a folder
+        # named after the release, so look everywhere.
+        - name: Find the commands in the release
+          ansible.builtin.find:
+            paths: "{{ workstation_gh_unpack }}"
+            patterns: "{{ item }}"
+            file_type: file
+            recurse: true
+          loop: "{{ workstation_gh.github.bin }}"
+          register: workstation_gh_found
+
+        - name: Note the links to make
+          ansible.builtin.set_fact:
+            workstation_gh_links: >-
+              {{ workstation_gh_found.results | workstation_github_links(
+                   workstation_gh_unpack, workstation_gh_dir ~ '/' ~ workstation_gh_release.folder) }}
+
+        - name: Check each command is in the release
+          ansible.builtin.assert:
+            that:
+              - workstation_gh_links.errors | length == 0
+            fail_msg: >-
+              {{ workstation_gh.entry.name }} {{ workstation_gh_release.tag }}
+              ({{ workstation_gh_release.asset.name }}): {{ workstation_gh_links.errors | join(' ') }}
+              The release installed before, if any, is unchanged.
+            quiet: true
+
+        - name: Look for the commands in ~/.local/bin
+          ansible.builtin.stat:
+            path: "{{ workstation_home }}/.local/bin/{{ item }}"
+            follow: false
+          loop: "{{ workstation_gh.github.bin }}"
+          register: workstation_gh_link_stats
+
+        # Decision 7: never replace what the user or another tool put there.
+        - name: Check nothing else has those names
+          ansible.builtin.assert:
+            that:
+              - workstation_gh_clashes | length == 0
+            fail_msg: >-
+              {{ workstation_gh.entry.name }}: {{ workstation_gh_clashes | join(' ') }}
+              The release installed before, if any, is unchanged.
+            quiet: true
+          vars:
+            workstation_gh_clashes: >-
+              {{ workstation_gh_link_stats.results | workstation_github_clashes(workstation_github_dir) }}
+
+        # Only when reinstalling the same release.
+        - name: Remove an earlier copy of this release
+          ansible.builtin.file:
+            path: "{{ workstation_gh_dir }}/{{ workstation_gh_release.folder }}"
+            state: absent
+
+        - name: Move the release into place
+          ansible.builtin.command:
+            argv:
+              - mv
+              - --no-target-directory
+              - "{{ workstation_gh_unpack }}"
+              - "{{ workstation_gh_dir }}/{{ workstation_gh_release.folder }}"
+          changed_when: true
+
+        - name: Link the commands into ~/.local/bin
+          ansible.builtin.file:
+            src: "{{ item.target }}"
+            dest: "{{ workstation_home }}/.local/bin/{{ item.name }}"
+            state: link
+            force: true
+          loop: "{{ workstation_gh_links.links }}"
+          loop_control:
+            label: "{{ item.name }} -> {{ item.target }}"
+
+        - name: Look at commands the previous release had and this one doesn't
+          ansible.builtin.stat:
+            path: "{{ workstation_home }}/.local/bin/{{ item }}"
+            follow: false
+          loop: "{{ (workstation_gh_old.bin | default([])) | difference(workstation_gh.github.bin) }}"
+          register: workstation_gh_stale
+
+        - name: Remove those commands
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop: "{{ workstation_gh_stale.results | workstation_github_own_links(workstation_gh_dir) }}"
+
+        - name: Record the release
+          ansible.builtin.copy:
+            dest: "{{ workstation_gh_dir }}/installed"
+            content: >-
+              {{ {'tag': workstation_gh_release.tag, 'folder': workstation_gh_release.folder,
+                  'asset': workstation_gh_release.asset.name, 'sha256': workstation_gh_release.asset.sha256,
+                  'bin': workstation_gh.github.bin} | to_nice_json }}
+            mode: "0644"
+
+        - name: Find the releases this one replaces
+          ansible.builtin.find:
+            paths: "{{ workstation_gh_dir }}"
+            file_type: directory
+            hidden: true
+            excludes: ["{{ workstation_gh_release.folder }}"]
+          register: workstation_gh_replaced
+
+        - name: Remove the releases this one replaces
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop: "{{ workstation_gh_replaced.files | map(attribute='path') | list }}"
+
+        - name: Remove the download
+          ansible.builtin.file:
+            path: "{{ workstation_gh_release.download }}"
+            state: absent
+
+      # A failed install leaves the previous release and its links as they
+      # were. Only the half-unpacked folder and the download go, so nothing
+      # is left that the next deploy or a removal wouldn't know about.
+      rescue:
+        - name: Remove the half-done install
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "{{ workstation_gh_unpack }}"
+            - "{{ workstation_gh_release.download }}"
+
+        - name: Remove the tool's folder if nothing was ever installed there
+          ansible.builtin.file:
+            path: "{{ workstation_gh_dir }}"
+            state: absent
+          when: workstation_gh_old.tag is not defined
+
+        - name: Stop on the problem
+          ansible.builtin.fail:
+            msg: "{{ ansible_failed_result.msg | default('installing ' ~ workstation_gh.entry.name ~ ' failed') }}"

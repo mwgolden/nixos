@@ -17,6 +17,7 @@ under ~/.local/share/nixlab/github and linked into ~/.local/bin
 (docs/plans/GITHUB-TOOLS.md, "Release binaries").
 """
 
+import base64
 import fnmatch
 import hashlib
 import json
@@ -371,6 +372,152 @@ def workstation_uv_installed(uv_tool_list):
         if match:
             found[pypi_normalize(match.group(1))] = match.group(2)
     return found
+
+
+def _github_installed_files(results, base):
+    """{owner/repo (lower case): the parsed installed file} from the
+    slurped <base>/<owner>/<repo>/installed files. A file that isn't the
+    deploy's JSON counts as not installed."""
+    found = {}
+    prefix = base.rstrip("/") + "/"
+    for result in results or []:
+        path = (result or {}).get("source") or ""
+        if not path.startswith(prefix) or not path.endswith("/installed"):
+            continue
+        parts = path[len(prefix):].split("/")
+        if len(parts) != 3:
+            continue
+        try:
+            data = json.loads(base64.b64decode(result.get("content") or ""))
+        except (ValueError, TypeError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("tag"), str):
+            found[f"{parts[0]}/{parts[1]}".lower()] = data
+    return found
+
+
+def workstation_github_installed(results, base):
+    """{owner/repo: release tag} for workstation_installed.github, from
+    the slurped installed files under base (~/.local/share/nixlab/github)."""
+    return {key: data["tag"] for key, data in _github_installed_files(results, base).items()}
+
+
+def workstation_github_installed_data(results, base):
+    """{owner/repo: {tag, folder, asset, bin}}, what each installed file
+    says, for upgrades and removal."""
+    return _github_installed_files(results, base)
+
+
+# Installing a github tool (roles/workstation/tasks/github.yml)
+
+def _folder_name(tag):
+    """A release's folder, from its tag: the tag when it's a plain name,
+    else a hash of it (GitHub allows / and more in tags)."""
+    if REF_RE.match(tag) and ".." not in tag:
+        return tag
+    return "tag-" + hashlib.sha256(tag.encode()).hexdigest()[:16]
+
+
+def workstation_github_release(results, item, arch, installed_tag, home):
+    """What to install for one github action, from the API's answers to
+    item.github.releases (a uri loop's results, tried in order):
+    {tag, folder, asset, download, skip, unchecked, error}. skip: an
+    upgrade that found the installed release still the latest."""
+    repo = item["github"]["repo"]
+    out = {"tag": None, "folder": None, "asset": None, "download": None, "skip": False, "unchecked": False,
+           "error": None}
+    answers = [r for r in results or [] if isinstance(r, dict) and not r.get("skipped")]
+    release = next((r.get("json") for r in answers if r.get("status") == 200 and isinstance(r.get("json"), dict)),
+                   None)
+    if release is None:
+        statuses = ", ".join(str(r.get("status")) for r in answers) or "nothing"
+        limited = [r for r in answers if r.get("status") in (403, 429)]
+        if limited:
+            message = ((limited[0].get("json") or {}).get("message") or "").strip()
+            out["error"] = (f"{repo}: GitHub refused the request ({limited[0].get('status')}: {message or 'no reason given'}). "
+                            "Unauthenticated requests are limited to 60 an hour for each address, and an isolated "
+                            "network's VMs share their router's. Wait, or set WORKSTATION_GITHUB_TOKEN.")
+        elif item["entry"].get("version"):
+            tried = ", ".join(p.rsplit("/", 1)[-1] for p in item["github"]["releases"])
+            out["error"] = (f"{repo}: no release tagged {tried} (GitHub answered {statuses}). Check version: "
+                            "against the repo's releases.")
+        else:
+            out["error"] = (f"{repo}: no latest release (GitHub answered {statuses}). The repo may have no "
+                            "releases, only drafts or pre-releases, or not exist. Set version: to a tag, or use "
+                            "another kind.")
+        return out
+    asset = workstation_github_asset(release, {"github": repo, "asset": item["entry"].get("asset")}, arch)
+    tag = release.get("tag_name")
+    out.update(tag=tag, asset=asset)
+    if asset["error"]:
+        out["error"] = asset["error"]
+        return out
+    if not isinstance(tag, str) or not tag:
+        out["error"] = f"{repo}: GitHub's answer has no tag_name."
+        return out
+    out["folder"] = _folder_name(tag)
+    out["skip"] = item["action"] == "upgrade" and tag == installed_tag
+    out["unchecked"] = asset["sha256"] is None
+    safe = re.sub(r"[^A-Za-z0-9._+-]", "_", asset["name"])
+    digest = hashlib.sha256(f"{repo.lower()}\n{tag}\n{asset['name']}".encode()).hexdigest()[:16]
+    out["download"] = f"{home.rstrip('/')}/{SCRIPT_DIR}/github-{digest}-{safe}"
+    return out
+
+
+def workstation_github_links(find_results, new_dir, final_dir):
+    """The symlinks for a github tool's commands: {links: [{name,
+    target}], errors}. find_results is a find loop over bin, one per
+    command name (item) in the unpacked folder new_dir. Each must find
+    exactly one executable file; its link points at the same file once
+    new_dir is renamed final_dir."""
+    links, errors = [], []
+    new_dir, final_dir = new_dir.rstrip("/"), final_dir.rstrip("/")
+    for result in find_results or []:
+        name = result.get("item")
+        files = [f for f in result.get("files") or []
+                 if isinstance(f.get("mode"), str) and int(f["mode"], 8) & 0o100]
+        others = [f for f in result.get("files") or [] if f not in files]
+        if len(files) == 1:
+            links.append({"name": name, "target": final_dir + files[0]["path"][len(new_dir):]})
+            continue
+        shown = lambda fs: ", ".join(sorted(f["path"][len(new_dir) + 1:] for f in fs))
+        if files:
+            errors.append(f"{name}: several programs of that name in the release ({shown(files)}). "
+                          "The deploy can't tell which to put on PATH.")
+        else:
+            errors.append(f"{name}: no program of that name in the release"
+                          + (f" ({shown(others)} isn't executable)" if others else "")
+                          + ". Set bin: to the commands it has.")
+    return {"links": links, "errors": errors}
+
+
+def workstation_github_clashes(stats, base):
+    """Commands a github tool can't link because ~/.local/bin already has
+    something of that name the deploy didn't make (decision 7): a file,
+    or a symlink pointing outside base (~/.local/share/nixlab/github).
+    stats is a stat loop (follow: false) over the names."""
+    base = base.rstrip("/") + "/"
+    problems = []
+    for result in stats or []:
+        st = result.get("stat") or {}
+        if not st.get("exists"):
+            continue
+        path = st.get("path") or result.get("item")
+        if st.get("islnk") and str(st.get("lnk_target") or st.get("lnk_source") or "").startswith(base):
+            continue
+        what = f"a symlink to {st.get('lnk_target')}" if st.get("islnk") else "a file"
+        problems.append(f"{path} is {what}, which this deploy didn't make. Remove or rename it, or leave the "
+                        "command out of bin:.")
+    return problems
+
+
+def workstation_github_own_links(stats, tool_dir):
+    """The paths of a stat loop (follow: false) that are symlinks into
+    tool_dir: the ones a github tool's removal or reinstall may delete."""
+    tool_dir = tool_dir.rstrip("/") + "/"
+    return [r["stat"]["path"] for r in stats or []
+            if (r.get("stat") or {}).get("islnk")
+            and str(r["stat"].get("lnk_target") or r["stat"].get("lnk_source") or "").startswith(tool_dir)]
 
 
 # Decisions
@@ -749,5 +896,11 @@ class FilterModule:
             "workstation_source_errors": workstation_source_errors,
             "workstation_github_asset": workstation_github_asset,
             "workstation_github_version_matches": workstation_github_version_matches,
+            "workstation_github_installed": workstation_github_installed,
+            "workstation_github_installed_data": workstation_github_installed_data,
+            "workstation_github_release": workstation_github_release,
+            "workstation_github_links": workstation_github_links,
+            "workstation_github_clashes": workstation_github_clashes,
+            "workstation_github_own_links": workstation_github_own_links,
             "workstation_tool_versions": workstation_tool_versions,
         }

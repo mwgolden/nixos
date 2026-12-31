@@ -36,8 +36,9 @@ workstation_tools: "{{ workstation_settings.tools }}"
 workstation_exposed_tcp_ports: "{{ vm.expose | selectattr('proto', 'equalto', 'tcp') | map(attribute='port') | reject('equalto', 22) | unique | list }}"
 workstation_exposed_udp_ports: "{{ vm.expose | selectattr('proto', 'equalto', 'udp') | map(attribute='port') | unique | list }}"
 
-# -e workstation_upgrade=true also upgrades unpinned npm and uv tools, and
-# runs the curl install scripts again.
+# -e workstation_upgrade=true also upgrades unpinned npm and uv tools (and
+# ones from a repo's branch), moves unpinned github tools to the latest
+# release, and runs the curl install scripts again.
 workstation_upgrade: false
 
 # Names the user can't take: accounts NixOS or the deploys already use.
@@ -58,6 +59,10 @@ workstation_env_file: "{{ workstation_home }}/.config/nixlab/env"
 # The tools the deploy installed, so removing one from the list
 # uninstalls it without touching tools the user installed by hand.
 workstation_tool_record_file: "{{ workstation_home }}/.local/state/nixlab/tools.json"
+# Release binaries from GitHub: one folder per repo, <owner>/<repo> in lower
+# case, holding the installed release's folder and an installed file.
+workstation_github_dir: "{{ workstation_home }}/.local/share/nixlab/github"
+workstation_github_api: https://api.github.com
 # The user's own packages and the system's, for tasks run as the user.
 workstation_user_path: "/etc/profiles/per-user/{{ workstation_user }}/bin:/run/current-system/sw/bin:/run/wrappers/bin"
 # Runs a command as the user with the env file loaded, the way their
