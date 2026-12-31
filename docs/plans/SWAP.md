@@ -10,6 +10,7 @@ This plan adds one optional host key, `swap:`, that gives a host a swap file on 
 
 - SW1.1 (2026-12-30): `swap:` in `HOST_KEYS`, `check_swap` (keys, `kind`, ranges, the k3s and transit gateway refusals, the zram warning), `resolve_swap` and `vm.swap`. `network_move.py` keeps it. The diagram's hardware data has `swap`, and the Hosts table of a network's docs gets a Swap column when any of its hosts has swap, so other networks' docs don't change. Tests in `tests/test_swap.py`. One change from 3.1: no half-disk limit in the validator, which doesn't know a template's `disk_size_gb` (it's in `site/proxmox.yaml` or the template's build settings); the deploy's free-space check (3.3) covers it.
 - SW1.2 (2026-12-30): `modules/swap.nix.j2`, written by `nixos_base` to `/etc/nixos/swap.nix` and imported by `common.nix`; `{ }` from the UI host, the template installer, `check-template` and `check-eval`. zram sets `memoryPercent = 100`, so `size_mb` alone decides its size (the default, 50, would cap it at half the memory). `eval.yaml`'s postgres host has a file with swappiness and its workstation zram; both evaluate on 26.05 and 26.11, and the webserver stub, without swap, evaluates to the same derivation as on `main` on both. **What NixOS does with a resized file** (nixpkgs `nixos/modules/config/swap.nix`, 26.05): `mkswap-swapfile` truncates the file and writes it again with `dd` and `mkswap` when its size differs, with no `swapoff`; it has `restartIfChanged = false`, so a switch doesn't run it, and it only runs again when `swapfile.swap` starts (at boot). So 3.3 step 2 is needed: the deploy turns the old file off before the switch and starts the unit itself after it (SW1.3). zram (`zram.nix`) uses zram-generator and sets no sysctl.
+- SW1.3 (2026-12-30): `plugins/filter/swap.py` (`swap_state`, `swap_before`, `swap_after`, `swap_problems`), `roles/nixos_base/files/swap-state.sh`, and `swap-before.yml` and `swap-after.yml`, which `switch.yml` includes around every kind of switch (in place, with a move, the system a template move built, and the boot-and-restart of a moved data disk mount). Two differences from 3.3: the checks run after the build rather than before it, so the free space counts what the build added to the store, and just before the switch, after a cluster node's restart wait. Swap that isn't `/swapfile` or `/dev/zram0` (made by hand) is left alone. Removing `swappiness` leaves the running value until the next restart, as the switch only applies sysctls that are set. Tests in `tests/test_swap.py`; `--syntax-check` passes on `deploy-host`, `deploy-network` and `move-template`, and the filters were run through Ansible's templating.
 
 ## 1. What exists
 
@@ -83,12 +84,12 @@ For zram: `zramSwap = { enable = true; memoryMax = <size_mb * 1048576>; };`. Wit
 
 ### 3.3 The deploy
 
-In `nixos_base`, before the build:
+In `nixos_base`, after the build and just before the switch (`swap-before.yml`):
 
 1. **Free space.** For a new or larger file, `df` on `/` must show `size_mb` (less the current file's size) plus 2 GB to spare for the Nix store. Otherwise stop, naming the free space and suggesting a smaller file, zram, or a larger OS disk.
 2. **Resizing.** Whether NixOS' `mkswap` unit recreates a file that is in use is checked in SW1.2. If it can't, the deploy runs `swapoff /swapfile` first, and only when the memory in use fits without it (`MemAvailable` above the swap in use). Otherwise it stops and asks for the change at a quiet time.
 
-After the switch, a check in the style of `data-disk-check.yml`: `swapon --show` lists `/swapfile` or `/dev/zram0` at the expected size, and `sysctl vm.swappiness` matches when set.
+After the switch (`swap-after.yml`), the deploy makes or resizes the file (`systemctl start mkswap-swapfile.service`, then `swapfile.swap`) or resets zram (`systemd-zram-setup@zram0`), and then checks, in the style of `data-disk-check.yml`: `swapon --show` lists `/swapfile` or `/dev/zram0` at the expected size, and `sysctl vm.swappiness` matches when set.
 
 ### 3.4 Turning swap off
 

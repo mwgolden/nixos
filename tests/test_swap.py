@@ -209,5 +209,165 @@ class Move(unittest.TestCase):
         self.assertIn("swap", network_move.KEPT_KEYS)
 
 
+
+def load_swap_filter():
+    spec = importlib.util.spec_from_file_location("nixlab_swap", ROOT / "plugins" / "filter" / "swap.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+sf = load_swap_filter()
+MIB = 1024 * 1024
+GIB = 1024 * MIB
+
+
+def state_text(swapon=(), file_bytes=None, mem_total=4 * GIB, mem_available=2 * GIB, root_avail=10 * GIB,
+               swappiness=60):
+    """swap-state.sh's output for a VM in this state."""
+    lines = ["[swapon]"] + [f"{name} {size} {used}" for name, size, used in swapon]
+    lines += ["[file]"] + ([str(file_bytes)] if file_bytes is not None else [])
+    lines += ["[meminfo]", f"MemTotal:        {mem_total // 1024} kB", f"MemAvailable:    {mem_available // 1024} kB"]
+    lines += ["[root]", str(root_avail), "[swappiness]", str(swappiness)]
+    return "\n".join(lines) + "\n"
+
+
+def state(**kw):
+    return sf.swap_state(state_text(**kw))
+
+
+FILE_2G = {"kind": "file", "size_mb": 2048, "swappiness": None, "path": "/swapfile"}
+ZRAM_1G = {"kind": "zram", "size_mb": 1024, "swappiness": None, "path": ""}
+
+
+class State(unittest.TestCase):
+    def test_parse(self):
+        s = state(swapon=[("/swapfile", 2 * GIB - 4096, 5 * MIB)], file_bytes=2 * GIB, swappiness=10)
+        self.assertEqual(s, {"active": {"/swapfile": {"size": 2 * GIB - 4096, "used": 5 * MIB}},
+                             "file_bytes": 2 * GIB, "mem_total": 4 * GIB, "mem_available": 2 * GIB,
+                             "root_avail": 10 * GIB, "swappiness": 10})
+
+    def test_parse_nothing(self):
+        s = state()
+        self.assertEqual((s["active"], s["file_bytes"]), ({}, None))
+
+    def test_script_prints_every_section(self):
+        script = (ROOT / "roles" / "nixos_base" / "files" / "swap-state.sh").read_text()
+        for section in ("swapon", "file", "meminfo", "root", "swappiness"):
+            self.assertIn(f"echo '[{section}]'", script)
+
+
+class Before(unittest.TestCase):
+    def test_nothing_to_do(self):
+        self.assertEqual(sf.swap_before(state(), {}), {"problem": "", "swapoff": []})
+        on = state(swapon=[("/swapfile", 2 * GIB - 4096, 0)], file_bytes=2 * GIB)
+        self.assertEqual(sf.swap_before(on, FILE_2G), {"problem": "", "swapoff": []})
+
+    def test_a_new_file_that_fits(self):
+        self.assertEqual(sf.swap_before(state(root_avail=5 * GIB), FILE_2G), {"problem": "", "swapoff": []})
+
+    def test_a_new_file_that_doesnt_fit(self):
+        result = sf.swap_before(state(root_avail=3 * GIB), FILE_2G)
+        self.assertIn("needs 2048 MB more on the root disk", result["problem"])
+        self.assertEqual(result["swapoff"], [])
+
+    def test_a_larger_file_counts_the_old_one(self):
+        on = state(swapon=[("/swapfile", GIB - 4096, 0)], file_bytes=GIB, root_avail=3 * GIB)
+        self.assertEqual(sf.swap_before(on, FILE_2G), {"problem": "", "swapoff": ["/swapfile"]})
+        on = state(swapon=[("/swapfile", GIB - 4096, 0)], file_bytes=GIB, root_avail=2 * GIB)
+        self.assertIn("needs 1024 MB more", sf.swap_before(on, FILE_2G)["problem"])
+
+    def test_a_smaller_file(self):
+        on = state(swapon=[("/swapfile", 4 * GIB - 4096, 100 * MIB)], file_bytes=4 * GIB, root_avail=0)
+        self.assertEqual(sf.swap_before(on, FILE_2G), {"problem": "", "swapoff": ["/swapfile"]})
+
+    def test_removal_with_enough_memory(self):
+        on = state(swapon=[("/swapfile", 2 * GIB - 4096, GIB)], file_bytes=2 * GIB, mem_available=2 * GIB)
+        self.assertEqual(sf.swap_before(on, {}), {"problem": "", "swapoff": ["/swapfile"]})
+
+    def test_removal_without_enough_memory(self):
+        on = state(swapon=[("/swapfile", 2 * GIB - 4096, 1900 * MIB)], file_bytes=2 * GIB, mem_available=2 * GIB)
+        result = sf.swap_before(on, {})
+        self.assertIn("would move 1900 MB back into memory, and only 2048 MB is available", result["problem"])
+        self.assertEqual(result["swapoff"], [])
+
+    def test_file_to_zram(self):
+        on = state(swapon=[("/swapfile", 2 * GIB - 4096, 0)], file_bytes=2 * GIB)
+        self.assertEqual(sf.swap_before(on, ZRAM_1G)["swapoff"], ["/swapfile"])
+
+    def test_zram_resize_and_removal(self):
+        on = state(swapon=[("/dev/zram0", GIB, 10 * MIB)])
+        self.assertEqual(sf.swap_before(on, ZRAM_1G)["swapoff"], [])
+        self.assertEqual(sf.swap_before(on, {**ZRAM_1G, "size_mb": 512})["swapoff"], ["/dev/zram0"])
+        self.assertEqual(sf.swap_before(on, {})["swapoff"], ["/dev/zram0"])
+
+    def test_zram_larger_than_memory_is_the_memory(self):
+        on = state(swapon=[("/dev/zram0", 4 * GIB, 0)], mem_total=4 * GIB)
+        self.assertEqual(sf.swap_before(on, {**ZRAM_1G, "size_mb": 8192})["swapoff"], [])
+
+    def test_someone_elses_swap_is_left_alone(self):
+        on = state(swapon=[("/dev/sdb1", GIB, GIB)], mem_available=0)
+        self.assertEqual(sf.swap_before(on, {}), {"problem": "", "swapoff": []})
+
+
+class After(unittest.TestCase):
+    def test_nothing_to_do(self):
+        self.assertEqual(sf.swap_after(state(), {}), {"commands": [], "remove_file": False})
+        on = state(swapon=[("/swapfile", 2 * GIB - 4096, 0)], file_bytes=2 * GIB)
+        self.assertEqual(sf.swap_after(on, FILE_2G), {"commands": [], "remove_file": False})
+        on = state(swapon=[("/dev/zram0", GIB, 0)])
+        self.assertEqual(sf.swap_after(on, ZRAM_1G), {"commands": [], "remove_file": False})
+
+    def test_make_the_file(self):
+        for s in (state(), state(file_bytes=GIB)):
+            self.assertEqual(sf.swap_after(s, FILE_2G)["commands"], [
+                ["systemctl", "stop", "swapfile.swap"], ["systemctl", "start", "mkswap-swapfile.service"],
+                ["systemctl", "start", "swapfile.swap"]])
+
+    def test_turn_on_a_file_of_the_right_size(self):
+        self.assertEqual(sf.swap_after(state(file_bytes=2 * GIB), FILE_2G)["commands"],
+                         [["systemctl", "start", "swapfile.swap"]])
+
+    def test_reset_zram(self):
+        reset = [["systemctl", "stop", "dev-zram0.swap"], ["systemctl", "restart", "systemd-zram-setup@zram0.service"],
+                 ["systemctl", "start", "dev-zram0.swap"]]
+        self.assertEqual(sf.swap_after(state(), ZRAM_1G)["commands"], reset)
+        self.assertEqual(sf.swap_after(state(swapon=[("/dev/zram0", 2 * GIB, 0)]), ZRAM_1G)["commands"], reset)
+
+    def test_remove_the_file(self):
+        self.assertTrue(sf.swap_after(state(file_bytes=2 * GIB), {})["remove_file"])
+        self.assertTrue(sf.swap_after(state(file_bytes=2 * GIB), ZRAM_1G)["remove_file"])
+        # Never one still in use.
+        on = state(swapon=[("/swapfile", 2 * GIB - 4096, 0)], file_bytes=2 * GIB)
+        self.assertFalse(sf.swap_after(on, {})["remove_file"])
+
+
+class Problems(unittest.TestCase):
+    def test_right(self):
+        on = state(swapon=[("/swapfile", 2 * GIB - 4096, 0)], file_bytes=2 * GIB, swappiness=10)
+        self.assertEqual(sf.swap_problems(on, {**FILE_2G, "swappiness": 10}), [])
+        self.assertEqual(sf.swap_problems(state(swapon=[("/dev/zram0", GIB, 0)]), ZRAM_1G), [])
+        self.assertEqual(sf.swap_problems(state(), {}), [])
+
+    def test_wrong(self):
+        self.assertEqual(sf.swap_problems(state(file_bytes=GIB), FILE_2G),
+                         ["/swapfile is 1024 MB, not 2048 MB", "/swapfile isn't on (systemctl status swapfile.swap)"])
+        self.assertEqual(sf.swap_problems(state(file_bytes=GIB), {}), ["/swapfile is still there"])
+        self.assertEqual(sf.swap_problems(state(swapon=[("/dev/zram0", GIB, 0)]), {}), ["/dev/zram0 is still on"])
+        self.assertEqual(sf.swap_problems(state(swapon=[("/dev/zram0", 2 * GIB, 0)]), ZRAM_1G),
+                         ["/dev/zram0 is 2048 MB, not 1024 MB"])
+        on = state(swapon=[("/swapfile", 2 * GIB - 4096, 0)], file_bytes=2 * GIB, swappiness=60)
+        self.assertEqual(sf.swap_problems(on, {**FILE_2G, "swappiness": 10}), ["vm.swappiness is 60, not 10"])
+
+
+class SwitchIncludesThem(unittest.TestCase):
+    def test_order(self):
+        text = (ROOT / "roles" / "nixos_base" / "tasks" / "switch.yml").read_text()
+        before, after = text.index("swap-before.yml"), text.index("swap-after.yml")
+        self.assertLess(before, text.index("- name: Switch to NixOS configuration\n"))
+        self.assertLess(text.index("- name: Switch to NixOS configuration and move the VM"), after)
+        self.assertLess(after, text.index("data-disk-check.yml"))
+
+
 if __name__ == "__main__":
     unittest.main()

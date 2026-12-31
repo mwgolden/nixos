@@ -114,6 +114,15 @@
     - vm.type is defined
     - (role_path ~ '/../' ~ vm.type ~ '/tasks/safe-to-restart.yml') is file
 
+# Swap that goes or changes size is turned off first, when it fits in
+# memory; the deploy stops here otherwise, with nothing changed
+# (docs/plans/SWAP.md, 3.3).
+- name: Get {{ vm.name | default(inventory_hostname) }}'s swap ready for the switch
+  ansible.builtin.include_tasks: swap-before.yml
+  when:
+    - not ansible_check_mode
+    - vm is defined
+
 # With new application settings and a health check, a service that won't
 # start fails the switch itself (rc 4, a unit that didn't start, for a
 # Type=notify service such as k3s). That is for the health check below to
@@ -319,6 +328,14 @@
   register: nixos_base_running_hostname
   changed_when: "'changed' in nixos_base_running_hostname.stdout"
   when: not ansible_check_mode
+
+# Makes, resizes or deletes the swap file, resets zram, and checks the swap
+# is as vm.swap says (swap-after.yml).
+- name: Set up {{ vm.name | default(inventory_hostname) }}'s swap
+  ansible.builtin.include_tasks: swap-after.yml
+  when:
+    - not ansible_check_mode
+    - vm is defined
 
 # Each mount data-disk.nix sets is in place (data-disk-check.yml).
 - name: Check the data disks' mounts
