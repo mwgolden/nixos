@@ -202,6 +202,7 @@ class EditorApi(UiTestCase):
         self.assertEqual(data["data_disk_mounts"]["postgres"], "/var/lib/postgresql")
         self.assertEqual(data["data_disk_default_mount"], "/data")
         self.assertEqual(data["data_disks_max"], 8)
+        self.assertEqual(data["swap_refused_types"], ["k3s_agent", "k3s_server", "transit_gateway"])
         self.assertEqual(data["settings"]["postgres"]["properties"]["extensions"]["x-suggest"], "postgres-packages")
 
     def test_preview_writes_nothing(self):

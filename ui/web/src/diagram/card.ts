@@ -86,7 +86,14 @@ export function hardwareText(hw: DiagramHardware): string {
   const size = hw.cores || memory
     ? [hw.cores && `${hw.cores} core${hw.cores === 1 ? "" : "s"}`, memory].filter(Boolean).join(" · ")
     : "template size";
-  return [size, hw.cpu && `cpu ${hw.cpu}`, disksText(hw)].filter(Boolean).join(" · ");
+  return [size, hw.cpu && `cpu ${hw.cpu}`, disksText(hw), swapText(hw)].filter(Boolean).join(" · ");
+}
+
+/** The swap in a few words: "swap 2 GB", or "zram 1 GB" (docs/plans/SWAP.md). */
+function swapText(hw: DiagramHardware): string | null {
+  if (!hw.swap) return null;
+  const mb = hw.swap.size_mb;
+  return `${hw.swap.kind === "zram" ? "zram" : "swap"} ${mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb} MB`}`;
 }
 
 /** The data disks in a few words: one disk where its type puts it is just its size. Disks marked for removal are left out. */

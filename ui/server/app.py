@@ -587,6 +587,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 "data_disk_mounts": networks.nc.DATA_DISK_MOUNTS,
                 "data_disk_default_mount": networks.nc.GENERIC_DATA_DISK_MOUNT,
                 "data_disks_max": networks.nc.DATA_DISKS_MAX,
+                # The types that can't have swap: (docs/plans/SWAP.md).
+                "swap_refused_types": sorted(networks.nc.SWAP_REFUSED_TYPES),
                 "settings": {kind: networks.nc.settings_schema(kind) for kind in networks.nc.HOST_TYPES},
                 # How each type takes application settings, with its
                 # catalogue of known keys; types without them are left out.
