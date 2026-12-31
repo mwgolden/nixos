@@ -4,7 +4,7 @@ Every VM disk is a thin volume in `local-lvm` (`lvmthin`, `disk_storage` in [pro
 
 The guest side is already there: NixOS turns `services.fstrim` on by default (weekly), so every VM already sends TRIM and every disk ignores it. This plan sets `discard=on` on each VM's disks, so those TRIMs reach the pool.
 
-**Status:** in progress on `feature/swap-drive`. The decisions in section 5 were taken as recommended on 2026-12-31.
+**Done (2026-12-31).** Every story is built, and the live check (DC3.1) passed on a throwaway network. The decisions in section 5 were taken as recommended on 2026-12-31.
 
 ## Progress
 
@@ -12,6 +12,15 @@ The guest side is already there: NixOS turns `services.fstrim` on by default (we
 - DC1.2 (2026-12-31): `hardware.yml` is now included on every deploy (it was only when a CPU type, cores or memory was set), with `proxmox_vm_hardware_disks`: `scsi0` and the data disks not marked `remove`. It refuses before sending anything when a drive has a problem, sends the disks' changes in the same request as the others, and afterwards checks each slot is on the volume it had and has `discard=on` next. The 403 message names `VM.Config.Disk`. `data-disk.yml` adds disks with `discard: "on"`, and `create-template.yaml`'s `scsi0` ends `,discard=on`. `--syntax-check` passes on `deploy-host`, `deploy-network`, `ui-host` and `create-template`, and the expressions were run through Ansible with a sample `/pending`.
 - DC1.3 (2026-12-31): `services.fstrim.enable = true;` in `common.nix`, with a comment. `check-eval` passes on both templates, and the webserver stub evaluates to the same derivation as on `main` on both (`kwhvi33q…` on 26.05, `qwxnbxjf…` on 26.11), so 26.11's default is `true` too and no system changes.
 - DC2.1 (2026-12-31): `networks/README.md` has the Freed space section under Data disks, and the CPU and Swap sections link to it; the root `README.md` a paragraph on changes that wait for a restart; `roles/README.md` the `proxmox_vm` row; the `nixos-module` skill a TRIM rule. `proxmox/README.md` is empty, so the template's `scsi0` isn't documented there: the `create-template.yaml` comment says it.
+- DC3.1 (2026-12-31): live check on a throwaway `test` network (router 901, workstation `test-ws` 902 with a 10 GB data disk at `/data`), deployed first from `main`. `fstrim.timer` was already active there. Every step passed:
+  0. Not run as a command: there's no shell on `com` from here. Step 3 shows the pool passes discards through, which is what `passdown` means.
+  1. From this branch, without a restart: `scsi0` and `scsi1` had `discard=on` pending on the same volumes, the deploy reported both, the VM kept running, the system path didn't change, and a file on `/data` kept its checksum.
+  2. With `-e proxmox_vm_restart=true`: nothing was sent again (it was already pending), the VM was shut down and started, both disks had `discard=on` with nothing pending, and the guest's `lsblk -D` showed a 4K discard granularity.
+  3. 4 GB written to `/data` and 2 GB to `/var/tmp` took `local-lvm` from 185472 to 191691 MiB used; after deleting them and `systemctl start fstrim.service`, it was 185472 again. The other files were intact.
+  4. A second data disk at `/data2` was added with `discard=on`, hot-plugged with nothing pending.
+  5. A redeploy changed nothing in Proxmox and made no new generation.
+
+  One fix from it: the waiting message read "…ignore -> on on the next stop and start"; it now says "…, waiting for the VM's next stop and start". The network, its bridge, its volumes and the test file were removed afterwards.
 
 ## 1. What exists
 
@@ -44,7 +53,7 @@ A new filter, `proxmox_disk_option_changes(config, pending, slots)`, reads `scsi
 
 - **It only rewrites the option.** The new value is the disk's own string with `discard=on` added or set, so the volume, serial, size and every other option stay as they are. If the string has no volume (`<storage>:<volume>`), or names a size-only form such as `local-lvm:20` (which would make a new disk), it returns nothing and the deploy stops with a message, rather than send it.
 - **It never touches** the cloud-init drive, a CD-ROM, `unused*` entries, a template VM, or an untagged VM (the same rules as DATA-DISK.md 3.10).
-- **The change is sent in the request `hardware.yml` already makes**, and reported the same way: `scsi0 discard -> on` joins `cores 2 -> 4` in "…on the next stop and start", in the list at the end of `deploy-network.yaml`, and under `-e proxmox_vm_restart=true`. A deploy never restarts a VM for it unless asked.
+- **The change is sent in the request `hardware.yml` already makes**, and reported the same way: `scsi0 discard ignore -> on` joins `cores 2 -> 4` in "…, waiting for the VM's next stop and start", in the list at the end of `deploy-network.yaml`, and under `-e proxmox_vm_restart=true`. A deploy never restarts a VM for it unless asked.
 - After it's sent, the deploy reads `/pending` again and checks the volume of each changed slot is the same as before. If not, it stops and says what Proxmox has.
 - A refusal (403) names `VM.Config.Disk`, as the hardware refusal names `VM.Config.CPU`.
 

@@ -65,9 +65,9 @@
 - name: Report the hardware changes waiting for {{ vm.name }}
   ansible.builtin.debug:
     msg: >-
-      {{ vm.name }} (VM {{ vm.vm_id }}): {{ proxmox_vm_hardware.changes | join(', ') }}
-      on the next stop and start. Run again with -e proxmox_vm_restart=true to do
-      that now.
+      {{ vm.name }} (VM {{ vm.vm_id }}): {{ proxmox_vm_hardware.changes | join(', ') }},
+      waiting for the VM's next stop and start. Run again with
+      -e proxmox_vm_restart=true to do that now.
   when: proxmox_vm_hardware.pending | default(false)
 
 - name: Find the {{ vm.name }} VM
