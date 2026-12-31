@@ -1,7 +1,8 @@
 """What a deploy does about a host's swap (docs/plans/SWAP.md, 3.3 and 3.4).
 
-Used by roles/nixos_base/tasks/swap.yml, which reads the VM's state with
-roles/nixos_base/files/swap-state.sh, and by tests/test_swap.py.
+Used by roles/nixos_base/tasks/swap-before.yml and swap-after.yml, which read
+the VM's state with roles/nixos_base/files/swap-state.sh, and by
+tests/test_swap.py.
 
 NixOS's mkswap-swapfile unit makes /swapfile at its size only when the file
 is missing or a different size, never turns off a file in use, and isn't
@@ -80,8 +81,8 @@ def swap_before(state, swap):
     if off and used + MEMORY_SPARE_BYTES > state["mem_available"]:
         return {"problem": (f"turning off {', '.join(off)} would move {_mib(used)} back into memory, and only "
                             f"{_mib(state['mem_available'])} is available (with {_mib(MEMORY_SPARE_BYTES)} to "
-                            "spare). Nothing was changed. Deploy again when the host is quieter, or keep its "
-                            "swap: as it was."),
+                            "spare). The host wasn't switched, and its swap is as it was. Deploy again "
+                            "when the host is quieter, or keep its swap: as it was."),
                 "swapoff": []}
     if kind == "file":
         wanted = swap["size_mb"] * MIB
@@ -89,8 +90,8 @@ def swap_before(state, swap):
         if wanted != current and wanted - current + ROOT_SPARE_BYTES > state["root_avail"]:
             return {"problem": (f"a {_mib(wanted)} swap file needs {_mib(max(wanted - current, 0))} more on the "
                                 f"root disk, with {_mib(ROOT_SPARE_BYTES)} to spare, and it has "
-                                f"{_mib(state['root_avail'])} free. Nothing was changed. Use a smaller size_mb, "
-                                "kind: zram, or a larger OS disk."),
+                                f"{_mib(state['root_avail'])} free. The host wasn't switched, and its swap "
+                                "is as it was. Use a smaller size_mb, kind: zram, or a larger OS disk."),
                     "swapoff": []}
     return {"problem": "", "swapoff": off}
 

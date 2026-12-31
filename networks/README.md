@@ -181,10 +181,10 @@ No host has swap unless its entry asks for it ([docs/plans/SWAP.md](../docs/plan
     swap: {size_mb: 2048, swappiness: 10} # swap only under pressure
 ```
 
-- **A file** (`kind: file`, the default) is `/swapfile` on the VM's root disk, never on a data disk. Before a new or larger file, the deploy checks it fits with 2 GB left over for the Nix store, and stops with nothing changed if it doesn't: use a smaller `size_mb`, `kind: zram`, or a larger OS disk (the template's `disk_size_gb`).
+- **A file** (`kind: file`, the default) is `/swapfile` on the VM's root disk, never on a data disk. Before a new or larger file, the deploy checks it fits with 2 GB left over for the Nix store, and stops before the switch, with the host as it was, if it doesn't: use a smaller `size_mb`, `kind: zram`, or a larger OS disk (the template's `disk_size_gb`).
 - **zram** is compressed swap in the VM's own memory, so it needs no disk. `size_mb` is the most memory it may take; more than `memory_mb` is warned about, and the VM's memory caps it.
 - **`swappiness`** sets `vm.swappiness`: lower swaps later. Taking it out leaves the running value until the VM restarts.
-- **Changing or removing swap:** the deploy turns the old swap off first, and only when what it holds fits back in memory. If it doesn't, the deploy stops before the switch, with nothing changed: deploy again when the host is quieter. A file that is no longer wanted is deleted.
+- **Changing or removing swap:** the deploy turns the old swap off first, and only when what it holds fits back in memory. If it doesn't, the deploy stops before the switch, with the host as it was: deploy again when the host is quieter. A file that is no longer wanted is deleted.
 - **Not on k3s nodes:** kubelet won't start with swap on. **Nor on the transit gateway.**
 - Swap is no substitute for enough `memory_mb`: a host that swaps all the time is slow. It helps a host through a peak, such as a build or a Spark job, without the OOM killer stopping a process.
 

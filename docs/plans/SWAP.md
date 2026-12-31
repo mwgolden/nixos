@@ -4,7 +4,7 @@ No VM has swap today. The template's installer ([install-nix.yaml](../../proxmox
 
 This plan adds one optional host key, `swap:`, that gives a host a swap file on its root disk, or compressed swap in memory (zram). It is off unless set, so no existing host changes.
 
-**Status:** in progress on `feature/swap-drive`. The decisions in section 5 were taken as recommended on 2026-12-30.
+**Done (2026-12-31).** Every story is built, and the live check (SW4.1) passed on a throwaway network. The decisions in section 5 were taken as recommended on 2026-12-30.
 
 ## Progress
 
@@ -13,6 +13,18 @@ This plan adds one optional host key, `swap:`, that gives a host a swap file on 
 - SW1.3 (2026-12-30): `plugins/filter/swap.py` (`swap_state`, `swap_before`, `swap_after`, `swap_problems`), `roles/nixos_base/files/swap-state.sh`, and `swap-before.yml` and `swap-after.yml`, which `switch.yml` includes around every kind of switch (in place, with a move, the system a template move built, and the boot-and-restart of a moved data disk mount). Two differences from 3.3: the checks run after the build rather than before it, so the free space counts what the build added to the store, and just before the switch, after a cluster node's restart wait. Swap that isn't `/swapfile` or `/dev/zram0` (made by hand) is left alone. Removing `swappiness` leaves the running value until the next restart, as the switch only applies sysctls that are set. Tests in `tests/test_swap.py`; `--syntax-check` passes on `deploy-host`, `deploy-network` and `move-template`, and the filters were run through Ansible's templating.
 - SW2.1 (2026-12-30): `/api/schema` has `swap_refused_types`. The host form has a **swap** group after the data disks, with `size_mb` (empty: no swap, which takes `swap:` out), then `kind` and `swappiness` once there is a size; it isn't offered on k3s nodes or the transit gateway (`swapChanges` in `forms.tsx`). The card's hardware line ends with `swap 2 GB` or `zram 1 GB`, and the VM panel shows the same form. `swap_kinds` and `swap_size_mb_range` in 3.5 weren't needed: the form names the kinds, and the range is in the field's hint and the validator's message. Checked with `npm run typecheck`, Vitest and `npm run build` in Docker, and in a headless harness at 1000 and 400 px (a zram host with a problem, a host without swap, a k3s agent without the group).
 - SW3.1 (2026-12-30): `networks/README.md` has the `swap` row, a Swap section, and the checks and warning; the root `README.md` the deploy step; `ui/README.md` the form group and card; `roles/README.md` the `nixos_base` row and a Swap section for new types; the k3s READMEs a No swap section; `docs/ARCHITECTURE.md` the tree; the `nixos-module` skill a Swap rule and the `/etc/nixos` row, and the `host-types` skill the `swap` row.
+- SW4.1 (2026-12-31): live check on a throwaway `test` network (router 901, workstation `test-ws` 902 with 2048 MB of memory, on the 26.05 template), deployed first from `main` so `test-ws` started as an existing host. Every step passed:
+  1. Redeploying `test-ws` from this branch without `swap:` kept the same system path; `/etc/nixos/swap.nix` was `{ }`.
+  2. `{size_mb: 1024}`: `/swapfile` on, 1 GiB, `-rw------- root`. The switch made it and turned it on.
+  3. With some pages in it, grown to 2048: the deploy turned it off before the switch, and the switch made it again at 2 GiB and turned it on. `swap-after.yml` had nothing left to do.
+  4. `size_mb: 20000` with 13405 MB free: stopped before the switch with "a 20000 MB swap file needs 17952 MB more on the root disk…". The system path and the 2 GiB file stayed as they were.
+  5. `kind: zram, size_mb: 1024`: the file was turned off and deleted, and `/dev/zram0` was on at 1 GiB, started by the switch.
+  6. `swappiness: 10`: `/proc/sys/vm/swappiness` was 10.
+  7. Not in the list above: zram grown to 1536 while on. The switch doesn't resize it, so `swap-after.yml` stopped `dev-zram0.swap`, restarted `systemd-zram-setup@zram0` and started it again; it came back at 1.5 GiB.
+  8. `swap:` removed: no swap, no `/swapfile`, no failed units, and the system path was the first one again. Swappiness stays 10 until a restart, as recorded under SW1.3.
+  9. A k3s agent with `swap:` was refused by validation: "a k3s_agent host can't have swap: kubelet won't start with swap on (its failSwapOn is true). Remove swap:."
+
+  Fixes from it: the two stop messages said "Nothing was changed", but `/etc/nixos` has the new `swap.nix` by then, as after any failed deploy; they now say the host wasn't switched and its swap is as it was, and `networks/README.md` says the same. Two comments pointed at a `tasks/swap.yml` that doesn't exist. The network, its bridge and the test files were removed afterwards.
 
 ## 1. What exists
 

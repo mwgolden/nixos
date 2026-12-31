@@ -269,6 +269,8 @@ class Before(unittest.TestCase):
     def test_a_new_file_that_doesnt_fit(self):
         result = sf.swap_before(state(root_avail=3 * GIB), FILE_2G)
         self.assertIn("needs 2048 MB more on the root disk", result["problem"])
+        # /etc/nixos already has the new swap.nix, so it doesn't claim nothing changed.
+        self.assertIn("The host wasn't switched, and its swap is as it was.", result["problem"])
         self.assertEqual(result["swapoff"], [])
 
     def test_a_larger_file_counts_the_old_one(self):
@@ -289,6 +291,7 @@ class Before(unittest.TestCase):
         on = state(swapon=[("/swapfile", 2 * GIB - 4096, 1900 * MIB)], file_bytes=2 * GIB, mem_available=2 * GIB)
         result = sf.swap_before(on, {})
         self.assertIn("would move 1900 MB back into memory, and only 2048 MB is available", result["problem"])
+        self.assertIn("The host wasn't switched, and its swap is as it was.", result["problem"])
         self.assertEqual(result["swapoff"], [])
 
     def test_file_to_zram(self):

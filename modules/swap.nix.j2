@@ -12,12 +12,12 @@
   # A file on the root disk, so a linked clone needs no repartitioning.
   # NixOS' mkswap-swapfile unit creates it at this size (MiB) before
   # swapfile.swap turns it on. It never resizes a file in use: the deploy
-  # does that itself (roles/nixos_base/tasks/swap.yml).
+  # does that itself (roles/nixos_base/tasks/swap-before.yml, swap-after.yml).
   swapDevices = [ { device = "{{ swap.path }}"; size = {{ swap.size_mb }}; } ];
 {% else %}
   # Compressed swap in the VM's own memory (zram-generator), up to
-  # {{ swap.size_mb }} MiB. memoryPercent's default (50) would cap it at
-  # half the memory as well, so size_mb alone decides.
+  # {{ swap.size_mb }} MiB. memoryPercent's default (50) would also cap it
+  # at half the memory, so size_mb alone decides.
   zramSwap = {
     enable = true;
     memoryPercent = 100;
