@@ -146,7 +146,7 @@ Actions in the panel:
 
 The panel only shows these actions. It adds no new way to do them.
 
-The panel is read-only unless the user's role is operator or higher. Editing in the panel is allowed for simple fields, such as settings from the schema, and uses the same change and preview path as dropping (below). Leave anything complex, like `proxy:` lists, to the editor.
+The panel is read-only unless the user's role is operator or higher. Editing in the panel is allowed for simple fields, such as settings from the schema, and uses the same change and preview path as dropping (below). A host's `proxy:`, `expose:` and `reach:` entries are lists in Host settings (`Entries.tsx`, shared with the editor's Form tab), edited with `set`/`delete` at each entry's path; removing the last entry deletes the key. Leave anything more complex to the YAML tab.
 
 ## Adding VMs and services by drag and drop
 

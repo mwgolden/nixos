@@ -10,6 +10,7 @@ import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
 import { AppSettings } from "./diagram/AppSettings";
 import { ReviewDrawer } from "./Review";
 import { BlockFields, DiffView, Field, HostFields, NETWORK_FIELDS, templateSpec, type Json } from "./forms";
+import { HostEntries } from "./Entries";
 import { api } from "./api";
 import { dmzMessages } from "./diagram/DmzPanel";
 import { SyncNotice } from "./Repo";
@@ -34,6 +35,7 @@ function HostCard({
   onRemove: () => void;
 }) {
   const type: string = host?.type ?? "";
+  const domain = typeof draft.state?.data?.network?.domain === "string" ? draft.state.data.network.domain : "";
   const [open, setOpen] = useState(problems.length > 0 || focus);
   useEffect(() => { if (problems.length) setOpen(true); }, [problems.length]);
   const ref = useRef<HTMLDetailsElement>(null);
@@ -52,7 +54,8 @@ function HostCard({
       {warnings.length > 0 && <ul className="inline-messages warn">{warnings.map((m, i) => <li key={i}>{m}</li>)}</ul>}
       <HostFields index={index} host={host} schemas={schemas} netType={netType} netTemplate={netTemplate} onChange={onChange}
                   problems={[...problems, ...warnings]} hosts={hosts} />
-      <p className="muted small">expose:, proxy: and reach: are edited in the YAML tab.</p>
+      <HostEntries host={host} path={["hosts", index]} netType={netType} domain={domain} hosts={hosts} onChange={onChange}
+                   problems={[...problems, ...warnings]} />
       {host?.name && (
         <AppSettings network={network} host={String(host.name)} type={type} draft={draft}
                      spec={schemas.app_settings?.[type]} canEdit={canEdit} />

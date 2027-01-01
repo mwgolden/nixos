@@ -11,6 +11,7 @@ import { api, type DiagramModel, type DiagramNode, type FileCommit, type HostSta
 import { DESTROY_OFF_TITLE, DestroyArmed } from "../Destroy";
 import type { Draft } from "../draft";
 import { HostFields, type Json } from "../forms";
+import { HostEntries } from "../Entries";
 import { NetworkMoveDialog } from "../NetworkMove";
 import { useCan } from "../Role";
 import { ConfirmDialog, useStartRun } from "../Runs";
@@ -344,6 +345,9 @@ function Settings({ tab, name, draft, canEdit, model, hostId, network, appPendin
                     netTemplate={typeof state.data?.network?.template === "string" ? state.data.network.template : undefined}
                     onChange={draft.change} problems={[...problems, ...warnings]} hosts={hosts}
                     upstream={state.data?.network?.type === "isolated" && upstream ? upstream : undefined} />
+        <HostEntries host={hosts[index]} path={["hosts", index]} netType={String(state.data?.network?.type ?? "")}
+                     domain={typeof state.data?.network?.domain === "string" ? state.data.network.domain : ""}
+                     hosts={hosts} onChange={draft.change} problems={[...problems, ...warnings]} />
       </fieldset>
       <h3>Traffic</h3>
       {traffic.length === 0 ? <p className="muted small">No forwarded or blocked traffic involves {name}.</p> : (
@@ -387,8 +391,7 @@ function Settings({ tab, name, draft, canEdit, model, hostId, network, appPendin
           topology, or add one with the palette.</p>
       )}
       <p className="muted small">
-        Add web routes, port forwards, and DMZ, upstream or transit access with the palette. expose:, proxy: and
-        reach: are changed or removed in the YAML tab.
+        The palette adds web routes, port forwards, and DMZ, upstream or transit access too, with the hosts to pick from.
       </p>
     </>
   );

@@ -996,3 +996,10 @@ pre.app-settings-diff { font-size: 0.82em; margin: 6px 0 0; padding: 6px 8px; ba
 .app-settings-changes { margin: 8px 0; display: flex; flex-direction: column; gap: 4px; }
 .link-button.danger-text { color: var(--bad); }
 @media (max-width: 520px) { .app-settings-add { grid-template-columns: 1fr; } }
+
+/* A host's proxy:, expose: and reach: lists (Entries.tsx): the add row. */
+.entry-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.entry-add input:not([type=checkbox]) { width: 9em; }
+.entry-add select { width: auto; }
+.entry-check { display: inline-flex; align-items: center; gap: 4px; }
+.subcard.has-problem { border-color: var(--warn); }
