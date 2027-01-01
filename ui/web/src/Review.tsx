@@ -12,9 +12,10 @@
 // taken. Otherwise it's save, then deploy.
 
 import { useEffect, useRef, useState } from "react";
-import { api, type Release } from "./api";
+import { api, type Release, type StructureEntry } from "./api";
 import type { Draft } from "./draft";
 import { DiffView } from "./forms";
+import { entryText, groupEntries } from "./structure";
 import { ReleasePreviewView, useReleasePreview } from "./Releases";
 
 /** What to deploy after saving: the network, or one host by name. */
@@ -137,6 +138,7 @@ function ReviewStage({ draft, network, focus, canDeploy, releases, deployBlocked
               <div className="muted small">They apply when each host is next deployed.</div></dd></>}
           </dl>
         )}
+        <Changes entries={state.changes?.structure ?? []} />
         {moves.length > 0 && (
           <section className="messages warn">
             <h3>Template changes</h3>
@@ -164,9 +166,11 @@ function ReviewStage({ draft, network, focus, canDeploy, releases, deployBlocked
             {draft.saveError.details.length > 0 && <ul>{draft.saveError.details.map((m, i) => <li key={i}>{m}</li>)}</ul>}
           </div>
         )}
-        <h3>Diff</h3>
-        {state.diff ? <DiffView diff={state.diff} /> : apps.length > 0 && <p className="muted small">No change to {draft.fileLabel}.</p>}
-        {apps.map(([h, f]) => <DiffView key={h} diff={f.diff} />)}
+        <details className="review-diff" open={!(state.changes?.structure ?? []).length}>
+          <summary>The diff{apps.length > 0 ? `, and of ${apps.length} application settings file${apps.length === 1 ? "" : "s"}` : ""}</summary>
+          {state.diff ? <DiffView diff={state.diff} /> : apps.length > 0 && <p className="muted small">No change to {draft.fileLabel}.</p>}
+          {apps.map(([h, f]) => <DiffView key={h} diff={f.diff} />)}
+        </details>
       </div>
       <div className="drawer-foot">
         <button onClick={onClose}>Keep editing</button>
@@ -186,6 +190,27 @@ function ReviewStage({ draft, network, focus, canDeploy, releases, deployBlocked
         </button>
       </div>
     </>
+  );
+}
+
+/** What the draft changes, path by path: the network's, then each host's
+ * (DRAFT-DIFF-AND-COMMANDS.md S2.1). The diff below has the same, as lines. */
+function Changes({ entries }: { entries: StructureEntry[] }) {
+  if (!entries.length) return null;
+  return (
+    <section className="review-changes">
+      <h3>What changes</h3>
+      {groupEntries(entries).map((g) => (
+        <div key={g.host ?? ""} className="review-change-group">
+          <h4>{g.host === null ? "The network" : <code>{g.host}</code>}</h4>
+          <ul>
+            {g.entries.map((e, i) => (
+              <li key={i} className={`change-${e.kind}`}>{entryText(e)}</li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </section>
   );
 }
 

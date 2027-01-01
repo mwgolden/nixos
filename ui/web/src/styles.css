@@ -468,6 +468,13 @@ tr.host-detail:hover > td { background: var(--bg); }
 }
 
 .draft-bar { margin-bottom: 10px; }
+.review-changes h4 { margin: 10px 0 2px; font-size: 0.95em; }
+.review-changes ul { margin: 0; padding-left: 12px; list-style: none; }
+.review-changes li { font-family: var(--mono); font-size: 0.88em; overflow-wrap: anywhere; }
+.review-changes li.change-add { color: var(--ok); }
+.review-changes li.change-remove { color: var(--bad); }
+.review-diff { margin-top: 12px; }
+.review-diff summary { cursor: pointer; font-weight: 600; }
 .draft-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .draft-head .actions { margin: 0; }
 .draft-bar ul { margin: 6px 0 0; }
