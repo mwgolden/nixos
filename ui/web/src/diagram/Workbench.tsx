@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Diagram, Run } from "../api";
 import type { Draft } from "../draft";
 import type { HostActivity } from "../RunConsole";
-import { changesFor, itemLabel, targetsFor, type PaletteItem, type Target } from "./drop";
+import { addedHost, changesFor, itemLabel, targetsFor, type PaletteItem, type Target } from "./drop";
 import { HostPanel } from "./HostPanel";
 import type { Pins } from "./layout";
 import { NetworkGraph, type HitTest, type LastDeploy, type Mark, type MenuItem } from "./NetworkGraph";
@@ -153,7 +153,13 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
       )}
       {dialog && dialog.item.kind !== "use" && schemas && data && (
         <DropDialog item={dialog.item} target={dialog.target} model={d.model} data={data} text={draft.yaml} schemas={schemas}
-                    onSubmit={(target, form) => draft.change(changesFor(dialog.item, target, form, data))}
+                    onSubmit={(target, form) => {
+                      draft.change(changesFor(dialog.item, target, form, data));
+                      // A new VM opens its panel, where its settings and any problem are
+                      // (DRAFT-DIFF-AND-COMMANDS.md D0.5); other items keep the selection.
+                      const added = addedHost(dialog.item, form);
+                      if (added) onSelect(`${network}.${added}`);
+                    }}
                     onClose={() => setDialog(null)} />
       )}
     </>

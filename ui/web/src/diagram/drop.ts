@@ -156,9 +156,14 @@ export function newVmId(data: Json, schemas: Schemas): number {
 
 export type DropForm = Record<string, string | number | boolean>;
 
+/** The name of the host an item's form adds, or null when it adds none (a route, the DMZ). */
+export function addedHost(item: PaletteItem, form: DropForm): string | null {
+  return item.kind === "vm" && String(form.name ?? "").trim() ? String(form.name).trim() : null;
+}
+
 export function changesFor(item: PaletteItem, target: Target, form: DropForm, data: Json): Change[] {
   if (item.kind === "vm") {
-    const host: Record<string, unknown> = { name: form.name, type: item.type, vm_id: Number(form.vm_id), ip: form.ip };
+    const host: Record<string, unknown> = { name: String(form.name).trim(), type: item.type, vm_id: Number(form.vm_id), ip: form.ip };
     if (target.zone === "dmz") host.zone = "dmz";
     if (form.size_gb) host.data_disk = { size_gb: Number(form.size_gb), storage: form.storage || "local-lvm" };
     // The hosts it names (refFields): settings.<key>, when picked.

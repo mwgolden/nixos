@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { DiagramModel, Schemas } from "../api";
-import { changesFor, refDefaults, refFields, refKey, targetsFor, type Target } from "./drop";
+import { addedHost, changesFor, refDefaults, refFields, refKey, targetsFor, type Target } from "./drop";
 
 const schemas = {
   host_types: [], settings: {}, next_vm_id: 100,
@@ -56,5 +56,12 @@ describe("a VM that must name a host", () => {
   it("leaves settings out when nothing is named", () => {
     const [c] = changesFor({ kind: "vm", type: "webserver" }, lan, { name: "w", vm_id: 1, ip: "10.1.0.5", [refKey("x")]: "" }, net());
     expect((c.value as Record<string, unknown>).settings).toBeUndefined();
+  });
+});
+
+describe("addedHost", () => {
+  it("is the new VM's name, for its panel", () => {
+    expect(addedHost({ kind: "vm", type: "webserver" }, { name: " web2 " })).toBe("web2");
+    expect(addedHost({ kind: "route" }, { name: "grafana" })).toBeNull();
   });
 });
