@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StructureEntry } from "./api";
-import { entryHost, entryText, groupEntries, hostEntries, pathText } from "./structure";
+import { entryHost, entryText, groupEntries, hostEntries, inverseOf, pathText } from "./structure";
 
 const e = (path: StructureEntry["path"], label: string, kind: StructureEntry["kind"] = "change"): StructureEntry =>
   ({ path, kind, old: null, new: null, label });
@@ -31,5 +31,31 @@ describe("the structure's entries", () => {
     expect(pathText(["hosts", { name: "a" }, "proxy", { name: "grafana" }, "port"])).toBe("hosts[a].proxy[grafana].port");
     expect(pathText(["expose", { port: 80, proto: "tcp" }])).toBe("expose[80, tcp]");
     expect(pathText(["reserved", 2])).toBe("reserved[2]");
+  });
+});
+
+describe("inverseOf", () => {
+  const at = ["hosts", { name: "postgres" }, "settings", "port"];
+  it("sets a changed value back", () => {
+    expect(inverseOf({ ...port, old: 5432, new: 5433 })).toEqual({ app: null, changes: [{ op: "set", path: at, value: 5432 }] });
+  });
+  it("deletes what was added", () => {
+    expect(inverseOf(added)).toEqual({ app: null, changes: [{ op: "delete", path: ["hosts", { name: "web" }] }] });
+  });
+  it("sets a removed key again", () => {
+    const removed: StructureEntry = { path: at, kind: "remove", old: 5432, new: null, label: "" };
+    expect(inverseOf(removed)).toEqual({ app: null, changes: [{ op: "set", path: at, value: 5432 }] });
+  });
+  it("puts a removed list item back at the end", () => {
+    const route = { name: "grafana", port: 3000 };
+    const removed: StructureEntry = { path: ["hosts", { name: "a" }, "proxy", { name: "grafana" }], kind: "remove", old: route, new: null, label: "" };
+    expect(inverseOf(removed)).toEqual({ app: null, changes: [{ op: "append", path: ["hosts", { name: "a" }, "proxy"], value: route }],
+                                         note: "It goes back at the end of its list." });
+  });
+  it("undoes an application settings entry in its file", () => {
+    expect(inverseOf(app)).toEqual({ app: "gitea", changes: [{ op: "delete", path: ["ui"] }] });
+  });
+  it("can't undo a move alone", () => {
+    expect(inverseOf({ path: ["hosts", { name: "a" }], kind: "move", old: 0, new: 1, label: "" })).toBeNull();
   });
 });
