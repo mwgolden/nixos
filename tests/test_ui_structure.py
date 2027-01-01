@@ -161,6 +161,29 @@ class HostsChanged(unittest.TestCase):
                 self.assertEqual((network, [(v, sorted(n)) for v, n in verbs]), self.hosts_from(LAB, new))
 
 
+class CommitBody(unittest.TestCase):
+    def entry(self, path, label):
+        return {"path": path, "kind": "change", "old": 1, "new": 2, "label": label}
+
+    def test_the_network_first_then_each_host_together(self):
+        entries = [self.entry(["hosts", {"name": "a"}, "cores"], "a: cores 1 → 2"),
+                   self.entry(["hosts", {"name": "b"}, "cores"], "b: cores 1 → 2"),
+                   self.entry(["network", "cidr"], "network.cidr x → y"),
+                   self.entry(["app_settings", "a", "k"], "a: application settings k 1 → 2")]
+        self.assertEqual(editor.commit_body(entries).splitlines(),
+                         ["a: cores 1 → 2", "a: application settings k 1 → 2", "b: cores 1 → 2", "network.cidr x → y"])
+
+    def test_at_most_thirty_lines(self):
+        entries = [self.entry(["hosts", {"name": "a"}, f"k{i}"], f"a: k{i}") for i in range(40)]
+        lines = editor.commit_body(entries).splitlines()
+        self.assertEqual(len(lines), 30)
+        self.assertEqual(lines[-1], "… and 11 more")
+        self.assertEqual(editor.commit_body(entries[:30]).splitlines()[-1], "a: k29")
+
+    def test_no_body_without_entries(self):
+        self.assertEqual(editor.commit_message("lab: change", []), "lab: change")
+
+
 class Selectors(unittest.TestCase):
     def test_set_and_delete_by_selector(self):
         by_index = editor.apply(LAB, [{"op": "set", "path": ["hosts", 1, "settings", "port"], "value": 5433}])

@@ -484,6 +484,32 @@ def structure_changes(old, new, apps=None):
     return entries
 
 
+COMMIT_BODY_LINES = 30
+
+
+def commit_body(entries, limit=COMMIT_BODY_LINES):
+    """A commit message's body: the structural diff's labels, the network's
+    first and then each host's together, in the order they come, at most
+    limit lines. "" when there are none."""
+    groups = {}
+    for entry in entries:
+        path = entry["path"]
+        key = "" if path[0] == "network" else \
+            (path[1] if path[0] == "app_settings" else structure.host_of(path)) or ""
+        groups.setdefault(key, []).append(entry["label"])
+    lines = [label for labels in groups.values() for label in labels]
+    if len(lines) > limit:
+        rest = len(lines) - (limit - 1)
+        lines = lines[:limit - 1] + [f"… and {rest} more"]
+    return "\n".join(lines)
+
+
+def commit_message(summary, entries):
+    """The summary line, then the body when there is one."""
+    body = commit_body(entries)
+    return f"{summary}\n\n{body}" if body else summary
+
+
 def change_summary(name, old, new):
     """A commit message's first line for a change from old to new text:
     which hosts were added, removed or changed, and whether the network

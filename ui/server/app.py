@@ -634,18 +634,22 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         files = app_settings_files(name, drafts)
         changed_apps = sorted(h for h, f in files.items() if f["changed"])
         app_disk = networks.app_texts(name)
-        return {"name": name, "text": text, "data": editor.data(text), "hosts_yaml": editor.hosts_yaml(text),
-                "blocks_yaml": editor.blocks_yaml(text), "hash": editor.text_hash(disk),
-                "diff": editor.diff(disk, text, name),
-                # What saving would commit, and as what.
-                "summary": save_message(name, disk, text, changed_apps) if text != disk or changed_apps else None,
-                "changes": {"network": network_changed, "hosts": {verb: names for verb, names in changes if names},
-                            "app_settings": changed_apps,
-                            # Path by path (DRAFT-DIFF-AND-COMMANDS.md S1.2).
-                            "structure": editor.structure_changes(disk, text, {
-                                h: (app_disk.get(h), drafts[h]) for h in changed_apps if h in drafts})},
-                "app_settings": files,
-                **networks.validate(name, text, drafts)}
+        result = {"name": name, "text": text, "data": editor.data(text), "hosts_yaml": editor.hosts_yaml(text),
+                  "blocks_yaml": editor.blocks_yaml(text), "hash": editor.text_hash(disk),
+                  "diff": editor.diff(disk, text, name),
+                  # What saving would commit, and as what.
+                  "summary": save_message(name, disk, text, changed_apps) if text != disk or changed_apps else None,
+                  "changes": {"network": network_changed, "hosts": {verb: names for verb, names in changes if names},
+                              "app_settings": changed_apps,
+                              # Path by path (DRAFT-DIFF-AND-COMMANDS.md S1.2).
+                              "structure": editor.structure_changes(disk, text, {
+                                  h: (app_disk.get(h), drafts[h]) for h in changed_apps if h in drafts})},
+                  "app_settings": files,
+                  **networks.validate(name, text, drafts)}
+        # The whole commit message a save would make: the summary, then the structure's labels.
+        result["message"] = editor.commit_message(result["summary"], result["changes"]["structure"]) \
+            if result["summary"] else None
+        return result
 
     def save_message(name, old, new, app_hosts):
         """The commit message's first line for a save of the network file
@@ -684,6 +688,10 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             return JSONResponse({"detail": "Not saved: the files would have problems, and every deploy checks "
                                            "all the network files.",
                                  "errors": checks["errors"] + checks["other_errors"]}, status_code=422)
+        # Its first line, then what changed path by path (DRAFT-DIFF-AND-COMMANDS.md S1.3).
+        message = editor.commit_message(save_message(name, disk, request.text, sorted(drafts)),
+                                        editor.structure_changes(disk, request.text,
+                                                                 {h: (on_disk.get(h), t) for h, t in drafts.items()}))
         networks.write_text(name, request.text)
         for host, text in drafts.items():
             networks.write_app_text(name, host, text)
@@ -694,8 +702,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         if repo.why_not() is None:
             try:
                 result["commit"] = repo.commit_files(
-                    [f"{name}.yaml"] + [networks.app_rel(name, h) for h in sorted(drafts)],
-                    save_message(name, disk, request.text, sorted(drafts)), author=who(raw)[1])
+                    [f"{name}.yaml"] + [networks.app_rel(name, h) for h in sorted(drafts)], message,
+                    author=who(raw)[1])
             except GitError as err:
                 result["commit_error"] = f"Saved, but not committed: {err}"
             if result["commit"]:

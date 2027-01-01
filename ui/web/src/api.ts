@@ -102,7 +102,8 @@ export interface Preview extends Validation {
   hash: string;
   diff: string;
   data: any;
-  summary?: string | null; // the commit message saving would use; null when nothing changed
+  summary?: string | null; // the commit message's first line saving would use; null when nothing changed
+  message?: string | null; // the whole commit message: the summary, then the structural diff's labels
   changes?: { network: boolean; hosts: { add?: string[]; remove?: string[]; change?: string[] }; app_settings?: string[];
              structure?: StructureEntry[] };
   app_settings?: Record<string, AppSettingsFile>; // by host name
