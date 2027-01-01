@@ -197,8 +197,8 @@ Submitting sends the changes to `api.preview(network, { text, changes })`, as `E
 
 ### The draft
 
-- **Draw the draft on the diagram:** new VMs are dashed, marked "unsaved", in their group. Changed VMs get an "edited" badge.
-  - Draw them from the preview's `data` until the file is saved. Then reload `api.diagram` to get the real model.
+- **Draw the draft on the diagram:** new VMs are dashed, marked "unsaved", in their group. Changed VMs get an "edited" badge, and hosts with a problem in the draft a "problem" one, which wins over the others. Each mark has a tooltip (`markTitles`): how many changes and which, or the problems.
+  - The draft's diagram comes from `POST /api/networks/{name}/diagram/preview`, which draws a draft with problems too (`Networks.draft_diagram`), with `problems` by host ID and `left_out`, the hosts it had to leave off. List those above the map as links to their panels; a host's panel works without its card. Fall back to the saved diagram only on a 409, and say so.
   - Keep the text and hash from the last preview, as the editor does. Later drops build on that preview's text.
 - **Show the outcome under the diagram:**
   - the preview's `errors` and `warnings`, using `.messages`
@@ -212,6 +212,7 @@ Submitting sends the changes to `api.preview(network, { text, changes })`, as `E
   Saving commits the file when the network folder is a repository, so report that commit, as the editor does.
 - After a save, offer "Deploy host" for the new VM as a separate action. Never deploy automatically.
 - Removing a VM is not a drag action. Removing it from the file is an editor job. Destroying its VM is the guarded destroy flow.
+- **A new VM must name the hosts it needs**: the schemas' `required_refs` (from `required_host_refs()` in network_config.py: cluster members' `cluster`, and `x-required` settings) give them; `refFields` in `drop.ts` offers the draft's hosts of those types, the add dialog asks for them, and `targetsFor` dims every place when there's none to name. After **Add to the draft**, select the new VM (`addedHost`).
 
 ### Drag and drop mechanics
 
