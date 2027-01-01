@@ -633,13 +633,17 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         drafts = app_settings_drafts(name, request.app_settings)
         files = app_settings_files(name, drafts)
         changed_apps = sorted(h for h, f in files.items() if f["changed"])
+        app_disk = networks.app_texts(name)
         return {"name": name, "text": text, "data": editor.data(text), "hosts_yaml": editor.hosts_yaml(text),
                 "blocks_yaml": editor.blocks_yaml(text), "hash": editor.text_hash(disk),
                 "diff": editor.diff(disk, text, name),
                 # What saving would commit, and as what.
                 "summary": save_message(name, disk, text, changed_apps) if text != disk or changed_apps else None,
                 "changes": {"network": network_changed, "hosts": {verb: names for verb, names in changes if names},
-                            "app_settings": changed_apps},
+                            "app_settings": changed_apps,
+                            # Path by path (DRAFT-DIFF-AND-COMMANDS.md S1.2).
+                            "structure": editor.structure_changes(disk, text, {
+                                h: (app_disk.get(h), drafts[h]) for h in changed_apps if h in drafts})},
                 "app_settings": files,
                 **networks.validate(name, text, drafts)}
 

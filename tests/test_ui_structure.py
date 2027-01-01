@@ -124,6 +124,43 @@ class StructureDiff(unittest.TestCase):
         self.assertEqual(shape(["hosts", {"name": "a"}, "proxy", 0, "port"]), "hosts[].proxy[].port")
 
 
+class HostsChanged(unittest.TestCase):
+    """editor.hosts_changed, which the commit messages use, says what the
+    structural diff does about which hosts were added, removed or changed."""
+
+    def hosts_from(self, old, new):
+        added, removed, changed, network = set(), set(), set(), False
+        for e in structure_diff(editor.data(old), editor.data(new)):
+            path = e["path"]
+            if path[0] == "network":
+                network = True
+            elif path[0] == "hosts" and len(path) >= 2 and isinstance(path[1], dict):
+                name = path[1]["name"]
+                if len(path) == 2 and e["kind"] in ("add", "remove"):
+                    (added if e["kind"] == "add" else removed).add(name)
+                elif len(path) > 2:
+                    changed.add(name)
+        return network, [("add", sorted(added)), ("remove", sorted(removed)), ("change", sorted(changed))]
+
+    def test_they_agree(self):
+        web = {"name": "web", "type": "webserver", "vm_id": 140, "ip": "10.1.0.40"}
+        data = editor.data(LAB)
+        edits = [
+            [{"op": "set", "path": ["hosts", 1, "settings", "port"], "value": 5433}],
+            [{"op": "append", "path": ["hosts"], "value": web}],
+            [{"op": "delete", "path": ["hosts", 0]}],
+            [{"op": "set", "path": ["network", "dhcp", "end"], "value": "10.1.0.150"}],
+            [{"op": "set", "path": ["hosts"], "value": list(reversed(data["hosts"]))}],
+            [{"op": "append", "path": ["hosts"], "value": web}, {"op": "delete", "path": ["hosts", 1]},
+             {"op": "set", "path": ["hosts", 0, "vm_id"], "value": 7}],
+        ]
+        for changes in edits:
+            with self.subTest(changes=changes):
+                new = editor.apply(LAB, changes)
+                network, verbs = editor.hosts_changed(LAB, new)
+                self.assertEqual((network, [(v, sorted(n)) for v, n in verbs]), self.hosts_from(LAB, new))
+
+
 class Selectors(unittest.TestCase):
     def test_set_and_delete_by_selector(self):
         by_index = editor.apply(LAB, [{"op": "set", "path": ["hosts", 1, "settings", "port"], "value": 5433}])

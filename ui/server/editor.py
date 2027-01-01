@@ -468,6 +468,22 @@ def hosts_changed(old, new):
     ]
 
 
+def structure_changes(old, new, apps=None):
+    """The structural diff (structure.structure_diff) from old to new text,
+    then each application settings file's under ["app_settings", <host>,
+    ...]: apps is {host: (text on disk or None, draft text or None)}. A file
+    that doesn't parse gives no entries."""
+    entries = structure.structure_diff(data(old), data(new)) if old != new else []
+    for host, (before, after) in sorted((apps or {}).items()):
+        if before == after:
+            continue
+        for entry in structure.structure_diff(data(before or "") or {}, data(after or "") or {}):
+            entry["path"] = ["app_settings", host] + entry["path"]
+            entry["label"] = f"{host}: application settings {entry['label']}"
+            entries.append(entry)
+    return entries
+
+
 def change_summary(name, old, new):
     """A commit message's first line for a change from old to new text:
     which hosts were added, removed or changed, and whether the network

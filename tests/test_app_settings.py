@@ -580,6 +580,10 @@ class Endpoints(UiTestCase if UiTestCase else unittest.TestCase):
         self.assertIn("+++ app-settings/home/gitea.yaml (edited)", gitea["diff"])
         self.assertEqual(gitea["hash"], "")
         self.assertEqual(data["changes"]["app_settings"], ["gitea"])
+        self.assertEqual(data["changes"]["structure"], [{
+            "path": ["app_settings", "gitea", "migrations"], "kind": "add", "old": None,
+            "new": {"ALLOW_LOCALNETWORKS": True},
+            "label": 'gitea: application settings + migrations {"ALLOW_LOCALNETWORKS": true}'}])
         self.assertEqual(data["summary"], "home: change application settings of gitea")
         self.assertTrue(data["valid"])
         self.assertFalse((self.nets / "app-settings").exists())

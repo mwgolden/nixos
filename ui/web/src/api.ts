@@ -45,6 +45,19 @@ export interface Validation {
   template_changes?: { host: string; old: string | null; new: string | null }[];
 }
 
+/** A path element: a key, a list index, or a selector naming a list item by some of its keys. */
+export type PathPart = string | number | Record<string, string | number | null>;
+
+/** One change of the structural diff (ui/server/structure.py; DRAFT-DIFF-AND-COMMANDS.md S1.2).
+ * A path under ["app_settings", host] is in that host's application settings file. */
+export interface StructureEntry {
+  path: PathPart[];
+  kind: "add" | "remove" | "change" | "move";
+  old: unknown; // a move's: its old index
+  new: unknown; // a move's: its new index
+  label: string;
+}
+
 export interface NetworkFile extends Validation {
   file: string;
   text: string;
@@ -90,7 +103,8 @@ export interface Preview extends Validation {
   diff: string;
   data: any;
   summary?: string | null; // the commit message saving would use; null when nothing changed
-  changes?: { network: boolean; hosts: { add?: string[]; remove?: string[]; change?: string[] }; app_settings?: string[] };
+  changes?: { network: boolean; hosts: { add?: string[]; remove?: string[]; change?: string[] }; app_settings?: string[];
+             structure?: StructureEntry[] };
   app_settings?: Record<string, AppSettingsFile>; // by host name
   hosts_yaml?: Record<string, string>; // each host's entry as the text writes it, by host name
   blocks_yaml?: BlocksYaml; // the DMZ's and the router's VPN's blocks as the text writes them
@@ -107,7 +121,7 @@ export interface Change {
   // yaml: value is YAML text that replaces the list item at path, such as ["hosts", 2], or the
   // mapping at a key's path, such as ["network", "dmz"] (ui/server/editor.py).
   op: "set" | "delete" | "append" | "yaml";
-  path: (string | number)[];
+  path: PathPart[]; // keys, indexes, or selectors naming a list item (editor.resolve)
   value?: unknown;
 }
 
