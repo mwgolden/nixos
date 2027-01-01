@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import editor, move
+from . import editor, move, rebase
 from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role, step_up_needed
 from .locks import Locks
 from .networks import NAME_RE, InvalidNetworks, LiveSettings, Networks, selected_dir
@@ -118,6 +118,14 @@ class AppSettingsDraft(BaseModel):
     text: str | None = None
     changes: list[dict] = []
     delete: bool = False
+
+
+class RebaseRequest(BaseModel):
+    # The files as the draft was started on them, and its steps, oldest
+    # first: [{commands, before: {text, apps}}] (DRAFT-DIFF-AND-COMMANDS.md C4.1).
+    base_text: str
+    base_apps: dict[str, str | None] = {}
+    steps: list[dict] = []
 
 
 class PreviewRequest(BaseModel):
@@ -650,6 +658,28 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         result["message"] = editor.commit_message(result["summary"], result["changes"]["structure"]) \
             if result["summary"] else None
         return result
+
+    @api.post("/api/networks/{name}/rebase")
+    def rebase_draft(name: str, request: RebaseRequest):
+        """A draft's steps replayed on the file as it is on disk now, with
+        what conflicts and what changed on disk since (rebase.py). Nothing
+        is written; the answer's text and apps become the draft."""
+        require_name(name)
+        disk = networks.read_text(name)
+        if disk is None:
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
+        on_disk = networks.app_texts(name)
+        for host in set(request.base_apps) | {c.get("host") for s in request.steps for c in s.get("commands") or []
+                                              if isinstance(c, dict) and c.get("host")}:
+            if networks.app_path(name, host) is None:
+                raise HTTPException(400, f"'{host}' isn't a host name.")
+        try:
+            result = rebase.rebase(disk, on_disk, request.base_text,
+                                   {h: t for h, t in request.base_apps.items() if t is not None}, request.steps)
+        except editor.EditError as err:
+            raise HTTPException(400, str(err))
+        return {**result, "hash": editor.text_hash(disk),
+                "app_hashes": {h: editor.text_hash(t) for h, t in on_disk.items()}}
 
     def save_message(name, old, new, app_hosts):
         """The commit message's first line for a save of the network file
