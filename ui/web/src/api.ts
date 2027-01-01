@@ -143,6 +143,7 @@ export interface SchemaProp {
   "x-units"?: string[];
   "x-host-ref"?: string | string[]; // the name of a host of this type (or of one of these) on the network
   "x-suggest"?: "postgres-packages" | "postgres-sql"; // a list of names, with suggestions from a catalogue
+  "x-suggest-from"?: string; // on a list of strings: offer the names in this other list setting beside it
   "x-upstream"?: boolean; // with x-host-ref: the upstream network's hosts of that type too, as <upstream>.<host>
   "x-kinds"?: Record<string, ToolKind>; // on a list's items: its kinds of entry (settings.tools)
 }

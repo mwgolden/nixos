@@ -87,6 +87,12 @@ class SchemaFiles(unittest.TestCase):
                 if "x-required" in prop:
                     self.assertIn(prop["x-required"], (True, "several"), at)
                     self.assertIn("x-host-ref", prop, f"{at}: x-required is for host references")
+                if "x-suggest-from" in prop:
+                    # Names from another list of names beside it, such as jupyter's local_users.
+                    other = props.get(prop["x-suggest-from"])
+                    self.assertIsNotNone(other, f"{at}: x-suggest-from names {prop['x-suggest-from']}")
+                    self.assertEqual((other.get("items") or {}).get("type"), "string", f"{at}: x-suggest-from is a list of names")
+                    self.assertEqual((prop.get("items") or {}).get("type"), "string", f"{at}: x-suggest-from is for lists of names")
                 if "x-suggest" in prop:
                     self.assertIn(prop["x-suggest"], nc.FORM_SUGGESTIONS, at)
                     self.assertEqual((prop.get("items") or {}).get("type"), "string", f"{at}: x-suggest is for lists of names")
