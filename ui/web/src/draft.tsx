@@ -65,6 +65,8 @@ export interface Draft {
   editYaml: (text: string) => void;
   undo: () => void;
   redo: () => void;
+  /** Undo (n > 0) or redo (n < 0) |n| steps at once. */
+  goBack: (n: number) => void;
   save: () => Promise<boolean>;
 }
 
@@ -270,10 +272,66 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
     canUndo: stack.past.length > 0, canRedo: stack.future.length > 0,
     steps: { past: stack.past.map(info), future: [...stack.future].reverse().map(info) },
     load, change, changeApp, setAppText, moveApp, editYaml, undo, redo, save,
+    goBack: (n: number) => { for (let i = 0; i < Math.abs(n); i++) (n > 0 ? undo : redo)(); },
   };
 }
 
 const info = (s: Step): StepInfo => ({ label: s.label, at: s.at });
+
+/** Undo and Redo, saying which step each takes back or does again, and the
+ * draft's History: every step, to go back or forward to any of them
+ * (DRAFT-DIFF-AND-COMMANDS.md C3.2). small: as the draft bar's small buttons. */
+export function UndoControls({ draft, small }: { draft: Draft; small?: boolean }) {
+  const { past, future } = draft.steps;
+  const cls = small ? "small-button" : undefined;
+  const last = past[past.length - 1];
+  const next = future[0];
+  const ref = useRef<HTMLDetailsElement>(null);
+  const go = (n: number) => { draft.goBack(n); if (ref.current) ref.current.open = false; };
+  // A click anywhere else, or Escape, closes the list.
+  useEffect(() => {
+    const close = (e: Event) => {
+      const el = ref.current;
+      if (!el?.open) return;
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !el.contains(e.target as Node)) el.open = false;
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", close); };
+  }, []);
+  const when = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return (
+    <>
+      <button className={cls} onClick={draft.undo} disabled={!draft.canUndo}
+              title={last ? `Undo: ${last.label} (Ctrl+Z)` : "Nothing to undo"}>Undo</button>
+      <button className={cls} onClick={draft.redo} disabled={!draft.canRedo}
+              title={next ? `Redo: ${next.label} (Ctrl+Shift+Z)` : "Nothing to redo"}>Redo</button>
+      {(past.length > 0 || future.length > 0) && (
+        <details className="history-menu" ref={ref}>
+          <summary className={cls ?? "button"}>History</summary>
+          <ol className="host-menu" aria-label="The draft's steps">
+            <li><button onClick={() => go(past.length)} disabled={!past.length}>The file as saved</button></li>
+            {past.map((st, i) => {
+              const back = past.length - 1 - i;
+              return (
+                <li key={`p${i}`}>
+                  <button onClick={() => go(back)} disabled={back === 0} aria-current={back === 0 ? "step" : undefined}>
+                    {st.label} <span className="muted small">{back === 0 ? "· now" : when(st.at)}</span>
+                  </button>
+                </li>
+              );
+            })}
+            {future.map((st, j) => (
+              <li key={`f${j}`} className="undone">
+                <button onClick={() => go(-(j + 1))}>{st.label} <span className="muted small">· undone</span></button>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+    </>
+  );
+}
 
 /** What the last save did, or why it failed. */
 export function SaveNotices({ draft }: { draft: Draft }) {

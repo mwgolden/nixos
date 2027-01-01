@@ -22,7 +22,7 @@ import { RouteLookup, TransitTables } from "./Transit";
 import type { Pins } from "./diagram/layout";
 import type { LastDeploy, Mark, MenuItem } from "./diagram/NetworkGraph";
 import { RunConsoleProvider, useRunConsole } from "./RunConsole";
-import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
+import { SaveNotices, UndoControls, useDraft, useUndoKeys, type Draft } from "./draft";
 import { parseProblem } from "./problems";
 import { changesTitle, hostEntries } from "./structure";
 import { ReviewDrawer, type DeployTarget } from "./Review";
@@ -260,8 +260,7 @@ function DraftBar({ draft, network, onReview, onHost }: {
               {problems > 0 && <> · {problems} problem{problems === 1 ? "" : "s"}, fix {problems === 1 ? "it" : "them"} to save</>}
             </span>
             <span className="actions">
-              <button className="small-button" onClick={draft.undo} disabled={!draft.canUndo} title="Undo (Ctrl+Z)">Undo</button>
-              <button className="small-button" onClick={draft.redo} disabled={!draft.canRedo} title="Redo (Ctrl+Shift+Z)">Redo</button>
+              <UndoControls draft={draft} small />
               <button className="small-button" onClick={draft.load}>Discard</button>
               <button className="small-button primary" onClick={onReview}>Review and save…</button>
             </span>
