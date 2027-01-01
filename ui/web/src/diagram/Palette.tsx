@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type DiagramModel, type Overview, type Schemas } from "../api";
 import { Chips, type Json } from "../forms";
-import { itemLabel, lanHosts, newName, newVmId, sourceTargets, splitSources, suggestIp, targetsFor, transitTargets, upstreamTargets, type DropForm, type PaletteItem, type Target } from "./drop";
+import { itemLabel, lanHosts, newName, newVmId, refDefaults, refFields, refKey, sourceTargets, splitSources, suggestIp, targetsFor, transitTargets, upstreamTargets, type DropForm, type PaletteItem, type Target } from "./drop";
 import { paletteIcon, type Icon } from "./icons";
 
 /** An icon as HTML, 16 × 16: a glyph stroked in the map's colour, or a brand icon (each mode's, when it has two). */
@@ -111,7 +111,10 @@ export function DropDialog({ item, target, model, data, text, schemas, onSubmit,
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
-  const targets = useMemo(() => targetsFor(item, model, data), [item, model, data]);
+  const targets = useMemo(() => targetsFor(item, model, data, schemas), [item, model, data, schemas]);
+  // The hosts a new VM must name (its cluster's first node, say), asked for here.
+  const refs = useMemo(() => item.kind === "vm" ? refFields(item.type, schemas, data).filter((f) => f.ask) : [],
+                       [item, schemas, data]);
   const valid = targets.filter((t) => t.ok);
   const [targetId, setTargetId] = useState(target?.id ?? valid[0]?.id ?? "");
   const chosen = targets.find((t) => t.id === targetId) ?? null;
@@ -119,7 +122,8 @@ export function DropDialog({ item, target, model, data, text, schemas, onSubmit,
   const suggestion = useMemo(() => suggestIp(data, zone), [data, zone]);
   const needsDisk = item.kind === "vm" && (schemas.data_disk_types ?? []).includes(item.type);
   const [form, setForm] = useState<DropForm>((): DropForm =>
-    item.kind === "vm" ? { name: newName(data, item.type), vm_id: newVmId(data, schemas), ip: suggestion.ip, size_gb: needsDisk ? 20 : "", storage: "local-lvm" }
+    item.kind === "vm" ? { name: newName(data, item.type), vm_id: newVmId(data, schemas), ip: suggestion.ip, size_gb: needsDisk ? 20 : "", storage: "local-lvm",
+                           ...refDefaults(refs) }
       : item.kind === "route" ? { name: "", port: "", external: false }
       : item.kind === "forward" ? { port: "", wan_port: "", proto: "tcp", name: "", from: "" }
       : item.kind === "reach" ? { host: lanHosts(data)[0] ?? "", port: "", proto: "tcp" }
@@ -167,7 +171,7 @@ export function DropDialog({ item, target, model, data, text, schemas, onSubmit,
     if (k === "ip") typedIp.current = true;
     setForm((f) => ({ ...f, [k]: e.target.type === "checkbox" ? (e.target as HTMLInputElement).checked : e.target.value }));
   };
-  const required = item.kind === "vm" ? ["name", "vm_id", "ip"] : item.kind === "route" ? ["name", "port"]
+  const required = item.kind === "vm" ? ["name", "vm_id", "ip", ...refs.map((f) => refKey(f.key))] : item.kind === "route" ? ["name", "port"]
     : item.kind === "forward" ? ["port"] : item.kind === "dmz" ? ["bridge", "cidr", "gateway", ...(form.dhcp ? ["dhcp_start", "dhcp_end"] : [])]
     : item.kind === "vpn" ? ["cidr", ...(String(form.peer_name ?? "").trim() ? ["peer_ip", ...(form.own_key ? ["peer_key"] : [])] : [])]
     : ["host", "port"];
@@ -203,6 +207,18 @@ export function DropDialog({ item, target, model, data, text, schemas, onSubmit,
                         ? `Its data goes on it, at ${schemas.data_disk_mounts[item.type]}.`
                         : `Mounted at ${schemas.data_disk_default_mount ?? "/data"}. Empty: none.`} More disks in its settings.
                     </small>, { inputMode: "numeric" })}
+          {refs.map((f) => {
+            const prop = schemas.settings[item.type]?.properties?.[f.key];
+            return (
+              <label key={f.key}>{f.key === "cluster" ? "Cluster" : f.key[0].toUpperCase() + f.key.slice(1)}
+                <select value={String(form[refKey(f.key)] ?? "")} onChange={set(refKey(f.key))}>
+                  {f.choices.length !== 1 && <option value="">Pick a {f.types.join(" or ")}…</option>}
+                  {f.choices.map((c) => <option key={c}>{c}</option>)}
+                </select>
+                <small className="muted">{prop?.description ?? `A ${f.types.join(" or ")} host on this network.`} Its settings.{f.key}.</small>
+              </label>
+            );
+          })}
         </>}
         {item.kind === "route" && <>
           {field("name", "Name", <small className="muted">One DNS label, served as name.&lt;domain&gt;.</small>, { autoFocus: !!target })}

@@ -5826,6 +5826,34 @@ def _cluster_roles(kind, host=None):
     return peer_of, member_of
 
 
+def required_host_refs():
+    """The settings naming another host that a new host of each type must
+    have to pass the checks, for the web UI's add dialog
+    (docs/plans/DRAFT-DIFF-AND-COMMANDS.md, D0.4): {type: [{key, types,
+    when}]}, key a key of its settings:, types the types the named host
+    may be, when "always", or "several" when only a network with more than
+    one such host needs it (and one with none can't take the type).
+
+    A cluster member's cluster: comes from CLUSTER_RULES (a member a rule's
+    members_unless leaves out, such as a Spark driver on Kubernetes, sets
+    settings a new host hasn't); others are marked x-required in their
+    type's schema."""
+    out = {}
+    for kind in HOST_TYPES:
+        _, member_of = _cluster_roles(kind, {"type": kind})
+        if member_of:
+            out.setdefault(kind, []).append({"key": "cluster", "types": list(member_of), "when": "always"})
+        schema = settings_schema(kind) or {}
+        for key, prop in (schema.get("properties") or {}).items():
+            when = prop.get("x-required")
+            if not when or key == "cluster" and member_of:
+                continue
+            ref = prop.get("x-host-ref")
+            out.setdefault(kind, []).append({"key": key, "types": ref if isinstance(ref, list) else [ref],
+                                             "when": "always" if when is True else when})
+    return out
+
+
 def _cluster_first_name(host):
     """The name of the first node a host names (join: or cluster:), the
     host's own name when it is a first node, or None when it is in no

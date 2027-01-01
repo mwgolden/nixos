@@ -9,7 +9,8 @@
       "type": "string",
       "description": "The gitea host on this network to register with. Empty means the network's only gitea host.",
       "default": "",
-      "x-host-ref": "gitea"
+      "x-host-ref": "gitea",
+      "x-required": "several"
     },
     "capacity": {
       "type": "integer",

@@ -597,6 +597,9 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 # The types that can't have swap: (docs/plans/completed/SWAP.md).
                 "swap_refused_types": sorted(networks.nc.SWAP_REFUSED_TYPES),
                 "settings": {kind: networks.nc.settings_schema(kind) for kind in networks.nc.HOST_TYPES},
+                # What a new host of each type must name to pass the checks, for
+                # the add dialog (docs/plans/DRAFT-DIFF-AND-COMMANDS.md, D0.4).
+                "required_refs": networks.nc.required_host_refs(),
                 # Blocks of the network: mapping the forms edit, such as the DMZ
                 # (docs/plans/NETWORK-FEATURES-UI.md).
                 "network": {"dmz": networks.nc.network_block_schema("dmz")},

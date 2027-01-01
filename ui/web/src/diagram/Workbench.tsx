@@ -72,7 +72,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
 
   // Worked out when the dragged item changes, not on every pointer move.
   const dragged = drag?.item ?? null;
-  const targets = useMemo(() => (dragged ? targetsFor(dragged, d.model, data) : []), [dragged, d.model, data]);
+  const targets = useMemo(() => (dragged ? targetsFor(dragged, d.model, data, schemas) : []), [dragged, d.model, data, schemas]);
   const dropState = useMemo(() => drag && {
     targets: new Map(targets.map((t) => [t.id, t])), over: drag.over?.id ?? null,
   }, [drag, targets]);
@@ -81,7 +81,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
     if (e.button !== 0) return;
     e.preventDefault();
     const x0 = e.clientX, y0 = e.clientY;
-    const all = targetsFor(item, d.model, data);
+    const all = targetsFor(item, d.model, data, schemas);
     const find = (x: number, y: number) => {
       const id = hit.current?.(x, y, new Set(all.map((t) => t.id)));
       return all.find((t) => t.id === id) ?? null;
@@ -147,7 +147,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
       {dialog?.item.kind === "use" && data && (
         dialog.target?.host
           ? <AddUseDialog network={network} name={dialog.target.host} draft={draft} onClose={() => setDialog(null)} />
-          : <UseHostPicker hosts={targetsFor(dialog.item, d.model, data).map((t) => t.host!).filter(Boolean)}
+          : <UseHostPicker hosts={targetsFor(dialog.item, d.model, data, schemas).map((t) => t.host!).filter(Boolean)}
                            onPick={(host) => setDialog({ item: dialog.item, target: { id: host, label: host, ok: true, host } })}
                            onClose={() => setDialog(null)} />
       )}

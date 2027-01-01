@@ -145,6 +145,10 @@ export interface PgExtensions {
   sql: Record<string, string[]>; // each package's SQL names, when known
 }
 
+/** A setting naming another host, one of types, that a new host needs:
+ * always, or only when the network has several such hosts. */
+export interface RequiredRef { key: string; types: string[]; when: "always" | "several" }
+
 export interface Schemas {
   host_types: string[];
   data_disk_types?: string[]; // types that must have a data_disk
@@ -153,6 +157,9 @@ export interface Schemas {
   data_disks_max?: number; // how many data disks a host may have
   swap_refused_types?: string[]; // types that can't have swap: (docs/plans/completed/SWAP.md)
   settings: Record<string, { description: string; properties: Record<string, SchemaProp> }>;
+  // What a new host of each type must name in its settings to pass the checks
+  // (required_host_refs; DRAFT-DIFF-AND-COMMANDS.md D0.4).
+  required_refs?: Record<string, RequiredRef[]>;
   // Blocks of the network: mapping the forms edit (docs/plans/NETWORK-FEATURES-UI.md): the DMZ.
   network?: { dmz?: { description: string; properties: Record<string, SchemaProp> } | null };
   app_settings?: Record<string, AppSettingsSpec>; // the types that take application settings
