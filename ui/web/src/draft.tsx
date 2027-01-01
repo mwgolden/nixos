@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type AppSettingsDraft, type Change, type Preview, type Schemas, type SyncResult } from "./api";
+import { describeCommand, withHostSelectors, type Command } from "./commands";
 
 /** What the draft holds: the network file's text, and the application
  * settings files it changed (null: deleted). Each undo step is one of these. */
@@ -15,6 +16,19 @@ interface Doc {
   text: string;
   apps: Record<string, string | null>;
 }
+
+/** An undo step (DRAFT-DIFF-AND-COMMANDS.md, 3.3): the draft on its other side
+ * (before it, in the undo stack; after it, in the redo stack), which is what
+ * undo and redo restore, and the commands that made it, which say what it is. */
+export interface Step {
+  doc: Doc;
+  commands: Command[];
+  label: string;
+  at: number; // when it was made
+}
+
+/** A step as the page shows it. */
+export interface StepInfo { label: string; at: number }
 
 const appBody = (apps: Doc["apps"]): Record<string, AppSettingsDraft> =>
   Object.fromEntries(Object.entries(apps).map(([h, text]) => [h, text === null ? { delete: true } : { text }]));
@@ -38,6 +52,8 @@ export interface Draft {
   dirty: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  /** The steps to undo, oldest first, and those to redo, the next first. */
+  steps: { past: StepInfo[]; future: StepInfo[] };
   load: () => void;
   change: (changes: Change[]) => void;
   /** Changes to a host's application settings file (made from the file on disk when the draft hasn't one). */
@@ -68,9 +84,9 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
   // Texts before each edit, and those undone. Edits run one at a time, each
   // on the text the one before produced (text), so quick edits can't build
   // on a stale draft and lose each other. gen drops queued edits after a load.
-  const [stack, setStack] = useState({ past: [] as Doc[], future: [] as Doc[] });
-  const past = useRef<Doc[]>([]);
-  const future = useRef<Doc[]>([]);
+  const [stack, setStack] = useState({ past: [] as Step[], future: [] as Step[] });
+  const past = useRef<Step[]>([]);
+  const future = useRef<Step[]>([]);
   const doc = useRef<Doc>({ text: "", apps: {} });
   // Each application settings file's hash when it was loaded or saved ("" when there was none).
   const appBase = useRef<Record<string, string>>({});
@@ -79,9 +95,13 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
   const timer = useRef<number | undefined>(undefined);
   const typingFrom = useRef<string | null>(null);
   const publish = () => setStack({ past: [...past.current], future: [...future.current] });
+  // Hosts renamed by edits the last preview hasn't shown yet: old name -> new.
+  const renamed = useRef(new Map<string, string>());
+  const pending = useRef(0); // edits queued and not answered yet
 
   const load = useCallback(() => {
     gen.current++;
+    renamed.current.clear();
     setError(null);
     setSaveError(null);
     past.current = [];
@@ -108,6 +128,7 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
   const enqueue = (body: (current: Doc) => Body, showText: boolean, before?: (current: Doc) => void) => {
     const mine = gen.current;
     setSaved(null);
+    pending.current++;
     queue.current = queue.current.then(() => {
       if (mine !== gen.current) return;
       before?.(doc.current);
@@ -118,31 +139,54 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
         const apps: Doc["apps"] = {};
         for (const [h, f] of Object.entries(p.app_settings ?? {})) if (f.changed) apps[h] = f.exists ? f.text : null;
         doc.current = { text: p.text, apps };
+        // With no edit left in the queue the page reads the new names from this preview.
+        if (pending.current === 1) renamed.current.clear();
         setState(p);
         setError(null);
         if (showText) setYaml(p.text);
       }).catch((e) => { if (mine === gen.current) setError(e.message); });
-    });
+    }).finally(() => { pending.current--; });
   };
-  const step = (current: Doc) => {
-    past.current.push(current);
+  /** A new step from current, made by command: the redo stack goes. */
+  const step = (command: Command) => (current: Doc) => {
+    past.current.push({ doc: current, commands: [command], label: describeCommand(command, state?.data), at: Date.now() });
     future.current = [];
     publish();
   };
 
-  const change = (changes: Change[]) => enqueue((current) => ({ text: current.text, changes }), true, step);
+  const change = (changes: Change[]) => {
+    // Hosts by name, not by index: the command then means the same after other edits.
+    // A host renamed by an edit still queued is named as it will be by then.
+    const named = withHostSelectors(changes, state?.data).map((c) => {
+      const at = c.path[1];
+      if (c.path[0] !== "hosts" || at === null || typeof at !== "object" || typeof at.name !== "string") return c;
+      const now = renamed.current.get(at.name);
+      return now === undefined ? c : { ...c, path: ["hosts", { ...at, name: now }, ...c.path.slice(2)] };
+    });
+    for (const c of named) {
+      const at = c.path[1];
+      if (c.op === "set" && c.path.length === 3 && c.path[0] === "hosts" && c.path[2] === "name" && typeof c.value === "string"
+          && at !== null && typeof at === "object" && typeof at.name === "string") {
+        for (const [from, to] of renamed.current) if (to === at.name) renamed.current.set(from, c.value);
+        renamed.current.set(at.name, c.value);
+      }
+    }
+    enqueue((current) => ({ text: current.text, changes: named }), true, step({ kind: "changes", changes: named }));
+  };
 
   const changeApp = (host: string, changes: Change[]) =>
     enqueue((current) => ({
       text: current.text,
       app_settings: { ...appBody(current.apps), [host]: { text: current.apps[host] ?? undefined, changes } },
-    }), false, step);
+    }), false, step({ kind: "app", host, changes }));
 
-  const setAppText = (host: string, typed: string | null) =>
+  const setAppText = (host: string, typed: string | null) => {
+    const gone = typed === null || typed.trim() === "";
     enqueue((current) => ({
       text: current.text,
-      app_settings: { ...appBody(current.apps), [host]: typed === null || typed.trim() === "" ? { delete: true } : { text: typed } },
-    }), false, step);
+      app_settings: { ...appBody(current.apps), [host]: gone ? { delete: true } : { text: typed } },
+    }), false, step({ kind: "app_text", host, text: gone ? null : typed }));
+  };
 
   const moveApp = (from: string, to: string) =>
     enqueue((current) => {
@@ -151,7 +195,7 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
         text: current.text,
         app_settings: { ...appBody(current.apps), [from]: { delete: true }, [to]: { text: moved ?? "" } },
       };
-    }, false, step);
+    }, false, step({ kind: "move_app", from, to }));
 
   // Typing in the YAML: one undo step per pause.
   const editYaml = (typed: string) => {
@@ -162,28 +206,31 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
       const from = typingFrom.current;
       typingFrom.current = null;
       enqueue((current) => ({ text: typed, app_settings: appBody(current.apps) }), false, (current) => {
-        if (from !== null && from !== typed) step({ ...current, text: from });
+        if (from !== null && from !== typed) step({ kind: "text", from, to: typed })({ ...current, text: from });
       });
     }, 450);
   };
 
   // Back to a whole earlier draft: the network file and the application settings files.
   const restore = (to: Doc): Body => ({ text: to.text, app_settings: appBody(to.apps) });
+  // A step moves between the stacks with the draft from its other side.
   const undo = () => {
     let to: Doc | undefined;
     enqueue(() => restore(to!), true, (current) => {
-      to = past.current.pop();
-      if (to === undefined) { to = current; return; }
-      future.current.push(current);
+      const s = past.current.pop();
+      if (s === undefined) { to = current; return; }
+      to = s.doc;
+      future.current.push({ ...s, doc: current });
       publish();
     });
   };
   const redo = () => {
     let to: Doc | undefined;
     enqueue(() => restore(to!), true, (current) => {
-      to = future.current.pop();
-      if (to === undefined) { to = current; return; }
-      past.current.push(current);
+      const s = future.current.pop();
+      if (s === undefined) { to = current; return; }
+      to = s.doc;
+      past.current.push({ ...s, doc: current });
       publish();
     });
   };
@@ -221,9 +268,12 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
     schemas, state, fileLabel, yaml, error, saveError, saved, synced, saving,
     dirty: !!state && (state.diff !== "" || Object.values(state.app_settings ?? {}).some((f) => f.changed)),
     canUndo: stack.past.length > 0, canRedo: stack.future.length > 0,
+    steps: { past: stack.past.map(info), future: [...stack.future].reverse().map(info) },
     load, change, changeApp, setAppText, moveApp, editYaml, undo, redo, save,
   };
 }
+
+const info = (s: Step): StepInfo => ({ label: s.label, at: s.at });
 
 /** What the last save did, or why it failed. */
 export function SaveNotices({ draft }: { draft: Draft }) {
