@@ -22,6 +22,7 @@ import { iconFor, serviceIcon, type Icon } from "./icons";
 import { FONTS, loadMapFonts, measure } from "./measure";
 import { layoutLabels } from "./labels";
 import { networkRows } from "./panels";
+import { partId } from "./parts";
 import { pathOf } from "./route";
 import { networkTraces, type Trace } from "./traces";
 import { STATE_LABEL, stateOf } from "./state";
@@ -48,6 +49,8 @@ const opensNetwork = (n: DiagramNode) => !!n.network && OPENS.has(n.kind);
 const elsewhere = (n: DiagramNode) => n.kind === "upstream_host" || n.kind === "transit_host";
 /** Hosts this page's panel shows: not the CA, and not a host on another network. */
 const selectable = (n: DiagramNode) => !!n.host && n.kind !== "ca" && !elsewhere(n);
+/** Nodes a click selects: those hosts, and the VPN, whose panel is its own (parts.ts). */
+const selectsSomething = (n: DiagramNode) => selectable(n) || n.kind === "vpn";
 
 /** The drop target under a point on the screen, among candidate node or group ids; null if none. */
 export type HitTest = (clientX: number, clientY: number, candidates: Set<string>) => string | null;
@@ -351,8 +354,16 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
       window.location.hash = elsewhere(n) && n.name
         ? `#/networks/${n.network}/host/${encodeURIComponent(n.name)}` : `#/networks/${n.network}`;
     }
-    else onSelect(selectable(n) ? n.host! : null);
+    else onSelect(selectId(n));
   };
+  // What a node's selection is called: a host's ID, or the VPN's part.
+  const selectId = (n: DiagramNode) => n.kind === "vpn" ? partId(model.network, "vpn") : selectable(n) ? n.host! : null;
+  // The DMZ group is selected from its box or its title (parts.ts).
+  const dmzId = partId(model.network, "dmz");
+  const selectGroup = (g: { id: string }) => (g.id === "dmz" ? (e: React.SyntheticEvent) => {
+    e.stopPropagation();
+    if (!justDragged.current) onSelect(dmzId);
+  } : undefined);
 
   // What the hovered node touches: its edges and the nodes at their other ends.
   const near = useMemo(() => {
@@ -400,8 +411,9 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
           const b = boxes.get(g.id);
           if (!b) return null;
           return (
-            <g key={g.id} className={`g-group group-${g.id}${dropClass(g.id)}`} transform={`translate(${b.x},${b.y})`}>
-              <rect width={b.w} height={b.h} rx={10} />
+            <g key={g.id} className={`g-group group-${g.id}${dropClass(g.id)}${g.id === "dmz" ? " live" : ""}${
+                 g.id === "dmz" && selected === dmzId ? " selected" : ""}`} transform={`translate(${b.x},${b.y})`}>
+              <rect width={b.w} height={b.h} rx={10} onClick={selectGroup(g)} />
             </g>
           );
         })}
@@ -434,8 +446,15 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
           const b = boxes.get(g.id);
           if (!b) return null;
           return (
-            <g key={`t${g.id}`} className={`g-group-text group-${g.id}${dropClass(g.id)}`}
-               transform={`translate(${b.x},${b.y})`} aria-hidden="true">
+            <g key={`t${g.id}`} className={`g-group-text group-${g.id}${dropClass(g.id)}${g.id === "dmz" ? " live" : ""}`}
+               transform={`translate(${b.x},${b.y})`}
+               {...(g.id === "dmz" ? {
+                 tabIndex: 0, role: "button", "aria-pressed": selected === dmzId,
+                 "aria-label": `DMZ of ${model.network}${g.cidr ? `, ${g.cidr}` : ""}${g.bridge ? ` on ${g.bridge}` : ""}, ${
+                   g.hosts?.length ?? 0} host${g.hosts?.length === 1 ? "" : "s"}`,
+                 onClick: selectGroup(g),
+                 onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectGroup(g)!(e); } },
+               } : { "aria-hidden": true })}>
               {g.lines.map((l, i) => (
                 <text key={i} x={14} y={24 + i * LINE_H} className={i === 0 ? "g-group-title" : "g-line"}>
                   {cut(l, b.w - 28, i === 0 ? FONTS.group : FONTS.line)}
@@ -456,7 +475,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
                        last={n.host ? lastDeploy?.get(n.host) : undefined}
                        onDragStart={onPinsChange ? startNodeDrag : undefined}
                        onMenu={hasMenu && n.host && selectable(n) ? (x, y) => openMenu(n.host!, x, y) : undefined}
-                       level={level} selected={!!n.host && n.host === selected} dim={(!!near && !near.nodes.has(n.id)) || (!!matches && !matches.has(n.id))}
+                       level={level} selected={selectId(n) !== null && selectId(n) === selected} dim={(!!near && !near.nodes.has(n.id)) || (!!matches && !matches.has(n.id))}
                        onActivate={activate} onHover={setHoverNode} />
           );
         })}
@@ -600,7 +619,7 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
 }) {
   const state = stateOf(node, host, known);
   const card = cardOf(node);
-  const live = opensNetwork(node) || selectable(node);
+  const live = opensNetwork(node) || selectsSomething(node);
   const label = [...node.lines, STATE_LABEL[state], mark === "added" ? "unsaved" : mark === "changed" ? "edited, unsaved"
     : mark === "pending" ? "application settings not applied" : null,
     last && `last deploy ${last.ok ? "succeeded" : "failed"} ${new Date(last.when).toLocaleString()}`,
@@ -611,7 +630,7 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
   return (
     <g className={cls} transform={`translate(${box.x},${box.y})`}
        tabIndex={live ? 0 : undefined} role={live ? "button" : undefined}
-       aria-label={live ? label : undefined} aria-pressed={live && selectable(node) ? selected : undefined}
+       aria-label={live ? label : undefined} aria-pressed={live && selectsSomething(node) ? selected : undefined}
        onClick={(e) => { e.stopPropagation(); onActivate(node); }}
        onPointerDown={onDragStart ? (e) => onDragStart(node, e) : undefined}
        onContextMenu={onMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onMenu(e.clientX, e.clientY); } : undefined}

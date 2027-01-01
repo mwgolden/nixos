@@ -15,6 +15,23 @@
     cmd: "{{ ansible_playbook_python }} {{ role_path }}/files/wg-keypair.py {{ router_vpn_dir }}/{{ vm.name }}"
     creates: "{{ router_vpn_dir }}/{{ vm.name }}.key"
 
+# A peer taken out of settings.vpn, or one that now brings its own key,
+# leaves its files: delete them, so a peer added later with the same name
+# gets a new key (docs/plans/NETWORK-FEATURES-UI.md, decision 7).
+- name: Find the VPN's key and client files
+  ansible.builtin.find:
+    paths: "{{ router_vpn_dir }}"
+    patterns: ["*.key", "*.pub", "*.conf"]
+  register: router_vpn_files
+
+- name: Delete the files of peers no longer listed
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ router_vpn_files.files | map(attribute='path') | vpn_stale_files(vm.name, router_vpn.peers) }}"
+  loop_control:
+    label: "{{ item | basename }}"
+
 - name: Make a key pair for each peer without a public_key
   ansible.builtin.command:
     cmd: "{{ ansible_playbook_python }} {{ role_path }}/files/wg-keypair.py {{ router_vpn_dir }}/{{ item.name }}"

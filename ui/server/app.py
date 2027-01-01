@@ -38,6 +38,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 WEB_DIST = pathlib.Path(os.environ.get("NIXLAB_UI_WEB") or ROOT / "ui" / "web" / "dist")
 
 
+class SuggestRequest(BaseModel):
+    text: str | None = None  # the page's draft, when there is one
+
+
 class LoginRequest(BaseModel):
     name: str
     password: str
@@ -92,6 +96,9 @@ class NewNetworkRequest(BaseModel):
     dhcp_end: str = ""
     router_vm_id: int | None = None  # isolated
     wan_ip: str = ""  # isolated: the router's address on the upstream network
+    dmz_bridge: str = ""  # isolated, optional: a DMZ (docs/plans/NETWORK-FEATURES-UI.md, N5.2)
+    dmz_cidr: str = ""
+    dmz_gateway: str = ""
     dry_run: bool = False
 
 
@@ -387,7 +394,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             raise HTTPException(404, f"There is no {networks.label(name)}.")
         return {"name": name, "file": networks.label(name), "text": text, "hash": editor.text_hash(text),
                 "data": editor.data(text), "app_settings": app_settings_files(name, {}),
-                "hosts_yaml": editor.hosts_yaml(text), **networks.validate(name, text)}
+                "hosts_yaml": editor.hosts_yaml(text), "blocks_yaml": editor.blocks_yaml(text), **networks.validate(name, text)}
 
     def app_settings_files(name, drafts):
         """Each host's application settings file on disk with its draft
@@ -590,6 +597,9 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 # The types that can't have swap: (docs/plans/completed/SWAP.md).
                 "swap_refused_types": sorted(networks.nc.SWAP_REFUSED_TYPES),
                 "settings": {kind: networks.nc.settings_schema(kind) for kind in networks.nc.HOST_TYPES},
+                # Blocks of the network: mapping the forms edit, such as the DMZ
+                # (docs/plans/NETWORK-FEATURES-UI.md).
+                "network": {"dmz": networks.nc.network_block_schema("dmz")},
                 # How each type takes application settings, with its
                 # catalogue of known keys; types without them are left out.
                 "app_settings": {kind: spec for kind in networks.nc.HOST_TYPES
@@ -621,7 +631,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         files = app_settings_files(name, drafts)
         changed_apps = sorted(h for h, f in files.items() if f["changed"])
         return {"name": name, "text": text, "data": editor.data(text), "hosts_yaml": editor.hosts_yaml(text),
-                "hash": editor.text_hash(disk),
+                "blocks_yaml": editor.blocks_yaml(text), "hash": editor.text_hash(disk),
                 "diff": editor.diff(disk, text, name),
                 # What saving would commit, and as what.
                 "summary": save_message(name, disk, text, changed_apps) if text != disk or changed_apps else None,
@@ -820,6 +830,61 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     def suggest_network(type: str = "isolated", upstream: str | None = None):
         return networks.suggest_new(type, upstream)
 
+    @api.post("/api/networks/{name}/dmz/suggest")
+    def suggest_dmz(name: str, request: SuggestRequest):
+        """Values for a new DMZ (docs/plans/NETWORK-FEATURES-UI.md): only suggestions."""
+        require_name(name)
+        out = networks.suggest_dmz(name, request.text)
+        if out is None:
+            raise HTTPException(404, f"{networks.label(name)} isn't an isolated network.")
+        return out
+
+    @api.post("/api/networks/{name}/vpn/suggest")
+    def suggest_vpn(name: str, request: SuggestRequest):
+        """Values for a VPN, or its next peer: only suggestions."""
+        require_name(name)
+        out = networks.suggest_vpn(name, request.text)
+        if out is None:
+            raise HTTPException(404, f"{networks.label(name)} isn't an isolated network.")
+        return out
+
+    @api.post("/api/networks/{name}/vpn/peers/{peer}/client")
+    def vpn_client(name: str, peer: str, request: StepUpRequest, raw: Request):
+        """A VPN peer's client file, as the router's last deploy here wrote it
+        (docs/plans/NETWORK-FEATURES-UI.md, section 4). A peer that brought its
+        own key has a file with a placeholder for it, nothing secret: to
+        operators. A key the deploy made is in its file: to admins, with a
+        fresh code, and logged in ui-state/secrets.log without the file."""
+        require_name(name)
+        found = networks._isolated(name)
+        if found is None:
+            raise HTTPException(404, f"{networks.label(name)} isn't an isolated network.")
+        _, _, router = found
+        vpn = ((router or {}).get("settings") or {}).get("vpn")
+        peers = vpn.get("peers") if isinstance(vpn, dict) and isinstance(vpn.get("peers"), list) else []
+        entry = next((p for p in peers if isinstance(p, dict) and p.get("name") == peer), None)
+        if entry is None or not re.fullmatch(r"[a-z0-9-]+", peer):
+            raise HTTPException(404, f"{networks.label(name)}'s VPN has no peer {peer}.")
+        own_key = bool(entry.get("public_key"))
+        session = raw.scope["state"]["session"]
+        if not own_key:
+            if not has_role(session["role"], "admin"):
+                raise HTTPException(403, f"{peer}'s client file holds its private key: showing it needs the admin role.")
+            refused = step_up(raw, request.code)
+            if refused:
+                return refused
+        folder = pathlib.Path(root) / "secrets" / name / "vpn"
+        path = folder / f"{peer}.conf"
+        if not path.is_file():
+            raise HTTPException(404, f"There's no {peer}.conf in secrets/{name}/vpn/ here: the router's deploy writes it, on the "
+                                     "machine that runs the deploy. Deploy the router from here, or copy it from where it ran.")
+        text = path.read_text()
+        if not own_key:
+            host_secrets._log(who(raw)[0], f"{name}.{(router or {}).get('name', '')}", "show VPN client file", [f"vpn/{peer}.conf"])
+        # For the WireGuard apps: made now, kept nowhere (None without qrencode).
+        return JSONResponse({"peer": peer, "own_key": own_key, "file": f"secrets/{name}/vpn/{peer}.conf", "text": text,
+                             "qr_svg": totp.qr(text, "SVG")}, headers={"Cache-Control": "no-store"})
+
     def new_network_text(r):
         """The file for a new network, made with the editor (no YAML is built by hand)."""
         net = {"name": r.name, "type": r.type, "bridge": r.bridge, "cidr": r.cidr, "gateway": r.gateway,
@@ -828,6 +893,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             net["upstream"] = r.upstream
         if r.dhcp_start or r.dhcp_end or r.type == "isolated":
             net["dhcp"] = {"start": r.dhcp_start, "end": r.dhcp_end, "lease_time": "12h"}
+        if r.type == "isolated" and (r.dmz_bridge or r.dmz_cidr or r.dmz_gateway):
+            net["dmz"] = {"bridge": r.dmz_bridge, "cidr": r.dmz_cidr, "gateway": r.dmz_gateway}
         hosts = []
         if r.type == "isolated":
             hosts.append({"name": "router", "type": "router", "vm_id": r.router_vm_id, "ip": r.gateway, "wan_ip": r.wan_ip})

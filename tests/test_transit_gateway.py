@@ -107,10 +107,38 @@ class Cards(unittest.TestCase):
             c["transit"]["network"]["attachments"] = [a for a in c["transit"]["network"]["attachments"]
                                                       if a["network"] != "build"]
         inv = nc.network_config_inventory(configs(detach))
-        self.assertEqual(inv["hosts"]["build.router"]["nics_absent"], ["net3"])
+        self.assertEqual(inv["hosts"]["build.router"]["nics_absent"], ["net2", "net3"])  # build has no DMZ either
         self.assertEqual([n["interface"] for n in inv["hosts"]["build.router"]["nics"]], ["net1"])
         self.assertEqual(inv["hosts"]["lab.router"]["nics_absent"], [])
         self.assertEqual(inv["hosts"]["transit.tgw"]["nics"][0]["trunks"], [101, 103])
+
+    def test_a_removed_dmz_takes_its_card(self):
+        # docs/plans/NETWORK-FEATURES-UI.md, N0.1: the router's DMZ card goes with its dmz: block.
+        inv = nc.network_config_inventory(configs())
+        self.assertIn("net2", [n["interface"] for n in inv["hosts"]["lab.router"]["nics"]])
+        self.assertNotIn("net2", inv["hosts"]["lab.router"]["nics_absent"])
+        def remove(c):
+            c["lab"]["network"].pop("dmz")
+            for h in c["lab"]["hosts"]:  # as validation asks: no host is left in it
+                h.pop("zone", None)
+        inv = nc.network_config_inventory(configs(remove))
+        self.assertNotIn("net2", [n["interface"] for n in inv["hosts"]["lab.router"]["nics"]])
+        self.assertEqual(inv["hosts"]["lab.router"]["nics_absent"], ["net2"])
+
+    def test_hosts_left_on_a_removed_dmz(self):
+        # N0.1: the router's deploy refuses to take the DMZ away from VMs still on its bridge.
+        vms = [{"vmid": 901, "name": "router", "config": {"net0": "virtio=AA,bridge=vmbr0", "net1": "virtio=BB,bridge=vmbr2",
+                                                          "net2": "virtio=CC,bridge=vmbr7"}},
+               {"vmid": 903, "name": "proxy", "config": {"net0": "virtio=DD,bridge=vmbr7"}},
+               {"vmid": 902, "name": "web", "config": {"net0": "virtio=EE,bridge=vmbr2"}},
+               {"vmid": 950, "name": "other", "config": {"net0": "virtio=FF,bridge=vmbr7,tag=3"}}]
+        self.assertEqual(nc.router_dmz_stranded(vms, 901), ["other", "proxy"])
+        self.assertEqual(nc.router_dmz_stranded(vms, "901"), ["other", "proxy"])
+        moved = [vms[0], {**vms[1], "config": {"net0": "virtio=DD,bridge=vmbr2"}}, vms[2]]
+        self.assertEqual(nc.router_dmz_stranded(moved, 901), [])
+        no_card = [{**vms[0], "config": {"net0": "virtio=AA,bridge=vmbr0"}}, vms[1]]
+        self.assertEqual(nc.router_dmz_stranded(no_card, 901), [])
+        self.assertEqual(nc.router_dmz_stranded([], 901), [])
 
     def test_other_hosts_keep_their_cards(self):
         inv = nc.network_config_inventory(configs())

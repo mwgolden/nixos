@@ -23,6 +23,43 @@ export const NETWORK_FIELDS: [string, string][] = [
   ["domain", "DNS domain"],
 ];
 
+/** The edits for one of the network's dhcp: keys (undefined clears it). Clearing the last
+ * key takes dhcp: out, unless the network needs one (isolated: its router serves DHCP). */
+export function dhcpChanges(dhcp: Json, key: string, v: Json | undefined, required: boolean): Change[] {
+  const block = dhcp && typeof dhcp === "object" ? dhcp : null;
+  const path = ["network", "dhcp"];
+  if (v !== undefined) return [block ? set([...path, key], v) : set(path, { [key]: v })];
+  if (!block || !(key in block)) return [];
+  const left = Object.keys(block).filter((k) => k !== key);
+  return left.length === 0 && !required ? [del(path)] : [del([...path, key])];
+}
+
+/** A home or isolated network's dhcp: range and reserved: addresses. */
+export function NetworkAddresses({ net, onChange }: { net: Json; onChange: (changes: Change[]) => void }) {
+  const id = useId();
+  const isolated = net?.type === "isolated";
+  const dhcp = net?.dhcp && typeof net.dhcp === "object" ? net.dhcp : null;
+  const reserved: string[] = Array.isArray(net?.reserved) ? net.reserved.map(String) : [];
+  const commit = (key: string) => (v: Json | undefined) => onChange(dhcpChanges(net?.dhcp, key, v, isolated));
+  return (
+    <div className="field-grid">
+      <Field spec={{ label: "dhcp.start", kind: "text", required: isolated, help: isolated
+                       ? "The first address the router hands out, in the network's subnet. Deploy the router after changing the range."
+                       : "The first address of the home router's pool, so no host is given one from it. Empty start and end: no pool recorded." }}
+             value={dhcp?.start} onCommit={commit("start")} />
+      <Field spec={{ label: "dhcp.end", kind: "text", required: isolated, help: "The last address in the range." }}
+             value={dhcp?.end} onCommit={commit("end")} />
+      <Field spec={{ label: "dhcp.lease_time", kind: "text", placeholder: "12h", help: "How long a lease lasts, like 12h, 30m or infinite." }}
+             value={dhcp?.lease_time} onCommit={commit("lease_time")} />
+      <Shell id={id} label="reserved" wide tip={["Addresses no host may take, such as devices the project doesn't manage. Single IPv4 addresses."]}>
+        <Chips id={id} name="reserved" value={reserved}
+               onAdd={(a) => onChange([Array.isArray(net?.reserved) ? { op: "append", path: ["network", "reserved"], value: a } : set(["network", "reserved"], [a])])}
+               onRemove={(i) => onChange([reserved.length > 1 ? del(["network", "reserved", i]) : del(["network", "reserved"])])} />
+      </Shell>
+    </div>
+  );
+}
+
 const CPU_TYPES = ["", "x86-64-v2-AES", "x86-64-v2", "host"];
 
 const show = (v: unknown) => (Array.isArray(v) ? (v.length ? v.join(", ") : "none") : v === "" ? "empty" : String(v));
@@ -200,12 +237,16 @@ export function supported(prop: SchemaProp): boolean {
   if (t.includes("integer") && t.includes("string") && t.length === 2) return true;
   if (t[0] === "array" && prop.items) {
     if (prop.items["x-kinds"]) return true;
-    if (typesOf(prop.items)[0] === "string") return true;
+    if (prop.items.enum) return true; // ticks, one per choice
+    if (["string", "integer", "number"].includes(typesOf(prop.items)[0])) return true;
     return !!prop.items.properties && Object.values(prop.items.properties).every(supported);
   }
-  if (t.includes("object") && t.every((x) => x === "object" || x === "null")) {
+  if (t.includes("object") && t.every((x) => x === "object" || x === "null" || x === "boolean")) {
     if (prop.properties) return Object.values(prop.properties).every(supported);
-    return typeof prop.additionalProperties === "object" && typesOf(prop.additionalProperties)[0] === "string";
+    if (t.includes("boolean")) return false;
+    // A free-form mapping: names to text, or values of no one type (a topic's config).
+    const ap = prop.additionalProperties;
+    return ap === undefined || ap === true || (typeof ap === "object" && ["string", undefined].includes(typesOf(ap)[0]));
   }
   return false;
 }
@@ -293,6 +334,22 @@ function Setting({ name, prop, value, path, ctx }: { name: string; prop: SchemaP
   if (t.includes("integer") && t.includes("string")) {
     return <TextLike id={id} name={name} prop={prop} tip={tip} value={value} reset={reset} problem={problem} commit={commit} kind="flex" />;
   }
+  if (t[0] === "array" && prop.items?.enum) {
+    return <Choices id={id} name={name} prop={prop} tip={tip} value={value} reset={reset} problem={problem} commit={commit} />;
+  }
+  if (t[0] === "array" && prop.items && ["integer", "number"].includes(typesOf(prop.items)[0])) {
+    return (
+      <Shell id={id} label={name} tip={tip} onReset={reset} problem={problem} wide>
+        <Chips id={id} name={name} value={Array.isArray(value) ? value.map(String) : []} placeholder={isSet(value) ? undefined : prop.default}
+               onAdd={(item) => {
+                 const n = Number(item);
+                 const v = Number.isFinite(n) && item.trim() !== "" ? n : item; // not a number: sent as typed, for the checks to name
+                 ctx.onChange([Array.isArray(value) ? { op: "append", path, value: v } : set(path, [v])]);
+               }}
+               onRemove={(i) => ctx.onChange([del([...path, i])])} />
+      </Shell>
+    );
+  }
   if (t[0] === "array" && prop.items && typesOf(prop.items)[0] === "string") {
     return (
       <Shell id={id} label={name} tip={tip} onReset={reset} problem={problem} wide>
@@ -309,6 +366,9 @@ function Setting({ name, prop, value, path, ctx }: { name: string; prop: SchemaP
   }
   if (t[0] === "array" && prop.items?.properties) {
     return <ObjectList name={name} prop={prop} tip={tip} value={value} path={path} ctx={ctx} reset={reset} problem={problem} />;
+  }
+  if (t.includes("object") && t.includes("boolean") && prop.properties) {
+    return <OnOrSettings name={name} prop={prop} tip={tip} value={value} path={path} ctx={ctx} reset={reset} problem={problem} />;
   }
   if (t.includes("object") && prop.properties) {
     const off = !isSet(value) && t.includes("null");
@@ -333,8 +393,8 @@ function Setting({ name, prop, value, path, ctx }: { name: string; prop: SchemaP
       </fieldset>
     );
   }
-  if (t.includes("object") && typeof prop.additionalProperties === "object") {
-    return <KeyValues name={name} tip={tip} value={value ?? {}} path={path} ctx={ctx} reset={reset} problem={problem} />;
+  if (t.includes("object")) {
+    return <KeyValues name={name} tip={tip} value={value && typeof value === "object" ? value : {}} path={path} ctx={ctx} reset={reset} problem={problem} />;
   }
   return null;
 }
@@ -441,6 +501,75 @@ export function Chips({ id, name, value, placeholder, onAdd, onRemove, suggestio
              }} />
       {offered.length > 0 && <datalist id={listId}>{offered.map((s) => <option key={s} value={s} />)}</datalist>}
     </div>
+  );
+}
+
+/** A list of choices (items with an enum) as ticks. Unset shows the default ticked; a change writes the whole list. */
+function Choices({ id, name, prop, tip, value, reset, problem, commit }: {
+  id: string; name: string; prop: SchemaProp; tip: string[]; value: Json; reset?: () => void; problem: string | null;
+  commit: (v: Json | undefined) => void;
+}) {
+  const options: Json[] = prop.items!.enum!;
+  const current: Json[] = Array.isArray(value) ? value : Array.isArray(prop.default) ? prop.default : [];
+  return (
+    <Shell label={name} tip={tip} onReset={reset} problem={problem} wide>
+      <div className="choice-ticks" role="group" aria-label={name} id={id}>
+        {options.map((o) => (
+          <label key={String(o)} className="entry-check">
+            <input type="checkbox" checked={current.includes(o)}
+                   onChange={(e) => commit(choiceList(options, current, o, e.target.checked))} /> {String(o)}
+          </label>
+        ))}
+        {/* Values the file has that aren't choices stay, for the checks to name. */}
+        {current.filter((v) => !options.includes(v)).map((v) => <code key={String(v)} className="muted">{String(v)}</code>)}
+      </div>
+      {!isSet(value) && <small className="muted">The default{current.length ? "" : ": none"}.</small>}
+    </Shell>
+  );
+}
+
+/** The list after ticking or unticking one choice: in the schema's order, keeping values that aren't choices at the end. */
+export function choiceList(options: Json[], current: Json[], option: Json, on: boolean): Json[] {
+  const picked = new Set(current.filter((v) => v !== option));
+  if (on) picked.add(option);
+  return [...options.filter((o) => picked.has(o)), ...current.filter((v) => !options.includes(v) && v !== option)];
+}
+
+/** true, false, or a mapping of its settings (an openbao host's pki): a switch, and the
+ * settings once they're wanted. Setting one turns true into the mapping; Reset goes back. */
+function OnOrSettings({ name, prop, tip, value, path, ctx, reset, problem }: {
+  name: string; prop: SchemaProp; tip: string[]; value: Json; path: Path; ctx: Ctx; reset?: () => void; problem: string | null;
+}) {
+  const mapping = !!value && typeof value === "object" && !Array.isArray(value);
+  const on = mapping || (isSet(value) ? value === true : prop.default === true);
+  return (
+    <fieldset className={`subform field wide${problem ? " has-problem" : ""}`}>
+      <legend className="field-label">
+        <span className="label">{name}</span><Tip label={name} lines={tip} />
+        {reset && <button type="button" className="reset" onClick={reset} title="Remove it from the file" aria-label={`Remove ${name}`}>↺</button>}
+      </legend>
+      {problem && <small className="field-problem">{problem}</small>}
+      <label className="toggle">
+        <input type="checkbox" role="switch" checked={on} onChange={(e) => ctx.onChange([set(path, e.target.checked)])} />
+        <span>{on ? "on" : "off"}{!isSet(value) && <span className="muted"> (default)</span>}</span>
+      </label>
+      {on && !mapping && (
+        <div><span className="muted small">With its defaults. </span>
+          <button type="button" className="small-button" onClick={() => ctx.onChange([set(path, {})])}>Change its settings</button></div>
+      )}
+      {mapping && (
+        <>
+          <div className="field-grid">
+            {Object.entries(prop.properties!).map(([k, p]) => (
+              <Setting key={k} name={k} prop={p} value={value[k]} path={[...path, k]} ctx={ctx} />
+            ))}
+          </div>
+          {Object.keys(value).length === 0 && (
+            <button type="button" className="link-button" onClick={() => ctx.onChange([set(path, true)])}>Back to just on</button>
+          )}
+        </>
+      )}
+    </fieldset>
   );
 }
 
@@ -839,7 +968,7 @@ function KeyValues({ name, tip, value, path, ctx, reset, problem }: {
                        onRemove={() => ctx.onChange([del([...path, k])])} />
         ))}
         <div className="kv-row">
-          <input aria-label={`New ${name} name`} placeholder="NAME" value={key} spellCheck={false} onChange={(e) => setKey(e.target.value)} />
+          <input aria-label={`New ${name} name`} placeholder="name" value={key} spellCheck={false} onChange={(e) => setKey(e.target.value)} />
           <input aria-label={`New ${name} value`} placeholder="value" value={val} spellCheck={false} onChange={(e) => setVal(e.target.value)}
                  onKeyDown={(e) => { if (e.key === "Enter") add(); }} />
           <button type="button" className="small-button" onClick={add} disabled={!key.trim()}>Add</button>
@@ -849,14 +978,22 @@ function KeyValues({ name, tip, value, path, ctx, reset, problem }: {
   );
 }
 
-function KeyValueRow({ k, v, onCommit, onRemove }: { k: string; v: Json; onCommit: (v: string) => void; onRemove: () => void }) {
+/** What a key-value row's text goes back as: a number or true/false when the value was one and still reads as one. */
+export function keptType(before: Json, text: string): Json {
+  if (typeof before === "number" && text.trim() !== "" && Number.isFinite(Number(text))) return Number(text);
+  if (typeof before === "boolean" && (text === "true" || text === "false")) return text === "true";
+  return text;
+}
+
+function KeyValueRow({ k, v, onCommit, onRemove }: { k: string; v: Json; onCommit: (v: Json) => void; onRemove: () => void }) {
   const [local, setLocal] = useState(String(v ?? ""));
   useEffect(() => setLocal(String(v ?? "")), [v]);
+  const send = () => { if (local !== String(v ?? "")) onCommit(keptType(v, local)); };
   return (
     <div className="kv-row">
       <code>{k}</code>
       <input aria-label={k} value={local} spellCheck={false} onChange={(e) => setLocal(e.target.value)}
-             onBlur={() => local !== String(v ?? "") && onCommit(local)} onKeyDown={(e) => { if (e.key === "Enter") onCommit(local); }} />
+             onBlur={send} onKeyDown={(e) => { if (e.key === "Enter") send(); }} />
       <button type="button" className="small-button" aria-label={`Remove ${k}`} onClick={onRemove}>×</button>
     </div>
   );
@@ -897,7 +1034,39 @@ export function pgSuggestions(schemas: Schemas, settings: Json, props: Record<st
   return { "postgres-packages": entry.packages, "postgres-sql": [...sql].sort() };
 }
 
-export function HostFields({ index, host, schemas, netType, netTemplate, onChange, problems = [], hosts = [], upstream }: {
+/** A block of the file other than a host's settings, such as the network's
+ * dmz: or the router's settings.vpn (docs/plans/NETWORK-FEATURES-UI.md): its
+ * schema's settings at path, as HostFields draws a host's. keys: only these. */
+export function BlockFields({ props, values, path, onChange, problems = [], keys }: {
+  props: Record<string, SchemaProp>;
+  values: Json;
+  path: Path;
+  onChange: (changes: Change[]) => void;
+  problems?: string[];
+  keys?: string[];
+}) {
+  const [advanced, setAdvanced] = useState(false);
+  const settings = values ?? {};
+  const ctx: Ctx = { settings, hosts: [], problems, onChange, suggestions: {} };
+  const entries = Object.entries(props).filter(([k, p]) => supported(p) && (!keys || keys.includes(k)));
+  const shown = entries.filter(([k, p]) => isSet(settings[k]) || advanced || !p["x-advanced"]);
+  const hidden = entries.length - shown.length;
+  return (
+    <>
+      <div className="field-grid">
+        {shown.map(([key, prop]) => <Setting key={key} name={key} prop={prop} value={settings[key]} path={[...path, key]} ctx={ctx} />)}
+      </div>
+      {(hidden > 0 || advanced) && (
+        <button type="button" className="link-button" onClick={() => setAdvanced(!advanced)} aria-expanded={advanced}>
+          {advanced ? "Hide advanced settings" : `Show advanced settings (${hidden})`}
+        </button>
+      )}
+    </>
+  );
+}
+
+export function HostFields({ index, host, schemas, netType, netTemplate, onChange, problems = [], hosts = [], upstream, skip = [] }: {
+  skip?: string[]; // settings shown elsewhere: the router's vpn, in the VPN's panel
   index: number;
   host: Json;
   schemas: Schemas;
@@ -928,14 +1097,18 @@ export function HostFields({ index, host, schemas, netType, netTemplate, onChang
   }, [wantsUpstream, upstream]);
   const ctx: Ctx = { settings, hosts, problems, onChange, host, hostPath: path, upstream, upstreamHosts,
                      suggestions: type === "postgres" ? pgSuggestions(schemas, settings, props, host?.template ?? netTemplate) : {} };
-  const entries = Object.entries(props).filter(([, p]) => supported(p));
+  const entries = Object.entries(props).filter(([k, p]) => supported(p) && !skip.includes(k));
   const shown = entries.filter(([k, p]) => isSet(settings[k]) || (applies(p, settings, props) && (advanced || !p["x-advanced"])));
   // The host's own advanced field: template (docs/plans/completed/NIXOS-TEMPLATES.md, 3.3).
   const templateHidden = !isSet(host?.template) && !advanced;
+  // skip_release_check too: it's for a host held back on an old release on purpose.
+  const releaseHidden = !isSet(host?.skip_release_check) && !advanced;
   const hiddenAdvanced = entries.filter(([k, p]) => p["x-advanced"] && !isSet(settings[k]) && applies(p, settings, props)).length
-    + (!isSet(host?.template) ? 1 : 0);
+    + (!isSet(host?.template) ? 1 : 0) + (!isSet(host?.skip_release_check) ? 1 : 0);
+  const aliases: string[] = Array.isArray(host?.aliases) ? host.aliases.map(String) : [];
+  const aliasId = useId();
   const fallback = netTemplate ? `${netTemplate}, the network's` : schemas.default_template;
-  const complex = Object.entries(props).filter(([k, p]) => !supported(p) && isSet(settings[k]));
+  const complex = Object.entries(props).filter(([k, p]) => !supported(p) && !skip.includes(k));
   const extra = Object.keys(settings).filter((k) => !props[k]);
   const hostProblem = (key: string) => {
     const m = problems.find((p) => new RegExp(`\\b${key}\\b`).test(p) && !p.includes("settings."));
@@ -968,6 +1141,15 @@ export function HostFields({ index, host, schemas, netType, netTemplate, onChang
           <Field spec={{ label: "core", kind: "bool", placeholder: "false", help: "Never deleted with its network (OpenBao, git)" }}
                  value={host?.core} onCommit={setAt(["core"])} />
         )}
+        {(netType === "home" || aliases.length > 0) && (
+          <Shell id={aliasId} label="aliases" wide problem={hostProblem("aliases")}
+                 tip={["More names for it, each <alias>.home.arpa, such as git for a gitea host. Each goes in its TLS and SSH host certificates; add a DNS record for each on your home router.",
+                       "A new or changed name needs the network's OpenBao deployed first. Only on home networks."]}>
+            <Chips id={aliasId} name="aliases" value={aliases}
+                   onAdd={(a) => onChange([Array.isArray(host?.aliases) ? { op: "append", path: [...path, "aliases"], value: a } : set([...path, "aliases"], [a])])}
+                   onRemove={(i) => onChange([aliases.length > 1 ? del([...path, "aliases", i]) : del([...path, "aliases"])])} />
+          </Shell>
+        )}
         {type !== "transit_gateway" && (
           <DataDisks host={host} path={path} type={type} schemas={schemas} onChange={onChange} problems={problems} />
         )}
@@ -980,6 +1162,11 @@ export function HostFields({ index, host, schemas, netType, netTemplate, onChang
                    host?.template)}
                  value={host?.template ?? ""} onCommit={(v) => setAt(["template"])(v === "" ? undefined : v)}
                  problem={hostProblem("template")} />
+        )}
+        {!releaseHidden && (
+          <Field spec={{ label: "skip_release_check", kind: "bool", placeholder: "false",
+                         help: "Don't stop a deploy when its template is more than one NixOS release behind the newest: for a host kept on an old release on purpose." }}
+                 value={host?.skip_release_check} onCommit={setAt(["skip_release_check"])} problem={hostProblem("skip_release_check")} />
         )}
       </div>
       {schema && entries.length > 0 && (
@@ -1000,7 +1187,7 @@ export function HostFields({ index, host, schemas, netType, netTemplate, onChang
       )}
       {complex.length > 0 && (
         <p className="muted small">
-          Set in the YAML tab: {complex.map(([k]) => <code key={k}>{k}</code>).reduce((a, b) => <>{a}, {b}</>)}.
+          Only in the YAML tab: {complex.map(([k]) => <code key={k}>{k}</code>).reduce((a, b) => <>{a}, {b}</>)}.
         </p>
       )}
       {extra.length > 0 && (

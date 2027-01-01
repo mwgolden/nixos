@@ -6,6 +6,7 @@ Each test runs against a temporary copy of a repository, with the fixture
 networks, so the real networks/ are never read or changed.
 """
 
+import ipaddress
 import pathlib
 import shutil
 import sys
@@ -423,6 +424,92 @@ class NetworksApi(UiTestCase):
                          [c["host"] for c in changes if c["host"] != "lab.router"])
         self.assertEqual(self.client.get("/api/schema").json()["templates"],
                          [{"name": "nixos-2605", "release": "26.05"}, {"name": "nixos-2611", "release": "26.11"}])
+
+    def test_schema_has_network_blocks(self):
+        # The DMZ's form (docs/plans/NETWORK-FEATURES-UI.md, N1.1); the VPN's is the router's settings.
+        schema = self.client.get("/api/schema").json()
+        self.assertEqual(set(schema["network"]["dmz"]["properties"]), {"bridge", "cidr", "gateway", "dhcp", "reserved"})
+        self.assertIn("peers", schema["settings"]["router"]["properties"]["vpn"]["properties"])
+
+    OTHER = """network:
+  name: other
+  type: isolated
+  bridge: vmbr2
+  cidr: 10.7.0.0/24
+  dmz: {bridge: vmbr3, cidr: 10.1.1.0/24, gateway: 10.1.1.1}
+hosts:
+  - name: other-router
+    type: router
+    wan_ip: 192.168.1.77
+    expose: []
+    settings:
+      vpn:
+        cidr: 10.201.0.0/24
+        port: 51821
+        peers:
+          - {name: laptop, ip: 10.201.0.2}
+  - name: game
+    type: webserver
+    expose:
+      - {port: 51820, proto: udp}
+"""
+
+    def test_suggest_dmz(self):
+        # docs/plans/NETWORK-FEATURES-UI.md, N1.2: a bridge and a /24 no file
+        # uses, the /24 after the LAN's first. Another network has vmbr2, vmbr3
+        # and 10.1.1.0/24.
+        (self.repo / "networks" / "other.yaml").write_text(self.OTHER)
+        got = self.client.post("/api/networks/lab/dmz/suggest", json={}, headers=ORIGIN).json()
+        self.assertEqual(got, {"bridge": "vmbr4", "cidr": "10.1.2.0/24", "gateway": "10.1.2.1",
+                               "dhcp_start": "10.1.2.100", "dhcp_end": "10.1.2.199"})
+        # The page's draft counts instead of the file: here it already has a DMZ there.
+        text = (self.repo / "networks" / "lab.yaml").read_text()
+        draft = text.replace("  upstream: home\n", "  upstream: home\n  dmz: {bridge: vmbr4, cidr: 10.1.2.0/24, gateway: 10.1.2.1}\n", 1)
+        self.assertNotEqual(draft, text)
+        got = self.client.post("/api/networks/lab/dmz/suggest", json={"text": draft}, headers=ORIGIN).json()
+        self.assertEqual((got["bridge"], got["cidr"]), ("vmbr5", "10.1.3.0/24"))
+        # Home networks have no DMZ.
+        self.assertEqual(self.client.post("/api/networks/home/dmz/suggest", json={}, headers=ORIGIN).status_code, 404)
+        self.assertEqual(self.client.post("/api/networks/nothere/dmz/suggest", json={}, headers=ORIGIN).status_code, 404)
+
+    def test_suggest_vpn(self):
+        (self.repo / "networks" / "other.yaml").write_text(self.OTHER)
+        # lab is in 10.1, but 10.201.0.0/24 is other's VPN.
+        got = self.client.post("/api/networks/lab/vpn/suggest", json={}, headers=ORIGIN).json()
+        self.assertEqual(got, {"cidr": "10.200.0.0/24", "port": 51820, "endpoint": "192.168.1.13",
+                               "peer_ip": "10.200.0.2", "exists": False})
+        # A router with a VPN: its own subnet and port, and the next free peer address.
+        got = self.client.post("/api/networks/other/vpn/suggest", json={}, headers=ORIGIN).json()
+        self.assertEqual(got, {"cidr": "10.201.0.0/24", "port": 51821, "endpoint": "192.168.1.77",
+                               "peer_ip": "10.201.0.3", "exists": True})
+        # Without its VPN, other's router forwards UDP 51820 already: the next port.
+        draft = self.OTHER.replace("      vpn:", "      old_vpn:")
+        got = self.client.post("/api/networks/other/vpn/suggest", json={"text": draft}, headers=ORIGIN).json()
+        self.assertEqual((got["port"], got["exists"]), (51821, False))
+        self.assertEqual(self.client.post("/api/networks/home/vpn/suggest", json={}, headers=ORIGIN).status_code, 404)
+
+    def test_new_network_with_a_dmz(self):
+        # N5.2: the suggestion has a DMZ apart from everything, and the file it makes passes the checks.
+        self.sign_in()
+        s = self.client.get("/api/new-network/suggest?type=isolated").json()
+        self.assertEqual((s["cidr"], s["dmz_cidr"], s["dmz_gateway"]), ("10.2.0.0/24", "10.2.1.0/24", "10.2.1.1"))
+        self.assertNotEqual(s["dmz_bridge"], s["bridge"])
+        body = {"name": "spare", **{k: s[k] for k in ("type", "bridge", "cidr", "gateway", "nameserver", "upstream", "dhcp_start",
+                                                      "dhcp_end", "wan_ip", "router_vm_id", "dmz_bridge", "dmz_cidr", "dmz_gateway")}}
+        check = self.client.post("/api/new-network", json={**body, "dry_run": True}, headers=ORIGIN).json()
+        self.assertTrue(check["valid"], check)
+        self.assertIn(f"  dmz:\n    bridge: {s['dmz_bridge']}\n    cidr: 10.2.1.0/24\n    gateway: 10.2.1.1\n", check["text"])
+        # Without one, no dmz: block.
+        plain = self.client.post("/api/new-network", json={**body, "dmz_bridge": "", "dmz_cidr": "", "dmz_gateway": "",
+                                                            "dry_run": True}, headers=ORIGIN).json()
+        self.assertNotIn("dmz", plain["text"])
+
+    def test_new_network_avoids_vpn_subnets(self):
+        from ui.server.networks import Networks
+        (self.repo / "networks" / "other.yaml").write_text(self.OTHER)
+        nets = Networks(self.repo)
+        self.assertIn(ipaddress.ip_network("10.201.0.0/24"), nets._used_subnets(nets._configs()))
+        self.assertIn(ipaddress.ip_network("10.1.1.0/24"), nets._used_subnets(nets._configs()))
 
     def test_unchanged_file_has_no_template_changes(self):
         text = (self.repo / "networks" / "lab.yaml").read_text()

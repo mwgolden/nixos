@@ -255,6 +255,8 @@ hosts:
     #     port: 3890
 ```
 
+In the web UI, drop the palette's **DMZ** (its Network section) on the router, or use its **Add…**: it suggests a bridge and a subnet no network uses, the /24 after the LAN's where that's free. Then save and deploy the router, which makes the bridge and hotplugs its card. Selecting the DMZ group on the topology opens its panel: its settings, its hosts and what they may reach on the LAN, its block as YAML, **Deploy router**, and **Remove DMZ**, refused while hosts are in it. The editor's Form tab has the same settings, and the new-network form a **With a DMZ** box. Changing the DMZ's `bridge` moves the router's card on its next deploy, and each DMZ host's on its own (its deploy looks for it on the old bridge first, then moves it); the old bridge stays on Proxmox. Removing the DMZ takes the router's card off on its next deploy; the bridge stays, as `destroy-network` leaves bridges unless `remove_bridge=true`. Move its hosts out first, in their own save and deploy: a host's deploy finds it at its old address through the router's DMZ card, so the router must still have it. The router's deploy refuses to drop the DMZ while a VM still has a card on its bridge, and names them.
+
 | From → to | LAN | DMZ | Home / private networks | Internet |
 |---|---|---|---|---|
 | LAN | yes | yes | only upstream rules | yes |
@@ -679,4 +681,4 @@ The web UI builds its forms from the schemas in [schema/](schema/). A few keys t
 | `x-kinds` | On a list's `items`: each kind of entry, with a `label` and its own `properties`, the key that names the kind first. The form adds an entry by kind and shows each with that kind's fields (`settings.tools`: npm, uv, curl, GitHub, Gitea). `x-visible-if` inside a kind reads the entry's own keys. |
 | `x-suggest: postgres-packages` or `postgres-sql` | A list of names, with suggestions as you type: the extension packages nixpkgs has for the host's release and PostgreSQL version, or the SQL names of contrib and of the packages it lists (from [the catalogue](../roles/postgres/README.md#the-catalogue)). Other names can still be typed. |
 
-A list of mappings gets one sub-form per item when its `items` lists `properties`; otherwise, and for settings such as an `openbao` host's `pki` that take two shapes, the form sends you to the editor's YAML tab.
+A list of mappings gets one sub-form per item when its `items` lists `properties`. A list of numbers is edited as chips, and a list whose `items` has an `enum` as ticks, one per choice. A mapping without `properties` is edited as names and values, a value that was a number or true/false staying one (a Kafka topic's `config`). A setting that is `true`, `false` or a mapping with `properties` (an `openbao` host's `pki`) is a switch, with **Change its settings** to write the mapping. Anything else is named under the settings as only in the editor's YAML tab, set or not.

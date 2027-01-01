@@ -470,6 +470,31 @@ class RouterAndGroups(unittest.TestCase):
         self.assertEqual(router["interfaces"][2], {"name": "ens20", "role": "dmz", "ip": net["dmz"]["gateway"],
                                                    "bridge": net["dmz"]["bridge"]})
 
+    def test_panels_fields(self):
+        # docs/plans/NETWORK-FEATURES-UI.md, N1.4: what the DMZ's and VPN's panels read.
+        inv, model = self.model("lab", full)
+        net = inv["networks"]["lab"]
+        dmz = next(g for g in model["groups"] if g["id"] == "dmz")
+        self.assertEqual(dmz["hosts"], ["proxy"])
+        self.assertIn({"name": next(r["name"] for r in net["dmz_rules"] if r["port"] == 5432), "src": "proxy",
+                       "dst": "postgres", "proto": "tcp", "port": 5432}, dmz["rules"])
+        self.assertEqual(len(dmz["rules"]), len(net["dmz_rules"]))
+        router = next(n for n in model["nodes"] if n["kind"] == "router")
+        self.assertEqual(router["dmz"], {"cidr": net["dmz"]["cidr"], "bridge": net["dmz"]["bridge"]})
+        self.assertEqual(router["vpn"], {"cidr": "10.201.0.0/24", "peers": 2})
+        vpn = next(n for n in model["nodes"] if n["kind"] == "vpn")
+        self.assertEqual({k: vpn[k] for k in ("cidr", "address", "port", "endpoint")},
+                         {"cidr": "10.201.0.0/24", "address": "10.201.0.1", "port": 51820, "endpoint": "192.168.1.13:51820"})
+        self.assertEqual(vpn["peers"], [{"name": "laptop", "ip": "10.201.0.2", "own_key": False},
+                                        {"name": "phone", "ip": "10.201.0.3", "own_key": True}])
+        self.assertNotIn(KEY, str(model))  # a peer's public key isn't needed, so isn't sent
+
+    def test_panels_fields_without_them(self):
+        _, model = self.model("lab")
+        router = next(n for n in model["nodes"] if n["kind"] == "router")
+        self.assertEqual((router["dmz"], router["vpn"]), (None, None))
+        self.assertFalse([n for n in model["nodes"] if n["kind"] == "vpn"])
+
     def test_link_labels_name_the_same_interfaces(self):
         _, model = self.model("lab", full)
         router = next(n for n in model["nodes"] if n["kind"] == "router")

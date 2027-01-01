@@ -7,10 +7,11 @@
 // changed it: GET /api/networks/{name}/history).
 
 import { useContext, useEffect, useRef, useState } from "react";
-import { api, type DiagramModel, type FileCommit, type HostState, type Relation, type Run, type Suggestion } from "../api";
+import { api, type DiagramModel, type DiagramNode, type FileCommit, type HostState, type Relation, type Run, type Suggestion } from "../api";
 import { DESTROY_OFF_TITLE, DestroyArmed } from "../Destroy";
 import type { Draft } from "../draft";
 import { HostFields, type Json } from "../forms";
+import { HostEntries } from "../Entries";
 import { NetworkMoveDialog } from "../NetworkMove";
 import { useCan } from "../Role";
 import { ConfirmDialog, useStartRun } from "../Runs";
@@ -18,6 +19,7 @@ import { AppSettings } from "./AppSettings";
 import { edgeLabel } from "./layout";
 import { STATE_LABEL, stateOf } from "./state";
 import { UsesSection } from "./Uses";
+import { partId } from "./parts";
 
 const WIDTH_KEY = "nixlab.panelWidth";
 
@@ -48,10 +50,11 @@ interface Props {
   onRemoveDisks?: (host: string) => void; // admins: remove the disks its file marks remove: true
   onClose: () => void;
   inline?: boolean; // opened under its row in the host table, not beside the topology
+  onSelect?: (id: string | null) => void; // the router's DMZ and VPN lines open their panels (parts.ts)
 }
 
 export function HostPanel({ network, hostId, host, known, model, draft, runs, canEdit, canRun, appPending, appApplied,
-                           relations, suggestions, onDeploy, onRemoveDisks, onClose, inline }: Props) {
+                           relations, suggestions, onDeploy, onRemoveDisks, onClose, inline, onSelect }: Props) {
   const name = hostId.slice(network.length + 1);
   const [tab, setTab] = useState<Tab>("host");
   const [width, setWidth] = useState(() => Number(localStorage.getItem(WIDTH_KEY)) || 420);
@@ -146,6 +149,7 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
               </button>
             </div>
           )}
+          {node?.kind === "router" && model.type === "isolated" && <RouterParts network={network} node={node} onSelect={onSelect} />}
           {host?.template && (
             <div className="muted small">
               {host.deployed === true && host.runs ? <>Runs NixOS {host.runs_release ?? "?"} (<code>{host.runs}</code>)</>
@@ -253,6 +257,24 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
   );
 }
 
+/** The router's DMZ and VPN, each opening its own panel (docs/plans/NETWORK-FEATURES-UI.md, N3.4). */
+function RouterParts({ network, node, onSelect }: { network: string; node: DiagramNode; onSelect?: (id: string | null) => void }) {
+  const open = (part: "dmz" | "vpn") => onSelect && (() => onSelect(partId(network, part)));
+  const line = (label: string, text: React.ReactNode, part: "dmz" | "vpn") => (
+    <div className="muted small">
+      {label}: {open(part) ? <button className="link-button" onClick={open(part)!}>{text} →</button> : text}
+    </div>
+  );
+  return (
+    <>
+      {node.dmz ? line("DMZ", <><code>{node.dmz.cidr}</code> on <code>{node.dmz.bridge}</code></>, "dmz")
+        : <div className="muted small">No DMZ: add one with the palette's Network section.</div>}
+      {node.vpn ? line("VPN", <><code>{node.vpn.cidr}</code>, {node.vpn.peers} peer{node.vpn.peers === 1 ? "" : "s"}</>, "vpn")
+        : <div className="muted small">No VPN: add one with the palette's Network section.</div>}
+    </>
+  );
+}
+
 /** The tabs drawn from the draft: the host's settings, its application settings and its dependencies. */
 // Hosts whose open port forwards get a hint to limit them with from:.
 const LIMIT_HINT_TYPES = new Set(["postgres", "openbao"]);
@@ -319,9 +341,13 @@ function Settings({ tab, name, draft, canEdit, model, hostId, network, appPendin
       {!canEdit && <p className="muted small">Changing settings needs the operator role.</p>}
       <fieldset className="plain" disabled={!canEdit}>
         <HostFields index={index} host={hosts[index]} schemas={schemas} netType={String(state.data?.network?.type ?? "")}
+                    skip={type === "router" && state.data?.network?.type === "isolated" ? ["vpn"] : []}
                     netTemplate={typeof state.data?.network?.template === "string" ? state.data.network.template : undefined}
                     onChange={draft.change} problems={[...problems, ...warnings]} hosts={hosts}
                     upstream={state.data?.network?.type === "isolated" && upstream ? upstream : undefined} />
+        <HostEntries host={hosts[index]} path={["hosts", index]} netType={String(state.data?.network?.type ?? "")}
+                     domain={typeof state.data?.network?.domain === "string" ? state.data.network.domain : ""}
+                     hosts={hosts} onChange={draft.change} problems={[...problems, ...warnings]} />
       </fieldset>
       <h3>Traffic</h3>
       {traffic.length === 0 ? <p className="muted small">No forwarded or blocked traffic involves {name}.</p> : (
@@ -360,9 +386,12 @@ function Settings({ tab, name, draft, canEdit, model, hostId, network, appPendin
           changing them, or {name}'s address, redeploy both.
         </div>
       )}
+      {type === "router" && state.data?.network?.type === "isolated" && (
+        <p className="muted small">Its VPN, <code>settings.vpn</code>, is edited in the VPN's panel: select the VPN on the
+          topology, or add one with the palette.</p>
+      )}
       <p className="muted small">
-        Add web routes, port forwards, and DMZ, upstream or transit access with the palette. expose:, proxy: and
-        reach: are changed or removed in the YAML tab.
+        The palette adds web routes, port forwards, and DMZ, upstream or transit access too, with the hosts to pick from.
       </p>
     </>
   );

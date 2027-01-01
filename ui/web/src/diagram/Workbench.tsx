@@ -15,6 +15,9 @@ import { NetworkGraph, type HitTest, type LastDeploy, type Mark, type MenuItem }
 import { paletteIcon } from "./icons";
 import { DropDialog, IconImage, Palette } from "./Palette";
 import { AddUseDialog } from "./Uses";
+import { DmzPanel } from "./DmzPanel";
+import { VpnPanel } from "./VpnPanel";
+import { isHostSelection, partOf } from "./parts";
 
 interface Drag { item: PaletteItem; x: number; y: number; over: Target | null; moved: boolean }
 
@@ -109,20 +112,28 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
   return (
     <>
       <div className={`network-work${selected ? " with-panel" : ""}${editable && d.model.type !== "transit" ? " with-palette" : ""}${drag?.moved ? " dragging" : ""}`}>
-        {editable && d.model.type !== "transit" && <Palette schemas={schemas!}
+        {editable && d.model.type !== "transit" && <Palette schemas={schemas!} isolated={d.model.type === "isolated"}
                               upstream={d.model.type === "isolated" && typeof data?.network?.upstream === "string" ? data.network.upstream : null}
                               transit={d.model.nodes.find((n) => n.kind === "transit")?.network ?? null}
                               onPointerDown={startDrag} onAdd={(item) => setDialog({ item, target: null })} />}
         <NetworkGraph model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={onSelect}
                       activity={activity} marks={marks} drop={dropState} hitRef={hit}
                       pins={pins} onPinsChange={onPinsChange} lastDeploy={lastDeploy} menuFor={menuFor} />
-        {selected && (
+        {partOf(selected, network) === "dmz" && (
+          <DmzPanel network={network} model={d.model} draft={draft} canEdit={canEdit} canRun={canRun} onDeploy={onDeploy}
+                    onSelect={onSelect} onClose={() => onSelect(null)} />
+        )}
+        {partOf(selected, network) === "vpn" && (
+          <VpnPanel network={network} model={d.model} draft={draft} canEdit={canEdit} canRun={canRun} onDeploy={onDeploy}
+                    onSelect={onSelect} onClose={() => onSelect(null)} />
+        )}
+        {isHostSelection(selected) && (
           <HostPanel network={network} hostId={selected} host={d.hosts.find((h) => h.id === selected)} known={d.deployed_known}
                      model={d.model} draft={draft} runs={runs} canEdit={canEdit} canRun={canRun}
                      appPending={(diagram.app_settings_pending ?? []).includes(selected.slice(network.length + 1))}
                      appApplied={diagram.app_settings_applied?.[selected.slice(network.length + 1)]}
                      relations={diagram.relations ?? []} suggestions={diagram.suggestions ?? []}
-                     onDeploy={onDeploy} onRemoveDisks={onRemoveDisks} onClose={() => onSelect(null)} />
+                     onDeploy={onDeploy} onRemoveDisks={onRemoveDisks} onClose={() => onSelect(null)} onSelect={onSelect} />
         )}
       </div>
       {drag?.moved && (
@@ -141,7 +152,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
                            onClose={() => setDialog(null)} />
       )}
       {dialog && dialog.item.kind !== "use" && schemas && data && (
-        <DropDialog item={dialog.item} target={dialog.target} model={d.model} data={data} schemas={schemas}
+        <DropDialog item={dialog.item} target={dialog.target} model={d.model} data={data} text={draft.yaml} schemas={schemas}
                     onSubmit={(target, form) => draft.change(changesFor(dialog.item, target, form, data))}
                     onClose={() => setDialog(null)} />
       )}

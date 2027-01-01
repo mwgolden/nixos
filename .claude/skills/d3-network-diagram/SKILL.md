@@ -19,6 +19,7 @@ These are the diagrams of each network's virtual machines: what's on the network
   - `measure.ts`: text widths in the map's fonts (`FONTS`, canvas `measureText`, cached), `cut`, and `loadMapFonts`, which the first draw waits for.
   - `icons.ts`: `iconFor` (a host type's bundled logo from `icons/`, else a glyph per node kind) and `serviceIcon` for tiles. `icons/NOTICE` records the logos' source and licence; `icons.test.ts` fails when a type in `networks/schema/` has no entry.
   - `panels.ts`: the Networks panel's rows.
+- **The network's own parts** (docs/plans/NETWORK-FEATURES-UI.md): the DMZ group and the VPN node are selectable too, as `<network>/dmz` and `<network>/vpn` (`parts.ts`: no host ID has a `/`), and open **`DmzPanel.tsx`** or **`VpnPanel.tsx`** instead of a host's panel. They share `PartPanel.tsx` (the frame, **Deploy router**, and `BlockYaml`, a block of the file at a key's path applied with the `yaml` change) and `forms.tsx`'s `BlockFields`. They're not VMs: no state dot, no VM ID, and their deploy is the router's.
 - **`HostPanel.tsx`** is the selected host's panel, with tabs: Host settings, Application settings (`AppSettings.tsx`), Dependencies (`Uses.tsx`), YAML (the host's entry as text, applied with the `yaml` change) and History; **`Palette.tsx`**, **`drop.ts`** and **`Workbench.tsx`** add VMs and services by drag and drop or Add…, as draft changes. While there's a draft, the page draws its diagram from `POST /api/networks/{name}/diagram/preview`.
 - **`docs/network-diagrams/<network>.md`** draws the same model as Mermaid, written by `playbooks/diagram-network.yaml`.
 
@@ -145,7 +146,7 @@ Actions in the panel:
 
 The panel only shows these actions. It adds no new way to do them.
 
-The panel is read-only unless the user's role is operator or higher. Editing in the panel is allowed for simple fields, such as settings from the schema, and uses the same change and preview path as dropping (below). Leave anything complex, like `proxy:` lists, to the editor.
+The panel is read-only unless the user's role is operator or higher. Editing in the panel is allowed for simple fields, such as settings from the schema, and uses the same change and preview path as dropping (below). A host's `proxy:`, `expose:` and `reach:` entries are lists in Host settings (`Entries.tsx`, shared with the editor's Form tab), edited with `set`/`delete` at each entry's path; removing the last entry deletes the key. Leave anything more complex to the YAML tab.
 
 ## Adding VMs and services by drag and drop
 
@@ -154,6 +155,7 @@ Operators can build up a network by dragging items onto the diagram. **The diagr
 ### The palette
 
 The palette is a list beside the diagram. Each item shows the type's name and the first sentence of its schema `description`:
+- **Network** (isolated networks only): **DMZ** sets `network.dmz`, and **VPN** the router's `settings.vpn`. Each drops on the router node alone, and is refused when the network has one already. Their dialogs fill in the server's suggestions (`api.suggestDmz`, `api.suggestVpn`).
 - **VMs:** one item per host type in `schemas.host_types`, except `router`, which comes with the network.
 - **Services on a VM:**
   - **"Web route"** adds a `proxy:` entry. It needs a `proxy` host on the network.

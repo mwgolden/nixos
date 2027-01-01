@@ -9,7 +9,10 @@ import type { Change, Schemas } from "./api";
 import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
 import { AppSettings } from "./diagram/AppSettings";
 import { ReviewDrawer } from "./Review";
-import { DiffView, Field, HostFields, NETWORK_FIELDS, templateSpec, type Json } from "./forms";
+import { BlockFields, DiffView, Field, HostFields, NETWORK_FIELDS, NetworkAddresses, templateSpec, type Json } from "./forms";
+import { HostEntries } from "./Entries";
+import { api } from "./api";
+import { dmzMessages } from "./diagram/DmzPanel";
 import { SyncNotice } from "./Repo";
 import { useCan } from "./Role";
 
@@ -32,6 +35,7 @@ function HostCard({
   onRemove: () => void;
 }) {
   const type: string = host?.type ?? "";
+  const domain = typeof draft.state?.data?.network?.domain === "string" ? draft.state.data.network.domain : "";
   const [open, setOpen] = useState(problems.length > 0 || focus);
   useEffect(() => { if (problems.length) setOpen(true); }, [problems.length]);
   const ref = useRef<HTMLDetailsElement>(null);
@@ -50,13 +54,57 @@ function HostCard({
       {warnings.length > 0 && <ul className="inline-messages warn">{warnings.map((m, i) => <li key={i}>{m}</li>)}</ul>}
       <HostFields index={index} host={host} schemas={schemas} netType={netType} netTemplate={netTemplate} onChange={onChange}
                   problems={[...problems, ...warnings]} hosts={hosts} />
-      <p className="muted small">expose:, proxy: and reach: are edited in the YAML tab.</p>
+      <HostEntries host={host} path={["hosts", index]} netType={netType} domain={domain} hosts={hosts} onChange={onChange}
+                   problems={[...problems, ...warnings]} />
       {host?.name && (
         <AppSettings network={network} host={String(host.name)} type={type} draft={draft}
                      spec={schemas.app_settings?.[type]} canEdit={canEdit} />
       )}
       <button className="danger small-button" onClick={onRemove}>Remove {host?.name || "host"} from the file</button>
     </details>
+  );
+}
+
+/** The network's DMZ (docs/plans/NETWORK-FEATURES-UI.md, N5.1): its settings from
+ * networks/schema/network/dmz.json, as the DMZ's panel has them, or Add DMZ. */
+function DmzSection({ name, draft, canEdit }: { name: string; draft: Draft; canEdit: boolean }) {
+  const { state, schemas } = draft;
+  const [error, setError] = useState<string | null>(null);
+  const dmz: Json = state?.data?.network?.dmz;
+  const hosts: Json[] = Array.isArray(state?.data?.hosts) ? state!.data.hosts : [];
+  const inIt = hosts.filter((h) => h?.zone === "dmz").map((h) => String(h.name));
+  const add = () => api.suggestDmz(name, draft.yaml).then((s) => draft.change([{ op: "set", path: ["network", "dmz"],
+    value: { bridge: s.bridge, cidr: s.cidr, gateway: s.gateway } }])).catch((e) => setError(e.message));
+  const problems = dmzMessages([...(state?.errors ?? []), ...(state?.warnings ?? [])]);
+  return (
+    <section>
+      <h2>dmz</h2>
+      {!dmz ? (
+        <>
+          <p className="muted small">No DMZ. One is a second bridge behind the router, for hosts reached from outside.</p>
+          {canEdit && <div className="actions"><button onClick={add}>Add DMZ</button>
+            <span className="muted small">With a bridge and a subnet no network uses; change them below.</span></div>}
+          {error && <div className="notice error" role="alert">Couldn't suggest values: {error}</div>}
+        </>
+      ) : (
+        <>
+          {problems.length > 0 && <ul className="inline-messages warn">{problems.map((m, i) => <li key={i}>{m}</li>)}</ul>}
+          <fieldset className="plain" disabled={!canEdit}>
+            <BlockFields props={schemas?.network?.dmz?.properties ?? {}} values={dmz} path={["network", "dmz"]}
+                         onChange={draft.change} problems={problems} />
+          </fieldset>
+          {canEdit && (
+            <div className="actions">
+              <button className="danger" disabled={inIt.length > 0} title={inIt.length ? "Move its hosts to the LAN first" : undefined}
+                      onClick={() => window.confirm("Remove the DMZ? The router's next deploy takes its card off; its bridge stays on Proxmox.")
+                        && draft.change([{ op: "delete", path: ["network", "dmz"] }])}>Remove DMZ</button>
+              {inIt.length > 0 && <span className="muted small">{inIt.join(", ")} {inIt.length === 1 ? "is" : "are"} in it: move them
+                to the LAN, save and deploy them first, while the router still has its DMZ.</span>}
+            </div>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -130,7 +178,8 @@ export function EditorPage({ name }: { name: string }) {
         <>
           <section>
             <h2>network</h2>
-            <p className="muted small">name <code>{String(net.name ?? "")}</code> · type <code>{String(net.type ?? "")}</code>. DHCP, the DMZ, VPN and security are edited in the YAML tab.</p>
+            <p className="muted small">name <code>{String(net.name ?? "")}</code> · type <code>{String(net.type ?? "")}</code>.
+              Security is edited in the YAML tab{net.type === "isolated" ? "; the DMZ below, and the VPN in the router's settings" : ""}.</p>
             <div className="field-grid">
               {NETWORK_FIELDS.filter(([k]) => k !== "upstream" || net.type === "isolated").map(([key, label]) => (
                 <Field key={key} spec={{ label: `${key}`, kind: "text", help: label }} value={net[key]}
@@ -142,7 +191,12 @@ export function EditorPage({ name }: { name: string }) {
                      value={net.template ?? ""}
                      onCommit={(v) => change([v === undefined || v === "" ? { op: "delete", path: ["network", "template"] } : { op: "set", path: ["network", "template"], value: v }])} />
             </div>
+            {net.type !== "transit" && <>
+              <h3>DHCP and reserved addresses</h3>
+              <NetworkAddresses net={net} onChange={change} />
+            </>}
           </section>
+          {net.type === "isolated" && <DmzSection name={name} draft={draft} canEdit={canEdit} />}
           <section>
             <h2>hosts</h2>
             {hosts.map((h, i) => (

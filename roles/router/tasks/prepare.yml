@@ -16,6 +16,42 @@
     isolated_bridge_name: "{{ router_dmz.bridge }}"
   when: router_dmz_enabled
 
+# A DMZ taken out of the file takes the router's card (net2) with it, and
+# with it the only way to its hosts' old addresses: a host still on the DMZ
+# bridge couldn't be found by its own deploy afterwards. So each is
+# deployed first, while the router still has its DMZ
+# (docs/plans/NETWORK-FEATURES-UI.md, N0.1).
+- name: Refuse to take the DMZ away from hosts still on it
+  when: not router_dmz_enabled
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ proxmox_api_host }}"
+      api_user: "{{ proxmox_api_user }}"
+      api_token_id: "{{ proxmox_api_token_id }}"
+      api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
+      validate_certs: "{{ proxmox_validate_certs }}"
+  block:
+    - name: Look up the VMs' network cards
+      community.proxmox.proxmox_vm_info:
+        node: "{{ proxmox_node }}"
+        type: qemu
+        config: current
+      register: router_dmz_vms
+
+    - name: Require no VM on the DMZ's bridge
+      ansible.builtin.assert:
+        that:
+          - stranded | length == 0
+        fail_msg: >-
+          {{ vm.network.name }} has no DMZ any more, but {{ stranded | join(', ') }}
+          still {{ 'has its' if stranded | length == 1 else 'have their' }} network card on the
+          DMZ's bridge. Deploy {{ 'it' if stranded | length == 1 else 'each of them' }} first, while
+          the router still has its DMZ (ansible-playbook playbooks/deploy-host.yaml
+          -e network={{ vm.network.name }} -e host=...), then the router.
+        quiet: true
+      vars:
+        stranded: "{{ router_dmz_vms.proxmox_vms | router_dmz_stranded(vm.vm_id) }}"
+
 # The transit gateway's deploy makes the transit bridge (VLAN-aware); the
 # router only puts a card on it, so stop here rather than make an ordinary
 # bridge of the same name.
@@ -29,13 +65,13 @@
       api_token_secret: "{{ lookup('env', 'PROXMOX_TOKEN_SECRET') }}"
       validate_certs: "{{ proxmox_validate_certs }}"
   block:
-    - name: Look up {{ router_transit.bridge }}
+    - name: Look up the transit bridge
       community.proxmox.proxmox_node_network_info:
         node: "{{ proxmox_node }}"
         iface: "{{ router_transit.bridge }}"
       register: router_transit_bridge
 
-    - name: Require {{ router_transit.bridge }}
+    - name: Require the transit bridge
       ansible.builtin.assert:
         that:
           - router_transit_bridge.proxmox_node_networks | length == 1

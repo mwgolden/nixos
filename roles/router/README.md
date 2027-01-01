@@ -227,12 +227,14 @@ A WireGuard VPN lets your own devices into the isolated network. Turn it on in t
 
 Then redeploy the router. The deploy:
 
-1. Makes a key pair for the router, and for each peer without a `public_key`, in `secrets/<network>/vpn/` on your machine. Existing keys are kept, so a rebuilt router keeps working with existing clients.
+1. Makes a key pair for the router, and for each peer without a `public_key`, in `secrets/<network>/vpn/` on your machine. Existing keys are kept, so a rebuilt router keeps working with existing clients. The files of a peer no longer listed are deleted, so a peer added again under the same name gets a new key.
 2. Copies the router's private key to `/var/lib/wireguard/wg0.key` on the router, outside the Nix store.
 3. Checks that `wg0` has the router's key, the port and exactly the listed peers.
 4. Writes a client file for each peer, `secrets/<network>/vpn/<peer>.conf`. See [Connecting a client](#connecting-a-client). A peer with its own `public_key` gets a file with a placeholder where its private key goes.
 
 Only the devices you connect from are peers. The network's VMs are reached through the router, so they are never listed.
+
+In the web UI, drop the palette's **VPN** (its Network section) on the router, or use its **Add…**: it suggests a subnet and a port no network uses, and can add a first device. Selecting the VPN on the topology opens its panel: its subnet, port and endpoint, its **Peers** (add one, with the next free address, or remove one), its block as YAML, **Deploy router** and **Remove VPN**. A new peer's device makes its own key by default: paste its public key (`wg genkey | tee key | wg pubkey`, or the WireGuard app's key pair), and no private key passes through the UI. **Client file…** shows a peer's file as text, a download and a QR code for the WireGuard apps. For a key the deploy made, the file holds the private key: only admins see it, with a fresh code, and each showing is logged in `ui-state/secrets.log` without the file. The UI has only the files of deploys it ran.
 
 ### Connecting a client
 

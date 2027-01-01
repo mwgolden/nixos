@@ -13,7 +13,10 @@ export type PaletteItem =
   | { kind: "reach" } // a reach: entry, from a DMZ host to a LAN host
   | { kind: "upstream_reach" } // a reach: entry naming <upstream>.<host>, from any host of an isolated network
   | { kind: "transit_reach" } // a reach: and uses: entry naming a host across the network's transit gateway
-  | { kind: "use" }; // a uses: entry, on the host that depends on another (Uses.tsx's dialog)
+  | { kind: "use" } // a uses: entry, on the host that depends on another (Uses.tsx's dialog)
+  // The network's own parts (docs/plans/NETWORK-FEATURES-UI.md), dropped on the router:
+  | { kind: "dmz" } // the network's dmz: block
+  | { kind: "vpn" }; // the router's settings.vpn
 
 export interface Target { id: string; label: string; ok: boolean; why?: string; zone?: "lan" | "dmz"; host?: string }
 
@@ -23,7 +26,14 @@ const ONE_PER_NETWORK = new Set(["proxy", "openbao", "router"]);
 export const itemLabel = (item: PaletteItem) =>
   item.kind === "vm" ? item.type : item.kind === "route" ? "Web route" : item.kind === "forward" ? "Port forward"
     : item.kind === "reach" ? "DMZ access" : item.kind === "use" ? "Dependency"
-    : item.kind === "transit_reach" ? "Transit access" : "Upstream access";
+    : item.kind === "transit_reach" ? "Transit access" : item.kind === "dmz" ? "DMZ" : item.kind === "vpn" ? "VPN"
+    : "Upstream access";
+
+/** Items for the network itself, not for a host: they drop on the router. */
+export const isNetworkItem = (item: PaletteItem) => item.kind === "dmz" || item.kind === "vpn";
+
+/** The index of the draft's router in hosts, or -1. */
+export const routerIndex = (data: Json): number => draftHosts(data).findIndex((h) => h?.type === "router");
 
 const draftHosts = (data: Json): Json[] => (Array.isArray(data?.hosts) ? data.hosts : []);
 
@@ -37,6 +47,16 @@ export function targetsFor(item: PaletteItem, model: DiagramModel, data: Json): 
     return model.groups.map((g) => ({
       id: g.id, label: g.lines[0] ?? g.id, ok: !taken, why, zone: g.id === "dmz" ? "dmz" as const : "lan" as const,
     }));
+  }
+  if (isNetworkItem(item)) {
+    // Only the router: the DMZ hangs off its card, the VPN is its settings.
+    const router = model.nodes.find((n) => n.kind === "router");
+    const r = draftHosts(data)[routerIndex(data)];
+    if (!router || model.type !== "isolated" || !r) return [];
+    const label = router.name ?? r.name;
+    const has = item.kind === "dmz" ? !!data?.network?.dmz : !!r?.settings?.vpn;
+    return [{ id: router.id, label, ok: !has, host: r.name,
+              why: has ? `This network has ${item.kind === "dmz" ? "a DMZ" : "a VPN"} already` : undefined }];
   }
   const hasProxy = hosts.some((h) => h?.type === "proxy");
   return model.nodes
@@ -118,6 +138,19 @@ export function changesFor(item: PaletteItem, target: Target, form: DropForm, da
     if (form.size_gb) host.data_disk = { size_gb: Number(form.size_gb), storage: form.storage || "local-lvm" };
     return [{ op: "append", path: ["hosts"], value: host }];
   }
+  if (item.kind === "dmz") {
+    const dmz: Record<string, unknown> = { bridge: form.bridge, cidr: form.cidr, gateway: form.gateway };
+    if (form.dhcp) dmz.dhcp = { start: form.dhcp_start, end: form.dhcp_end, lease_time: form.lease_time || "12h" };
+    return [{ op: "set", path: ["network", "dmz"], value: dmz }];
+  }
+  if (item.kind === "vpn") {
+    // Port and endpoint only when they aren't the defaults.
+    const vpn: Record<string, unknown> = { cidr: form.cidr };
+    if (form.port && Number(form.port) !== 51820) vpn.port = Number(form.port);
+    if (String(form.endpoint ?? "").trim()) vpn.endpoint = String(form.endpoint).trim();
+    if (String(form.peer_name ?? "").trim()) vpn.peers = [newPeer(form)];
+    return [{ op: "set", path: ["hosts", routerIndex(data), "settings", "vpn"], value: vpn }];
+  }
   const index = draftHosts(data).findIndex((h) => h?.name === target.host);
   const at = (key: string) => ["hosts", index, key];
   if (item.kind === "route") {
@@ -142,6 +175,14 @@ export function changesFor(item: PaletteItem, target: Target, form: DropForm, da
   // Across a transit gateway the host depends on the other, so the use is recorded with the rule.
   if (item.kind === "transit_reach") changes.push({ op: "append", path: at("uses"), value: { ...entry } });
   return changes;
+}
+
+/** A VPN peer from a form's peer_name, peer_ip and peer_key (a public key when the device made its own). */
+export function newPeer(form: DropForm): Record<string, unknown> {
+  const peer: Record<string, unknown> = { name: String(form.peer_name).trim(), ip: String(form.peer_ip ?? "").trim() };
+  const key = String(form.peer_key ?? "").trim();
+  if (form.own_key && key) peer.public_key = key;
+  return peer;
 }
 
 /** A port forward's sources as the form keeps them: one string, separated by spaces or commas. */

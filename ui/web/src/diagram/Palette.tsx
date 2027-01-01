@@ -28,6 +28,12 @@ export function IconImage({ icon }: { icon: Icon }) {
   );
 }
 
+// The network's own parts (docs/plans/NETWORK-FEATURES-UI.md): each goes on the router.
+const NETWORK: { item: PaletteItem; text: string }[] = [
+  { item: { kind: "dmz" }, text: "A second bridge behind the router, for hosts reached from outside." },
+  { item: { kind: "vpn" }, text: "WireGuard into this network, for your own devices." },
+];
+
 const SERVICES: { item: PaletteItem; text: string }[] = [
   { item: { kind: "route" }, text: "A web service on a host, served over HTTPS by the network's proxy." },
   { item: { kind: "forward" }, text: "A port forwarded to a host from the router's WAN address." },
@@ -39,8 +45,9 @@ const SERVICES: { item: PaletteItem; text: string }[] = [
 
 const firstSentence = (s?: string) => (s ? s.split(/(?<=\.)\s/)[0] : "");
 
-export function Palette({ schemas, upstream, transit, onPointerDown, onAdd }: {
+export function Palette({ schemas, isolated, upstream, transit, onPointerDown, onAdd }: {
   schemas: Schemas;
+  isolated: boolean; // the DMZ and VPN items are only for isolated networks
   upstream: string | null; // the network's upstream; Upstream access is only offered with one
   transit: string | null; // the transit gateway it's attached to; Transit access is only offered with one
   onPointerDown: (item: PaletteItem, e: React.PointerEvent) => void;
@@ -49,6 +56,7 @@ export function Palette({ schemas, upstream, transit, onPointerDown, onAdd }: {
   const [open, setOpen] = useState(() => localStorage.getItem("nixlab.palette") !== "closed");
   const [filter, setFilter] = useState("");
   const toggle = () => setOpen((o) => { localStorage.setItem("nixlab.palette", o ? "closed" : "open"); return !o; });
+  const parts = isolated ? NETWORK.filter((s) => itemLabel(s.item).toLowerCase().includes(filter.trim().toLowerCase())) : [];
   const vms = schemas.host_types.filter((t) => t !== "router" && t.includes(filter.trim().toLowerCase()));
   const services = SERVICES.filter((s) => (s.item.kind !== "upstream_reach" || !!upstream)
     && (s.item.kind !== "transit_reach" || !!transit)
@@ -80,6 +88,8 @@ export function Palette({ schemas, upstream, transit, onPointerDown, onAdd }: {
       </div>
       <input type="search" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter the palette" />
       <p className="muted small">Drag onto the diagram, or use Add…</p>
+      {parts.length > 0 && <h4>Network</h4>}
+      <ul>{parts.map((s) => row(s.item, s.text))}</ul>
       {vms.length > 0 && <h4>New VM</h4>}
       <ul>{vms.map((t) => row({ kind: "vm", type: t }, firstSentence(schemas.settings[t]?.description)))}</ul>
       {services.length > 0 && <h4>On a host</h4>}
@@ -89,11 +99,12 @@ export function Palette({ schemas, upstream, transit, onPointerDown, onAdd }: {
 }
 
 /** The form a drop or an Add… opens: where it goes (when not dropped) and the entry's fields. */
-export function DropDialog({ item, target, model, data, schemas, onSubmit, onClose }: {
+export function DropDialog({ item, target, model, data, text, schemas, onSubmit, onClose }: {
   item: PaletteItem;
   target: Target | null; // null: pick one
   model: DiagramModel;
   data: Json;
+  text?: string; // the draft's text, for the DMZ's and VPN's suggestions
   schemas: Schemas;
   onSubmit: (target: Target, form: DropForm) => void;
   onClose: () => void;
@@ -112,7 +123,26 @@ export function DropDialog({ item, target, model, data, schemas, onSubmit, onClo
       : item.kind === "route" ? { name: "", port: "", external: false }
       : item.kind === "forward" ? { port: "", wan_port: "", proto: "tcp", name: "", from: "" }
       : item.kind === "reach" ? { host: lanHosts(data)[0] ?? "", port: "", proto: "tcp" }
+      : item.kind === "dmz" ? { bridge: "", cidr: "", gateway: "", dhcp: false, dhcp_start: "", dhcp_end: "", lease_time: "12h" }
+      : item.kind === "vpn" ? { cidr: "", port: 51820, endpoint: "", peer_name: "", peer_ip: "", own_key: true, peer_key: "" }
       : { host: "", port: "", proto: "tcp" });
+  // The DMZ's and VPN's values: suggestions from the server, which knows every network's file.
+  const [wanIp, setWanIp] = useState("");
+  const [suggestError, setSuggestError] = useState<string | null>(null);
+  useEffect(() => {
+    if (item.kind === "dmz") {
+      api.suggestDmz(model.network, text).then((s) => setForm((f) => ({ ...f, bridge: s.bridge, cidr: s.cidr, gateway: s.gateway,
+                                                                     dhcp_start: s.dhcp_start, dhcp_end: s.dhcp_end })))
+        .catch((e) => setSuggestError(e.message));
+    } else if (item.kind === "vpn") {
+      api.suggestVpn(model.network, text).then((s) => {
+        setWanIp(s.endpoint);
+        setForm((f) => ({ ...f, cidr: s.cidr, port: s.port, peer_ip: s.peer_ip }));
+      }).catch((e) => setSuggestError(e.message));
+    }
+    // Once, when the dialog opens: later edits to the draft don't move what's typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.kind]);
   // Upstream access: the upstream network's hosts, from the overview.
   const upstream = typeof data?.network?.upstream === "string" ? data.network.upstream : "";
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -138,7 +168,9 @@ export function DropDialog({ item, target, model, data, schemas, onSubmit, onClo
     setForm((f) => ({ ...f, [k]: e.target.type === "checkbox" ? (e.target as HTMLInputElement).checked : e.target.value }));
   };
   const required = item.kind === "vm" ? ["name", "vm_id", "ip"] : item.kind === "route" ? ["name", "port"]
-    : item.kind === "forward" ? ["port"] : ["host", "port"];
+    : item.kind === "forward" ? ["port"] : item.kind === "dmz" ? ["bridge", "cidr", "gateway", ...(form.dhcp ? ["dhcp_start", "dhcp_end"] : [])]
+    : item.kind === "vpn" ? ["cidr", ...(String(form.peer_name ?? "").trim() ? ["peer_ip", ...(form.own_key ? ["peer_key"] : [])] : [])]
+    : ["host", "port"];
   const ready = !!chosen?.ok && required.every((k) => String(form[k] ?? "").trim() !== "");
   const field = (k: string, label: string, extra?: React.ReactNode, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <label>{label}<input value={String(form[k] ?? "")} onChange={set(k)} spellCheck={false} {...props} />{extra}</label>
@@ -147,7 +179,8 @@ export function DropDialog({ item, target, model, data, schemas, onSubmit, onClo
   return (
     <dialog ref={ref} className="confirm drop-dialog" onClose={onClose} onCancel={onClose}>
       <form method="dialog" onSubmit={(e) => { e.preventDefault(); if (ready && chosen) { onSubmit(chosen, form); ref.current?.close(); } }}>
-        <h2>Add {item.kind === "vm" ? `a ${item.type} VM` : itemLabel(item).toLowerCase()}</h2>
+        <h2>Add {item.kind === "vm" ? `a ${item.type} VM` : item.kind === "dmz" ? "a DMZ" : item.kind === "vpn" ? "a VPN"
+          : itemLabel(item).toLowerCase()}</h2>
         <p className="muted small">It goes into the draft of the network file. Nothing is saved or deployed until you review and save.</p>
         {target ? (
           <p>To <strong>{target.label}</strong>.</p>
@@ -229,6 +262,42 @@ export function DropDialog({ item, target, model, data, schemas, onSubmit, onClo
           <label>Protocol<select value={String(form.proto)} onChange={set("proto")}><option>tcp</option><option>udp</option></select></label>
           <p className="muted small">Nothing is NATed: the other host sees this host's own address. It's also added to this
             host's <code>uses:</code>. Saving needs both routers redeployed.</p>
+        </>}
+        {suggestError && <p className="field-problem">Couldn't suggest values: {suggestError}. Type them in.</p>}
+        {item.kind === "dmz" && <>
+          {field("bridge", "Bridge", <small className="muted">One no network uses. The router's deploy creates it if it's missing.</small>, { autoFocus: !!target })}
+          {field("cidr", "Subnet", <small className="muted">The DMZ's own, apart from every other network's.</small>)}
+          {field("gateway", "Gateway", <small className="muted">The router's address on the DMZ, also its DNS server.</small>)}
+          <label className="check"><input type="checkbox" checked={!!form.dhcp} onChange={set("dhcp")} /> Hand out addresses by DHCP</label>
+          {form.dhcp && <>
+            {field("dhcp_start", "First address")}
+            {field("dhcp_end", "Last address")}
+            {field("lease_time", "Lease time", <small className="muted">Like 12h, 30m or infinite.</small>)}
+          </>}
+          <p className="muted small">Then save, and deploy the router: it makes the bridge and its card. Put hosts in it by
+            dropping them on the DMZ, or with Move to network…; a proxy first, with external routes. The checks then warn
+            about published hosts left on the LAN.</p>
+        </>}
+        {item.kind === "vpn" && <>
+          {field("cidr", "Subnet", <small className="muted">The VPN's own; the router is its first address.</small>, { autoFocus: !!target })}
+          {field("port", "Port", <small className="muted">UDP, on the router's WAN address.</small>, { inputMode: "numeric" })}
+          {field("endpoint", "Endpoint", <small className="muted">What devices connect to: a name or address they can reach.
+            Empty: the router's WAN address{wanIp ? `, ${wanIp}` : ""}, which only works from its upstream network.</small>,
+            { placeholder: wanIp })}
+          <fieldset className="drop-peer">
+            <legend>A first device (optional; more in the VPN's panel)</legend>
+            {field("peer_name", "Name", <small className="muted">Like laptop: lowercase letters, digits and -.</small>)}
+            {String(form.peer_name ?? "").trim() !== "" && <>
+              {field("peer_ip", "Address", <small className="muted">In the VPN's subnet.</small>)}
+              <label className="check"><input type="checkbox" checked={!!form.own_key} onChange={set("own_key")} /> The device makes its own key (recommended)</label>
+              {form.own_key ? field("peer_key", "Its public key", <small className="muted">From <code>wg genkey | tee key | wg pubkey</code>,
+                or the WireGuard app's key pair. No private key passes through here.</small>)
+                : <p className="muted small">The router's deploy makes its key pair; its client file then holds the private key,
+                  and only an admin can show it.</p>}
+            </>}
+          </fieldset>
+          <p className="muted small">Then save, and deploy the router: it makes the keys and a client file for each device.
+            From outside home, the home router must also forward the UDP port to this router.</p>
         </>}
         {item.kind === "reach" && <>
           <label>LAN host<select value={String(form.host)} onChange={set("host")}>{lanHosts(data).map((h) => <option key={h}>{h}</option>)}</select></label>
