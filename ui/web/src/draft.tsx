@@ -30,6 +30,38 @@ export interface Step {
 /** A step as the page shows it. */
 export interface StepInfo { label: string; at: number }
 
+/** A draft kept in the tab's sessionStorage (DRAFT-DIFF-AND-COMMANDS.md
+ * C3.3), so the network page and the Editor share it and a reload keeps it:
+ * the file's hash it was made on, the draft and its steps. */
+export interface StoredDraft { v: 1; base: string; doc: Doc; past: Step[]; future: Step[]; at: number }
+
+/** The most steps kept with a stored draft: the oldest go first. */
+const STORED_STEPS = 100;
+const storeKey = (name: string, stale = false) => `nixlab.draft.${name}${stale ? ".stale" : ""}`;
+
+/** The tab's kept draft of network name, or its stale one (made on another version of the file). */
+export function readStored(name: string, stale = false): StoredDraft | null {
+  try {
+    const raw = sessionStorage.getItem(storeKey(name, stale));
+    const d = raw ? JSON.parse(raw) : null;
+    return d && d.v === 1 && typeof d.base === "string" && d.doc && typeof d.doc.text === "string" ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(name: string, d: StoredDraft | null, stale = false) {
+  try {
+    if (d) sessionStorage.setItem(storeKey(name, stale), JSON.stringify({ ...d, past: d.past.slice(-STORED_STEPS), future: d.future.slice(-STORED_STEPS) }));
+    else sessionStorage.removeItem(storeKey(name, stale));
+  } catch {
+    // Full or unavailable: the draft is still here, only not kept.
+  }
+}
+
+/** A stored draft made on another version of the file than the one on disk: kept, not applied. */
+export interface StaleDraft { at: number; steps: number; base: string }
+
 const appBody = (apps: Doc["apps"]): Record<string, AppSettingsDraft> =>
   Object.fromEntries(Object.entries(apps).map(([h, text]) => [h, text === null ? { delete: true } : { text }]));
 
@@ -55,6 +87,12 @@ export interface Draft {
   /** The steps to undo, oldest first, and those to redo, the next first. */
   steps: { past: StepInfo[]; future: StepInfo[] };
   load: () => void;
+  /** Throw the draft away, the one kept for this tab too, and read the file again. */
+  discard: () => void;
+  /** A draft kept from before the file changed on disk, not applied; null when there's none. */
+  stale: StaleDraft | null;
+  /** Forget the stale draft. */
+  dropStale: () => void;
   change: (changes: Change[]) => void;
   /** Changes to a host's application settings file (made from the file on disk when the draft hasn't one). */
   changeApp: (host: string, changes: Change[]) => void;
@@ -100,6 +138,8 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
   // Hosts renamed by edits the last preview hasn't shown yet: old name -> new.
   const renamed = useRef(new Map<string, string>());
   const pending = useRef(0); // edits queued and not answered yet
+  const base = useRef(""); // the file's hash on disk when it was read, as baseHash
+  const [stale, setStale] = useState<StaleDraft | null>(null);
 
   const load = useCallback(() => {
     gen.current++;
@@ -115,11 +155,28 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
       .then(([file, s]) => {
         setSchemas(s);
         setBaseHash(file.hash);
+        base.current = file.hash;
         setFileLabel(file.file);
         setYaml(file.text);
         doc.current = { text: file.text, apps: {} };
         appBase.current = Object.fromEntries(Object.entries(file.app_settings ?? {}).map(([h, f]) => [h, f.hash]));
         setState({ ...file, diff: "" });
+        // The draft this tab kept: carried on when it was made on this file,
+        // else kept aside until it's rebased or dropped.
+        const kept = readStored(name);
+        if (kept && kept.base !== file.hash) {
+          // Moved aside, so this file's edits don't write over it.
+          writeStored(name, kept, true);
+          writeStored(name, null);
+        }
+        const aside = readStored(name, true);
+        setStale(aside ? { at: aside.at, steps: aside.past.length, base: aside.base } : null);
+        if (kept && kept.base === file.hash) {
+          past.current = kept.past;
+          future.current = kept.future;
+          publish();
+          enqueue(() => ({ text: kept.doc.text, app_settings: appBody(kept.doc.apps) }), true);
+        }
       })
       .catch((e) => setError(e.message));
   }, [name, pull]);
@@ -144,11 +201,27 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
         // With no edit left in the queue the page reads the new names from this preview.
         if (pending.current === 1) renamed.current.clear();
         setState(p);
+        keep(p);
         setError(null);
         if (showText) setYaml(p.text);
       }).catch((e) => { if (mine === gen.current) setError(e.message); });
     }).finally(() => { pending.current--; });
   };
+  /** The draft into the tab's storage while it has changes; out of it once it has none. */
+  const keep = (p: Preview) => {
+    const dirty = p.diff !== "" || Object.values(p.app_settings ?? {}).some((f) => f.changed);
+    writeStored(name, dirty ? { v: 1, base: base.current, doc: doc.current, past: past.current, future: future.current, at: Date.now() } : null);
+  };
+
+  const discard = () => {
+    writeStored(name, null);
+    load();
+  };
+  const dropStale = () => {
+    writeStored(name, null, true);
+    setStale(null);
+  };
+
   /** A new step from current, made by command: the redo stack goes. */
   const step = (command: Command) => (current: Doc) => {
     past.current.push({ doc: current, commands: [command], label: describeCommand(command, state?.data), at: Date.now() });
@@ -254,6 +327,8 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
         summary: null, changes: { network: false, hosts: {}, app_settings: [] },
       });
       setSaved({ commit: result.commit, error: result.commit_error, pushError: result.push_error });
+      base.current = result.hash;
+      writeStored(name, null);
       past.current = [];
       future.current = [];
       publish();
@@ -271,7 +346,7 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
     dirty: !!state && (state.diff !== "" || Object.values(state.app_settings ?? {}).some((f) => f.changed)),
     canUndo: stack.past.length > 0, canRedo: stack.future.length > 0,
     steps: { past: stack.past.map(info), future: [...stack.future].reverse().map(info) },
-    load, change, changeApp, setAppText, moveApp, editYaml, undo, redo, save,
+    load, discard, stale, dropStale, change, changeApp, setAppText, moveApp, editYaml, undo, redo, save,
     goBack: (n: number) => { for (let i = 0; i < Math.abs(n); i++) (n > 0 ? undo : redo)(); },
   };
 }
@@ -330,6 +405,20 @@ export function UndoControls({ draft, small }: { draft: Draft; small?: boolean }
         </details>
       )}
     </>
+  );
+}
+
+/** A draft this tab kept from before the file changed on disk: not applied; dropped here until it can be rebased. */
+export function StaleDraftNotice({ draft }: { draft: Draft }) {
+  const { stale } = draft;
+  if (!stale) return null;
+  const when = new Date(stale.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+  return (
+    <div className="notice warn" role="status">
+      This tab kept a draft from {when} ({stale.steps} step{stale.steps === 1 ? "" : "s"}), made before{" "}
+      <code>{draft.fileLabel}</code> changed on disk, so it isn't applied.
+      <span className="actions"><button className="small-button" onClick={draft.dropStale}>Drop it</button></span>
+    </div>
   );
 }
 

@@ -22,7 +22,7 @@ import { RouteLookup, TransitTables } from "./Transit";
 import type { Pins } from "./diagram/layout";
 import type { LastDeploy, Mark, MenuItem } from "./diagram/NetworkGraph";
 import { RunConsoleProvider, useRunConsole } from "./RunConsole";
-import { SaveNotices, UndoControls, useDraft, useUndoKeys, type Draft } from "./draft";
+import { SaveNotices, StaleDraftNotice, UndoControls, useDraft, useUndoKeys, type Draft } from "./draft";
 import { parseProblem } from "./problems";
 import { changesTitle, hostEntries } from "./structure";
 import { ReviewDrawer, type DeployTarget } from "./Review";
@@ -245,11 +245,12 @@ function DraftBar({ draft, network, onReview, onHost }: {
   draft: Draft; network: string; onReview: () => void; onHost: (host: string) => void;
 }) {
   const { state } = draft;
-  if (!draft.dirty && !draft.saved && !draft.saveError) return null;
+  if (!draft.dirty && !draft.saved && !draft.saveError && !draft.stale) return null;
   const listed = state ? [...state.errors, ...state.other_errors].map((m) => parseProblem(m, network)) : [];
   const problems = listed.length;
   return (
     <div className="draft-bar">
+      <StaleDraftNotice draft={draft} />
       {!draft.dirty && <SaveNotices draft={draft} />}
       {draft.dirty && state && (
         <div className={`notice ${state.valid ? "warn" : "error"}`}>
@@ -261,7 +262,7 @@ function DraftBar({ draft, network, onReview, onHost }: {
             </span>
             <span className="actions">
               <UndoControls draft={draft} small />
-              <button className="small-button" onClick={draft.load}>Discard</button>
+              <button className="small-button" onClick={draft.discard}>Discard</button>
               <button className="small-button primary" onClick={onReview}>Review and save…</button>
             </span>
           </div>
