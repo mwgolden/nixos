@@ -345,6 +345,12 @@ export interface Diagram {
   suggestions?: Suggestion[];
   // VMs still tagged for this network whose entry moved to another (a move pending).
   moved_out?: { id: string; name: string; vm_id: number; to: string }[];
+  // A draft's diagram drawn with problems (DRAFT-DIFF-AND-COMMANDS.md D0.2):
+  // every check's message, those about each host by its ID, and the hosts
+  // that had to be left out for the rest to be drawn.
+  errors?: string[];
+  problems?: Record<string, string[]>;
+  left_out?: string[];
 }
 
 /** An edge of host_relations (plugins/filter/network_config.py). */

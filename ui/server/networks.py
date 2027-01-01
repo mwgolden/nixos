@@ -639,10 +639,66 @@ class Networks:
         files, parse_errors, errors, _ = self._check(texts)
         if parse_errors or errors:
             raise InvalidNetworks(list(parse_errors.values()) + errors)
-        configs = {f["file"]: f["config"] for f in files}
-        return self.nc.network_config_inventory(self.nc.network_config_with_app_settings(configs, self.app_settings()))
+        return self._inventory_of({f["file"]: f["config"] for f in files})
 
     # Topology
+
+    def draft_diagram(self, name, vms, text):
+        """diagram() of an unsaved draft of the file, drawn even when the
+        draft has problems, as far as it can be, so a host that has one can
+        still be seen and selected (docs/plans/DRAFT-DIFF-AND-COMMANDS.md,
+        D0.2). With problems the answer also has errors (every message),
+        problems ({host ID: [messages]} for this network's hosts) and
+        left_out (the names of hosts with problems that had to be left out
+        for the rest to be drawn). None if there's no such network.
+
+        Raises InvalidNetworks when nothing can be drawn: a file that
+        doesn't parse, or problems the model can't be built around."""
+        if name not in self.names():
+            return None
+        texts = {n: (self.dir / f"{n}.yaml").read_text() for n in self.names()}
+        texts[name] = text
+        files, parse_errors, errors, _ = self._check(texts)
+        if parse_errors:
+            raise InvalidNetworks(list(parse_errors.values()) + errors)
+        configs = {f["file"]: f["config"] for f in files}
+        if not errors:
+            return self._diagram(name, vms, self._inventory_of(configs))
+        problems = {}
+        for message in errors:
+            host = self._problem_host(message, name)
+            if host is not None:
+                problems.setdefault(f"{name}.{host}", []).append(message)
+        bad = {h.split(".", 1)[1] for h in problems}
+        config = configs.get(name)
+        without = dict(configs)
+        if isinstance(config, dict) and isinstance(config.get("hosts"), list):
+            without[name] = {**config, "hosts": [h for h in config["hosts"]
+                                                 if not (isinstance(h, dict) and h.get("name") in bad)]}
+        # First with every host; then, when a host's problem stops the model
+        # being built (a data disk without its storage, say), without those
+        # that have problems. Invalid data can fail anywhere in the filters,
+        # hence the broad except: the checks have already said what's wrong.
+        attempts = [(configs, [])] + ([(without, sorted(bad))] if bad else [])
+        for attempt, left_out in attempts:
+            try:
+                data = self._diagram(name, vms, self._inventory_of(attempt))
+            except Exception:  # noqa: BLE001
+                continue
+            return {**data, "errors": errors, "problems": problems, "left_out": left_out}
+        raise InvalidNetworks(errors)
+
+    # "host <name> (network <network>): ...", as the checker says it.
+    HOST_RE = re.compile(r"^host (\S+) \(network ([a-z][a-z0-9-]*)\): ")
+
+    @classmethod
+    def _problem_host(cls, message, network):
+        """The host on network a check's message is about, or None."""
+        m = cls.HOST_RE.match(message)
+        return m.group(1) if m and m.group(2) == network else None
+
+    def _inventory_of(self, configs):
+        return self.nc.network_config_inventory(self.nc.network_config_with_app_settings(configs, self.app_settings()))
 
     def diagram(self, name, vms=None, text=None):
         """The diagram model of a network (network_diagram_model) and its
@@ -662,7 +718,9 @@ class Networks:
         is built from the playbooks' inventory, which needs valid files."""
         if name not in self.names():
             return None
-        inventory = self.inventory({name: text} if text is not None else None)
+        return self._diagram(name, vms, self.inventory({name: text} if text is not None else None))
+
+    def _diagram(self, name, vms, inventory):
         known = vms is not None
         deployed = self.nd.network_diagram_deployed(inventory, vms if known else None)
         model = self.nd.network_diagram_model(inventory, name, deployed)

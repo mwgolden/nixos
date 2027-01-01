@@ -1063,13 +1063,18 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     @api.post("/api/networks/{name}/diagram/preview")
     def diagram_preview(name: str, request: PreviewRequest):
         """The diagram of an unsaved draft of the file, with the hosts'
-        state as last read. 409 while the draft has problems."""
+        state as last read. Drawn with its problems when it can be
+        (Networks.draft_diagram); 409 when it can't be drawn at all."""
         require_name(name)
         state = proxmox.vms()
+        vms = state["vms"] if state["available"] else None
         try:
-            data = networks.diagram(name, state["vms"] if state["available"] else None, text=request.text)
+            if request.text is None:
+                data = networks.diagram(name, vms)
+            else:
+                data = networks.draft_diagram(name, vms, request.text)
         except InvalidNetworks as err:
-            return JSONResponse({"detail": "The draft has problems, so its diagram can't be drawn.",
+            return JSONResponse({"detail": "The draft has problems that stop its diagram being drawn.",
                                  "errors": err.errors}, status_code=409)
         if data is None:
             raise HTTPException(404, f"There is no {networks.label(name)}.")

@@ -76,8 +76,8 @@ interface Props {
 }
 
 /** A host's mark: the draft adds or changes it, or its saved application settings aren't deployed yet. */
-export type Mark = "added" | "changed" | "pending";
-const MARK_TEXT: Record<Mark, string> = { added: "UNSAVED", changed: "EDITED", pending: "NOT APPLIED" };
+export type Mark = "added" | "changed" | "pending" | "problem";
+const MARK_TEXT: Record<Mark, string> = { added: "UNSAVED", changed: "EDITED", pending: "NOT APPLIED", problem: "PROBLEM" };
 const BLOCKED_TEXT = "WON'T DEPLOY";
 /** A mark pill's width: its text in FONTS.mark, the CSS letter-spacing (0.04em of 9.5px) and 8px each side. */
 const pillW = (text: string) => Math.ceil(measure.width(text, FONTS.mark) + [...text].length * 0.38 + 16);
@@ -621,7 +621,7 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
   const card = cardOf(node);
   const live = opensNetwork(node) || selectsSomething(node);
   const label = [...node.lines, STATE_LABEL[state], mark === "added" ? "unsaved" : mark === "changed" ? "edited, unsaved"
-    : mark === "pending" ? "application settings not applied" : null,
+    : mark === "pending" ? "application settings not applied" : mark === "problem" ? "has a problem in the draft" : null,
     last && `last deploy ${last.ok ? "succeeded" : "failed"} ${new Date(last.when).toLocaleString()}`,
     activity && (activity === "running" ? "a run is working on it" : activity === "ok" ? "its last run succeeded" : "its last run failed"),
     node.deploy_blocked?.length ? "deploying it stops: a use its router drops" : null]
@@ -874,6 +874,7 @@ function MapLegend({ model, uid, uses, marks }: { model: DiagramModel; uid: stri
         <li>{dot("unknown")} state unknown</li>
         {used.has("added") && <li><span className="map-legend-mark mark-added">UNSAVED</span> in the draft, not saved</li>}
         {used.has("changed") && <li><span className="map-legend-mark">EDITED</span> changed in the draft</li>}
+        {used.has("problem") && <li><span className="map-legend-mark mark-problem">PROBLEM</span> in the draft, to fix before saving</li>}
         {used.has("pending") && <li><span className="map-legend-mark">NOT APPLIED</span> settings saved, not deployed</li>}
         {blocked && <li><span className="map-legend-mark mark-blocked">WON'T DEPLOY</span> a use its router drops</li>}
       </ul>
