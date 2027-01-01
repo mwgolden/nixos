@@ -77,3 +77,10 @@ export function inverseOf(entry: StructureEntry): Revert | null {
   if (typeof last === "string") return { app, changes: [{ op: "set", path, value: entry.old }] };
   return { app, changes: [{ op: "append", path: path.slice(0, -1), value: entry.old }], note: "It goes back at the end of its list." };
 }
+
+/** A changed host's mark's tooltip: how many changes, and the first few. */
+export function changesTitle(entries: StructureEntry[], shown = 3): string {
+  const n = entries.length;
+  const first = entries.slice(0, shown).map(entryText);
+  return `${n} unsaved change${n === 1 ? "" : "s"}: ${first.join("; ")}${n > shown ? `; and ${n - shown} more` : ""}`;
+}

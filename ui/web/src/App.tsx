@@ -24,6 +24,7 @@ import type { LastDeploy, Mark, MenuItem } from "./diagram/NetworkGraph";
 import { RunConsoleProvider, useRunConsole } from "./RunConsole";
 import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
 import { parseProblem } from "./problems";
+import { changesTitle, hostEntries } from "./structure";
 import { ReviewDrawer, type DeployTarget } from "./Review";
 import { edgeLabel } from "./diagram/layout";
 
@@ -322,7 +323,26 @@ function useDraftDiagram(name: string, draft: Draft) {
     }
     return m;
   }, [name, text, shown, draft.state?.changes]);
-  return { diagram: shown, note, marks, leftOut: shown?.left_out ?? [] };
+  // Each mark's tooltip: a problem's messages, or how many changes and which (S2.3).
+  const markTitles = useMemo(() => {
+    const t = new Map<string, string>();
+    if (!text) return t;
+    const entries = draft.state?.changes?.structure ?? [];
+    for (const [id, mark] of marks) {
+      const host = id.slice(name.length + 1);
+      if (mark === "problem") {
+        const list = (shown?.problems?.[id] ?? []).map((m) => parseProblem(m, name).text);
+        t.set(id, `${list.length} problem${list.length === 1 ? "" : "s"}: ${list.join(" ")}`);
+      } else if (mark === "changed") {
+        const mine = hostEntries(entries, host);
+        if (mine.length) t.set(id, changesTitle(mine));
+      } else if (mark === "added") {
+        t.set(id, "New in the draft, not saved yet");
+      }
+    }
+    return t;
+  }, [name, text, marks, shown, draft.state?.changes]);
+  return { diagram: shown, note, marks, markTitles, leftOut: shown?.left_out ?? [] };
 }
 
 /** Why the map isn't the draft's, or which of its hosts it couldn't draw, each a link to its panel. */
@@ -756,7 +776,7 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
             <DraftMapNotes note={draftView.note} leftOut={draftView.leftOut} onHost={showHost} />
             {layoutError && <div className="notice warn">Where the hosts were moved to wasn't saved: {layoutError}</div>}
             <Workbench network={name} diagram={draftView.diagram ?? d} draft={draft} selected={selected}
-                       onSelect={setSelected} activity={activity} marks={withPending(name, d, draftView.marks)} runs={history.data?.runs ?? []}
+                       onSelect={setSelected} activity={activity} marks={withPending(name, d, draftView.marks)} markTitles={draftView.markTitles} runs={history.data?.runs ?? []}
                        canEdit={canOperate} canRun={canRun} onDeploy={deployHost} onRemoveDisks={removeDisks}
                        pins={pins} onPinsChange={canOperate ? savePins : undefined}
                        lastDeploy={lastDeploy} menuFor={menuFor} />

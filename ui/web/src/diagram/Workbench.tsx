@@ -43,7 +43,7 @@ function UseHostPicker({ hosts, onPick, onClose }: { hosts: string[]; onPick: (h
   );
 }
 
-export function Workbench({ network, diagram, draft, selected, onSelect, activity, marks, runs, canEdit, canRun, onDeploy,
+export function Workbench({ network, diagram, draft, selected, onSelect, activity, marks, markTitles, runs, canEdit, canRun, onDeploy,
                             onRemoveDisks, pins, onPinsChange, lastDeploy, menuFor }: {
   pins?: Pins;
   onPinsChange?: (pins: Pins) => void;
@@ -56,6 +56,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
   onSelect: (id: string | null) => void;
   activity?: Map<string, HostActivity>;
   marks?: Map<string, Mark>;
+  markTitles?: Map<string, string>;
   runs: Run[];
   canEdit: boolean;
   canRun: boolean;
@@ -117,7 +118,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
                               transit={d.model.nodes.find((n) => n.kind === "transit")?.network ?? null}
                               onPointerDown={startDrag} onAdd={(item) => setDialog({ item, target: null })} />}
         <NetworkGraph model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={onSelect}
-                      activity={activity} marks={marks} drop={dropState} hitRef={hit}
+                      activity={activity} marks={marks} markTitles={markTitles} drop={dropState} hitRef={hit}
                       pins={pins} onPinsChange={onPinsChange} lastDeploy={lastDeploy} menuFor={menuFor} />
         {partOf(selected, network) === "dmz" && (
           <DmzPanel network={network} model={d.model} draft={draft} canEdit={canEdit} canRun={canRun} onDeploy={onDeploy}

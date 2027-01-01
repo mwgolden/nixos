@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StructureEntry } from "./api";
-import { entryHost, entryText, groupEntries, hostEntries, inverseOf, pathText } from "./structure";
+import { changesTitle, entryHost, entryText, groupEntries, hostEntries, inverseOf, pathText } from "./structure";
 
 const e = (path: StructureEntry["path"], label: string, kind: StructureEntry["kind"] = "change"): StructureEntry =>
   ({ path, kind, old: null, new: null, label });
@@ -57,5 +57,13 @@ describe("inverseOf", () => {
   });
   it("can't undo a move alone", () => {
     expect(inverseOf({ path: ["hosts", { name: "a" }], kind: "move", old: 0, new: 1, label: "" })).toBeNull();
+  });
+});
+
+describe("changesTitle", () => {
+  it("counts them and names the first few", () => {
+    expect(changesTitle([port])).toBe("1 unsaved change: settings.port 5432 → 5433");
+    const many = [1, 2, 3, 4, 5].map((i) => e(["hosts", { name: "a" }, `k${i}`], `a: k${i}`));
+    expect(changesTitle(many)).toBe("5 unsaved changes: k1; k2; k3; and 2 more");
   });
 });
