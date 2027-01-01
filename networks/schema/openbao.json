@@ -131,7 +131,47 @@
         "object"
       ],
       "description": "A TLS root CA with an intermediate per network whose security.pki names this host. Needs tls. true, or a mapping of permitted_domains, root_ttl, intermediate_ttl and cert_ttl.",
-      "default": false
+      "default": false,
+      "properties": {
+        "permitted_domains": {
+          "type": "array",
+          "description": "The names the root may sign for, such as home.arpa: browsers refuse anything it signs for another name. Only read when the root is made.",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "home.arpa"
+          ]
+        },
+        "root_ttl": {
+          "type": "string",
+          "description": "How long the root is valid, such as 87600h (10 years). Only read when the root is made.",
+          "default": "87600h",
+          "x-format": "duration",
+          "x-units": [
+            "h"
+          ]
+        },
+        "intermediate_ttl": {
+          "type": "string",
+          "description": "How long each network's intermediate is valid, such as 43800h (5 years).",
+          "default": "43800h",
+          "x-format": "duration",
+          "x-units": [
+            "h"
+          ]
+        },
+        "cert_ttl": {
+          "type": "string",
+          "description": "How long hosts' certificates are valid, such as 8760h; deploys renew them with 30 days left.",
+          "default": "8760h",
+          "x-format": "duration",
+          "x-units": [
+            "h"
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

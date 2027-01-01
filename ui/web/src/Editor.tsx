@@ -9,7 +9,7 @@ import type { Change, Schemas } from "./api";
 import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
 import { AppSettings } from "./diagram/AppSettings";
 import { ReviewDrawer } from "./Review";
-import { BlockFields, DiffView, Field, HostFields, NETWORK_FIELDS, templateSpec, type Json } from "./forms";
+import { BlockFields, DiffView, Field, HostFields, NETWORK_FIELDS, NetworkAddresses, templateSpec, type Json } from "./forms";
 import { HostEntries } from "./Entries";
 import { api } from "./api";
 import { dmzMessages } from "./diagram/DmzPanel";
@@ -179,7 +179,7 @@ export function EditorPage({ name }: { name: string }) {
           <section>
             <h2>network</h2>
             <p className="muted small">name <code>{String(net.name ?? "")}</code> · type <code>{String(net.type ?? "")}</code>.
-              DHCP and security are edited in the YAML tab{net.type === "isolated" ? "; the DMZ below, and the VPN in the router's settings" : ""}.</p>
+              Security is edited in the YAML tab{net.type === "isolated" ? "; the DMZ below, and the VPN in the router's settings" : ""}.</p>
             <div className="field-grid">
               {NETWORK_FIELDS.filter(([k]) => k !== "upstream" || net.type === "isolated").map(([key, label]) => (
                 <Field key={key} spec={{ label: `${key}`, kind: "text", help: label }} value={net[key]}
@@ -191,6 +191,10 @@ export function EditorPage({ name }: { name: string }) {
                      value={net.template ?? ""}
                      onCommit={(v) => change([v === undefined || v === "" ? { op: "delete", path: ["network", "template"] } : { op: "set", path: ["network", "template"], value: v }])} />
             </div>
+            {net.type !== "transit" && <>
+              <h3>DHCP and reserved addresses</h3>
+              <NetworkAddresses net={net} onChange={change} />
+            </>}
           </section>
           {net.type === "isolated" && <DmzSection name={name} draft={draft} canEdit={canEdit} />}
           <section>

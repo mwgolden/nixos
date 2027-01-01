@@ -1003,3 +1003,5 @@ pre.app-settings-diff { font-size: 0.82em; margin: 6px 0 0; padding: 6px 8px; ba
 .entry-add select { width: auto; }
 .entry-check { display: inline-flex; align-items: center; gap: 4px; }
 .subcard.has-problem { border-color: var(--warn); }
+/* A list of choices as ticks (forms.tsx, Choices). */
+.choice-ticks { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
