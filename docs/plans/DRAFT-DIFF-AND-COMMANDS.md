@@ -20,6 +20,7 @@ Started 2027-01-01.
 - **D0.5**: **Add to the draft** of a VM selects it, so its panel opens.
 
 Phase 0 checked in the real UI (2027-01-01): the UI server on 127.0.0.1 over a throwaway copy of the test fixtures, with a stand-in Proxmox and a throwaway account, driven in headless Chrome over its DevTools protocol. On `lab`, with no `spark_master`, **Add spark_worker…** offered nowhere, saying "Add a spark_master first". A `spark_master` added opened its panel. The worker's dialog then had **Cluster** set to it, and the worker was added without a problem, its panel opening. A webserver added on the router's address made two problems. The bar listed both, each linking to the webserver's panel, which listed them. Its card had the **PROBLEM** mark, and on **Hosts and connections** its row had "2 problems", the bar's link opening that row.
+- **S1.1**: `ui/server/structure.py` (its own module, which the editor imports): `structure_diff`, `LIST_KEYS` and the entries' labels. `editor.apply` resolves selectors (`editor.resolve`) for every op, `yaml` included; a `delete` by a selector that names nothing is a no-op, one that names two items an error. Settled while building: `LIST_KEYS` follows the checks' key sets, so `uses_ignore` is by `host` alone and `data_disks` by `mount` (they have no `name`); a test keeps every identity key in its list's key set. A list whose items can't all be named (a data disk without `mount`) is matched by value.
 
 ## 1. The report: a spark worker that can't be seen or fixed
 

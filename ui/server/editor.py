@@ -11,7 +11,12 @@ spaces), the original text is kept.
 
 A change is {"op": "set" | "delete" | "append" | "yaml", "path": [...],
 "value": ...}: path is the keys and list indexes from the top of the file,
-such as ["hosts", 2, "settings", "port"]. "set" creates missing mappings on
+such as ["hosts", 2, "settings", "port"]. A list item may also be named
+by a selector, a mapping of some of its keys, such as ["hosts", {"name":
+"postgres"}, "settings", "port"] (structure.py; missing keys take its
+DEFAULTS, so {"port": 80, "proto": "tcp"} names an item without proto:).
+It must name exactly one item, except for "delete", where none is a no-op.
+"set" creates missing mappings on
 the way, "delete" removes a key or list item (and is a no-op if it's
 missing), and "append" adds value to the list at path. "yaml" replaces the
 list item at path, a mapping such as ["hosts", 2], with value: YAML text,
@@ -29,6 +34,8 @@ import json
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import YAMLError
+
+from . import structure
 
 
 class EditError(Exception):
@@ -255,7 +262,34 @@ def replace_item_yaml(text, path, snippet):
 
 
 def _where(path):
-    return ".".join(str(p) for p in path) or "the top of the file"
+    return ".".join(structure.path_text([p]) if isinstance(p, dict) else str(p) for p in path) or "the top of the file"
+
+
+def resolve(doc, path, missing_ok=False):
+    """path with each selector replaced by its item's index in doc; None
+    when missing_ok and a selector names no item."""
+    out = []
+    node = doc
+    for key in path:
+        if isinstance(key, dict):
+            if not isinstance(node, list):
+                raise EditError(f"{_where(out)} isn't a list, so {structure.path_text([key])} names nothing there.")
+            found = [i for i, item in enumerate(node) if structure.matches(item, key)]
+            if len(found) > 1:
+                raise EditError(f"{structure.path_text([key])} names {len(found)} items at {_where(out)}.")
+            if not found:
+                if missing_ok:
+                    return None
+                raise EditError(f"No item {structure.path_text([key])} at {_where(out)}.")
+            key = found[0]
+        out.append(key)
+        if isinstance(node, list) and isinstance(key, int) and -len(node) <= key < len(node):
+            node = node[key]
+        elif isinstance(node, dict) and isinstance(key, str):
+            node = node.get(key)
+        else:
+            node = None
+    return out
 
 
 def apply(text, changes):
@@ -267,6 +301,10 @@ def apply(text, changes):
         op, path = change.get("op"), list(change.get("path") or [])
         if op not in ("set", "delete", "append", "yaml") or (not path and op != "append"):
             raise EditError(f"Unknown change: {change}.")
+        if any(isinstance(p, dict) for p in path):
+            path = resolve(doc, path, missing_ok=(op == "delete"))
+            if path is None:
+                continue
         if op == "yaml":
             # By lines, so the item's comments are kept: on the text so far.
             text = replace_item_yaml(dump(doc, text), path, change.get("value"))
