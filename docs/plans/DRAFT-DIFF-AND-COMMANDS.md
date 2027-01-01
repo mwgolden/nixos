@@ -15,6 +15,7 @@ Undo stays snapshot-based (decision 1).
 Started 2027-01-01.
 
 - **D0.1, D0.2** (one commit, as both change the draft bar's and the map's code in App.tsx): the draft bar lists its problems, each naming a host a link to its panel. The server draws a draft with problems (`Networks.draft_diagram`): first with every host, then, when a host's problem stops the inventory being built (a data disk without `storage`), without the hosts that have problems, which it names in `left_out`. Those are listed above the map as links. Cards with a problem get a **PROBLEM** mark. It answers 409 only when a file doesn't parse or the model can't be built around the problems. The host panel already listed its own problems.
+- **D0.3**: the host table and the connections come from the draft's diagram, with a **problem** badge on a row whose host has one, and a row for each host left off the map (read from the draft's data, "not on the map"), which opens its panel like any other. The draft bar is on that tab too; a problem's link there opens the host's row.
 
 ## 1. The report: a spark worker that can't be seen or fixed
 

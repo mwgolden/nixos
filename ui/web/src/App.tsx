@@ -1,5 +1,6 @@
 import { Fragment, useContext, useEffect, useMemo, useState } from "react";
 import { api, ApiError, SIGNED_OUT, type RepoState, type Session, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
+import type { Json } from "./forms";
 import { AdminPage } from "./Admin";
 import { useLoad } from "./load";
 import { CertificatesPage } from "./Certificates";
@@ -325,6 +326,28 @@ function useDraftDiagram(name: string, draft: Draft) {
 }
 
 /** Why the map isn't the draft's, or which of its hosts it couldn't draw, each a link to its panel. */
+/** A row of the host table: the host as the diagram shown has it, its
+ * problems in the draft, and whether it had to be left off the map, when
+ * it's read from the draft's data instead. */
+interface HostRow { host: HostState; problems: string[]; leftOut: boolean }
+
+function hostRows(network: string, shown: Diagram | null, draft: Draft): HostRow[] {
+  if (!shown) return [];
+  const problems = shown.problems ?? {};
+  const rows: HostRow[] = shown.hosts.map((h) => ({ host: h, problems: problems[h.id] ?? [], leftOut: false }));
+  const data: Json[] = Array.isArray(draft.state?.data?.hosts) ? draft.state!.data.hosts : [];
+  for (const name of shown.left_out ?? []) {
+    const entry = data.find((x) => x?.name === name) ?? {};
+    const id = `${network}.${name}`;
+    rows.push({
+      host: { id, name, type: String(entry.type ?? ""), vm_id: entry.vm_id, ip: String(entry.ip ?? ""),
+              zone: String(entry.zone ?? "lan"), deployed: null, status: null } as HostState,
+      problems: problems[id] ?? [], leftOut: true,
+    });
+  }
+  return rows;
+}
+
 function DraftMapNotes({ note, leftOut, onHost }: { note: string | null; leftOut: string[]; onHost: (host: string) => void }) {
   if (!note && !leftOut.length) return null;
   return (
@@ -378,8 +401,13 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
   // network's diagram links here.
   useEffect(() => { if (host) { setSelected(`${name}.${host}`); setTab("topology"); } }, [name, host]);
   const draft = useDraft(name);
-  // A problem's link: the host's panel, beside the topology.
-  const showHost = (h: string) => { setSelected(`${name}.${h}`); setTab("topology"); };
+  // A problem's link: the host's panel, under its row in the host table,
+  // or beside the topology from any other tab.
+  const showHost = (h: string) => {
+    if (tab === "hosts") { setExpanded(`${name}.${h}`); return; }
+    setSelected(`${name}.${h}`);
+    setTab("topology");
+  };
   const activity = useRunConsole()?.activity;
   const draftView = useDraftDiagram(name, draft);
   // Where hosts were dragged to on the diagram, kept (and committed) in <name>.layout.json.
@@ -392,15 +420,18 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
     api.saveLayout(name, next).then((r) => setLayoutError(r.commit_error)).catch((e: Error) => setLayoutError(e.message));
   };
   const d = diagram.data;
-  const nodeNames = new Map(d?.model.nodes.map((n) => [n.id, n.lines[0]]) ?? []);
-  const groupNames = new Map(d?.model.groups.map((g) => [g.id, g.lines[0]]) ?? []);
+  // The draft's diagram while there is one, else the saved file's.
+  const shown = draftView.diagram ?? d;
+  // The host table and connections show the draft too (DRAFT-DIFF-AND-COMMANDS.md D0.3).
+  const nodeNames = new Map(shown?.model.nodes.map((n) => [n.id, n.lines[0]]) ?? []);
+  const groupNames = new Map(shown?.model.groups.map((g) => [g.id, g.lines[0]]) ?? []);
   const endName = (id: string) => nodeNames.get(id) ?? groupNames.get(id) ?? id;
-  const flows = d?.model.edges.filter((e) => e.kind !== "link") ?? [];
+  const flows = shown?.model.edges.filter((e) => e.kind !== "link") ?? [];
+  const tableHosts = hostRows(name, shown, draft);
   const deployedCount = d?.hosts.filter((h) => h.deployed).length ?? 0;
   // docs/plans/completed/HOST-DEPENDENCIES.md: hosts whose deploy would stop on a use
   // their router drops (in the draft, when there is one), relationships
   // found but not declared, and what uses a host.
-  const shown = draftView.diagram ?? d;
   const blockedHosts = (shown?.model.nodes ?? []).filter((n) => n.host && n.deploy_blocked?.length);
   const isBlocked = (hostId: string) => blockedHosts.some((n) => n.host === hostId);
   const openSuggestions = (shown?.suggestions ?? []).filter((s) => !s.ignored);
@@ -737,14 +768,22 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
       {tab === "hosts" && diagram.error && <Failure error={diagram.error} />}
       {tab === "hosts" && d && (
         <section>
+          <DraftBar draft={draft} network={name} onReview={() => setReview({ focus: null })} onHost={showHost} />
+          {review && (
+            <ReviewDrawer draft={draft} network={name} focus={review.focus} canDeploy={canOperate} releases={releases}
+                          deployBlocked={busy} onSaved={afterSave} onDeploy={deploy}
+                          onClose={() => { setReview(null); release.reload(); }} />
+          )}
+          {draftView.note && <DraftMapNotes note="The table shows the saved file: the draft's problems stop its hosts being read. They're listed above."
+                                            leftOut={[]} onHost={showHost} />}
           <h2>Hosts</h2>
-          {d.hosts.length === 0 && <p className="muted">No hosts yet. Add one on the topology, or in the editor.</p>}
+          {tableHosts.length === 0 && <p className="muted">No hosts yet. Add one on the topology, or in the editor.</p>}
           <div className="table-wrap">
             <table>
               <thead><tr><th>Name</th><th>Type</th><th>Zone</th><th>VM ID</th><th>Address</th><th>State</th><th></th></tr></thead>
               <tbody>
-                {d.hosts.map((h) => {
-                  const [label, cls] = stateLabel(h, d.deployed_known);
+                {tableHosts.map(({ host: h, problems, leftOut }) => {
+                  const [label, cls] = leftOut ? ["not on the map", "unknown"] : stateLabel(h, d.deployed_known);
                   const open = h.id === expanded;
                   const toggle = () => setExpanded(open ? null : h.id);
                   return (
@@ -755,7 +794,9 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                                 onClick={(e) => { e.stopPropagation(); toggle(); }}
                                 title={open ? "Hide its settings" : "Show its settings"}>
                           <span aria-hidden>{open ? "▾" : "▸"}</span> {h.name}
-                        </button>{h.core && <> <span className="badge warn" title="core: true">core</span></>}</td>
+                        </button>{h.core && <> <span className="badge warn" title="core: true">core</span></>}
+                        {problems.length > 0 && <> <span className="badge bad" title={problems.join("\n")}>
+                          {problems.length === 1 ? "problem" : `${problems.length} problems`}</span></>}</td>
                       <td>{h.type}</td><td>{h.zone}</td>
                       <td className="num">{h.vm_id}</td><td><code>{h.ip}</code></td>
                       <td><span className={`dot state-${cls}`} /> {label}</td>
