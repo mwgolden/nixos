@@ -6,8 +6,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Change, Schemas } from "./api";
-import { SaveNotices, StaleDraftNotice, UndoControls, useDraft, useUndoKeys, type Draft } from "./draft";
+import { SaveNotices, UndoControls, useDraft, useUndoKeys, type Draft } from "./draft";
 import { AppSettings } from "./diagram/AppSettings";
+import { StaleDraftNotice } from "./Rebase";
 import { ReviewDrawer } from "./Review";
 import { BlockFields, DiffView, Field, HostFields, NETWORK_FIELDS, NetworkAddresses, templateSpec, type Json } from "./forms";
 import { HostEntries } from "./Entries";

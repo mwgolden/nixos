@@ -915,6 +915,33 @@ export interface SecretValues {
   changed?: string[];
 }
 
+/** A change of a draft that couldn't be replayed on the file as it is now (ui/server/rebase.py). */
+export interface RebaseConflict {
+  step: number; // the index of its step, oldest first
+  kind: "changes" | "app" | "text" | "app_text" | "move_app";
+  path: PathPart[];
+  reason: "changed" | "gone" | "text";
+  mine: unknown;
+  theirs: unknown;
+  message: string;
+  change?: Change; // the change itself, for Keep mine
+  host?: string; // an application settings file's host
+}
+
+/** A draft replayed on the file as it is on disk now (POST /api/networks/{name}/rebase, C4.1). */
+export interface RebaseResult {
+  text: string;
+  apps: Record<string, string | null>; // application settings files that differ from disk
+  replayed: number; // steps with every change applied
+  steps: number;
+  conflicts: RebaseConflict[];
+  theirs: StructureEntry[]; // what changed on disk since the draft was started
+  hash: string; // the file on disk's
+  base_text: string;
+  base_apps: Record<string, string>;
+  app_hashes: Record<string, string>;
+}
+
 export class ApiError extends Error {
   // body: the response's JSON, when it was JSON (a 409 from PUT /api/site carries the new preview).
   constructor(public status: number, message: string, public details: string[] = [], public body: unknown = null) {
@@ -1097,6 +1124,12 @@ export const api = {
     }),
   preview: (name: string, body: { text?: string; changes?: Change[]; app_settings?: Record<string, AppSettingsDraft> }) =>
     call<Preview>(`/api/networks/${encodeURIComponent(name)}/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  rebase: (name: string, body: { base_text: string; base_apps: Record<string, string | null>; steps: unknown[] }) =>
+    call<RebaseResult>(`/api/networks/${encodeURIComponent(name)}/rebase`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),

@@ -22,9 +22,10 @@ import { RouteLookup, TransitTables } from "./Transit";
 import type { Pins } from "./diagram/layout";
 import type { LastDeploy, Mark, MenuItem } from "./diagram/NetworkGraph";
 import { RunConsoleProvider, useRunConsole } from "./RunConsole";
-import { SaveNotices, StaleDraftNotice, UndoControls, useDraft, useUndoKeys, type Draft } from "./draft";
+import { SaveNotices, UndoControls, useDraft, useUndoKeys, type Draft } from "./draft";
 import { parseProblem } from "./problems";
 import { changesTitle, hostEntries } from "./structure";
+import { StaleDraftNotice } from "./Rebase";
 import { ReviewDrawer, type DeployTarget } from "./Review";
 import { edgeLabel } from "./diagram/layout";
 

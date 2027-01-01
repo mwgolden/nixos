@@ -318,6 +318,8 @@ class EditorApi(UiTestCase):
                                    headers=ORIGIN)
         self.assertEqual(response.status_code, 409)
         self.assertIn("changed on disk", response.json()["detail"])
+        # The UI offers to replay the draft on it (DRAFT-DIFF-AND-COMMANDS.md C4.2); not for a busy network.
+        self.assertEqual(response.json()["reason"], "changed_on_disk")
 
     def test_save_refused_with_problems(self):
         opened = self.opened()
@@ -338,6 +340,7 @@ class EditorApi(UiTestCase):
                                    headers=ORIGIN)
         self.assertEqual(response.status_code, 409)
         self.assertIn("busy", response.json()["detail"])
+        self.assertNotIn("reason", response.json())
 
 
 if __name__ == "__main__":

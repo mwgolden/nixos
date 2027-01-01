@@ -678,7 +678,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                                    {h: t for h, t in request.base_apps.items() if t is not None}, request.steps)
         except editor.EditError as err:
             raise HTTPException(400, str(err))
-        return {**result, "hash": editor.text_hash(disk),
+        # The files on disk: the new draft's base, for saving it and for a later rebase.
+        return {**result, "hash": editor.text_hash(disk), "base_text": disk, "base_apps": on_disk,
                 "app_hashes": {h: editor.text_hash(t) for h, t in on_disk.items()}}
 
     def save_message(name, old, new, app_hosts):
@@ -698,7 +699,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             raise HTTPException(404, f"There is no {networks.label(name)}.")
         if editor.text_hash(disk) != request.base_hash:
             return JSONResponse({"detail": f"{networks.label(name)} changed on disk since you opened it. "
-                                           "Reload it, then make your changes again."}, status_code=409)
+                                           "Replay your changes on it, or reload it and make them again.",
+                                 "reason": "changed_on_disk"}, status_code=409)
         on_disk = networks.app_texts(name)
         drafts = {}
         for host, app in request.app_settings.items():
@@ -707,7 +709,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             before = on_disk.get(host)
             if (editor.text_hash(before) if before is not None else "") != app.base_hash:
                 return JSONResponse({"detail": f"{networks.app_rel(name, host)} changed on disk since you opened it. "
-                                               "Reload, then make your changes again."}, status_code=409)
+                                               "Replay your changes on it, or reload and make them again.",
+                                     "reason": "changed_on_disk"}, status_code=409)
             if app.text != before:
                 drafts[host] = app.text
         busy = locks.busy("network", name)

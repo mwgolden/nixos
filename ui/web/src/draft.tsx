@@ -7,7 +7,7 @@
 // editor page and by the network page's host panel.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, type AppSettingsDraft, type Change, type Preview, type Schemas, type SyncResult } from "./api";
+import { api, ApiError, type AppSettingsDraft, type Change, type Preview, type RebaseConflict, type RebaseResult, type Schemas, type SyncResult } from "./api";
 import { describeCommand, withHostSelectors, type Command } from "./commands";
 
 /** What the draft holds: the network file's text, and the application
@@ -33,7 +33,11 @@ export interface StepInfo { label: string; at: number }
 /** A draft kept in the tab's sessionStorage (DRAFT-DIFF-AND-COMMANDS.md
  * C3.3), so the network page and the Editor share it and a reload keeps it:
  * the file's hash it was made on, the draft and its steps. */
-export interface StoredDraft { v: 1; base: string; doc: Doc; past: Step[]; future: Step[]; at: number }
+export interface StoredDraft {
+  v: 1; base: string; doc: Doc; past: Step[]; future: Step[]; at: number;
+  // The files the draft was made on, to replay it on them as they are later (C4.2).
+  baseText?: string; baseApps?: Record<string, string>;
+}
 
 /** The most steps kept with a stored draft: the oldest go first. */
 const STORED_STEPS = 100;
@@ -60,7 +64,7 @@ function writeStored(name: string, d: StoredDraft | null, stale = false) {
 }
 
 /** A stored draft made on another version of the file than the one on disk: kept, not applied. */
-export interface StaleDraft { at: number; steps: number; base: string }
+export interface StaleDraft { at: number; steps: number; base: string; rebasable: boolean }
 
 const appBody = (apps: Doc["apps"]): Record<string, AppSettingsDraft> =>
   Object.fromEntries(Object.entries(apps).map(([h, text]) => [h, text === null ? { delete: true } : { text }]));
@@ -77,7 +81,7 @@ export interface Draft {
   fileLabel: string;
   yaml: string;
   error: string | null;
-  saveError: { message: string; details: string[] } | null;
+  saveError: { message: string; details: string[]; changedOnDisk?: boolean } | null;
   saved: Saved | null;
   synced: SyncResult | null;
   saving: boolean;
@@ -93,6 +97,11 @@ export interface Draft {
   stale: StaleDraft | null;
   /** Forget the stale draft. */
   dropStale: () => void;
+  /** The stale draft's steps ("stale") or this draft's ("draft", after a save was refused because the
+   * file changed on disk) replayed on the file as it is now. Nothing changes until adopt(). */
+  rebase: (which: "stale" | "draft") => Promise<RebaseResult>;
+  /** A rebase's result becomes the draft, on the file as it is now, with the conflicts in keep done as mine. */
+  adopt: (result: RebaseResult, keep: RebaseConflict[], which: "stale" | "draft") => void;
   change: (changes: Change[]) => void;
   /** Changes to a host's application settings file (made from the file on disk when the draft hasn't one). */
   changeApp: (host: string, changes: Change[]) => void;
@@ -139,6 +148,9 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
   const renamed = useRef(new Map<string, string>());
   const pending = useRef(0); // edits queued and not answered yet
   const base = useRef(""); // the file's hash on disk when it was read, as baseHash
+  // The files as read then, to replay the draft on them as they are later.
+  const baseText = useRef("");
+  const baseApps = useRef<Record<string, string>>({});
   const [stale, setStale] = useState<StaleDraft | null>(null);
 
   const load = useCallback(() => {
@@ -156,6 +168,8 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
         setSchemas(s);
         setBaseHash(file.hash);
         base.current = file.hash;
+        baseText.current = file.text;
+        baseApps.current = diskApps(file.app_settings);
         setFileLabel(file.file);
         setYaml(file.text);
         doc.current = { text: file.text, apps: {} };
@@ -170,7 +184,7 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
           writeStored(name, null);
         }
         const aside = readStored(name, true);
-        setStale(aside ? { at: aside.at, steps: aside.past.length, base: aside.base } : null);
+        setStale(aside ? { at: aside.at, steps: aside.past.length, base: aside.base, rebasable: aside.baseText !== undefined } : null);
         if (kept && kept.base === file.hash) {
           past.current = kept.past;
           future.current = kept.future;
@@ -210,7 +224,8 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
   /** The draft into the tab's storage while it has changes; out of it once it has none. */
   const keep = (p: Preview) => {
     const dirty = p.diff !== "" || Object.values(p.app_settings ?? {}).some((f) => f.changed);
-    writeStored(name, dirty ? { v: 1, base: base.current, doc: doc.current, past: past.current, future: future.current, at: Date.now() } : null);
+    writeStored(name, dirty ? { v: 1, base: base.current, doc: doc.current, past: past.current, future: future.current, at: Date.now(),
+                                baseText: baseText.current, baseApps: baseApps.current } : null);
   };
 
   const discard = () => {
@@ -220,6 +235,43 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
   const dropStale = () => {
     writeStored(name, null, true);
     setStale(null);
+  };
+
+  const rebase = (which: "stale" | "draft"): Promise<RebaseResult> => {
+    const from = which === "stale" ? readStored(name, true) : null;
+    if (which === "stale" && (!from || from.baseText === undefined)) return Promise.reject(new Error("There's no kept draft to replay."));
+    const steps = which === "stale" ? from!.past : past.current;
+    return queue.current.then(() => api.rebase(name, {
+      base_text: which === "stale" ? from!.baseText! : baseText.current,
+      base_apps: which === "stale" ? from!.baseApps ?? {} : baseApps.current,
+      steps: steps.map((st) => ({ commands: st.commands, before: st.doc })),
+    }));
+  };
+
+  const adopt = (result: RebaseResult, keep: RebaseConflict[], which: "stale" | "draft") => {
+    gen.current++; // edits still queued were made on the old file
+    renamed.current.clear();
+    const replayedFrom = which === "stale" ? readStored(name, true)?.past ?? [] : past.current;
+    base.current = result.hash;
+    setBaseHash(result.hash);
+    baseText.current = result.base_text;
+    baseApps.current = { ...result.base_apps };
+    appBase.current = { ...result.app_hashes };
+    const disk: Doc = { text: result.base_text, apps: {} };
+    doc.current = { text: result.text, apps: result.apps };
+    // One step back to the file as it is now; the replayed steps' own snapshots were of the old file.
+    past.current = [{ doc: disk, commands: replayedFrom.flatMap((st) => st.commands),
+                      label: `Replay ${result.steps} step${result.steps === 1 ? "" : "s"} on the file as it is now`, at: Date.now() }];
+    future.current = [];
+    publish();
+    setSaveError(null);
+    if (which === "stale") dropStale();
+    enqueue(() => ({ text: result.text, app_settings: appBody(result.apps) }), true);
+    for (const c of keep) {
+      if (!c.change) continue;
+      if (c.host) changeApp(c.host, [c.change]);
+      else change([c.change]);
+    }
   };
 
   /** A new step from current, made by command: the redo stack goes. */
@@ -328,13 +380,18 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
       });
       setSaved({ commit: result.commit, error: result.commit_error, pushError: result.push_error });
       base.current = result.hash;
+      baseText.current = result.text;
+      baseApps.current = diskApps(result.app_settings);
       writeStored(name, null);
       past.current = [];
       future.current = [];
       publish();
       return true;
     } catch (e) {
-      setSaveError({ message: e instanceof Error ? e.message : String(e), details: e instanceof ApiError ? e.details : [] });
+      setSaveError({
+        message: e instanceof Error ? e.message : String(e), details: e instanceof ApiError ? e.details : [],
+        changedOnDisk: e instanceof ApiError && e.status === 409 && (e.body as { reason?: string } | null)?.reason === "changed_on_disk",
+      });
       return false;
     } finally {
       setSaving(false);
@@ -346,12 +403,16 @@ export function useDraft(name: string, { pull = false }: { pull?: boolean } = {}
     dirty: !!state && (state.diff !== "" || Object.values(state.app_settings ?? {}).some((f) => f.changed)),
     canUndo: stack.past.length > 0, canRedo: stack.future.length > 0,
     steps: { past: stack.past.map(info), future: [...stack.future].reverse().map(info) },
-    load, discard, stale, dropStale, change, changeApp, setAppText, moveApp, editYaml, undo, redo, save,
+    load, discard, stale, dropStale, rebase, adopt, change, changeApp, setAppText, moveApp, editYaml, undo, redo, save,
     goBack: (n: number) => { for (let i = 0; i < Math.abs(n); i++) (n > 0 ? undo : redo)(); },
   };
 }
 
 const info = (s: Step): StepInfo => ({ label: s.label, at: s.at });
+
+/** The application settings files on disk, by host, from a file's answer. */
+const diskApps = (files: Record<string, { text: string; hash: string }> | undefined): Record<string, string> =>
+  Object.fromEntries(Object.entries(files ?? {}).filter(([, f]) => f.hash !== "").map(([h, f]) => [h, f.text]));
 
 /** Undo and Redo, saying which step each takes back or does again, and the
  * draft's History: every step, to go back or forward to any of them
@@ -405,20 +466,6 @@ export function UndoControls({ draft, small }: { draft: Draft; small?: boolean }
         </details>
       )}
     </>
-  );
-}
-
-/** A draft this tab kept from before the file changed on disk: not applied; dropped here until it can be rebased. */
-export function StaleDraftNotice({ draft }: { draft: Draft }) {
-  const { stale } = draft;
-  if (!stale) return null;
-  const when = new Date(stale.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
-  return (
-    <div className="notice warn" role="status">
-      This tab kept a draft from {when} ({stale.steps} step{stale.steps === 1 ? "" : "s"}), made before{" "}
-      <code>{draft.fileLabel}</code> changed on disk, so it isn't applied.
-      <span className="actions"><button className="small-button" onClick={draft.dropStale}>Drop it</button></span>
-    </div>
   );
 }
 

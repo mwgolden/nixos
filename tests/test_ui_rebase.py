@@ -145,6 +145,7 @@ class RebaseApi(UiTestCase):
         self.assertEqual(editor.data(data["text"])["hosts"][1]["vm_id"], 119)
         self.assertIn("lease_time: 6h", data["text"])
         self.assertEqual(data["hash"], editor.text_hash(path.read_text()))
+        self.assertEqual(data["base_text"], path.read_text())  # the new draft's base
         self.assertEqual(path.read_text(), base.replace("lease_time: 12h", "lease_time: 6h"))
 
     def test_a_bad_host_name(self):
