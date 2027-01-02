@@ -158,7 +158,7 @@ def _item_place(doc, lines, path):
 def _value_place(doc, lines, path):
     """(start, end, col) of the block-style mapping at path, a key's value,
     such as ["network", "dmz"]: from its first key to its last line."""
-    if len(path) < 2 or isinstance(path[-1], int):
+    if not path or isinstance(path[-1], int):
         raise EditError(f"{_where(path)} isn't a mapping inside the file; edit it in the file's YAML.")
     parent = _walk(doc, path[:-1], create=False)
     if not isinstance(parent, CommentedMap) or path[-1] not in parent:
@@ -189,16 +189,18 @@ def value_yaml(text, path):
 
 
 def blocks_yaml(text):
-    """The DMZ's and the router's VPN's blocks as value_yaml gives them, for
-    the web UI's panels (docs/plans/NETWORK-FEATURES-UI.md): {"dmz", "vpn"},
-    each None when the file has none."""
-    out = {"dmz": None, "vpn": None}
+    """The network: block, the DMZ's and the router's VPN's blocks as
+    value_yaml gives them, for the web UI's panels
+    (docs/plans/NETWORK-FEATURES-UI.md): {"network", "dmz", "vpn"}, each
+    None when the file has none."""
+    out = {"network": None, "dmz": None, "vpn": None}
     try:
         doc = load(text)
     except EditError:
         return out
     if not isinstance(doc, dict):
         return out
+    out["network"] = value_yaml(text, ["network"])
     out["dmz"] = value_yaml(text, ["network", "dmz"])
     hosts = doc.get("hosts") if isinstance(doc.get("hosts"), list) else []
     router = next((i for i, h in enumerate(hosts) if isinstance(h, dict) and h.get("type") == "router"), None)

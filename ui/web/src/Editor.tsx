@@ -10,7 +10,8 @@ import { SaveNotices, UndoControls, useDraft, useUndoKeys, type Draft } from "./
 import { AppSettings } from "./diagram/AppSettings";
 import { StaleDraftNotice } from "./Rebase";
 import { ReviewDrawer } from "./Review";
-import { BlockFields, DiffView, Field, HostFields, NETWORK_FIELDS, NetworkAddresses, templateSpec, type Json } from "./forms";
+import { BlockFields, DiffView, HostFields, type Json } from "./forms";
+import { NetworkFieldsBlock, SecurityFields } from "./NetworkSettings";
 import { HostEntries } from "./Entries";
 import { api } from "./api";
 import { dmzMessages } from "./diagram/DmzPanel";
@@ -109,40 +110,6 @@ function DmzSection({ name, draft, canEdit }: { name: string; draft: Draft; canE
   );
 }
 
-/** Messages about the network's security: block, shown in its section. */
-export const securityMessages = (messages: string[]) => messages.filter((m) => /\bsecurity\b/.test(m));
-
-/** The network's security: block (networks/schema/network/security.json): its
- * strategy and the authorities it names. The instance fields offer every
- * OpenBao host the server knows, by host ID. */
-function SecuritySection({ draft, canEdit }: { draft: Draft; canEdit: boolean }) {
-  const { state, schemas } = draft;
-  const [openbaos, setOpenbaos] = useState<string[]>([]);
-  useEffect(() => { api.openbao().then((r) => setOpenbaos(r.hosts.map((h) => h.id).sort())).catch(() => setOpenbaos([])); }, []);
-  const spec = schemas?.network?.security;
-  if (!spec) return null;
-  const security: Json = state?.data?.network?.security;
-  const problems = securityMessages([...(state?.errors ?? []), ...(state?.warnings ?? [])]);
-  return (
-    <section>
-      <h2>security</h2>
-      <p className="muted small">
-        {security ? spec.description
-          : "Not set: strategy current, static SSH keys, and certificates from the proxy's own CA. Set a strategy to use OpenBao."}
-      </p>
-      {problems.length > 0 && <ul className="inline-messages warn">{problems.map((m, i) => <li key={i}>{m}</li>)}</ul>}
-      <fieldset className="plain" disabled={!canEdit}>
-        <BlockFields props={spec.properties} values={security} path={["network", "security"]} onChange={draft.change}
-                     problems={problems} suggestions={{ "openbao-hosts": openbaos }} />
-      </fieldset>
-      <p className="muted small">
-        A change to an instance needs that OpenBao deployed first, which makes this network's SSH roles and
-        intermediate, then this network.
-      </p>
-    </section>
-  );
-}
-
 export function EditorPage({ name }: { name: string }) {
   const draft = useDraft(name, { pull: true });
   const { schemas, state, fileLabel, yaml, error, change } = draft;
@@ -215,23 +182,12 @@ export function EditorPage({ name }: { name: string }) {
             <h2>network</h2>
             <p className="muted small">name <code>{String(net.name ?? "")}</code> · type <code>{String(net.type ?? "")}</code>.
               Security is below{net.type === "isolated" ? ", with the DMZ; the VPN is in the router's settings" : ""}.</p>
-            <div className="field-grid">
-              {NETWORK_FIELDS.filter(([k]) => k !== "upstream" || net.type === "isolated").map(([key, label]) => (
-                <Field key={key} spec={{ label: `${key}`, kind: "text", help: label }} value={net[key]}
-                       onCommit={(v) => change([v === undefined ? { op: "delete", path: ["network", key] } : { op: "set", path: ["network", key], value: v }])} />
-              ))}
-              <Field spec={templateSpec(schemas, schemas.default_template,
-                       "The NixOS template for the network's hosts that don't name their own. Empty: site/templates.yaml's default. Changing it on hosts that exist needs a move for each.",
-                       net.template)}
-                     value={net.template ?? ""}
-                     onCommit={(v) => change([v === undefined || v === "" ? { op: "delete", path: ["network", "template"] } : { op: "set", path: ["network", "template"], value: v }])} />
-            </div>
-            {net.type !== "transit" && <>
-              <h3>DHCP and reserved addresses</h3>
-              <NetworkAddresses net={net} onChange={change} />
-            </>}
+            <NetworkFieldsBlock draft={draft} />
           </section>
-          <SecuritySection draft={draft} canEdit={canEdit} />
+          <section>
+            <h2>security</h2>
+            <SecurityFields draft={draft} canEdit={canEdit} />
+          </section>
           {net.type === "isolated" && <DmzSection name={name} draft={draft} canEdit={canEdit} />}
           <section>
             <h2>hosts</h2>

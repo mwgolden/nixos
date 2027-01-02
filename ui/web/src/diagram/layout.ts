@@ -158,6 +158,22 @@ export function bounds(boxes: Iterable<Box>): Box | null {
   return x0 === Infinity ? null : { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
+// Room the network's frame leaves around what it holds, and above it for its title.
+export const FRAME_PAD = 24;
+export const FRAME_HEAD = 40;
+
+/** The frame around an isolated network's own parts (its router, VPN, CA, LAN and
+ * DMZ), which opens the network's panel (parts.ts); null on other networks, whose
+ * group is the network. The upstream and the hosts on other networks stay outside. */
+export function networkFrame(model: DiagramModel, boxes: Map<string, Box>): Box | null {
+  if (model.type !== "isolated") return null;
+  const own = [...model.nodes.filter((n) => n.group === null && ["router", "vpn", "ca"].includes(n.kind)).map((n) => n.id),
+               ...model.groups.map((g) => g.id)];
+  const b = bounds(own.flatMap((id) => (boxes.has(id) ? [boxes.get(id)!] : [])));
+  if (!b) return null;
+  return { x: b.x - FRAME_PAD, y: b.y - FRAME_HEAD, w: b.w + 2 * FRAME_PAD, h: b.h + FRAME_HEAD + FRAME_PAD };
+}
+
 export const edgeLabel = (e: DiagramEdge) => e.lines.join(" · ");
 
 export type Pins = Record<string, { x: number; y: number }>;

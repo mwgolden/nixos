@@ -116,7 +116,7 @@ export interface DmzSuggestion { bridge: string; cidr: string; gateway: string; 
 export interface VpnSuggestion { cidr: string; port: number; endpoint: string; peer_ip: string; exists: boolean }
 
 /** The DMZ's block and the router's VPN as YAML, for their panels' YAML tabs; null without one. */
-export interface BlocksYaml { dmz: string | null; vpn: string | null }
+export interface BlocksYaml { network?: string | null; dmz: string | null; vpn: string | null }
 
 export interface Change {
   // yaml: value is YAML text that replaces the list item at path, such as ["hosts", 2], or the

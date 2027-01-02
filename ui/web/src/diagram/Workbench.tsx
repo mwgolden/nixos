@@ -16,6 +16,7 @@ import { paletteIcon } from "./icons";
 import { DropDialog, IconImage, Palette } from "./Palette";
 import { AddUseDialog } from "./Uses";
 import { DmzPanel } from "./DmzPanel";
+import { NetworkPanel } from "./NetworkPanel";
 import { VpnPanel } from "./VpnPanel";
 import { isHostSelection, partOf } from "./parts";
 
@@ -120,6 +121,10 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
         <NetworkGraph model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={onSelect}
                       activity={activity} marks={marks} markTitles={markTitles} drop={dropState} hitRef={hit}
                       pins={pins} onPinsChange={onPinsChange} lastDeploy={lastDeploy} menuFor={menuFor} />
+        {partOf(selected, network) === "network" && (
+          <NetworkPanel network={network} model={d.model} draft={draft} canEdit={canEdit} canRun={canRun} onDeploy={onDeploy}
+                        onSelect={onSelect} onClose={() => onSelect(null)} />
+        )}
         {partOf(selected, network) === "dmz" && (
           <DmzPanel network={network} model={d.model} draft={draft} canEdit={canEdit} canRun={canRun} onDeploy={onDeploy}
                     onSelect={onSelect} onClose={() => onSelect(null)} />
