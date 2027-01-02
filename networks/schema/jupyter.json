@@ -49,12 +49,12 @@
     },
     "admins": {
       "type": "array",
-      "description": "More hub admins, besides the local user. An admin can open any user's server and read their notebooks.",
+      "description": "More hub admins, besides the local user: names from local_users, or LDAP users with auth: ldap. An admin can open any user's server and read their notebooks.",
       "items": {
         "type": "string"
       },
       "default": [],
-      "x-advanced": true
+      "x-suggest-from": "local_users"
     },
     "kernels": {
       "type": "array",

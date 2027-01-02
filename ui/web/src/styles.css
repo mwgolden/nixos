@@ -468,9 +468,31 @@ tr.host-detail:hover > td { background: var(--bg); }
 }
 
 .draft-bar { margin-bottom: 10px; }
+.review-changes h4 { margin: 10px 0 2px; font-size: 0.95em; }
+.review-changes ul { margin: 0; padding-left: 12px; list-style: none; }
+.review-changes li { font-family: var(--mono); font-size: 0.88em; overflow-wrap: anywhere; }
+.review-changes li.change-add { color: var(--ok); }
+.review-changes li.change-remove { color: var(--bad); }
+.review-diff { margin-top: 12px; }
+.rebase-dialog { max-width: 640px; }
+.rebase-conflicts ul { list-style: none; padding: 0; margin: 0; }
+.rebase-conflicts li { padding: 8px 0; border-top: 1px solid var(--border); }
+.rebase-sides { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0; }
+.rebase-choice { display: flex; gap: 16px; margin-top: 4px; }
+.rebase-choice label { white-space: nowrap; flex-direction: row; align-items: center; gap: 6px; }
+.draft-changes { margin: 8px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; }
+.draft-changes summary { cursor: pointer; font-weight: 600; font-size: 0.92em; }
+.draft-changes ul { margin: 6px 0 0; padding: 0; list-style: none; }
+.draft-changes li { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-family: var(--mono); font-size: 0.85em; overflow-wrap: anywhere; padding: 2px 0; }
+.draft-changes li.change-add > span { color: var(--ok); }
+.draft-changes li.change-remove > span { color: var(--bad); }
+.review-diff summary { cursor: pointer; font-weight: 600; }
 .draft-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .draft-head .actions { margin: 0; }
 .draft-bar ul { margin: 6px 0 0; }
+.draft-problems li { white-space: pre-line; }
+.draft-map-note .link-button { padding: 0; font-size: 1em; font-weight: 600; }
+.draft-problems .link-button { padding: 0; font-size: 1em; font-weight: 600; }
 .draft-bar details { margin-top: 6px; }
 
 .legend { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0; margin: 10px 0 0; color: var(--muted); font-size: 0.85em; }
@@ -889,6 +911,9 @@ pre.run-log:focus-visible { outline: 2px solid var(--accent); }
 .g-mark.mark-pending rect { stroke-dasharray: 2 2; }
 .g-node .g-mark.mark-blocked rect { fill: var(--bad-bg); stroke: var(--bad); stroke-dasharray: none; }
 .g-mark.mark-blocked text { fill: var(--bad); }
+.g-node.mark-problem .g-body { stroke: var(--bad); }
+.g-node .g-mark.mark-problem rect { fill: var(--bad-bg); stroke: var(--bad); }
+.g-mark.mark-problem text { fill: var(--bad); }
 dialog.drop-dialog { max-width: 440px; }
 dialog.drop-dialog label small { display: block; margin-top: 2px; }
 /* A port forward's sources (Palette.tsx's SourcesField): chips, then a picker of the upstream's hosts. */
@@ -942,6 +967,7 @@ dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6
   font-size: 9px; font-weight: 600; letter-spacing: 0.04em; padding: 0 6px; border-radius: 999px;
   border: 1px solid var(--warn); background: var(--warn-bg); color: var(--warn);
 }
+.map-legend-mark.mark-problem { border-color: var(--bad); background: var(--bad-bg); color: var(--bad); }
 .map-legend-mark.mark-added { border-color: var(--accent); background: var(--map-new-bg); color: var(--accent); }
 .map-legend-mark.mark-blocked { border-color: var(--bad); background: var(--bad-bg); color: var(--bad); }
 @media (max-width: 700px) { .map-networks { display: none; } }
@@ -965,6 +991,18 @@ dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6
 }
 .host-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 10px; border-radius: 6px; }
 .host-menu button:not(:disabled):hover, .host-menu button:focus-visible { background: var(--code-bg); outline: none; }
+/* The draft's History (draft.tsx UndoControls): the host menu's look, under its button. */
+.history-menu { position: relative; display: inline-block; vertical-align: middle; }
+.history-menu > summary {
+  list-style: none; cursor: pointer; display: inline-block; font: inherit; font-size: 0.95em; padding: 7px 14px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+}
+.history-menu > summary::-webkit-details-marker { display: none; }
+.history-menu > summary:hover { border-color: var(--accent); }
+.history-menu > summary.small-button { padding: 2px 10px; font-size: 0.85em; }
+.history-menu > .host-menu { right: 0; top: calc(100% + 4px); min-width: 280px; max-height: 360px; overflow: auto; }
+.history-menu .host-menu button[aria-current] { font-weight: 600; }
+.history-menu .undone button { opacity: 0.7; }
 
 /* New and deleted networks (Networks.tsx) */
 .card-wrap { position: relative; display: flex; }

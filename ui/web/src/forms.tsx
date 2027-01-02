@@ -211,6 +211,10 @@ interface Ctx {
   onChange: (changes: Change[]) => void;
 }
 
+/** The names in a list setting, for an x-suggest-from field beside it (jupyter's admins, from local_users). */
+export const namesIn = (value: Json): string[] =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.trim() !== "") : [];
+
 const set = (path: Path, value: unknown): Change => ({ op: "set", path, value });
 const del = (path: Path): Change => ({ op: "delete", path });
 
@@ -354,7 +358,8 @@ function Setting({ name, prop, value, path, ctx }: { name: string; prop: SchemaP
     return (
       <Shell id={id} label={name} tip={tip} onReset={reset} problem={problem} wide>
         <Chips id={id} name={name} value={Array.isArray(value) ? value : []} placeholder={isSet(value) ? undefined : prop.default}
-               suggestions={prop["x-suggest"] ? ctx.suggestions[prop["x-suggest"]] : undefined}
+               suggestions={prop["x-suggest"] ? ctx.suggestions[prop["x-suggest"]]
+                 : prop["x-suggest-from"] ? namesIn(ctx.settings?.[prop["x-suggest-from"]]) : undefined}
                onAdd={(item) => ctx.onChange([Array.isArray(value) ? { op: "append", path, value: item } : set(path, [item])])}
                onRemove={(i) => ctx.onChange([del([...path, i])])} />
       </Shell>

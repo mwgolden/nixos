@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Schemas } from "./api";
-import { addDiskChanges, deleteLastDiskChanges, hostDisks, newTool, pgSuggestions, reachAsked, runLine, swapChanges,
+import { addDiskChanges, deleteLastDiskChanges, hostDisks, namesIn, newTool, pgSuggestions, reachAsked, runLine, swapChanges,
          toolKind, toolMisfit, toolSummary } from "./forms";
 
 // The real schema, so the form is tested against the kinds the deploy knows (tests/test_schema.py ties them).
@@ -168,5 +168,13 @@ describe("dhcpChanges", () => {
     expect(dhcpChanges({ start: "a" }, "start", undefined, true)).toEqual([{ op: "delete", path: ["network", "dhcp", "start"] }]);
     expect(dhcpChanges({ start: "a", end: "b" }, "start", undefined, false)).toEqual([{ op: "delete", path: ["network", "dhcp", "start"] }]);
     expect(dhcpChanges(undefined, "start", undefined, false)).toEqual([]);
+  });
+});
+
+describe("namesIn", () => {
+  it("gives the names in a list setting, for x-suggest-from", () => {
+    expect(namesIn(["alice", "", 3, "bob"])).toEqual(["alice", "bob"]);
+    expect(namesIn(undefined)).toEqual([]);
+    expect(namesIn("alice")).toEqual([]);
   });
 });

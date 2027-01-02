@@ -3,7 +3,7 @@
 // target that won't take an item are only hints: the server's checks
 // decide, on the draft's preview.
 
-import type { Change, DiagramModel, Overview, Schemas } from "../api";
+import type { Change, DiagramModel, Overview, RequiredRef, Schemas } from "../api";
 import type { Json } from "../forms";
 
 export type PaletteItem =
@@ -37,15 +37,40 @@ export const routerIndex = (data: Json): number => draftHosts(data).findIndex((h
 
 const draftHosts = (data: Json): Json[] => (Array.isArray(data?.hosts) ? data.hosts : []);
 
-/** Every place on the diagram the item could go, each with whether it can and why not. */
-export function targetsFor(item: PaletteItem, model: DiagramModel, data: Json): Target[] {
+/** A setting the add dialog asks for: a host the new one must name. choices
+ * are the draft's hosts it may name; ask whether the dialog shows it (a
+ * "several" one only among several); missing when there's none to name. */
+export interface RefField extends RequiredRef { choices: string[]; ask: boolean; missing: boolean }
+
+/** The host references a new host of type needs on this draft (D0.4). */
+export function refFields(type: string, schemas: Schemas | null | undefined, data: Json): RefField[] {
+  const hosts = draftHosts(data);
+  return (schemas?.required_refs?.[type] ?? []).map((ref) => {
+    const choices = hosts.filter((h) => ref.types.includes(h?.type)).map((h) => String(h.name));
+    return { ...ref, choices, ask: ref.when === "always" || choices.length > 1, missing: choices.length === 0 };
+  });
+}
+
+/** The form's field for a required reference's key. */
+export const refKey = (key: string) => `ref.${key}`;
+
+/** The form's starting values for them: the only choice, when there's one. */
+export function refDefaults(fields: RefField[]): DropForm {
+  return Object.fromEntries(fields.filter((f) => f.ask).map((f) => [refKey(f.key), f.choices.length === 1 ? f.choices[0] : ""]));
+}
+
+/** Every place on the diagram the item could go, each with whether it can and why not. schemas: for
+ * the hosts a new VM must name, whose absence dims every place. */
+export function targetsFor(item: PaletteItem, model: DiagramModel, data: Json, schemas?: Schemas | null): Target[] {
   const hosts = draftHosts(data);
   const byName = new Map(hosts.map((h) => [h?.name, h]));
   if (item.kind === "vm") {
     const taken = ONE_PER_NETWORK.has(item.type) && hosts.some((h) => h?.type === item.type);
-    const why = taken ? `A network can have only one ${item.type} host` : undefined;
+    const lacking = refFields(item.type, schemas, data).find((f) => f.missing);
+    const why = taken ? `A network can have only one ${item.type} host`
+      : lacking ? `Add a ${lacking.types.join(" or ")} first: a ${item.type} names one in settings.${lacking.key}` : undefined;
     return model.groups.map((g) => ({
-      id: g.id, label: g.lines[0] ?? g.id, ok: !taken, why, zone: g.id === "dmz" ? "dmz" as const : "lan" as const,
+      id: g.id, label: g.lines[0] ?? g.id, ok: !why, why, zone: g.id === "dmz" ? "dmz" as const : "lan" as const,
     }));
   }
   if (isNetworkItem(item)) {
@@ -131,11 +156,20 @@ export function newVmId(data: Json, schemas: Schemas): number {
 
 export type DropForm = Record<string, string | number | boolean>;
 
+/** The name of the host an item's form adds, or null when it adds none (a route, the DMZ). */
+export function addedHost(item: PaletteItem, form: DropForm): string | null {
+  return item.kind === "vm" && String(form.name ?? "").trim() ? String(form.name).trim() : null;
+}
+
 export function changesFor(item: PaletteItem, target: Target, form: DropForm, data: Json): Change[] {
   if (item.kind === "vm") {
-    const host: Record<string, unknown> = { name: form.name, type: item.type, vm_id: Number(form.vm_id), ip: form.ip };
+    const host: Record<string, unknown> = { name: String(form.name).trim(), type: item.type, vm_id: Number(form.vm_id), ip: form.ip };
     if (target.zone === "dmz") host.zone = "dmz";
     if (form.size_gb) host.data_disk = { size_gb: Number(form.size_gb), storage: form.storage || "local-lvm" };
+    // The hosts it names (refFields): settings.<key>, when picked.
+    const settings = Object.fromEntries(Object.entries(form)
+      .filter(([k, v]) => k.startsWith("ref.") && String(v).trim() !== "").map(([k, v]) => [k.slice(4), String(v)]));
+    if (Object.keys(settings).length) host.settings = settings;
     return [{ op: "append", path: ["hosts"], value: host }];
   }
   if (item.kind === "dmz") {

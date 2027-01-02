@@ -489,7 +489,7 @@ A Spark cluster's first node is its master; workers and driver hosts attach to i
     settings: {cluster: spark, max_apps: 8}
 ```
 
-With more than one driver (a `driver:` block on the master counts), give each a share of the cores, or the first application takes them all: `spark.deploy.defaultCores` in the master's [application settings](#application-settings), or `spark.cores.max` in each driver's. See [roles/spark_master](../roles/spark_master/README.md).
+With more than one driver (a `driver:` block on the master counts), give each a share of the cores, or the first application takes them all: `spark.deploy.defaultCores` in the master's [application settings](#application-settings), or `spark.cores.max` in each driver's. A driver with `connect:` must have one of the two, or validation refuses it: its Connect server never ends, and would hold every core. See [roles/spark_master](../roles/spark_master/README.md).
 
 A driver can run its executors on a k3s cluster instead, with no master or workers. It isn't one of the k3s cluster's nodes: it names the first server, and uses its `kubernetes-api`. The cluster builds the image and makes the driver's account ([roles/spark_driver](../roles/spark_driver/README.md#executors-on-kubernetes)):
 
@@ -624,7 +624,7 @@ Checked in the files, by [plugins/filter/network_config.py](../plugins/filter/ne
 - VM IDs, addresses (including routers' `wan_ip`) and bridges are unique across all networks. No host has a template's VM ID or VM name, or a scratch ID.
 - `template:` on a network or a host names a template in `site/templates.yaml`. Templates don't share a VM ID or name, or sit on a scratch ID (checked with the settings).
 - Subnets don't overlap.
-- [Clusters](#clusters): `join:` and `cluster:` name a first node of the right type on the same network; every node shares its zone and release; cluster-wide settings are only on the first node; k3s's pod and service ranges overlap no network's subnets, nor each other, and something in the cluster runs pods.
+- [Clusters](#clusters): `join:` and `cluster:` name a first node of the right type on the same network; every node shares its zone and release; cluster-wide settings are only on the first node; k3s's pod and service ranges overlap no network's subnets, nor each other, and something in the cluster runs pods; a Spark Connect driver has a core cap, below the workers' cores where known.
 - [Application settings](#application-settings): each file's network and host exist and its type takes them; the file's shape; no key the role sets, no secret-looking key, no value that reads a secret.
 - No `settings:` that moved to application settings (gitea's `migrations_*`).
 - [Data disks](#data-disks): `data_disk` or `data_disks`, not both; 1 to 8 disks, each with `size_gb` and `storage`; a `mount` on every disk after the first; mounts that are absolute paths outside the system's folders, unique, and not inside one another or the service's path; `remove: true` never on a service's disk.
@@ -677,8 +677,10 @@ The web UI builds its forms from the schemas in [schema/](schema/). A few keys t
 | `x-visible-if: {other: value}` | Shown only when the other settings have those values (or defaults). |
 | `x-format: duration` with `x-units` | A number and a unit, such as `30d`, from the units listed. |
 | `x-host-ref: <type>` | A host of that type on the same network, picked from a list. A list of types takes any of them. |
+| `x-required: true` or `several` | With `x-host-ref`: the add dialog asks for it, always, or only when the network has more than one host of that type (`gitea_runner`'s `gitea`). It's for settings the checks refuse a new host without. A cluster member's `cluster:` needs no key: it comes from the cluster's rules, and `tests/test_required_refs.py` checks both against the checks. |
 | `x-upstream: true` | With `x-host-ref`: on an isolated network, the list also has the upstream network's hosts of that type, as `<upstream>.<host>`. |
 | `x-kinds` | On a list's `items`: each kind of entry, with a `label` and its own `properties`, the key that names the kind first. The form adds an entry by kind and shows each with that kind's fields (`settings.tools`: npm, uv, curl, GitHub, Gitea). `x-visible-if` inside a kind reads the entry's own keys. |
+| `x-suggest-from: <setting>` | On a list of names: suggests, as you type, the names already in that other list setting beside it (`jupyter`'s `admins` from its `local_users`). Other names can still be typed. |
 | `x-suggest: postgres-packages` or `postgres-sql` | A list of names, with suggestions as you type: the extension packages nixpkgs has for the host's release and PostgreSQL version, or the SQL names of contrib and of the packages it lists (from [the catalogue](../roles/postgres/README.md#the-catalogue)). Other names can still be typed. |
 
 A list of mappings gets one sub-form per item when its `items` lists `properties`. A list of numbers is edited as chips, and a list whose `items` has an `enum` as ticks, one per choice. A mapping without `properties` is edited as names and values, a value that was a number or true/false staying one (a Kafka topic's `config`). A setting that is `true`, `false` or a mapping with `properties` (an `openbao` host's `pki`) is a switch, with **Change its settings** to write the mapping. Anything else is named under the settings as only in the editor's YAML tab, set or not.

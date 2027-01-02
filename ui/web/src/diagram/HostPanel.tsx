@@ -10,6 +10,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { api, type DiagramModel, type DiagramNode, type FileCommit, type HostState, type Relation, type Run, type Suggestion } from "../api";
 import { DESTROY_OFF_TITLE, DestroyArmed } from "../Destroy";
 import type { Draft } from "../draft";
+import { entryText, hostEntries, inverseOf, type Revert } from "../structure";
 import { HostFields, type Json } from "../forms";
 import { HostEntries } from "../Entries";
 import { NetworkMoveDialog } from "../NetworkMove";
@@ -238,6 +239,7 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
           <ul>{blocked.map((m, i) => <li key={i}>{m}</li>)}</ul>
         </div>
       )}
+      <DraftChanges name={name} draft={draft} canEdit={canEdit} />
       <div className="tabs panel-tabs" role="tablist">
         {TABS.map(([id, label]) => (
           <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
@@ -254,6 +256,31 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
                       appPending={appPending} appApplied={appApplied} relations={relations} suggestions={suggestions} />}
       </div>
     </aside>
+  );
+}
+
+/** This host's changes in the draft, path by path, each with a revert that
+ * undoes it alone as a new edit (DRAFT-DIFF-AND-COMMANDS.md S2.2). */
+function DraftChanges({ name, draft, canEdit }: { name: string; draft: Draft; canEdit: boolean }) {
+  const entries = hostEntries(draft.dirty ? draft.state?.changes?.structure ?? [] : [], name);
+  if (!entries.length) return null;
+  const revert = (r: Revert) => (r.app ? draft.changeApp(r.app, r.changes) : draft.change(r.changes));
+  return (
+    <details className="draft-changes" open>
+      <summary>Unsaved changes here <span className="badge">{entries.length}</span></summary>
+      <ul>
+        {entries.map((e, i) => {
+          const r = canEdit ? inverseOf(e) : null;
+          return (
+            <li key={i} className={`change-${e.kind}`}>
+              <span>{entryText(e)}</span>
+              {r && <button className="small-button" onClick={() => revert(r)}
+                            title={`Undo this change alone, as a new edit.${r.note ? ` ${r.note}` : ""}`}>Revert</button>}
+            </li>
+          );
+        })}
+      </ul>
+    </details>
   );
 }
 

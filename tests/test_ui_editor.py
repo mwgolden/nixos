@@ -277,12 +277,14 @@ class EditorApi(UiTestCase):
         self.assertEqual(self.path.read_text(), before)
         name = data["data"]["hosts"][1]["name"]
         self.assertEqual(data["summary"], f"lab: change {name}")
-        self.assertEqual(data["changes"], {"network": False, "hosts": {"change": [name]}, "app_settings": []})
+        self.assertEqual(data["changes"], {"network": False, "hosts": {"change": [name]}, "app_settings": [], "structure": [
+            {"path": ["hosts", {"name": name}, "settings", "port"], "kind": "change", "old": 5432, "new": 5433,
+             "label": f"{name}: settings.port 5432 → 5433"}]})
 
     def test_preview_without_changes(self):
         data = self.client.post("/api/networks/lab/preview", json={}, headers=ORIGIN).json()
         self.assertIsNone(data["summary"])
-        self.assertEqual(data["changes"], {"network": False, "hosts": {}, "app_settings": []})
+        self.assertEqual(data["changes"], {"network": False, "hosts": {}, "app_settings": [], "structure": []})
 
     def test_preview_of_text_with_problems(self):
         data = self.client.post("/api/networks/lab/preview", json={"text": "network: [\n"}, headers=ORIGIN).json()
@@ -316,6 +318,8 @@ class EditorApi(UiTestCase):
                                    headers=ORIGIN)
         self.assertEqual(response.status_code, 409)
         self.assertIn("changed on disk", response.json()["detail"])
+        # The UI offers to replay the draft on it (DRAFT-DIFF-AND-COMMANDS.md C4.2); not for a busy network.
+        self.assertEqual(response.json()["reason"], "changed_on_disk")
 
     def test_save_refused_with_problems(self):
         opened = self.opened()
@@ -336,6 +340,7 @@ class EditorApi(UiTestCase):
                                    headers=ORIGIN)
         self.assertEqual(response.status_code, 409)
         self.assertIn("busy", response.json()["detail"])
+        self.assertNotIn("reason", response.json())
 
 
 if __name__ == "__main__":

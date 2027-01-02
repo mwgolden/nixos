@@ -6,8 +6,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Change, Schemas } from "./api";
-import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
+import { SaveNotices, UndoControls, useDraft, useUndoKeys, type Draft } from "./draft";
 import { AppSettings } from "./diagram/AppSettings";
+import { StaleDraftNotice } from "./Rebase";
 import { ReviewDrawer } from "./Review";
 import { BlockFields, DiffView, Field, HostFields, NETWORK_FIELDS, NetworkAddresses, templateSpec, type Json } from "./forms";
 import { HostEntries } from "./Entries";
@@ -142,9 +143,8 @@ export function EditorPage({ name }: { name: string }) {
         <div className="section-tools">
           {state.valid ? <span className="badge ok">valid</span> : <span className="badge bad">problems</span>}
           {canEdit ? <>
-            <button onClick={draft.undo} disabled={!draft.canUndo} title="Undo (Ctrl+Z)">Undo</button>
-            <button onClick={draft.redo} disabled={!draft.canRedo} title="Redo (Ctrl+Shift+Z)">Redo</button>
-            <button onClick={draft.load} disabled={!dirty}>Discard changes</button>
+            <UndoControls draft={draft} />
+            <button onClick={draft.discard} disabled={!dirty}>Discard changes</button>
             <button className="primary" onClick={() => setReviewing(true)} disabled={!dirty}>Review and save…</button>
           </> : <span className="muted small">Saving needs the operator role; you can try changes and see their checks.</span>}
         </div>
@@ -154,6 +154,7 @@ export function EditorPage({ name }: { name: string }) {
         can't be saved, since every deploy checks all the network files.
       </p>
       <SyncNotice result={draft.synced} />
+      <StaleDraftNotice draft={draft} />
       <SaveNotices draft={draft} />
       {reviewing && <ReviewDrawer draft={draft} network={name} canDeploy={false} releases={false} onSaved={() => {}} onClose={() => setReviewing(false)} />}
       {error && <div className="notice error" role="alert">{error}</div>}

@@ -627,6 +627,47 @@ class DiagramApi(UiTestCase):
                                     headers=ORIGIN)
         self.assertEqual(response.status_code, 409)
         self.assertTrue(response.json()["errors"])
+        response = self.client.post("/api/networks/lab/diagram/preview", json={"text": "hosts: [\n"}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 409)
+
+    def draft_with(self, *hosts):
+        from ui.server import editor
+        text = (self.repo / "networks" / "lab.yaml").read_text()
+        return editor.apply(text, [{"op": "append", "path": ["hosts"], "value": h} for h in hosts])
+
+    def test_a_host_with_a_problem_is_drawn(self):
+        # DRAFT-DIFF-AND-COMMANDS.md D0.2: a spark_worker added without its
+        # cluster is on the draft's map, with its problem.
+        draft = self.draft_with(
+            {"name": "spark", "type": "spark_master", "vm_id": 140, "ip": "10.1.0.40"},
+            {"name": "spark-w1", "type": "spark_worker", "vm_id": 141, "ip": "10.1.0.41",
+             "data_disk": {"size_gb": 20, "storage": "local-lvm"}})
+        response = self.client.post("/api/networks/lab/diagram/preview", json={"text": draft}, headers=ORIGIN)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIn("lab.spark-w1", [n.get("host") for n in data["model"]["nodes"]])
+        self.assertIn("lab.spark-w1", [h["id"] for h in data["hosts"]])
+        self.assertEqual(list(data["problems"]), ["lab.spark-w1"])
+        self.assertIn("settings.cluster", data["problems"]["lab.spark-w1"][0])
+        self.assertEqual(data["left_out"], [])
+        self.assertTrue(data["errors"])
+
+    def test_a_host_the_model_cant_take_is_left_out(self):
+        # A data disk without its storage stops the inventory: the host is
+        # left out, and named, and the rest is drawn.
+        draft = self.draft_with({"name": "web2", "type": "webserver", "vm_id": 140, "ip": "10.1.0.40",
+                                 "data_disk": {"size_gb": 20}})
+        data = self.client.post("/api/networks/lab/diagram/preview", json={"text": draft}, headers=ORIGIN).json()
+        self.assertEqual(data["left_out"], ["web2"])
+        self.assertIn("lab.web2", data["problems"])
+        nodes = [n.get("host") for n in data["model"]["nodes"]]
+        self.assertIn("lab.postgres", nodes)
+        self.assertNotIn("lab.web2", nodes)
+
+    def test_a_valid_draft_has_no_problems(self):
+        data = self.client.post("/api/networks/lab/diagram/preview", json={"text": self.draft_with(
+            {"name": "web2", "type": "webserver", "vm_id": 140, "ip": "10.1.0.40"})}, headers=ORIGIN).json()
+        self.assertNotIn("problems", data)
 
     def test_refresh_is_passed_on(self):
         self.client.get("/api/networks/lab/diagram?refresh=true")
@@ -912,6 +953,11 @@ class RepoEndpoint(UiTestCase):
         self.assertEqual(body["commit"], g("rev-parse", "--short", "HEAD").strip())
         self.assertEqual(g("log", "-1", "--format=%s").strip(), "lab: change router")
         self.assertEqual(g("log", "-1", "--format=%an <%ae>").strip(), "admin <admin@nixlab-ui>")
+        # DRAFT-DIFF-AND-COMMANDS.md S1.3: the body says what changed, path by path.
+        self.assertEqual(g("log", "-1", "--format=%b").strip(), "router: vm_id 113 → 120")
+        preview = self.client.post("/api/networks/lab/preview", json={"text": text.replace(
+            "vm_id: 120", "vm_id: 121", 1)}, headers=ORIGIN).json()
+        self.assertEqual(preview["message"], "lab: change router\n\nrouter: vm_id 120 → 121")
 
     def test_history_names_the_hosts_each_commit_changed(self):
         import subprocess

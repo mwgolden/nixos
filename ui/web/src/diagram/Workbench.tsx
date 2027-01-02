@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Diagram, Run } from "../api";
 import type { Draft } from "../draft";
 import type { HostActivity } from "../RunConsole";
-import { changesFor, itemLabel, targetsFor, type PaletteItem, type Target } from "./drop";
+import { addedHost, changesFor, itemLabel, targetsFor, type PaletteItem, type Target } from "./drop";
 import { HostPanel } from "./HostPanel";
 import type { Pins } from "./layout";
 import { NetworkGraph, type HitTest, type LastDeploy, type Mark, type MenuItem } from "./NetworkGraph";
@@ -43,7 +43,7 @@ function UseHostPicker({ hosts, onPick, onClose }: { hosts: string[]; onPick: (h
   );
 }
 
-export function Workbench({ network, diagram, draft, selected, onSelect, activity, marks, runs, canEdit, canRun, onDeploy,
+export function Workbench({ network, diagram, draft, selected, onSelect, activity, marks, markTitles, runs, canEdit, canRun, onDeploy,
                             onRemoveDisks, pins, onPinsChange, lastDeploy, menuFor }: {
   pins?: Pins;
   onPinsChange?: (pins: Pins) => void;
@@ -56,6 +56,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
   onSelect: (id: string | null) => void;
   activity?: Map<string, HostActivity>;
   marks?: Map<string, Mark>;
+  markTitles?: Map<string, string>;
   runs: Run[];
   canEdit: boolean;
   canRun: boolean;
@@ -72,7 +73,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
 
   // Worked out when the dragged item changes, not on every pointer move.
   const dragged = drag?.item ?? null;
-  const targets = useMemo(() => (dragged ? targetsFor(dragged, d.model, data) : []), [dragged, d.model, data]);
+  const targets = useMemo(() => (dragged ? targetsFor(dragged, d.model, data, schemas) : []), [dragged, d.model, data, schemas]);
   const dropState = useMemo(() => drag && {
     targets: new Map(targets.map((t) => [t.id, t])), over: drag.over?.id ?? null,
   }, [drag, targets]);
@@ -81,7 +82,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
     if (e.button !== 0) return;
     e.preventDefault();
     const x0 = e.clientX, y0 = e.clientY;
-    const all = targetsFor(item, d.model, data);
+    const all = targetsFor(item, d.model, data, schemas);
     const find = (x: number, y: number) => {
       const id = hit.current?.(x, y, new Set(all.map((t) => t.id)));
       return all.find((t) => t.id === id) ?? null;
@@ -117,7 +118,7 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
                               transit={d.model.nodes.find((n) => n.kind === "transit")?.network ?? null}
                               onPointerDown={startDrag} onAdd={(item) => setDialog({ item, target: null })} />}
         <NetworkGraph model={d.model} hosts={d.hosts} known={d.deployed_known} selected={selected} onSelect={onSelect}
-                      activity={activity} marks={marks} drop={dropState} hitRef={hit}
+                      activity={activity} marks={marks} markTitles={markTitles} drop={dropState} hitRef={hit}
                       pins={pins} onPinsChange={onPinsChange} lastDeploy={lastDeploy} menuFor={menuFor} />
         {partOf(selected, network) === "dmz" && (
           <DmzPanel network={network} model={d.model} draft={draft} canEdit={canEdit} canRun={canRun} onDeploy={onDeploy}
@@ -147,13 +148,19 @@ export function Workbench({ network, diagram, draft, selected, onSelect, activit
       {dialog?.item.kind === "use" && data && (
         dialog.target?.host
           ? <AddUseDialog network={network} name={dialog.target.host} draft={draft} onClose={() => setDialog(null)} />
-          : <UseHostPicker hosts={targetsFor(dialog.item, d.model, data).map((t) => t.host!).filter(Boolean)}
+          : <UseHostPicker hosts={targetsFor(dialog.item, d.model, data, schemas).map((t) => t.host!).filter(Boolean)}
                            onPick={(host) => setDialog({ item: dialog.item, target: { id: host, label: host, ok: true, host } })}
                            onClose={() => setDialog(null)} />
       )}
       {dialog && dialog.item.kind !== "use" && schemas && data && (
         <DropDialog item={dialog.item} target={dialog.target} model={d.model} data={data} text={draft.yaml} schemas={schemas}
-                    onSubmit={(target, form) => draft.change(changesFor(dialog.item, target, form, data))}
+                    onSubmit={(target, form) => {
+                      draft.change(changesFor(dialog.item, target, form, data));
+                      // A new VM opens its panel, where its settings and any problem are
+                      // (DRAFT-DIFF-AND-COMMANDS.md D0.5); other items keep the selection.
+                      const added = addedHost(dialog.item, form);
+                      if (added) onSelect(`${network}.${added}`);
+                    }}
                     onClose={() => setDialog(null)} />
       )}
     </>

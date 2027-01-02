@@ -25,7 +25,7 @@ hosts:
 | `ui_port` | 4040 | Each application's web UI, one port each from here. |
 | `max_apps` | 4 | How many applications at once, so how many ports of each range. |
 
-With more than one driver in a cluster, set `spark.cores.max` in each driver's application settings (or `spark.deploy.defaultCores` in the master's), or the first application takes every core.
+With more than one driver in a cluster, set `spark.cores.max` in each driver's application settings (or `spark.deploy.defaultCores` in the master's), or the first application takes every core. A driver with `connect:` needs a cap in any case: validation refuses it without one ([below](#spark-connect)).
 
 ## Running applications
 
@@ -50,6 +50,11 @@ The deploy runs a small job as the `spark` user (`spark.range(1000).count()`, on
       connect: {port: 15002}        # auth: token where the network has an OpenBao PKI, else none
 ```
 
+```yaml
+# app-settings/<network>/<host>.yaml: required with connect:, below the workers' cores
+spark.cores.max: 6
+```
+
 `connect:` runs a Spark Connect server (`spark-connect.service`): one long-running application on the cluster, taking one of the host's `max_apps` slots, that thin clients (`pyspark-client`, Jupyter kernels) reach over gRPC on one port. Nothing on the cluster connects back to them. Spark 4.0 only: 3.5's package has no Connect server.
 
 | `connect.auth` | What clients need | How it's served |
@@ -57,7 +62,7 @@ The deploy runs a small job as the `spark` user (`spark.range(1000).count()`, on
 | `token` (default with the network's OpenBao PKI) | `sc://<host>:15002/;use_ssl=true;token=<SPARK_CONNECT_TOKEN>`, trusting the network's root CA (`GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`) | Caddy takes the port with TLS and the host's certificate, and passes gRPC on to Spark on loopback. PySpark only sends a token over TLS |
 | `none` (default without one) | `sc://<host>:15002/` | Spark itself on the port, plain gRPC. Anyone who reaches the port can run jobs as `spark`, so limit who does |
 
-The deploy runs a count over the server with PySpark's Connect client at the cluster's version ([modules/pyspark-client.nix](../../modules/pyspark-client.nix), `pyspark-client` from PyPI on the template's Python), and checks the server's version. A Connect server is an application that never ends: without `spark.cores.max` in the host's application settings it holds every core of the cluster, and validation warns.
+The deploy runs a count over the server with PySpark's Connect client at the cluster's version ([modules/pyspark-client.nix](../../modules/pyspark-client.nix), `pyspark-client` from PyPI on the template's Python), and checks the server's version. A Connect server is an application that never ends: without a cap it holds every core of the cluster, and the host's other applications wait behind it for ever, the deploy's own check job among them (it fails with rc 124). So validation refuses a Connect driver of a standalone cluster without `spark.cores.max` in its application settings or `spark.deploy.defaultCores` in its master's, and, when every worker's cores are known (`settings.cores`, else the VM's `cores`), a cap that isn't below their total.
 
 The token is the host's own `SPARK_CONNECT_TOKEN` ([env.example](env.example)), made by its first deploy. It reaches the server in `/run/spark-connect/spark-defaults.conf`, the client configuration with the token added, readable by the `spark` user only. The switch's health check is the server's port, so application settings that stop it are rolled back. Other hosts learn how to reach it from [offers.yml](offers.yml) (`spark-connect`: port, TLS, the token, and the cluster's Spark `version`, which a client's PySpark must match).
 

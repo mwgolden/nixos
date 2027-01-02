@@ -1,5 +1,6 @@
 import { Fragment, useContext, useEffect, useMemo, useState } from "react";
 import { api, ApiError, SIGNED_OUT, type RepoState, type Session, type Diagram, type HostState, type LockStatus, type NetworkFile, type NetworkSummary, type Overview, type Run } from "./api";
+import type { Json } from "./forms";
 import { AdminPage } from "./Admin";
 import { useLoad } from "./load";
 import { CertificatesPage } from "./Certificates";
@@ -21,7 +22,10 @@ import { RouteLookup, TransitTables } from "./Transit";
 import type { Pins } from "./diagram/layout";
 import type { LastDeploy, Mark, MenuItem } from "./diagram/NetworkGraph";
 import { RunConsoleProvider, useRunConsole } from "./RunConsole";
-import { SaveNotices, useDraft, useUndoKeys, type Draft } from "./draft";
+import { SaveNotices, UndoControls, useDraft, useUndoKeys, type Draft } from "./draft";
+import { parseProblem } from "./problems";
+import { changesTitle, hostEntries } from "./structure";
+import { StaleDraftNotice } from "./Rebase";
 import { ReviewDrawer, type DeployTarget } from "./Review";
 import { edgeLabel } from "./diagram/layout";
 
@@ -238,12 +242,16 @@ function stateLabel(h: HostState, known: boolean): [string, string] {
 }
 
 /** The network page's unsaved edits, from the host panel: undo, discard, and review before saving. */
-function DraftBar({ draft, onReview }: { draft: Draft; onReview: () => void }) {
+function DraftBar({ draft, network, onReview, onHost }: {
+  draft: Draft; network: string; onReview: () => void; onHost: (host: string) => void;
+}) {
   const { state } = draft;
-  if (!draft.dirty && !draft.saved && !draft.saveError) return null;
-  const problems = state ? state.errors.length + state.other_errors.length : 0;
+  if (!draft.dirty && !draft.saved && !draft.saveError && !draft.stale) return null;
+  const listed = state ? [...state.errors, ...state.other_errors].map((m) => parseProblem(m, network)) : [];
+  const problems = listed.length;
   return (
     <div className="draft-bar">
+      <StaleDraftNotice draft={draft} />
       {!draft.dirty && <SaveNotices draft={draft} />}
       {draft.dirty && state && (
         <div className={`notice ${state.valid ? "warn" : "error"}`}>
@@ -254,12 +262,25 @@ function DraftBar({ draft, onReview }: { draft: Draft; onReview: () => void }) {
               {problems > 0 && <> · {problems} problem{problems === 1 ? "" : "s"}, fix {problems === 1 ? "it" : "them"} to save</>}
             </span>
             <span className="actions">
-              <button className="small-button" onClick={draft.undo} disabled={!draft.canUndo} title="Undo (Ctrl+Z)">Undo</button>
-              <button className="small-button" onClick={draft.redo} disabled={!draft.canRedo} title="Redo (Ctrl+Shift+Z)">Redo</button>
-              <button className="small-button" onClick={draft.load}>Discard</button>
+              <UndoControls draft={draft} small />
+              <button className="small-button" onClick={draft.discard}>Discard</button>
               <button className="small-button primary" onClick={onReview}>Review and save…</button>
             </span>
           </div>
+          {problems > 0 && (
+            <ul className="draft-problems">
+              {listed.slice(0, DRAFT_PROBLEMS_SHOWN).map((p, i) => (
+                <li key={i}>
+                  {p.host ? <>
+                    <button className="link-button" onClick={() => onHost(p.host!)} title={`Show ${p.host}'s settings`}>{p.host}</button>: {p.text}
+                  </> : p.text}
+                </li>
+              ))}
+              {problems > DRAFT_PROBLEMS_SHOWN && (
+                <li><button className="link-button" onClick={onReview}>and {problems - DRAFT_PROBLEMS_SHOWN} more</button></li>
+              )}
+            </ul>
+          )}
           {draft.error && <div role="alert">{draft.error}</div>}
         </div>
       )}
@@ -267,34 +288,98 @@ function DraftBar({ draft, onReview }: { draft: Draft; onReview: () => void }) {
   );
 }
 
+/** How many of a draft's problems its bar lists; the rest are in Review. */
+const DRAFT_PROBLEMS_SHOWN = 5;
+
 /** While a draft has edits, its diagram (from the server, as the playbooks would see it) and which hosts it adds or changes. */
 function useDraftDiagram(name: string, draft: Draft) {
   const [diagram, setDiagram] = useState<Diagram | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const text = draft.dirty ? draft.state?.text ?? null : null;
-  const valid = !!draft.state?.valid;
   useEffect(() => {
     if (text === null) { setDiagram(null); setNote(null); return; }
-    if (!valid) { setNote("The diagram shows the saved file until the draft's problems are fixed."); return; }
+    // Drawn with its problems too (DRAFT-DIFF-AND-COMMANDS.md D0.2): the
+    // server leaves out only what it can't draw, and says which.
     let alive = true;
     const t = window.setTimeout(() => {
       api.diagramPreview(name, text)
         .then((d) => { if (alive) { setDiagram(d); setNote(null); } })
-        .catch(() => alive && setNote("The diagram shows the saved file; the draft's couldn't be drawn."));
+        .catch(() => {
+          if (!alive) return;
+          setDiagram(null);
+          setNote("The map shows the saved file: the draft's problems stop it being drawn. They're listed above.");
+        });
     }, 250);
     return () => { alive = false; window.clearTimeout(t); };
-  }, [name, text, valid]);
+  }, [name, text]);
+  const shown = text ? diagram : null;
   const marks = useMemo(() => {
     const m = new Map<string, Mark>();
     if (!text) return m;
+    for (const id of Object.keys(shown?.problems ?? {})) m.set(id, "problem");
     const h = draft.state?.changes?.hosts ?? {};
-    for (const n of h.add ?? []) m.set(`${name}.${n}`, "added");
+    for (const n of h.add ?? []) if (!m.has(`${name}.${n}`)) m.set(`${name}.${n}`, "added");
     for (const n of [...(h.change ?? []), ...(draft.state?.changes?.app_settings ?? [])]) {
       if (!m.has(`${name}.${n}`)) m.set(`${name}.${n}`, "changed");
     }
     return m;
-  }, [name, text, draft.state?.changes]);
-  return { diagram: text ? diagram : null, note, marks };
+  }, [name, text, shown, draft.state?.changes]);
+  // Each mark's tooltip: a problem's messages, or how many changes and which (S2.3).
+  const markTitles = useMemo(() => {
+    const t = new Map<string, string>();
+    if (!text) return t;
+    const entries = draft.state?.changes?.structure ?? [];
+    for (const [id, mark] of marks) {
+      const host = id.slice(name.length + 1);
+      if (mark === "problem") {
+        const list = (shown?.problems?.[id] ?? []).map((m) => parseProblem(m, name).text);
+        t.set(id, `${list.length} problem${list.length === 1 ? "" : "s"}: ${list.join(" ")}`);
+      } else if (mark === "changed") {
+        const mine = hostEntries(entries, host);
+        if (mine.length) t.set(id, changesTitle(mine));
+      } else if (mark === "added") {
+        t.set(id, "New in the draft, not saved yet");
+      }
+    }
+    return t;
+  }, [name, text, marks, shown, draft.state?.changes]);
+  return { diagram: shown, note, marks, markTitles, leftOut: shown?.left_out ?? [] };
+}
+
+/** Why the map isn't the draft's, or which of its hosts it couldn't draw, each a link to its panel. */
+/** A row of the host table: the host as the diagram shown has it, its
+ * problems in the draft, and whether it had to be left off the map, when
+ * it's read from the draft's data instead. */
+interface HostRow { host: HostState; problems: string[]; leftOut: boolean }
+
+function hostRows(network: string, shown: Diagram | null, draft: Draft): HostRow[] {
+  if (!shown) return [];
+  const problems = shown.problems ?? {};
+  const rows: HostRow[] = shown.hosts.map((h) => ({ host: h, problems: problems[h.id] ?? [], leftOut: false }));
+  const data: Json[] = Array.isArray(draft.state?.data?.hosts) ? draft.state!.data.hosts : [];
+  for (const name of shown.left_out ?? []) {
+    const entry = data.find((x) => x?.name === name) ?? {};
+    const id = `${network}.${name}`;
+    rows.push({
+      host: { id, name, type: String(entry.type ?? ""), vm_id: entry.vm_id, ip: String(entry.ip ?? ""),
+              zone: String(entry.zone ?? "lan"), deployed: null, status: null } as HostState,
+      problems: problems[id] ?? [], leftOut: true,
+    });
+  }
+  return rows;
+}
+
+function DraftMapNotes({ note, leftOut, onHost }: { note: string | null; leftOut: string[]; onHost: (host: string) => void }) {
+  if (!note && !leftOut.length) return null;
+  return (
+    <div className="notice warn draft-map-note" role="status">
+      {note ?? <>
+        Not on the map until {leftOut.length === 1 ? "its problem is" : "their problems are"} fixed:{" "}
+        {leftOut.map((h, i) => <span key={h}>{i > 0 && ", "}
+          <button className="link-button" onClick={() => onHost(h)} title={`Show ${h}'s settings`}>{h}</button></span>)}
+      </>}
+    </div>
+  );
 }
 
 /** The draft's marks, and "not applied" on hosts whose saved application settings their last deploy didn't install. */
@@ -337,6 +422,13 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
   // network's diagram links here.
   useEffect(() => { if (host) { setSelected(`${name}.${host}`); setTab("topology"); } }, [name, host]);
   const draft = useDraft(name);
+  // A problem's link: the host's panel, under its row in the host table,
+  // or beside the topology from any other tab.
+  const showHost = (h: string) => {
+    if (tab === "hosts") { setExpanded(`${name}.${h}`); return; }
+    setSelected(`${name}.${h}`);
+    setTab("topology");
+  };
   const activity = useRunConsole()?.activity;
   const draftView = useDraftDiagram(name, draft);
   // Where hosts were dragged to on the diagram, kept (and committed) in <name>.layout.json.
@@ -349,15 +441,18 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
     api.saveLayout(name, next).then((r) => setLayoutError(r.commit_error)).catch((e: Error) => setLayoutError(e.message));
   };
   const d = diagram.data;
-  const nodeNames = new Map(d?.model.nodes.map((n) => [n.id, n.lines[0]]) ?? []);
-  const groupNames = new Map(d?.model.groups.map((g) => [g.id, g.lines[0]]) ?? []);
+  // The draft's diagram while there is one, else the saved file's.
+  const shown = draftView.diagram ?? d;
+  // The host table and connections show the draft too (DRAFT-DIFF-AND-COMMANDS.md D0.3).
+  const nodeNames = new Map(shown?.model.nodes.map((n) => [n.id, n.lines[0]]) ?? []);
+  const groupNames = new Map(shown?.model.groups.map((g) => [g.id, g.lines[0]]) ?? []);
   const endName = (id: string) => nodeNames.get(id) ?? groupNames.get(id) ?? id;
-  const flows = d?.model.edges.filter((e) => e.kind !== "link") ?? [];
+  const flows = shown?.model.edges.filter((e) => e.kind !== "link") ?? [];
+  const tableHosts = hostRows(name, shown, draft);
   const deployedCount = d?.hosts.filter((h) => h.deployed).length ?? 0;
   // docs/plans/completed/HOST-DEPENDENCIES.md: hosts whose deploy would stop on a use
   // their router drops (in the draft, when there is one), relationships
   // found but not declared, and what uses a host.
-  const shown = draftView.diagram ?? d;
   const blockedHosts = (shown?.model.nodes ?? []).filter((n) => n.host && n.deploy_blocked?.length);
   const isBlocked = (hostId: string) => blockedHosts.some((n) => n.host === hostId);
   const openSuggestions = (shown?.suggestions ?? []).filter((s) => !s.ignored);
@@ -671,7 +766,7 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
         {d && !d.proxmox.available && (
           <div className="notice warn">{d.proxmox.error} Hosts are drawn without their state.</div>
         )}
-        <DraftBar draft={draft} onReview={() => setReview({ focus: null })} />
+        <DraftBar draft={draft} network={name} onReview={() => setReview({ focus: null })} onHost={showHost} />
         {review && (
           <ReviewDrawer draft={draft} network={name} focus={review.focus} canDeploy={canOperate} releases={releases}
                         deployBlocked={busy} onSaved={afterSave} onDeploy={deploy}
@@ -679,10 +774,10 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
         )}
         {d && (
           <>
-            {draftView.note && <p className="muted small">{draftView.note}</p>}
+            <DraftMapNotes note={draftView.note} leftOut={draftView.leftOut} onHost={showHost} />
             {layoutError && <div className="notice warn">Where the hosts were moved to wasn't saved: {layoutError}</div>}
             <Workbench network={name} diagram={draftView.diagram ?? d} draft={draft} selected={selected}
-                       onSelect={setSelected} activity={activity} marks={withPending(name, d, draftView.marks)} runs={history.data?.runs ?? []}
+                       onSelect={setSelected} activity={activity} marks={withPending(name, d, draftView.marks)} markTitles={draftView.markTitles} runs={history.data?.runs ?? []}
                        canEdit={canOperate} canRun={canRun} onDeploy={deployHost} onRemoveDisks={removeDisks}
                        pins={pins} onPinsChange={canOperate ? savePins : undefined}
                        lastDeploy={lastDeploy} menuFor={menuFor} />
@@ -694,14 +789,22 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
       {tab === "hosts" && diagram.error && <Failure error={diagram.error} />}
       {tab === "hosts" && d && (
         <section>
+          <DraftBar draft={draft} network={name} onReview={() => setReview({ focus: null })} onHost={showHost} />
+          {review && (
+            <ReviewDrawer draft={draft} network={name} focus={review.focus} canDeploy={canOperate} releases={releases}
+                          deployBlocked={busy} onSaved={afterSave} onDeploy={deploy}
+                          onClose={() => { setReview(null); release.reload(); }} />
+          )}
+          {draftView.note && <DraftMapNotes note="The table shows the saved file: the draft's problems stop its hosts being read. They're listed above."
+                                            leftOut={[]} onHost={showHost} />}
           <h2>Hosts</h2>
-          {d.hosts.length === 0 && <p className="muted">No hosts yet. Add one on the topology, or in the editor.</p>}
+          {tableHosts.length === 0 && <p className="muted">No hosts yet. Add one on the topology, or in the editor.</p>}
           <div className="table-wrap">
             <table>
               <thead><tr><th>Name</th><th>Type</th><th>Zone</th><th>VM ID</th><th>Address</th><th>State</th><th></th></tr></thead>
               <tbody>
-                {d.hosts.map((h) => {
-                  const [label, cls] = stateLabel(h, d.deployed_known);
+                {tableHosts.map(({ host: h, problems, leftOut }) => {
+                  const [label, cls] = leftOut ? ["not on the map", "unknown"] : stateLabel(h, d.deployed_known);
                   const open = h.id === expanded;
                   const toggle = () => setExpanded(open ? null : h.id);
                   return (
@@ -712,7 +815,9 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
                                 onClick={(e) => { e.stopPropagation(); toggle(); }}
                                 title={open ? "Hide its settings" : "Show its settings"}>
                           <span aria-hidden>{open ? "▾" : "▸"}</span> {h.name}
-                        </button>{h.core && <> <span className="badge warn" title="core: true">core</span></>}</td>
+                        </button>{h.core && <> <span className="badge warn" title="core: true">core</span></>}
+                        {problems.length > 0 && <> <span className="badge bad" title={problems.join("\n")}>
+                          {problems.length === 1 ? "problem" : `${problems.length} problems`}</span></>}</td>
                       <td>{h.type}</td><td>{h.zone}</td>
                       <td className="num">{h.vm_id}</td><td><code>{h.ip}</code></td>
                       <td><span className={`dot state-${cls}`} /> {label}</td>
@@ -773,13 +878,13 @@ function NetworkPage({ name, host }: { name: string; host?: string }) {
       {(tab === "routes" || tab === "lookup") && diagram.loading && !d && <p className="muted">Loading…</p>}
       {(tab === "routes" || tab === "lookup") && diagram.error && <Failure error={diagram.error} />}
       {tab === "routes" && d && <>
-        <DraftBar draft={draft} onReview={() => setReview({ focus: null })} />
+        <DraftBar draft={draft} network={name} onReview={() => setReview({ focus: null })} onHost={showHost} />
         {review && (
           <ReviewDrawer draft={draft} network={name} focus={review.focus} canDeploy={canOperate} releases={releases}
                         deployBlocked={busy} onSaved={afterSave} onDeploy={deploy}
                         onClose={() => { setReview(null); release.reload(); }} />
         )}
-        {draftView.note && <p className="muted small">{draftView.note}</p>}
+        <DraftMapNotes note={draftView.note} leftOut={draftView.leftOut} onHost={showHost} />
         <TransitTables model={(draftView.diagram ?? d).model} draft={draft} canEdit={canOperate} />
       </>}
       {tab === "lookup" && d && <RouteLookup network={name} attached={attachedNetworks} />}

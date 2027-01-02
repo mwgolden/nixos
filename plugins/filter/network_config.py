@@ -2407,8 +2407,36 @@ class _Checker:
             # A Spark Connect server is an application that never ends, beside
             # the host's own: two drivers on one host.
             count = len(driving) + sum(1 for h in drivers if isinstance(_cluster_settings(h).get("connect"), dict))
-            if count > 1 and "spark.deploy.defaultCores" not in own and len(capped) < len(driving):
-                names = ", ".join(sorted(h.get("name") for h in driving if h not in capped))
+            # Its own spark-submit jobs, the deploy's check among them, wait
+            # behind it for ever unless it's capped below the cluster's cores.
+            # Those are known only when every worker's are.
+            offered = [_int(_cluster_settings(w).get("cores", w.get("cores"))) for w in workers]
+            total = sum(offered) if offered and all(offered) else None
+            starved = set()
+            for driver in drivers:
+                if not isinstance(_cluster_settings(driver).get("connect"), dict):
+                    continue
+                d_where = f"host {driver.get('name')} (network {net['name']})"
+                d_own = values.get(driver.get("name")) or {}
+                key, cap = next(((k, v[k]) for k, v in (("spark.cores.max", d_own),
+                                                        ("spark.deploy.defaultCores", own)) if k in v),
+                                (None, None))
+                if key is None:
+                    starved.add(driver.get("name"))
+                    self.error(d_where, "its Spark Connect server is an application that never ends, and without a "
+                                        "core cap it takes every core of the cluster, so the host's other "
+                                        "applications, the deploy's check job among them, wait for ever. Set "
+                                        f"spark.cores.max in {driver.get('name')}'s application settings, below the "
+                                        f"cluster's cores (or spark.deploy.defaultCores in {name}'s).")
+                elif total is not None and _int(cap) is not None and _int(cap) >= total:
+                    starved.add(driver.get("name"))
+                    self.error(d_where, f"its Spark Connect server may take {_int(cap)} cores ({key}), but the "
+                                        f"cluster's workers offer {total}, so none is left for the host's other "
+                                        "applications, the deploy's check job among them. Lower it below "
+                                        f"{total}, or add workers.")
+            uncapped = [h for h in driving if h not in capped and h.get("name") not in starved]
+            if count > 1 and "spark.deploy.defaultCores" not in own and uncapped:
+                names = ", ".join(sorted(h.get("name") for h in uncapped))
                 self.warn(where, f"its Spark cluster has {count} drivers (a Spark Connect server counts as one, "
                                  "and never ends), and the first application to "
                                  "start takes every core while the others wait. Set spark.deploy.defaultCores in "
@@ -5824,6 +5852,34 @@ def _cluster_roles(kind, host=None):
     member_of = [first for first, rule in CLUSTER_RULES.items() if kind in rule.get("members", ())
                  and not (host is not None and rule.get("members_unless", lambda _h: False)(host))]
     return peer_of, member_of
+
+
+def required_host_refs():
+    """The settings naming another host that a new host of each type must
+    have to pass the checks, for the web UI's add dialog
+    (docs/plans/DRAFT-DIFF-AND-COMMANDS.md, D0.4): {type: [{key, types,
+    when}]}, key a key of its settings:, types the types the named host
+    may be, when "always", or "several" when only a network with more than
+    one such host needs it (and one with none can't take the type).
+
+    A cluster member's cluster: comes from CLUSTER_RULES (a member a rule's
+    members_unless leaves out, such as a Spark driver on Kubernetes, sets
+    settings a new host hasn't); others are marked x-required in their
+    type's schema."""
+    out = {}
+    for kind in HOST_TYPES:
+        _, member_of = _cluster_roles(kind, {"type": kind})
+        if member_of:
+            out.setdefault(kind, []).append({"key": "cluster", "types": list(member_of), "when": "always"})
+        schema = settings_schema(kind) or {}
+        for key, prop in (schema.get("properties") or {}).items():
+            when = prop.get("x-required")
+            if not when or key == "cluster" and member_of:
+                continue
+            ref = prop.get("x-host-ref")
+            out.setdefault(kind, []).append({"key": key, "types": ref if isinstance(ref, list) else [ref],
+                                             "when": "always" if when is True else when})
+    return out
 
 
 def _cluster_first_name(host):

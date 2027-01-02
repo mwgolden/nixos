@@ -66,6 +66,7 @@ interface Props {
   activity?: Map<string, HostActivity>; // hosts a run is touching (RunConsole), by host id
   // Hosts the draft adds or changes, and those whose saved application settings aren't deployed yet, by host id.
   marks?: Map<string, Mark>;
+  markTitles?: Map<string, string>; // each mark's tooltip, by host ID: what changed, or the problems
   drop?: { targets: Map<string, { ok: boolean }>; over: string | null } | null; // while a palette item is dragged
   hitRef?: React.MutableRefObject<HitTest | null>;
   model: DiagramModel;
@@ -76,13 +77,13 @@ interface Props {
 }
 
 /** A host's mark: the draft adds or changes it, or its saved application settings aren't deployed yet. */
-export type Mark = "added" | "changed" | "pending";
-const MARK_TEXT: Record<Mark, string> = { added: "UNSAVED", changed: "EDITED", pending: "NOT APPLIED" };
+export type Mark = "added" | "changed" | "pending" | "problem";
+const MARK_TEXT: Record<Mark, string> = { added: "UNSAVED", changed: "EDITED", pending: "NOT APPLIED", problem: "PROBLEM" };
 const BLOCKED_TEXT = "WON'T DEPLOY";
 /** A mark pill's width: its text in FONTS.mark, the CSS letter-spacing (0.04em of 9.5px) and 8px each side. */
 const pillW = (text: string) => Math.ceil(measure.width(text, FONTS.mark) + [...text].length * 0.38 + 16);
 
-export function NetworkGraph({ model, hosts, known, selected, onSelect, activity, marks, drop, hitRef,
+export function NetworkGraph({ model, hosts, known, selected, onSelect, activity, marks, markTitles, drop, hitRef,
                               pins = {}, onPinsChange, lastDeploy, menuFor }: Props) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const boxRef = useRef<HTMLDivElement>(null);
@@ -470,6 +471,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
             <GraphNode key={n.id} node={n} box={b} host={n.host ? byHost.get(n.host) : undefined} known={known}
                        activity={n.host ? activity?.get(n.host) : undefined}
                        mark={n.host ? marks?.get(n.host) : undefined}
+                       markTitle={n.host ? markTitles?.get(n.host) : undefined}
                        extra={`${dropClass(n.id)}${matches?.has(n.id) ? " match" : ""}${dragPin?.id === n.id ? " moving" : ""}${
                          overlay && n.kind === "host" && n.host ? ` ov-${lastDeploy?.get(n.host) ? (lastDeploy.get(n.host)!.ok ? "ok" : "failed") : "never"}` : ""}`}
                        last={n.host ? lastDeploy?.get(n.host) : undefined}
@@ -505,7 +507,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
       </>
     );
     // activate only closes over onSelect, a state setter on the page.
-  }, [model, boxes, byHost, known, selected, near, hoverEdge, hoverNode, uid, activity, marks, drop, matches, dragPin, overlay, lastDeploy, hasMenu, onPinsChange, pins, showUses, fonts, level, net]);
+  }, [model, boxes, byHost, known, selected, near, hoverEdge, hoverNode, uid, activity, marks, markTitles, drop, matches, dragPin, overlay, lastDeploy, hasMenu, onPinsChange, pins, showUses, fonts, level, net]);
 
   return (
     <div className="graph network-graph" ref={boxRef}>
@@ -600,8 +602,9 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   );
 }
 
-function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover, activity, mark, extra = "", last, onDragStart, onMenu, level }: {
+function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover, activity, mark, markTitle, extra = "", last, onDragStart, onMenu, level }: {
   level: Level;
+  markTitle?: string;
   last?: LastDeploy;
   onDragStart?: (n: DiagramNode, e: React.PointerEvent) => void;
   onMenu?: (clientX: number, clientY: number) => void;
@@ -621,7 +624,7 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
   const card = cardOf(node);
   const live = opensNetwork(node) || selectsSomething(node);
   const label = [...node.lines, STATE_LABEL[state], mark === "added" ? "unsaved" : mark === "changed" ? "edited, unsaved"
-    : mark === "pending" ? "application settings not applied" : null,
+    : mark === "pending" ? "application settings not applied" : mark === "problem" ? "has a problem in the draft" : null,
     last && `last deploy ${last.ok ? "succeeded" : "failed"} ${new Date(last.when).toLocaleString()}`,
     activity && (activity === "running" ? "a run is working on it" : activity === "ok" ? "its last run succeeded" : "its last run failed"),
     node.deploy_blocked?.length ? "deploying it stops: a use its router drops" : null]
@@ -652,6 +655,7 @@ function GraphNode({ node, box, host, known, selected, dim, onActivate, onHover,
       <CardText card={card} w={box.w} state={state} dot={node.deployed !== undefined} level={level} icon={iconFor(node)} />
       {mark && (
         <g className={`g-mark mark-${mark}`} transform={`translate(${box.w - 8},${-8})`}>
+          {markTitle && <title>{markTitle}</title>}
           <rect x={-pillW(MARK_TEXT[mark])} width={pillW(MARK_TEXT[mark])} height={16} rx={8} />
           <text x={-pillW(MARK_TEXT[mark]) / 2} y={11.5} textAnchor="middle">{MARK_TEXT[mark]}</text>
         </g>
@@ -874,6 +878,7 @@ function MapLegend({ model, uid, uses, marks }: { model: DiagramModel; uid: stri
         <li>{dot("unknown")} state unknown</li>
         {used.has("added") && <li><span className="map-legend-mark mark-added">UNSAVED</span> in the draft, not saved</li>}
         {used.has("changed") && <li><span className="map-legend-mark">EDITED</span> changed in the draft</li>}
+        {used.has("problem") && <li><span className="map-legend-mark mark-problem">PROBLEM</span> in the draft, to fix before saving</li>}
         {used.has("pending") && <li><span className="map-legend-mark">NOT APPLIED</span> settings saved, not deployed</li>}
         {blocked && <li><span className="map-legend-mark mark-blocked">WON'T DEPLOY</span> a use its router drops</li>}
       </ul>

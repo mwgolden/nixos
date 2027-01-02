@@ -29,7 +29,7 @@ hosts:
 | `shuffle_service` | off, 7337 | Spark's external shuffle service on every worker, `{enabled, port}`, for the whole cluster. |
 | `driver` | none | Applications run on the master as on a [spark_driver](../spark_driver/README.md): `driver_port`, `block_manager_port`, `ui_port`, `max_apps`. |
 
-Validation refuses a worker or driver that isn't on the master's network, zone or template release, and port ranges that overlap on one host. It warns about a cluster with no worker, and about several drivers when nothing shares out the cores (`spark.deploy.defaultCores` on the master, or `spark.cores.max` on each driver, as application settings).
+Validation refuses a worker or driver that isn't on the master's network, zone or template release, and port ranges that overlap on one host. It refuses a Spark Connect driver without a core cap, below the workers' cores when those are known ([spark_driver](../spark_driver/README.md#spark-connect)). It warns about a cluster with no worker, and about several drivers when nothing shares out the cores (`spark.deploy.defaultCores` on the master, or `spark.cores.max` on each driver, as application settings).
 
 ## What runs
 

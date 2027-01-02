@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import editor, move
+from . import editor, move, rebase
 from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role, step_up_needed
 from .locks import Locks
 from .networks import NAME_RE, InvalidNetworks, LiveSettings, Networks, selected_dir
@@ -118,6 +118,14 @@ class AppSettingsDraft(BaseModel):
     text: str | None = None
     changes: list[dict] = []
     delete: bool = False
+
+
+class RebaseRequest(BaseModel):
+    # The files as the draft was started on them, and its steps, oldest
+    # first: [{commands, before: {text, apps}}] (DRAFT-DIFF-AND-COMMANDS.md C4.1).
+    base_text: str
+    base_apps: dict[str, str | None] = {}
+    steps: list[dict] = []
 
 
 class PreviewRequest(BaseModel):
@@ -597,6 +605,9 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 # The types that can't have swap: (docs/plans/completed/SWAP.md).
                 "swap_refused_types": sorted(networks.nc.SWAP_REFUSED_TYPES),
                 "settings": {kind: networks.nc.settings_schema(kind) for kind in networks.nc.HOST_TYPES},
+                # What a new host of each type must name to pass the checks, for
+                # the add dialog (docs/plans/DRAFT-DIFF-AND-COMMANDS.md, D0.4).
+                "required_refs": networks.nc.required_host_refs(),
                 # Blocks of the network: mapping the forms edit, such as the DMZ
                 # (docs/plans/NETWORK-FEATURES-UI.md).
                 "network": {"dmz": networks.nc.network_block_schema("dmz")},
@@ -630,15 +641,46 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         drafts = app_settings_drafts(name, request.app_settings)
         files = app_settings_files(name, drafts)
         changed_apps = sorted(h for h, f in files.items() if f["changed"])
-        return {"name": name, "text": text, "data": editor.data(text), "hosts_yaml": editor.hosts_yaml(text),
-                "blocks_yaml": editor.blocks_yaml(text), "hash": editor.text_hash(disk),
-                "diff": editor.diff(disk, text, name),
-                # What saving would commit, and as what.
-                "summary": save_message(name, disk, text, changed_apps) if text != disk or changed_apps else None,
-                "changes": {"network": network_changed, "hosts": {verb: names for verb, names in changes if names},
-                            "app_settings": changed_apps},
-                "app_settings": files,
-                **networks.validate(name, text, drafts)}
+        app_disk = networks.app_texts(name)
+        result = {"name": name, "text": text, "data": editor.data(text), "hosts_yaml": editor.hosts_yaml(text),
+                  "blocks_yaml": editor.blocks_yaml(text), "hash": editor.text_hash(disk),
+                  "diff": editor.diff(disk, text, name),
+                  # What saving would commit, and as what.
+                  "summary": save_message(name, disk, text, changed_apps) if text != disk or changed_apps else None,
+                  "changes": {"network": network_changed, "hosts": {verb: names for verb, names in changes if names},
+                              "app_settings": changed_apps,
+                              # Path by path (DRAFT-DIFF-AND-COMMANDS.md S1.2).
+                              "structure": editor.structure_changes(disk, text, {
+                                  h: (app_disk.get(h), drafts[h]) for h in changed_apps if h in drafts})},
+                  "app_settings": files,
+                  **networks.validate(name, text, drafts)}
+        # The whole commit message a save would make: the summary, then the structure's labels.
+        result["message"] = editor.commit_message(result["summary"], result["changes"]["structure"]) \
+            if result["summary"] else None
+        return result
+
+    @api.post("/api/networks/{name}/rebase")
+    def rebase_draft(name: str, request: RebaseRequest):
+        """A draft's steps replayed on the file as it is on disk now, with
+        what conflicts and what changed on disk since (rebase.py). Nothing
+        is written; the answer's text and apps become the draft."""
+        require_name(name)
+        disk = networks.read_text(name)
+        if disk is None:
+            raise HTTPException(404, f"There is no {networks.label(name)}.")
+        on_disk = networks.app_texts(name)
+        for host in set(request.base_apps) | {c.get("host") for s in request.steps for c in s.get("commands") or []
+                                              if isinstance(c, dict) and c.get("host")}:
+            if networks.app_path(name, host) is None:
+                raise HTTPException(400, f"'{host}' isn't a host name.")
+        try:
+            result = rebase.rebase(disk, on_disk, request.base_text,
+                                   {h: t for h, t in request.base_apps.items() if t is not None}, request.steps)
+        except editor.EditError as err:
+            raise HTTPException(400, str(err))
+        # The files on disk: the new draft's base, for saving it and for a later rebase.
+        return {**result, "hash": editor.text_hash(disk), "base_text": disk, "base_apps": on_disk,
+                "app_hashes": {h: editor.text_hash(t) for h, t in on_disk.items()}}
 
     def save_message(name, old, new, app_hosts):
         """The commit message's first line for a save of the network file
@@ -657,7 +699,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             raise HTTPException(404, f"There is no {networks.label(name)}.")
         if editor.text_hash(disk) != request.base_hash:
             return JSONResponse({"detail": f"{networks.label(name)} changed on disk since you opened it. "
-                                           "Reload it, then make your changes again."}, status_code=409)
+                                           "Replay your changes on it, or reload it and make them again.",
+                                 "reason": "changed_on_disk"}, status_code=409)
         on_disk = networks.app_texts(name)
         drafts = {}
         for host, app in request.app_settings.items():
@@ -666,7 +709,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             before = on_disk.get(host)
             if (editor.text_hash(before) if before is not None else "") != app.base_hash:
                 return JSONResponse({"detail": f"{networks.app_rel(name, host)} changed on disk since you opened it. "
-                                               "Reload, then make your changes again."}, status_code=409)
+                                               "Replay your changes on it, or reload and make them again.",
+                                     "reason": "changed_on_disk"}, status_code=409)
             if app.text != before:
                 drafts[host] = app.text
         busy = locks.busy("network", name)
@@ -677,6 +721,10 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
             return JSONResponse({"detail": "Not saved: the files would have problems, and every deploy checks "
                                            "all the network files.",
                                  "errors": checks["errors"] + checks["other_errors"]}, status_code=422)
+        # Its first line, then what changed path by path (DRAFT-DIFF-AND-COMMANDS.md S1.3).
+        message = editor.commit_message(save_message(name, disk, request.text, sorted(drafts)),
+                                        editor.structure_changes(disk, request.text,
+                                                                 {h: (on_disk.get(h), t) for h, t in drafts.items()}))
         networks.write_text(name, request.text)
         for host, text in drafts.items():
             networks.write_app_text(name, host, text)
@@ -687,8 +735,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         if repo.why_not() is None:
             try:
                 result["commit"] = repo.commit_files(
-                    [f"{name}.yaml"] + [networks.app_rel(name, h) for h in sorted(drafts)],
-                    save_message(name, disk, request.text, sorted(drafts)), author=who(raw)[1])
+                    [f"{name}.yaml"] + [networks.app_rel(name, h) for h in sorted(drafts)], message,
+                    author=who(raw)[1])
             except GitError as err:
                 result["commit_error"] = f"Saved, but not committed: {err}"
             if result["commit"]:
@@ -1063,13 +1111,18 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     @api.post("/api/networks/{name}/diagram/preview")
     def diagram_preview(name: str, request: PreviewRequest):
         """The diagram of an unsaved draft of the file, with the hosts'
-        state as last read. 409 while the draft has problems."""
+        state as last read. Drawn with its problems when it can be
+        (Networks.draft_diagram); 409 when it can't be drawn at all."""
         require_name(name)
         state = proxmox.vms()
+        vms = state["vms"] if state["available"] else None
         try:
-            data = networks.diagram(name, state["vms"] if state["available"] else None, text=request.text)
+            if request.text is None:
+                data = networks.diagram(name, vms)
+            else:
+                data = networks.draft_diagram(name, vms, request.text)
         except InvalidNetworks as err:
-            return JSONResponse({"detail": "The draft has problems, so its diagram can't be drawn.",
+            return JSONResponse({"detail": "The draft has problems that stop its diagram being drawn.",
                                  "errors": err.errors}, status_code=409)
         if data is None:
             raise HTTPException(404, f"There is no {networks.label(name)}.")

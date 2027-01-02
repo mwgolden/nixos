@@ -45,6 +45,19 @@ export interface Validation {
   template_changes?: { host: string; old: string | null; new: string | null }[];
 }
 
+/** A path element: a key, a list index, or a selector naming a list item by some of its keys. */
+export type PathPart = string | number | Record<string, string | number | null>;
+
+/** One change of the structural diff (ui/server/structure.py; DRAFT-DIFF-AND-COMMANDS.md S1.2).
+ * A path under ["app_settings", host] is in that host's application settings file. */
+export interface StructureEntry {
+  path: PathPart[];
+  kind: "add" | "remove" | "change" | "move";
+  old: unknown; // a move's: its old index
+  new: unknown; // a move's: its new index
+  label: string;
+}
+
 export interface NetworkFile extends Validation {
   file: string;
   text: string;
@@ -89,8 +102,10 @@ export interface Preview extends Validation {
   hash: string;
   diff: string;
   data: any;
-  summary?: string | null; // the commit message saving would use; null when nothing changed
-  changes?: { network: boolean; hosts: { add?: string[]; remove?: string[]; change?: string[] }; app_settings?: string[] };
+  summary?: string | null; // the commit message's first line saving would use; null when nothing changed
+  message?: string | null; // the whole commit message: the summary, then the structural diff's labels
+  changes?: { network: boolean; hosts: { add?: string[]; remove?: string[]; change?: string[] }; app_settings?: string[];
+             structure?: StructureEntry[] };
   app_settings?: Record<string, AppSettingsFile>; // by host name
   hosts_yaml?: Record<string, string>; // each host's entry as the text writes it, by host name
   blocks_yaml?: BlocksYaml; // the DMZ's and the router's VPN's blocks as the text writes them
@@ -107,7 +122,7 @@ export interface Change {
   // yaml: value is YAML text that replaces the list item at path, such as ["hosts", 2], or the
   // mapping at a key's path, such as ["network", "dmz"] (ui/server/editor.py).
   op: "set" | "delete" | "append" | "yaml";
-  path: (string | number)[];
+  path: PathPart[]; // keys, indexes, or selectors naming a list item (editor.resolve)
   value?: unknown;
 }
 
@@ -128,6 +143,7 @@ export interface SchemaProp {
   "x-units"?: string[];
   "x-host-ref"?: string | string[]; // the name of a host of this type (or of one of these) on the network
   "x-suggest"?: "postgres-packages" | "postgres-sql"; // a list of names, with suggestions from a catalogue
+  "x-suggest-from"?: string; // on a list of strings: offer the names in this other list setting beside it
   "x-upstream"?: boolean; // with x-host-ref: the upstream network's hosts of that type too, as <upstream>.<host>
   "x-kinds"?: Record<string, ToolKind>; // on a list's items: its kinds of entry (settings.tools)
 }
@@ -145,6 +161,10 @@ export interface PgExtensions {
   sql: Record<string, string[]>; // each package's SQL names, when known
 }
 
+/** A setting naming another host, one of types, that a new host needs:
+ * always, or only when the network has several such hosts. */
+export interface RequiredRef { key: string; types: string[]; when: "always" | "several" }
+
 export interface Schemas {
   host_types: string[];
   data_disk_types?: string[]; // types that must have a data_disk
@@ -153,6 +173,9 @@ export interface Schemas {
   data_disks_max?: number; // how many data disks a host may have
   swap_refused_types?: string[]; // types that can't have swap: (docs/plans/completed/SWAP.md)
   settings: Record<string, { description: string; properties: Record<string, SchemaProp> }>;
+  // What a new host of each type must name in its settings to pass the checks
+  // (required_host_refs; DRAFT-DIFF-AND-COMMANDS.md D0.4).
+  required_refs?: Record<string, RequiredRef[]>;
   // Blocks of the network: mapping the forms edit (docs/plans/NETWORK-FEATURES-UI.md): the DMZ.
   network?: { dmz?: { description: string; properties: Record<string, SchemaProp> } | null };
   app_settings?: Record<string, AppSettingsSpec>; // the types that take application settings
@@ -345,6 +368,12 @@ export interface Diagram {
   suggestions?: Suggestion[];
   // VMs still tagged for this network whose entry moved to another (a move pending).
   moved_out?: { id: string; name: string; vm_id: number; to: string }[];
+  // A draft's diagram drawn with problems (DRAFT-DIFF-AND-COMMANDS.md D0.2):
+  // every check's message, those about each host by its ID, and the hosts
+  // that had to be left out for the rest to be drawn.
+  errors?: string[];
+  problems?: Record<string, string[]>;
+  left_out?: string[];
 }
 
 /** An edge of host_relations (plugins/filter/network_config.py). */
@@ -887,6 +916,33 @@ export interface SecretValues {
   changed?: string[];
 }
 
+/** A change of a draft that couldn't be replayed on the file as it is now (ui/server/rebase.py). */
+export interface RebaseConflict {
+  step: number; // the index of its step, oldest first
+  kind: "changes" | "app" | "text" | "app_text" | "move_app";
+  path: PathPart[];
+  reason: "changed" | "gone" | "text";
+  mine: unknown;
+  theirs: unknown;
+  message: string;
+  change?: Change; // the change itself, for Keep mine
+  host?: string; // an application settings file's host
+}
+
+/** A draft replayed on the file as it is on disk now (POST /api/networks/{name}/rebase, C4.1). */
+export interface RebaseResult {
+  text: string;
+  apps: Record<string, string | null>; // application settings files that differ from disk
+  replayed: number; // steps with every change applied
+  steps: number;
+  conflicts: RebaseConflict[];
+  theirs: StructureEntry[]; // what changed on disk since the draft was started
+  hash: string; // the file on disk's
+  base_text: string;
+  base_apps: Record<string, string>;
+  app_hashes: Record<string, string>;
+}
+
 export class ApiError extends Error {
   // body: the response's JSON, when it was JSON (a 409 from PUT /api/site carries the new preview).
   constructor(public status: number, message: string, public details: string[] = [], public body: unknown = null) {
@@ -1069,6 +1125,12 @@ export const api = {
     }),
   preview: (name: string, body: { text?: string; changes?: Change[]; app_settings?: Record<string, AppSettingsDraft> }) =>
     call<Preview>(`/api/networks/${encodeURIComponent(name)}/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  rebase: (name: string, body: { base_text: string; base_apps: Record<string, string | null>; steps: unknown[] }) =>
+    call<RebaseResult>(`/api/networks/${encodeURIComponent(name)}/rebase`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
