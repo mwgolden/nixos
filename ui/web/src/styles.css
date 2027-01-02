@@ -442,6 +442,7 @@ fieldset.subform > legend { padding: 0 4px; }
 .panel-blocked { margin: 10px 14px 0; font-size: 0.9em; }
 .panel-blocked ul { margin: 6px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 .panel-move { margin: 8px 14px 0; }
+.panel-sites ul { margin: 2px 0 4px; padding-left: 18px; overflow-wrap: anywhere; }
 
 /* Move to network… (NetworkMove.tsx) */
 .move-dialog .field-grid { margin-bottom: 12px; }
