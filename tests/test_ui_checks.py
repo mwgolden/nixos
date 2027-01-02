@@ -297,5 +297,97 @@ class ServerTest(unittest.TestCase):
             self.assertIsNone(self.wait_for_record(repo))
 
 
+class ApiTest(unittest.TestCase):
+    """GET /api/checks for viewers, Check now and dismissing for operators,
+    settings and restoring for admins."""
+
+    def setUp(self):
+        import shutil
+        from fastapi.testclient import TestClient
+        from tests.test_ui_server import BASE, PASSWORD, PORT, SECRET, FakeProxmox, make_accounts, make_repo
+        from ui.server.access import local_hosts
+        from ui.server.app import create_app
+
+        self.repo = make_repo()
+        self.addCleanup(shutil.rmtree, self.repo)
+        (self.repo / "web").mkdir()
+        (self.repo / "web" / "index.html").write_text("<!doctype html>")
+        self.accounts = make_accounts(self.repo)
+        self.accounts.add("olivia", PASSWORD, "operator", SECRET)
+        self.accounts.add("vic", PASSWORD, "viewer", SECRET)
+        self.found = [item("vm:112")]
+        checks = [Check("proxmox", "Proxmox state", 60, lambda state: (list(self.found), None)),
+                  Check("repo", "Network repository", 900, lambda state: ([], None), enabled_here=lambda: False,
+                        description="the network folder isn't a git repository.")]
+        app = create_app(self.accounts, local_hosts(PORT), root=self.repo, web_dist=self.repo / "web",
+                         proxmox=FakeProxmox(), checks=checks, run_checks=False)
+        self.clients = {}
+        for name in ("admin", "olivia", "vic"):
+            self.clients[name] = TestClient(app, base_url=BASE)
+            self.assertEqual(self.log_in(name).status_code, 200)
+
+    def log_in(self, name):
+        from tests.test_ui_server import log_in
+        return log_in(self.clients[name], self.accounts, name=name)
+
+    def call(self, who, method, path, body=None):
+        from tests.test_ui_server import ORIGIN
+        return self.clients[who].request(method, path, json=body, headers=ORIGIN)
+
+    def run_proxmox(self, who="olivia"):
+        import time
+        response = self.call(who, "POST", "/api/checks/proxmox/run")
+        for _ in range(200):
+            state = self.call("vic", "GET", "/api/checks").json()
+            mine = next(c for c in state["checks"] if c["name"] == "proxmox")
+            if mine["ran_at"] and not mine["running"]:
+                return response, mine
+            time.sleep(0.01)
+        self.fail("the check didn't run")
+
+    def test_viewers_read(self):
+        state = self.call("vic", "GET", "/api/checks").json()
+        self.assertEqual([c["name"] for c in state["checks"]], ["proxmox", "repo"])
+        self.assertFalse(state["scheduler"])
+        self.assertIsNone(state["checks"][0]["ran_at"])
+
+    def test_check_now(self):
+        self.assertEqual(self.call("vic", "POST", "/api/checks/proxmox/run").status_code, 403)
+        response, mine = self.run_proxmox()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([i["id"] for i in mine["items"]], ["vm:112"])
+        self.assertEqual(self.call("olivia", "POST", "/api/checks/nothing/run").status_code, 404)
+        refused = self.call("olivia", "POST", "/api/checks/repo/run")
+        self.assertEqual(refused.status_code, 409)
+        self.assertIn("isn't a git repository", refused.json()["detail"])
+
+    def test_dismiss_and_restore(self):
+        self.run_proxmox()
+        body = {"check": "proxmox", "id": "vm:112"}
+        self.assertEqual(self.call("vic", "POST", "/api/checks/dismiss", body).status_code, 403)
+        response = self.call("olivia", "POST", "/api/checks/dismiss", body)
+        self.assertEqual(response.status_code, 200, response.text)
+        mine = response.json()["checks"][0]
+        self.assertEqual((mine["items"], mine["dismissed"][0]["dismissed_by"]), ([], "olivia"))
+        self.assertEqual(self.call("olivia", "POST", "/api/checks/dismiss", {"check": "proxmox", "id": "vm:9"}).status_code, 404)
+        self.assertEqual(self.call("olivia", "POST", "/api/checks/restore", body).status_code, 403)
+        response = self.call("admin", "POST", "/api/checks/restore", body)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(response.json()["checks"][0]["items"]), 1)
+
+    def test_settings_are_for_admins(self):
+        for who in ("vic", "olivia"):
+            self.assertEqual(self.call(who, "GET", "/api/checks/settings").status_code, 403)
+            self.assertEqual(self.call(who, "PUT", "/api/checks/settings", {"check": "proxmox", "enabled": False}).status_code, 403)
+        response = self.call("admin", "PUT", "/api/checks/settings", {"check": "proxmox", "interval": 300})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["checks"][0], {"name": "proxmox", "title": "Proxmox state", "default_interval": 60,
+                                                        "enabled": True, "interval": 300})
+        self.assertEqual(self.call("admin", "PUT", "/api/checks/settings", {"check": "proxmox", "interval": 5}).status_code, 422)
+        self.assertEqual(self.call("admin", "PUT", "/api/checks/settings", {"check": "nothing"}).status_code, 404)
+        self.call("admin", "PUT", "/api/checks/settings", {"check": "proxmox", "enabled": False})
+        self.assertFalse(self.call("vic", "GET", "/api/checks").json()["checks"][0]["enabled"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -36,6 +36,7 @@ Started 2027-01-02. Every decision in section 6 was accepted as recommended (202
 Done:
 - C0.1 (2027-01-02): `ui/server/checks.py`, `Check` and `Store`, with `tests/test_ui_checks.py`. A check's `run(state)` returns `(items, state)`; the state is what its next run is given.
 - C0.2 (2027-01-02): `Scheduler` in `checks.py`, started from the app's lifespan with `run_checks` (default `NIXLAB_CHECKS=on`); `create_app(checks=[...])` takes the list. A check that never ran is due within 20 seconds of the server starting, later ones an interval after their last run in the record. Setting `NIXLAB_CHECKS=on` in the UI machine's service is left to wave 8.
+- C0.3 (2027-01-02): `GET /api/checks`, `POST /api/checks/{name}/run`, `POST /api/checks/dismiss` and `/restore`, `GET`/`PUT /api/checks/settings`, with role tests. Check now works while the scheduler is off too.
 
 **Adding stories while building.** When an issue or error turns up during development, it becomes a new story rather than a detour inside the one being built:
 
@@ -111,7 +112,7 @@ The checks about what is deployed (E1, E2, E3, E8) read the **selected release's
 - **C0.3 The API.**
   - `GET /api/checks`, for viewers: the record with dismissals applied, and each check's state.
   - `POST /api/checks/{name}/run`, for operators: **Check now**, refused while that check is running.
-  - `PUT /api/checks/dismissals`, for operators.
+  - `POST /api/checks/dismiss`, for operators, and `POST /api/checks/restore`, for admins.
   - `GET` and `PUT /api/checks/settings`, for admins.
 
   Access rules in `access.py`, with tests for each role (`tests/test_ui_checks.py`).

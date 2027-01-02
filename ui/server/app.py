@@ -43,6 +43,17 @@ class SuggestRequest(BaseModel):
     text: str | None = None  # the page's draft, when there is one
 
 
+class CheckItemRequest(BaseModel):
+    check: str
+    id: str
+
+
+class CheckSettingsRequest(BaseModel):
+    check: str
+    enabled: bool | None = None
+    interval: int | None = None  # seconds, at least 60
+
+
 class LoginRequest(BaseModel):
     name: str
     password: str
@@ -330,6 +341,66 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         """The signed-in account, and the identity its git commits and tags use."""
         name = raw.scope["state"]["session"]["user"]
         return name, (name, f"{name}@nixlab-ui")
+
+    # The checks it runs by itself (checks.py; docs/plans/SCHEDULED-CHECKS.md).
+    # Reading them is for viewers, Check now and dismissing for operators,
+    # their settings and restoring a dismissed item for admins (access.ADMIN_PATHS).
+
+    def checks_view():
+        with scheduler.lock:
+            running = set(scheduler.running)
+        return check_store.view(scheduler.checks.values(), running_since=scheduler.started, running=running)
+
+    def known_check(name):
+        if name not in scheduler.checks:
+            raise HTTPException(404, f"There is no check called {name}.")
+        return scheduler.checks[name]
+
+    @api.get("/api/checks")
+    def checks_state():
+        """Each check's last run and what needs attention, dismissals applied."""
+        return checks_view()
+
+    @api.post("/api/checks/{name}/run")
+    def checks_run(name: str):
+        """Check now: starts the check in the background; GET /api/checks shows it running, then its result."""
+        check = known_check(name)
+        if not check.enabled_here():
+            raise HTTPException(409, f"The {check.title} check can't run on this machine: {check.description}")
+        if not scheduler.run_now(name):
+            raise HTTPException(409, f"The {check.title} check is running already.")
+        return checks_view()
+
+    @api.post("/api/checks/dismiss")
+    def checks_dismiss(request: CheckItemRequest, raw: Request):
+        """Hides an item while its text stays the same, until its check stops reporting it."""
+        known_check(request.check)
+        if not check_store.dismiss(request.check, request.id, who(raw)[0]):
+            raise HTTPException(404, "That item isn't reported any more.")
+        return checks_view()
+
+    @api.post("/api/checks/restore")
+    def checks_restore(request: CheckItemRequest):
+        """Shows a dismissed item again (admins)."""
+        known_check(request.check)
+        if not check_store.restore(request.check, request.id):
+            raise HTTPException(404, "That item isn't dismissed.")
+        return checks_view()
+
+    @api.get("/api/checks/settings")
+    def checks_settings():
+        """Each check's on/off and interval, with its default (admins)."""
+        return {"checks": [{"name": c.name, "title": c.title, "default_interval": c.interval, **check_store.check_settings(c)}
+                           for c in scheduler.checks.values()]}
+
+    @api.put("/api/checks/settings")
+    def checks_settings_put(request: CheckSettingsRequest):
+        """Turns a check on or off, or changes how often it runs (admins)."""
+        known_check(request.check)
+        if request.interval is not None and request.interval < 60:
+            raise HTTPException(422, "A check runs at most once a minute: interval must be 60 seconds or more.")
+        check_store.set_check(request.check, enabled=request.enabled, interval=request.interval)
+        return checks_settings()
 
     # Accounts (admins only: access.ADMIN_PATHS)
 

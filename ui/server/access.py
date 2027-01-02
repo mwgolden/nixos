@@ -45,6 +45,7 @@ VIEWER_CHANGES = [re.compile(p) for p in (r"^/api/logout$", r"^/api/validate$", 
 # Admin only, even to read.
 ADMIN_PATHS = [re.compile(p) for p in (r"^/api/templates/new(/.*)?$", r"^/api/site(/.*)?$", r"^/api/templates/[^/]+/settings$", r"^/api/templates/[^/]+/pin$", r"^/api/templates/[^/]+/pin-draft$", r"^/api/accounts(/.*)?$", r"^/api/openbao/[^/]+/unseal$",
                                        r"^/api/secrets(/.*)?$", r"^/api/remote$",
+                                       r"^/api/checks/settings$", r"^/api/checks/restore$",
                                        r"^/api/networks/[^/]+/delete$")]
 ADMIN_ACTIONS = {"destroy-host", "destroy-network", "remove-data-disk", "template-build", "template-check", "template-move",
                  "snapshot-remove", "snapshot-remove-old", "snapshot-rollback", "template-update",
