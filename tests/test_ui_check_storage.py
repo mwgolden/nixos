@@ -121,5 +121,44 @@ class Reader(unittest.TestCase):
         self.assertNotIn("s3cret", str(caught.exception))
 
 
+class ServerTest(unittest.TestCase):
+    """The check as the server registers it (C5.3)."""
+
+    def test_check_now(self):
+        import time
+        from fastapi.testclient import TestClient
+        from tests.test_ui_server import BASE, ORIGIN, PORT, FakeProxmox, log_in, make_accounts, make_repo
+        from ui.server.access import local_hosts
+        from ui.server.app import create_app
+
+        class Proxmox(FakeProxmox):
+            def storage(self):
+                return [row("local-lvm", 95, 100), row("local", 1, 100, kind="dir")]
+
+            def snapshots(self, vmid):
+                return [{"name": "nixlab-pre-nixos-2611-202612010000", "snaptime": int(time.time()) - 20 * 86400}] \
+                    if int(vmid) == 113 else []
+
+        repo = make_repo()
+        self.addCleanup(shutil.rmtree, repo)
+        (repo / "web").mkdir()
+        (repo / "web" / "index.html").write_text("<!doctype html>")
+        accounts = make_accounts(repo)
+        app = create_app(accounts, local_hosts(PORT), root=repo, web_dist=repo / "web", proxmox=Proxmox(), run_checks=False)
+        client = TestClient(app, base_url=BASE)
+        self.assertEqual(log_in(client, accounts).status_code, 200)
+        self.assertEqual(client.post("/api/checks/storage/run", headers=ORIGIN).status_code, 200)
+        for _ in range(300):
+            mine = next(c for c in client.get("/api/checks").json()["checks"] if c["name"] == "storage")
+            if mine["ran_at"] and not mine["running"]:
+                break
+            time.sleep(0.01)
+        self.assertIsNone(mine["error"])
+        found = {i["id"]: i for i in mine["items"]}
+        self.assertEqual(found["storage-full:local-lvm"]["severity"], "bad")
+        self.assertIn("snapshot:113:nixlab-pre-nixos-2611-202612010000", found)
+        self.assertEqual(found["snapshot:113:nixlab-pre-nixos-2611-202612010000"]["subject"], "lab.router")
+
+
 if __name__ == "__main__":
     unittest.main()

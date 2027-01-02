@@ -9,6 +9,9 @@ every VM on it; one the project names that Proxmox doesn't have, or that
 isn't active, is bad.
 """
 
+from .checks import Check
+
+INTERVAL = 3600
 WARN = 0.80
 BAD = 0.90
 
@@ -75,3 +78,19 @@ def snapshot_findings(view):
     for error in view.get("errors") or []:
         items.append({"id": f"snapshot-read:{error}", "severity": "info", "subject": "proxmox", "text": error})
     return items
+
+
+def check(proxmox, settings, files, template):
+    """The Check, hourly: the storages' fullness and the old move snapshots.
+    settings: the live settings (LiveSettings); files(): the selected
+    release's Networks; template: the Templates page's Template."""
+    def run(state):
+        try:
+            inventory = files().inventory()
+        except Exception:  # noqa: BLE001 - files with problems: still check the site's storages
+            inventory = None
+        items = storage_findings(proxmox.storage(), used_names(settings.loaded.get("values") or {}, inventory))
+        return items + snapshot_findings(template.snapshots()), None
+
+    return Check("storage", "Proxmox storage", INTERVAL, run,
+                 description="How full the storages the project uses are, and move snapshots kept more than 14 days.")
