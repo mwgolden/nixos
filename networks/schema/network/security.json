@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nixlab/network/security",
+  "title": "security: of a network",
+  "description": "Which authorities the network's hosts use: whose SSH user CA they trust, where the deploys keep their secrets, and who issues their TLS certificates. strategy is a preset for the rest; each setting below overrides it. See networks/README.md, Security.",
+  "type": "object",
+  "properties": {
+    "strategy": {
+      "type": "string",
+      "enum": ["current", "centralized", "centralized-local", "independent"],
+      "default": "current",
+      "description": "current: static SSH keys, secrets in the network's openbao host if it has one. centralized: hosts trust the SSH user CA of administrative_identity.instance. centralized-local: as centralized, with secrets in the network's own openbao host, which it must have. independent: the network's own openbao host for both. No strategy turns pki on."
+    },
+    "administrative_identity": {
+      "type": "object",
+      "description": "Whose SSH user CA the network's hosts trust, besides static authorized_keys.",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": ["keys", "openbao"],
+          "description": "keys: static authorized_keys only. openbao: hosts also trust the SSH user CA of instance. Set by strategy when unset."
+        },
+        "instance": {
+          "type": "string",
+          "x-suggest": "openbao-hosts",
+          "description": "An openbao host as <network>.<host>, such as home.openbao, with ssh_user_ca: true, on this network or a home network. Required by centralized and centralized-local. Deploy it after a change, then the network."
+        },
+        "ssh_host_ca": {
+          "type": "boolean",
+          "default": false,
+          "description": "The network's hosts get SSH host certificates from instance, which needs ssh_host_ca: true.",
+          "x-advanced": true
+        },
+        "principals": {
+          "type": "object",
+          "description": "Which certificate principals each local user accepts. Defaults: admin accepts homelab-admin and <network>-admin; a workstation's user accepts <network>-operator.",
+          "properties": {
+            "admin": {
+              "type": "array",
+              "items": {"type": "string"},
+              "description": "Principals the admin user accepts on every host."
+            },
+            "operator": {
+              "type": "array",
+              "items": {"type": "string"},
+              "description": "Principals a workstation's user accepts."
+            }
+          },
+          "additionalProperties": false,
+          "x-advanced": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "secrets": {
+      "type": "object",
+      "description": "Where the deploys keep the network's hosts' secrets.",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": ["files", "openbao"],
+          "description": "files: secrets/<network>/, even when the network has an openbao host. openbao: in instance. Set by strategy when unset."
+        },
+        "instance": {
+          "type": "string",
+          "x-suggest": "openbao-hosts",
+          "description": "An openbao host on this network, as <network>.<host>. Defaults to the network's own."
+        }
+      },
+      "additionalProperties": false,
+      "x-advanced": true
+    },
+    "pki": {
+      "type": "object",
+      "description": "Who issues the network's TLS certificates, which the proxy serves for its routes.",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": ["proxy-internal", "openbao"],
+          "default": "proxy-internal",
+          "description": "proxy-internal: the proxy's own CA, one per proxy to trust. openbao: the root of instance, through an intermediate for this network, so your machines trust one file for every network that uses it."
+        },
+        "instance": {
+          "type": "string",
+          "x-suggest": "openbao-hosts",
+          "description": "An openbao host with pki set, as <network>.<host>, on this network or a home network. The network's domain must be under its permitted_domains. Defaults to the network's own openbao host. Deploy it after a change, then the network."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

@@ -177,7 +177,10 @@ export interface Schemas {
   // (required_host_refs; DRAFT-DIFF-AND-COMMANDS.md D0.4).
   required_refs?: Record<string, RequiredRef[]>;
   // Blocks of the network: mapping the forms edit (docs/plans/NETWORK-FEATURES-UI.md): the DMZ.
-  network?: { dmz?: { description: string; properties: Record<string, SchemaProp> } | null };
+  network?: {
+    dmz?: { description: string; properties: Record<string, SchemaProp> } | null;
+    security?: { description: string; properties: Record<string, SchemaProp> } | null;
+  };
   app_settings?: Record<string, AppSettingsSpec>; // the types that take application settings
   next_vm_id: number;
   postgres_extensions?: Record<string, Record<string, PgExtensions>>; // by release, then major version
