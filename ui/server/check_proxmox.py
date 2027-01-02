@@ -16,8 +16,14 @@ A host is matched to its VM by ID and name, as the diagram does
   (net-), or running another template than its file asks for (tpl-).
 """
 
+import pathlib
 import re
 
+import yaml
+
+from .checks import Check
+
+INTERVAL = 60
 TAG_SPLIT = re.compile(r"[;, ]+")
 
 
@@ -77,3 +83,36 @@ def findings(inventory, vms, previous=None, ui_vm_id=None, default_template=None
     # A gone VM's host stays seen, so it's reported until it's deployed again
     # or its entry is taken out; a host no file has any more is forgotten.
     return items, {"seen": sorted(set(seen) | (seen_before & {h["id"] for h in hosts}))}
+
+
+def ui_vm_id(root):
+    """The UI machine's VM ID (ui-host/settings.yaml), or None: it's in no
+    network file, and isn't a left-over VM."""
+    try:
+        value = (yaml.safe_load((pathlib.Path(root) / "ui-host" / "settings.yaml").read_text()) or {}).get("vm_id")
+        return int(value) if value is not None else None
+    except (OSError, ValueError, TypeError, yaml.YAMLError, AttributeError):
+        return None
+
+
+def check(root, proxmox, files):
+    """The Check: proxmox.vms(refresh=True), so every page's copy of the VM
+    list is at most a minute old, against files(), the Networks of the
+    selected release (what deploys use)."""
+    def run(state):
+        read = proxmox.vms(refresh=True)
+        if not read.get("available"):
+            raise RuntimeError(read.get("error") or "Couldn't read Proxmox.")
+        networks = files()
+        try:
+            inventory = networks.inventory()
+        except Exception as err:  # InvalidNetworks: the check can't say what's deployed
+            errors = getattr(err, "errors", None) or [str(err)]
+            raise RuntimeError(f"The selected release's network files have problems: {errors[0]}"
+                               + (f" (and {len(errors) - 1} more)" if len(errors) > 1 else "")) from err
+        default = (networks.vars.loaded.get("templates") or {}).get("default")
+        return findings(inventory, read["vms"], state, ui_vm_id=ui_vm_id(root), default_template=default)
+
+    return Check("proxmox", "Proxmox state", INTERVAL, run,
+                 description="Proxmox's VMs against the selected release's network files: stopped or gone, "
+                             "none of the files', moves not run.")

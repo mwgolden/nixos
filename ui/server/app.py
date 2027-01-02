@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import editor, move, rebase
+from . import check_proxmox, editor, move, rebase
 from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role, step_up_needed
 from .checks import Scheduler, Store as CheckStore, enabled as checks_enabled
 from .locks import Locks
@@ -252,7 +252,9 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     # The checks it runs by itself (checks.py; docs/plans/SCHEDULED-CHECKS.md),
     # only with NIXLAB_CHECKS=on. Each epic adds its checks to the list.
     check_store = CheckStore(root)
-    scheduler = Scheduler(check_store, list(checks or []))
+    if checks is None:
+        checks = [check_proxmox.check(root, proxmox, lambda: Networks(root, directory=selected_dir(root)))]
+    scheduler = Scheduler(check_store, list(checks))
     if run_checks is None:
         run_checks = checks_enabled()
 

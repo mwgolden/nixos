@@ -39,6 +39,7 @@ Done:
 - C0.3 (2027-01-02): `GET /api/checks`, `POST /api/checks/{name}/run`, `POST /api/checks/dismiss` and `/restore`, `GET`/`PUT /api/checks/settings`, with role tests. Check now works while the scheduler is off too.
 - C0.4 (2027-01-02): `ChecksProvider` and `useChecks` in `Checks.tsx` (one read a minute, shared), `checks.ts` (sorting, grouping, `networkItems`, `hostItems`), and `HeaderChecks` beside the OpenBao status. The header shows nothing while there's nothing to say.
 - C1.1 (2027-01-02): `ui/server/check_proxmox.py`, `findings(inventory, vms, previous, ui_vm_id, default_template)`, with `tests/test_ui_check_proxmox.py`. A host whose VM is gone stays in the state's `seen` until it's deployed again or its entry goes.
+- C1.2 (2027-01-02): `check_proxmox.check`, registered by `create_app` when no `checks` are given. It reads `proxmox.vms(refresh=True)` and the selected release's files (`selected_dir`, else the network folder); files with problems are its error.
 
 **Adding stories while building.** When an issue or error turns up during development, it becomes a new story rather than a detour inside the one being built:
 

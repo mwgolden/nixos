@@ -87,5 +87,52 @@ class FindingsTest(unittest.TestCase):
         self.assertEqual(items, [])
 
 
+class ServerTest(unittest.TestCase):
+    """The check as the server registers it, against the server tests'
+    fixture networks and FakeProxmox (C1.2)."""
+
+    def setUp(self):
+        import shutil
+        from fastapi.testclient import TestClient
+        from tests.test_ui_server import BASE, PORT, FakeProxmox, log_in, make_accounts, make_repo
+        from ui.server.access import local_hosts
+        from ui.server.app import create_app
+
+        self.repo = make_repo()
+        self.addCleanup(shutil.rmtree, self.repo)
+        (self.repo / "web").mkdir()
+        (self.repo / "web" / "index.html").write_text("<!doctype html>")
+        self.accounts = make_accounts(self.repo)
+        self.proxmox = FakeProxmox()
+        app = create_app(self.accounts, local_hosts(PORT), root=self.repo, web_dist=self.repo / "web",
+                         proxmox=self.proxmox, run_checks=False)
+        self.client = TestClient(app, base_url=BASE)
+        self.assertEqual(log_in(self.client, self.accounts).status_code, 200)
+
+    def run_check(self):
+        import time
+        from tests.test_ui_server import ORIGIN
+        response = self.client.post("/api/checks/proxmox/run", headers=ORIGIN)
+        self.assertEqual(response.status_code, 200, response.text)
+        for _ in range(300):
+            mine = next(c for c in self.client.get("/api/checks").json()["checks"] if c["name"] == "proxmox")
+            if mine["ran_at"] and not mine["running"]:
+                return mine
+            time.sleep(0.01)
+        self.fail("the check didn't run")
+
+    def test_it_reads_proxmox_afresh_and_finds_the_stopped_router(self):
+        mine = self.run_check()
+        self.assertIsNone(mine["error"])
+        self.assertIn(True, self.proxmox.calls)  # refresh=True: the pages' copy is renewed too
+        self.assertIn("stopped:lab.router", ids(mine["items"]))
+        self.assertNotIn("unnamed:112", ids(mine["items"]))  # no nixlab tag
+
+    def test_proxmox_down_is_its_error(self):
+        self.proxmox.available = False
+        mine = self.run_check()
+        self.assertEqual(mine["error"], "Couldn't read Proxmox: down")
+
+
 if __name__ == "__main__":
     unittest.main()
