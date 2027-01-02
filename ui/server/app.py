@@ -610,7 +610,7 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
                 "required_refs": networks.nc.required_host_refs(),
                 # Blocks of the network: mapping the forms edit, such as the DMZ
                 # (docs/plans/NETWORK-FEATURES-UI.md).
-                "network": {"dmz": networks.nc.network_block_schema("dmz")},
+                "network": {block: networks.nc.network_block_schema(block) for block in ("dmz", "security")},
                 # How each type takes application settings, with its
                 # catalogue of known keys; types without them are left out.
                 "app_settings": {kind: spec for kind in networks.nc.HOST_TYPES

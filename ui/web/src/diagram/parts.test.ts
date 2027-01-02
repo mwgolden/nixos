@@ -8,6 +8,8 @@ describe("a part's selection", () => {
     expect(partId("lab", "dmz")).toBe("lab/dmz");
     expect(partOf("lab/dmz", "lab")).toBe("dmz");
     expect(partOf("lab/vpn", "lab")).toBe("vpn");
+    expect(partOf("lab/network", "lab")).toBe("network");
+    expect(partOf("lab.network", "lab")).toBeNull();
     // A host named dmz is a host.
     expect(partOf("lab.dmz", "lab")).toBeNull();
     expect(isHostSelection("lab.dmz")).toBe(true);

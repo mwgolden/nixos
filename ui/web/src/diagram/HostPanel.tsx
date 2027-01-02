@@ -21,6 +21,7 @@ import { edgeLabel } from "./layout";
 import { STATE_LABEL, stateOf } from "./state";
 import { UsesSection } from "./Uses";
 import { partId } from "./parts";
+import { proxySites, routerWan } from "./sites";
 
 const WIDTH_KEY = "nixlab.panelWidth";
 
@@ -151,6 +152,8 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
             </div>
           )}
           {node?.kind === "router" && model.type === "isolated" && <RouterParts network={network} node={node} onSelect={onSelect} />}
+          {(host?.type ?? node?.type) === "proxy" ? <Sites model={model} proxy />
+            : node?.kind === "host" && <Sites model={model} host={name} />}
           {host?.template && (
             <div className="muted small">
               {host.deployed === true && host.runs ? <>Runs NixOS {host.runs_release ?? "?"} (<code>{host.runs}</code>)</>
@@ -299,6 +302,41 @@ function RouterParts({ network, node, onSelect }: { network: string; node: Diagr
       {node.vpn ? line("VPN", <><code>{node.vpn.cidr}</code>, {node.vpn.peers} peer{node.vpn.peers === 1 ? "" : "s"}</>, "vpn")
         : <div className="muted small">No VPN: add one with the palette's Network section.</div>}
     </>
+  );
+}
+
+/** The URLs the proxy serves: on the proxy's panel every route, on another
+ * host's the routes to it. Taken from the saved file, so a route shows once
+ * it's saved and works once the proxy is deployed. */
+function Sites({ model, host, proxy }: { model: DiagramModel; host?: string; proxy?: boolean }) {
+  const sites = proxySites(model, proxy ? undefined : host);
+  if (!sites.length) {
+    return proxy ? <div className="muted small">No sites yet: give a host a <code>proxy:</code> route, or drop the palette's web route on it.</div> : null;
+  }
+  const wan = routerWan(model);
+  const external = sites.some((s) => s.external);
+  return (
+    <div className="panel-sites">
+      <div className="muted small">{proxy ? "Serves" : "Served by the proxy at"}:</div>
+      <ul>
+        {sites.map((s) => (
+          <li key={s.name} className="small">
+            <a href={s.url} target="_blank" rel="noreferrer"><code>{s.url}</code></a>
+            {proxy && <span className="muted"> → {s.host}:{s.port}</span>}
+            {!s.external && <span className="muted"> (internal)</span>}
+          </li>
+        ))}
+      </ul>
+      {external && wan && model.type === "isolated" && (
+        <div className="muted small">
+          From home, external sites go through the router at <code>{wan}</code>: point their names at it on the home
+          router, or in your machine's hosts file.
+        </div>
+      )}
+      {sites.some((s) => !s.external) && (
+        <div className="muted small">Internal sites answer only this network's LAN and its VPN.</div>
+      )}
+    </div>
   );
 }
 

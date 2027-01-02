@@ -139,7 +139,7 @@ class HostYaml(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(editor.EditError) as caught:
                 editor.apply(LAB, [{"op": "yaml", "path": ["hosts", 1], "value": value}])
             self.assertIn(fragment, str(caught.exception))
-        for path in (["hosts", 9], ["network"], ["network", "name"]):
+        for path in (["hosts", 9], ["network", "name"]):
             with self.subTest(path=path), self.assertRaises(editor.EditError):
                 editor.apply(LAB, [{"op": "yaml", "path": path, "value": "name: x\n"}])
 
@@ -160,9 +160,19 @@ class BlockYaml(unittest.TestCase):
         self.assertNotEqual(self.WITH, LAB)
         self.assertEqual(editor.value_yaml(self.WITH, ["network", "dmz"]),
                          "bridge: vmbr4   # made by the router\ncidr: 10.1.1.0/24\ngateway: 10.1.1.1\n")
-        self.assertEqual(editor.blocks_yaml(self.WITH), {"dmz": editor.value_yaml(self.WITH, ["network", "dmz"]), "vpn": None})
-        self.assertEqual(editor.blocks_yaml(LAB), {"dmz": None, "vpn": None})
-        self.assertEqual(editor.blocks_yaml("hosts: [\n"), {"dmz": None, "vpn": None})
+        self.assertEqual(editor.blocks_yaml(self.WITH), {"network": editor.value_yaml(self.WITH, ["network"]),
+                                                          "dmz": editor.value_yaml(self.WITH, ["network", "dmz"]), "vpn": None})
+        self.assertIn("dmz:", editor.blocks_yaml(self.WITH)["network"])
+        self.assertEqual(editor.blocks_yaml(LAB), {"network": editor.value_yaml(LAB, ["network"]), "dmz": None, "vpn": None})
+        self.assertEqual(editor.blocks_yaml("hosts: [\n"), {"network": None, "dmz": None, "vpn": None})
+
+    def test_network_block_put_back(self):
+        # The network's panel edits the whole network: block as text.
+        block = editor.value_yaml(self.WITH, ["network"])
+        new = editor.apply(self.WITH, [{"op": "yaml", "path": ["network"], "value": block.replace("cidr: 10.1.1.0/24",
+                                                                                                  "cidr: 10.1.9.0/24")}])
+        self.assertEqual(new, self.WITH.replace("cidr: 10.1.1.0/24", "cidr: 10.1.9.0/24"))
+        self.assertIn("# made by the router", new)
 
     def test_add_and_remove_the_dmz(self):
         dmz = {"bridge": "vmbr4", "cidr": "10.1.1.0/24", "gateway": "10.1.1.1"}
@@ -199,7 +209,7 @@ class BlockYaml(unittest.TestCase):
         self.assertNotIn("vpn", editor.data(gone)["hosts"][0]["settings"])
 
     def test_refused(self):
-        for path in (["network", "dmz"], ["network", "name"], ["network"], ["nothing", "here"]):
+        for path in (["network", "dmz"], ["network", "name"], ["nothing", "here"], []):
             with self.subTest(path=path), self.assertRaises(editor.EditError):
                 editor.apply(LAB, [{"op": "yaml", "path": path, "value": "bridge: vmbr4\n"}])
         flow = LAB.replace("  upstream: home\n", "  upstream: home\n  dmz: {bridge: vmbr4, cidr: 10.1.1.0/24, gateway: 10.1.1.1}\n", 1)

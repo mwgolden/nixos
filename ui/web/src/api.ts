@@ -116,7 +116,7 @@ export interface DmzSuggestion { bridge: string; cidr: string; gateway: string; 
 export interface VpnSuggestion { cidr: string; port: number; endpoint: string; peer_ip: string; exists: boolean }
 
 /** The DMZ's block and the router's VPN as YAML, for their panels' YAML tabs; null without one. */
-export interface BlocksYaml { dmz: string | null; vpn: string | null }
+export interface BlocksYaml { network?: string | null; dmz: string | null; vpn: string | null }
 
 export interface Change {
   // yaml: value is YAML text that replaces the list item at path, such as ["hosts", 2], or the
@@ -177,7 +177,10 @@ export interface Schemas {
   // (required_host_refs; DRAFT-DIFF-AND-COMMANDS.md D0.4).
   required_refs?: Record<string, RequiredRef[]>;
   // Blocks of the network: mapping the forms edit (docs/plans/NETWORK-FEATURES-UI.md): the DMZ.
-  network?: { dmz?: { description: string; properties: Record<string, SchemaProp> } | null };
+  network?: {
+    dmz?: { description: string; properties: Record<string, SchemaProp> } | null;
+    security?: { description: string; properties: Record<string, SchemaProp> } | null;
+  };
   app_settings?: Record<string, AppSettingsSpec>; // the types that take application settings
   next_vm_id: number;
   postgres_extensions?: Record<string, Record<string, PgExtensions>>; // by release, then major version

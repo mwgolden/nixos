@@ -227,6 +227,17 @@ td.wrap { white-space: normal; }
 .g-group-text.live:focus-visible { outline: none; }
 .g-group-text.live:focus-visible .g-group-title { text-decoration: underline; }
 .g-group-text .g-line, .g-node .g-line { fill: var(--muted); }
+/* An isolated network's frame around its router, LAN and DMZ: its edge and its
+   title open the network's panel (parts.ts); clicks inside it reach the map. */
+.g-frame, .g-frame-text { --zone: var(--map-muted); }
+.g-frame-line { fill: none; stroke: var(--map-border); stroke-width: 1.5; stroke-dasharray: 6 4; pointer-events: none; }
+.g-frame-hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
+.g-frame:hover .g-frame-line { stroke: var(--map-muted); }
+.g-frame.selected .g-frame-line { stroke: var(--accent); stroke-width: 3; stroke-dasharray: none; }
+.g-frame-text { cursor: pointer; }
+.g-frame-text .g-group-title { font-weight: 600; font-size: 13px; fill: var(--map-muted); }
+.g-frame-text:hover .g-group-title, .g-frame-text:focus-visible .g-group-title { fill: var(--map-text); text-decoration: underline; }
+.g-frame-text:focus-visible { outline: none; }
 
 .g-node .g-body { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
 /* Cards (card.ts): the zone band on the left edge, name · type, the VM ID, mono addresses. */
@@ -308,7 +319,7 @@ td.wrap { white-space: normal; }
 .g-edge-label text { font-size: 11px; fill: var(--muted); }
 .g-edge-label.kind-link text { fill: var(--text); }
 /* Group titles and port labels sit above the traces: a halo of the canvas keeps them legible. */
-.g-group-text text, .graph-svg .g-port-label { paint-order: stroke; stroke: var(--map-bg); stroke-width: 4px; stroke-linejoin: round; }
+.g-group-text text, .g-frame-text text, .graph-svg .g-port-label { paint-order: stroke; stroke: var(--map-bg); stroke-width: 4px; stroke-linejoin: round; }
 .g-group-text.drop-no { opacity: 0.35; }
 
 .g-node.dim, .g-edge-label.dim { opacity: 0.25; }
@@ -442,6 +453,7 @@ fieldset.subform > legend { padding: 0 4px; }
 .panel-blocked { margin: 10px 14px 0; font-size: 0.9em; }
 .panel-blocked ul { margin: 6px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 .panel-move { margin: 8px 14px 0; }
+.panel-sites ul { margin: 2px 0 4px; padding-left: 18px; overflow-wrap: anywhere; }
 
 /* Move to network… (NetworkMove.tsx) */
 .move-dialog .field-grid { margin-bottom: 12px; }
@@ -946,6 +958,7 @@ dialog.confirm select { display: block; width: 100%; margin-top: 6px; padding: 6
 }
 .map-title { left: 10px; top: 10px; display: flex; flex-direction: column; max-width: 40%; }
 .map-title strong { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-title button { align-self: flex-start; margin-top: 4px; }
 .map-panel h4 { margin: 0 0 4px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--map-section); }
 /* The right-hand column: Networks, then the Legend. */
 .map-side { position: absolute; right: 10px; top: 46px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: 280px; }

@@ -10,7 +10,8 @@ import { SaveNotices, UndoControls, useDraft, useUndoKeys, type Draft } from "./
 import { AppSettings } from "./diagram/AppSettings";
 import { StaleDraftNotice } from "./Rebase";
 import { ReviewDrawer } from "./Review";
-import { BlockFields, DiffView, Field, HostFields, NETWORK_FIELDS, NetworkAddresses, templateSpec, type Json } from "./forms";
+import { BlockFields, DiffView, HostFields, type Json } from "./forms";
+import { NetworkFieldsBlock, SecurityFields } from "./NetworkSettings";
 import { HostEntries } from "./Entries";
 import { api } from "./api";
 import { dmzMessages } from "./diagram/DmzPanel";
@@ -180,22 +181,12 @@ export function EditorPage({ name }: { name: string }) {
           <section>
             <h2>network</h2>
             <p className="muted small">name <code>{String(net.name ?? "")}</code> · type <code>{String(net.type ?? "")}</code>.
-              Security is edited in the YAML tab{net.type === "isolated" ? "; the DMZ below, and the VPN in the router's settings" : ""}.</p>
-            <div className="field-grid">
-              {NETWORK_FIELDS.filter(([k]) => k !== "upstream" || net.type === "isolated").map(([key, label]) => (
-                <Field key={key} spec={{ label: `${key}`, kind: "text", help: label }} value={net[key]}
-                       onCommit={(v) => change([v === undefined ? { op: "delete", path: ["network", key] } : { op: "set", path: ["network", key], value: v }])} />
-              ))}
-              <Field spec={templateSpec(schemas, schemas.default_template,
-                       "The NixOS template for the network's hosts that don't name their own. Empty: site/templates.yaml's default. Changing it on hosts that exist needs a move for each.",
-                       net.template)}
-                     value={net.template ?? ""}
-                     onCommit={(v) => change([v === undefined || v === "" ? { op: "delete", path: ["network", "template"] } : { op: "set", path: ["network", "template"], value: v }])} />
-            </div>
-            {net.type !== "transit" && <>
-              <h3>DHCP and reserved addresses</h3>
-              <NetworkAddresses net={net} onChange={change} />
-            </>}
+              Security is below{net.type === "isolated" ? ", with the DMZ; the VPN is in the router's settings" : ""}.</p>
+            <NetworkFieldsBlock draft={draft} />
+          </section>
+          <section>
+            <h2>security</h2>
+            <SecurityFields draft={draft} canEdit={canEdit} />
           </section>
           {net.type === "isolated" && <DmzSection name={name} draft={draft} canEdit={canEdit} />}
           <section>

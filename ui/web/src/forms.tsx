@@ -333,7 +333,8 @@ function Setting({ name, prop, value, path, ctx }: { name: string; prop: SchemaP
   }
   if (t.length === 1 && (t[0] === "integer" || t[0] === "number" || t[0] === "string")) {
     return <TextLike id={id} name={name} prop={prop} tip={tip} value={value} reset={reset} problem={problem} commit={commit}
-                     kind={t[0] === "string" ? "text" : "number"} />;
+                     kind={t[0] === "string" ? "text" : "number"}
+                     suggestions={prop["x-suggest"] ? ctx.suggestions[prop["x-suggest"]] : undefined} />;
   }
   if (t.includes("integer") && t.includes("string")) {
     return <TextLike id={id} name={name} prop={prop} tip={tip} value={value} reset={reset} problem={problem} commit={commit} kind="flex" />;
@@ -404,9 +405,10 @@ function Setting({ name, prop, value, path, ctx }: { name: string; prop: SchemaP
   return null;
 }
 
-function TextLike({ id, name, prop, tip, value, reset, problem, commit, kind }: {
+function TextLike({ id, name, prop, tip, value, reset, problem, commit, kind, suggestions }: {
   id: string; name: string; prop: SchemaProp; tip: string[]; value: Json; reset?: () => void; problem: string | null;
   commit: (v: Json | undefined) => void; kind: "text" | "number" | "flex";
+  suggestions?: string[]; // an x-suggest field's names, offered as you type
 }) {
   const shown = isSet(value) ? String(value) : "";
   const [local, setLocal] = useState(shown);
@@ -429,8 +431,10 @@ function TextLike({ id, name, prop, tip, value, reset, problem, commit, kind }: 
     <Shell id={id} label={name} tip={tip} onReset={reset} problem={range ? `${name} ${range}.` : problem}>
       <input id={id} value={local} placeholder={placeholder} spellCheck={false} aria-invalid={!!range || !!problem}
              type={kind === "number" ? "number" : "text"} min={prop.minimum} max={prop.maximum}
+             list={suggestions?.length ? `${id}-list` : undefined}
              onChange={(e) => setLocal(e.target.value)} onBlur={done}
              onKeyDown={(e) => { if (e.key === "Enter") done(); }} />
+      {!!suggestions?.length && <datalist id={`${id}-list`}>{suggestions.map((s) => <option key={s} value={s} />)}</datalist>}
     </Shell>
   );
 }
@@ -1042,17 +1046,18 @@ export function pgSuggestions(schemas: Schemas, settings: Json, props: Record<st
 /** A block of the file other than a host's settings, such as the network's
  * dmz: or the router's settings.vpn (docs/plans/NETWORK-FEATURES-UI.md): its
  * schema's settings at path, as HostFields draws a host's. keys: only these. */
-export function BlockFields({ props, values, path, onChange, problems = [], keys }: {
+export function BlockFields({ props, values, path, onChange, problems = [], keys, suggestions = {} }: {
   props: Record<string, SchemaProp>;
   values: Json;
   path: Path;
   onChange: (changes: Change[]) => void;
   problems?: string[];
   keys?: string[];
+  suggestions?: Record<string, string[]>; // names for x-suggest fields, by hint
 }) {
   const [advanced, setAdvanced] = useState(false);
   const settings = values ?? {};
-  const ctx: Ctx = { settings, hosts: [], problems, onChange, suggestions: {} };
+  const ctx: Ctx = { settings, hosts: [], problems, onChange, suggestions };
   const entries = Object.entries(props).filter(([k, p]) => supported(p) && (!keys || keys.includes(k)));
   const shown = entries.filter(([k, p]) => isSet(settings[k]) || advanced || !p["x-advanced"]);
   const hidden = entries.length - shown.length;

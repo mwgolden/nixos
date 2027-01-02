@@ -51,6 +51,20 @@ class SchemaFiles(unittest.TestCase):
             self.assertIn("description", prop, f"dmz.{key}")
         self.assertIsNone(nc.network_block_schema("nothing"))
 
+        security = nc.network_block_schema("security")
+        props = security["properties"]
+        self.assertEqual(set(props), nc.SECURITY_KEYS)
+        self.assertEqual(props["strategy"]["enum"], list(nc.SECURITY_STRATEGIES))
+        for key, keys, providers in (("administrative_identity", nc.ADMIN_IDENTITY_KEYS, nc.ADMIN_IDENTITY_PROVIDERS),
+                                     ("secrets", nc.SECRETS_KEYS, nc.SECRETS_PROVIDERS),
+                                     ("pki", nc.PKI_KEYS, nc.PKI_PROVIDERS)):
+            self.assertEqual(set(props[key]["properties"]), keys, key)
+            self.assertEqual(props[key]["properties"]["provider"]["enum"], list(providers), key)
+            self.assertIs(props[key]["additionalProperties"], False, key)
+        self.assertEqual(set(props["administrative_identity"]["properties"]["principals"]["properties"]),
+                         set(nc.PRINCIPAL_USERS))
+        self.assertIs(security["additionalProperties"], False)
+
     def test_vpn_keys(self):
         vpn = nc.settings_schema("router")["properties"]["vpn"]
         self.assertEqual(set(vpn["properties"]), nc.VPN_KEYS)

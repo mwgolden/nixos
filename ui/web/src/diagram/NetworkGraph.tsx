@@ -15,7 +15,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { select } from "d3-selection";
 import { zoom as d3zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from "d3-zoom";
 import type { DiagramEdge, DiagramModel, DiagramNode, HostState } from "../api";
-import { applyPins, bounds, edgeLabel, layout, LINE_H, type Box, type Pins } from "./layout";
+import { applyPins, bounds, edgeLabel, layout, LINE_H, networkFrame, type Box, type Pins } from "./layout";
 import { bandPath, cardOf, cloudPath, CLOUD_TOP, fitHeader, HEAD_Y, levelFor, LEVELS, rowsAt, SECTION_H, sectionsTop, TILE_GAP, TILE_H,
   TYPE_SEP, zoneOf, type Card, type Level } from "./card";
 import { iconFor, serviceIcon, type Icon } from "./icons";
@@ -128,7 +128,9 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   // One layout for each level; pins keep their x and y at every level.
   const boxesAt = useMemo(() => new Map(LEVELS.map((l) => [l, applyPins(layout(model, l), model, placed)])), [model, placed]);
   const boxes = boxesAt.get(level)!;
-  const all = useMemo(() => bounds(boxes.values()), [boxes]);
+  // An isolated network's frame around its own parts, which opens its panel (parts.ts).
+  const frame = useMemo(() => networkFrame(model, boxes), [model, boxes]);
+  const all = useMemo(() => bounds([...boxes.values(), ...(frame ? [frame] : [])]), [boxes, frame]);
   // The network's links as traces between ports (traces.ts); a dragged node's fall back to elbows.
   const net = useMemo(() => networkTraces(model, boxes, { pinned: new Set(Object.keys(placed)), level, uses: showUses }),
                       [model, boxes, placed, level, showUses]);
@@ -359,12 +361,18 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
   };
   // What a node's selection is called: a host's ID, or the VPN's part.
   const selectId = (n: DiagramNode) => n.kind === "vpn" ? partId(model.network, "vpn") : selectable(n) ? n.host! : null;
-  // The DMZ group is selected from its box or its title (parts.ts).
+  // The DMZ group is selected from its box or its title, and the network from
+  // its frame's edge or title, or a home or transit network's group title (parts.ts).
   const dmzId = partId(model.network, "dmz");
-  const selectGroup = (g: { id: string }) => (g.id === "dmz" ? (e: React.SyntheticEvent) => {
+  const networkId = partId(model.network, "network");
+  const pick = (id: string) => (e: React.SyntheticEvent) => {
     e.stopPropagation();
-    if (!justDragged.current) onSelect(dmzId);
-  } : undefined);
+    if (!justDragged.current) onSelect(id);
+  };
+  const selectGroup = (g: { id: string }) => (g.id === "dmz" ? pick(dmzId) : undefined);
+  // A group whose title opens a part: the DMZ's its own, a home or transit network's group the network's.
+  const titlePart = (g: { id: string }) => g.id === "dmz" ? dmzId : (g.id === "net" || g.id === "transit") ? networkId : null;
+  const lanCidr = model.groups.find((g) => g.id === "lan")?.cidr;
 
   // What the hovered node touches: its edges and the nodes at their other ends.
   const near = useMemo(() => {
@@ -408,6 +416,12 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
 
     return (
       <>
+        {frame && (
+          <g className={`g-frame live${selected === networkId ? " selected" : ""}`} transform={`translate(${frame.x},${frame.y})`}>
+            <rect className="g-frame-hit" width={frame.w} height={frame.h} rx={14} onClick={pick(networkId)} />
+            <rect className="g-frame-line" width={frame.w} height={frame.h} rx={14} />
+          </g>
+        )}
         {model.groups.map((g) => {
           const b = boxes.get(g.id);
           if (!b) return null;
@@ -443,18 +457,29 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
           );
         })}
         {/* Group titles above the traces that cross them, with a halo of the canvas. */}
+        {frame && (
+          <g className="g-frame-text live" transform={`translate(${frame.x},${frame.y})`} tabIndex={0} role="button"
+             aria-pressed={selected === networkId} aria-label={`Settings of network ${model.network}`}
+             onClick={pick(networkId)}
+             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(networkId)(e); } }}>
+            <title>Open the network's settings</title>
+            <text x={16} y={26} className="g-group-title">
+              {cut(`${model.network}${lanCidr ? ` · ${lanCidr}` : ""} · settings`, frame.w - 32, FONTS.group)}
+            </text>
+          </g>
+        )}
         {model.groups.map((g) => {
           const b = boxes.get(g.id);
           if (!b) return null;
           return (
-            <g key={`t${g.id}`} className={`g-group-text group-${g.id}${dropClass(g.id)}${g.id === "dmz" ? " live" : ""}`}
+            <g key={`t${g.id}`} className={`g-group-text group-${g.id}${dropClass(g.id)}${titlePart(g) ? " live" : ""}`}
                transform={`translate(${b.x},${b.y})`}
-               {...(g.id === "dmz" ? {
-                 tabIndex: 0, role: "button", "aria-pressed": selected === dmzId,
-                 "aria-label": `DMZ of ${model.network}${g.cidr ? `, ${g.cidr}` : ""}${g.bridge ? ` on ${g.bridge}` : ""}, ${
-                   g.hosts?.length ?? 0} host${g.hosts?.length === 1 ? "" : "s"}`,
-                 onClick: selectGroup(g),
-                 onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectGroup(g)!(e); } },
+               {...(titlePart(g) ? {
+                 tabIndex: 0, role: "button", "aria-pressed": selected === titlePart(g),
+                 "aria-label": g.id === "dmz" ? `DMZ of ${model.network}${g.cidr ? `, ${g.cidr}` : ""}${g.bridge ? ` on ${g.bridge}` : ""}, ${
+                   g.hosts?.length ?? 0} host${g.hosts?.length === 1 ? "" : "s"}` : `Settings of network ${model.network}`,
+                 onClick: pick(titlePart(g)!),
+                 onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(titlePart(g)!)(e); } },
                } : { "aria-hidden": true })}>
               {g.lines.map((l, i) => (
                 <text key={i} x={14} y={24 + i * LINE_H} className={i === 0 ? "g-group-title" : "g-line"}>
@@ -507,7 +532,7 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
       </>
     );
     // activate only closes over onSelect, a state setter on the page.
-  }, [model, boxes, byHost, known, selected, near, hoverEdge, hoverNode, uid, activity, marks, markTitles, drop, matches, dragPin, overlay, lastDeploy, hasMenu, onPinsChange, pins, showUses, fonts, level, net]);
+  }, [model, boxes, frame, byHost, known, selected, near, hoverEdge, hoverNode, uid, activity, marks, markTitles, drop, matches, dragPin, overlay, lastDeploy, hasMenu, onPinsChange, pins, showUses, fonts, level, net]);
 
   return (
     <div className="graph network-graph" ref={boxRef}>
@@ -539,7 +564,8 @@ export function NetworkGraph({ model, hosts, known, selected, onSelect, activity
         <g className={`g-level-${level}`} transform={transform.toString()}>{fonts > 0 && content}</g>
       </svg>
       {/* Panels fixed on the canvas (docs/plans/completed/NETWORK-MAP-LOOK.md 2.5), HTML over the SVG like the minimap. */}
-      <MapTitle model={model} />
+      <MapTitle model={model} selected={selected === partId(model.network, "network")}
+                onOpen={() => onSelect(partId(model.network, "network"))} />
       <div className="map-side" ref={sideRef}>
         <MapNetworks model={model} />
         <MapLegend model={model} uid={uid} uses={showUses} marks={marks} />
@@ -784,7 +810,7 @@ function CardIcon({ icon, x, y }: { icon: Icon; x: number; y: number }) {
 }
 
 /** The title panel, top left: the network's name and what kind of network it is. */
-function MapTitle({ model }: { model: DiagramModel }) {
+function MapTitle({ model, selected, onOpen }: { model: DiagramModel; selected: boolean; onOpen: () => void }) {
   const upstream = model.nodes.find((n) => n.kind === "upstream")?.network;
   return (
     <div className="map-panel map-title">
@@ -793,6 +819,8 @@ function MapTitle({ model }: { model: DiagramModel }) {
         {model.type === "home" ? "Home network"
           : `${model.type === "transit" ? "Transit" : "Isolated"} network${upstream ? `, on ${upstream}` : ""}`}
       </span>
+      <button type="button" className="small-button" onClick={onOpen} aria-pressed={selected}
+              title="The network's settings, its security and its block as YAML">Network settings</button>
     </div>
   );
 }
@@ -868,6 +896,14 @@ function MapLegend({ model, uid, uses, marks }: { model: DiagramModel; uid: stri
           </svg>
           network link, in its zone's colour
         </li>
+        {model.type === "isolated" && (
+          <li>
+            <svg className="map-legend-line" width={36} height={8} aria-hidden="true">
+              <g className="g-frame"><path className="g-frame-line" d="M2,4 H34" /></g>
+            </svg>
+            the network: its edge or title opens its settings
+          </li>
+        )}
         {has("flow") && <li>{line("kind-flow", "flow")} allowed traffic</li>}
         {has("blocked") && <li>{line("kind-blocked", "blocked")} blocked</li>}
         {has("uses") && uses && <li>{line("kind-uses", "uses")} uses (a host's uses: entry)</li>}

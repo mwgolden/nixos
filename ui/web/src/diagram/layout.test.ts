@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { DiagramModel, DiagramNode } from "../api";
-import { applyPins, layout, portsOf, type Port } from "./layout";
+import { applyPins, FRAME_HEAD, layout, networkFrame, portsOf, type Port } from "./layout";
 
 const host = (id: string, group: string, extra: string[] = []): DiagramNode => ({
   id, kind: "host", group, shape: "box", pending: false, name: id, type: "webserver",
@@ -163,5 +163,26 @@ describe("portsOf", () => {
     const boxes = applyPins(layout(m), m, { a: { x: 1000, y: 900 } });
     const p = byId(portsOf(m, boxes).ports);
     expect(p.get("a:nic")).toMatchObject({ x: 1000 + 115, y: 900 });
+  });
+});
+
+describe("networkFrame", () => {
+  const boxes = layout(model, 2);
+
+  it("holds the router and the groups, with room for its title, and leaves the upstream out", () => {
+    const f = networkFrame(model, boxes)!;
+    const inside = (id: string) => {
+      const b = boxes.get(id)!;
+      return b.x >= f.x && b.y >= f.y && b.x + b.w <= f.x + f.w && b.y + b.h <= f.y + f.h;
+    };
+    for (const id of ["r", "lan", "dmz", "a", "d"]) expect(inside(id), id).toBe(true);
+    expect(boxes.get("r")!.y - f.y).toBe(FRAME_HEAD);
+    const up = boxes.get("up")!;
+    expect(up.y + up.h).toBeLessThan(f.y);
+  });
+
+  it("is only drawn on an isolated network", () => {
+    expect(networkFrame({ ...model, type: "home" }, boxes)).toBeNull();
+    expect(networkFrame({ ...model, nodes: [], groups: [] }, new Map())).toBeNull();
   });
 });
