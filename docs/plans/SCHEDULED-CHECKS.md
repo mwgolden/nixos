@@ -35,6 +35,7 @@ Started 2027-01-02. Every decision in section 6 was accepted as recommended (202
 
 Done:
 - C0.1 (2027-01-02): `ui/server/checks.py`, `Check` and `Store`, with `tests/test_ui_checks.py`. A check's `run(state)` returns `(items, state)`; the state is what its next run is given.
+- C0.2 (2027-01-02): `Scheduler` in `checks.py`, started from the app's lifespan with `run_checks` (default `NIXLAB_CHECKS=on`); `create_app(checks=[...])` takes the list. A check that never ran is due within 20 seconds of the server starting, later ones an interval after their last run in the record. Setting `NIXLAB_CHECKS=on` in the UI machine's service is left to wave 8.
 
 **Adding stories while building.** When an issue or error turns up during development, it becomes a new story rather than a detour inside the one being built:
 

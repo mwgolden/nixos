@@ -21,15 +21,27 @@ once its check stops reporting it: a VM kept stopped on purpose stays
 dismissed while it stays stopped, and shows again if it stops again later.
 A check whose last run is older than twice its interval adds an item of
 its own: it isn't running.
+
+The Scheduler runs them inside the server (started from its lifespan) when
+NIXLAB_CHECKS=on, which the UI machine's service sets: a workstation's dev
+server doesn't read Proxmox every minute unless asked (decision 2). Each
+run is a daemon thread, one at a time per check, so a slow check holds up
+no other, and the server's shutdown doesn't wait for it.
 """
 
+import asyncio
 import dataclasses
 import fcntl
 import json
+import logging
 import os
 import pathlib
+import random
+import threading
 import time
 from typing import Callable
+
+log = logging.getLogger("nixlab.checks")
 
 RECORD = pathlib.Path("ui-state") / "checks.json"
 SETTINGS = pathlib.Path("ui-state") / "checks-settings.json"
@@ -223,3 +235,103 @@ class Store:
                         "error": entry.get("error"), "running": check.name in running,
                         "items": items, "dismissed": hidden})
         return {"checks": out, "scheduler": running_since is not None, "now": now}
+
+
+def enabled(environ=os.environ):
+    """Whether this server runs the checks: NIXLAB_CHECKS=on."""
+    return environ.get("NIXLAB_CHECKS", "").strip().lower() in ("on", "1", "true", "yes")
+
+
+class Scheduler:
+    """Runs each Check when it's due: interval seconds after its last run
+    (from the record, so a restart doesn't run everything at once), with a
+    little jitter. tick() starts what is due; loop() calls it every few
+    seconds until cancelled. run_now() is the API's Check now."""
+
+    TICK = 5
+    FIRST = 20  # a check that never ran starts within this many seconds of the server
+
+    def __init__(self, store, checks, clock=time.time, rand=random.random, spawn=None):
+        self.store = store
+        self.checks = {c.name: c for c in checks}
+        self.clock = clock
+        self.rand = rand
+        self.spawn = spawn or self._thread
+        self.running = set()
+        self.lock = threading.Lock()
+        self.started = None
+        self.created = clock()
+        self.first = {}  # when each never-run check is first due
+
+    @staticmethod
+    def _thread(target):
+        threading.Thread(target=target, daemon=True, name="nixlab-check").start()
+
+    def due(self, now=None):
+        """The checks to start now, by name."""
+        now = self.clock() if now is None else now
+        record = self.store.record()
+        out = []
+        for name, check in self.checks.items():
+            own = self.store.check_settings(check)
+            if not own["enabled"] or name in self.running:
+                continue
+            try:
+                if not check.enabled_here():
+                    continue
+            except Exception:  # noqa: BLE001 - a broken test of its files is its own error, said when it runs
+                pass
+            last = record.get(name, {}).get("ran_at")
+            if last is None:
+                at = self.first.setdefault(name, self.created + self.rand() * self.FIRST)
+            else:
+                at = last + own["interval"] + self.rand() * min(30, own["interval"] * 0.05)
+            if now >= at:
+                out.append(name)
+        return out
+
+    def run(self, name):
+        """Runs check name here and now, and records its outcome."""
+        check = self.checks[name]
+        start = time.monotonic()
+        try:
+            items, state = check.run(self.store.state(name))
+            self.store.save(name, items, state=state, took=time.monotonic() - start)
+        except Exception as err:  # noqa: BLE001 - whatever stops a check is its error, shown in the UI
+            log.warning("check %s failed: %s", name, err)
+            self.store.save(name, error=str(err) or type(err).__name__, took=time.monotonic() - start)
+        finally:
+            with self.lock:
+                self.running.discard(name)
+                self.first.pop(name, None)
+
+    def start(self, name):
+        """Starts check name in its own thread. False if it's running already."""
+        with self.lock:
+            if name in self.running:
+                return False
+            self.running.add(name)
+        self.spawn(lambda: self.run(name))
+        return True
+
+    def tick(self):
+        for name in self.due():
+            self.start(name)
+
+    def run_now(self, name):
+        """Check now: False if it's running already."""
+        if name not in self.checks:
+            raise KeyError(name)
+        return self.start(name)
+
+    async def loop(self):
+        self.started = self.clock()
+        try:
+            while True:
+                try:
+                    await asyncio.to_thread(self.tick)
+                except Exception as err:  # noqa: BLE001 - the loop itself must keep going
+                    log.warning("checks: %s", err)
+                await asyncio.sleep(self.TICK)
+        finally:
+            self.started = None

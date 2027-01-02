@@ -13,7 +13,9 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ui.server.checks import Check, Store  # noqa: E402
+import asyncio  # noqa: E402
+
+from ui.server.checks import Check, Scheduler, Store, enabled  # noqa: E402
 
 
 class Clock:
@@ -154,6 +156,145 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(self.view()["items"], [])
         self.store.save("proxmox", [item("vm:112")])
         self.assertEqual(len(self.store.record()["proxmox"]["items"]), 1)
+
+
+class SchedulerTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.clock = Clock()
+        self.store = Store(pathlib.Path(self.tmp.name), clock=self.clock)
+        self.calls = []
+        self.spawned = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def scheduler(self, *checks):
+        # Threads are held, so a test decides when each runs.
+        return Scheduler(self.store, checks, clock=self.clock, rand=lambda: 0.5, spawn=self.spawned.append)
+
+    def check(self, name="proxmox", interval=60, items=(), here=True):
+        def run(state):
+            self.calls.append((name, state))
+            return list(items), {"n": state.get("n", 0) + 1}
+        return Check(name, name.title(), interval, run, enabled_here=lambda: here)
+
+    def test_first_run_within_the_first_seconds(self):
+        s = self.scheduler(self.check())
+        self.assertEqual(s.due(), [])  # due at 1000 + 0.5 * 20
+        self.clock.now = 1010
+        self.assertEqual(s.due(), ["proxmox"])
+
+    def test_due_after_its_interval_from_the_record(self):
+        s = self.scheduler(self.check())
+        self.store.save("proxmox", [])
+        self.clock.now = 1060
+        self.assertEqual(s.due(), [])  # + 0.5 * min(30, 3) of jitter
+        self.clock.now = 1062
+        self.assertEqual(s.due(), ["proxmox"])
+        self.store.set_check("proxmox", interval=600)
+        self.assertEqual(s.due(), [])
+
+    def test_a_run_records_and_passes_its_state(self):
+        s = self.scheduler(self.check(items=[item("vm:1")]))
+        self.assertTrue(s.run_now("proxmox"))
+        self.assertFalse(s.run_now("proxmox"))  # running already
+        self.assertEqual(s.due(self.clock.now + 999), [])
+        self.spawned.pop()()
+        s.run_now("proxmox")
+        self.spawned.pop()()
+        self.assertEqual(self.calls, [("proxmox", {}), ("proxmox", {"n": 1})])
+        self.assertEqual(self.store.record()["proxmox"]["items"][0]["id"], "vm:1")
+        self.assertEqual(s.running, set())
+        with self.assertRaises(KeyError):
+            s.run_now("nothing")
+
+    def test_a_failing_check_records_its_error_and_stops_no_other(self):
+        def boom(state):
+            raise RuntimeError("Couldn't read Proxmox")
+        s = self.scheduler(Check("proxmox", "Proxmox", 60, boom), self.check("repo"))
+        self.clock.now = 1100
+        s.tick()
+        self.assertEqual(len(self.spawned), 2)
+        for run in self.spawned:
+            run()
+        record = self.store.record()
+        self.assertEqual(record["proxmox"]["error"], "Couldn't read Proxmox")
+        self.assertEqual(record["repo"]["items"], [])
+        self.assertEqual(s.running, set())
+
+    def test_off_and_not_here_arent_run(self):
+        s = self.scheduler(self.check("proxmox"), self.check("repo", here=False))
+        self.store.set_check("proxmox", enabled=False)
+        self.clock.now = 5000
+        self.assertEqual(s.due(), [])
+
+    def test_the_loop_ticks_until_cancelled(self):
+        s = self.scheduler(self.check())
+        s.TICK = 0.01
+        self.clock.now = 1100
+
+        async def go():
+            task = asyncio.create_task(s.loop())
+            await asyncio.sleep(0.05)
+            self.assertIsNotNone(s.started)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        asyncio.run(go())
+        self.assertEqual(len(self.spawned), 1)  # started once: it's still "running"
+        self.assertIsNone(s.started)
+
+    def test_enabled(self):
+        self.assertTrue(enabled({"NIXLAB_CHECKS": "on"}))
+        self.assertFalse(enabled({}))
+        self.assertFalse(enabled({"NIXLAB_CHECKS": "off"}))
+
+
+class ServerTest(unittest.TestCase):
+    """The server runs the checks from its lifespan with run_checks, and not without."""
+
+    def app(self, run_checks):
+        import shutil
+        import unittest.mock
+        from fastapi.testclient import TestClient
+        from tests.test_ui_server import BASE, PORT, FakeProxmox, make_accounts, make_repo
+        from ui.server.access import local_hosts
+        from ui.server.app import create_app
+
+        repo = make_repo()
+        self.addCleanup(shutil.rmtree, repo)
+        (repo / "web").mkdir()
+        (repo / "web" / "index.html").write_text("<!doctype html>")
+        for name, value in (("TICK", 0.01), ("FIRST", 0)):
+            patcher = unittest.mock.patch.object(Scheduler, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        check = Check("probe", "Probe", 60, lambda state: ([item("x")], None))
+        app = create_app(make_accounts(repo), local_hosts(PORT), root=repo, web_dist=repo / "web", proxmox=FakeProxmox(),
+                         checks=[check], run_checks=run_checks)
+        return repo, TestClient(app, base_url=BASE)
+
+    def wait_for_record(self, repo):
+        import time
+        store = Store(repo)
+        for _ in range(200):
+            if store.record().get("probe"):
+                return store.record()["probe"]
+            time.sleep(0.01)
+        return None
+
+    def test_on(self):
+        repo, client = self.app(True)
+        with client:
+            entry = self.wait_for_record(repo)
+        self.assertEqual(entry["items"][0]["id"], "x")
+
+    def test_off(self):
+        repo, client = self.app(False)
+        with client:
+            self.assertIsNone(self.wait_for_record(repo))
 
 
 if __name__ == "__main__":

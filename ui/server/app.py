@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from . import editor, move, rebase
 from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role, step_up_needed
+from .checks import Scheduler, Store as CheckStore, enabled as checks_enabled
 from .locks import Locks
 from .networks import NAME_RE, InvalidNetworks, LiveSettings, Networks, selected_dir
 from .openbao import OpenBaoHealth, UnsealError
@@ -203,7 +204,7 @@ class WebFiles(StaticFiles):
 
 def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs=None, template=None,
                bao_session=None, secure=False, sessions=None, logins=None, plain_hosts=(), gitea_session=None,
-               home=None, pin_drafts=None):
+               home=None, pin_drafts=None, checks=None, run_checks=None):
     """accounts: ui.server.users.Accounts. hosts: the Host headers served
     (access.local_hosts). secure: served over HTTPS, so cookies are too.
     plain_hosts: with secure, Host headers also served over plain HTTP
@@ -237,9 +238,19 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     backup = Backup(pathlib.Path(root), networks, host_secrets, users_file=getattr(accounts, "path", None))
     remotes = Remotes(pathlib.Path(root), networks, host_secrets, session=gitea_session, home=home)
 
+    # The checks it runs by itself (checks.py; docs/plans/SCHEDULED-CHECKS.md),
+    # only with NIXLAB_CHECKS=on. Each epic adds its checks to the list.
+    check_store = CheckStore(root)
+    scheduler = Scheduler(check_store, list(checks or []))
+    if run_checks is None:
+        run_checks = checks_enabled()
+
     @contextlib.asynccontextmanager
     async def lifespan(_):
+        loop = asyncio.create_task(scheduler.loop()) if run_checks else None
         yield
+        if loop:
+            loop.cancel()
         # Runs end with the server, as they would with a terminal closed.
         await asyncio.to_thread(runs.stop_all)
 
