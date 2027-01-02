@@ -54,3 +54,24 @@ def storage_findings(rows, names, warn=WARN, bad=BAD):
                           "text": f"Storage {name} is {share:.0%} full ({_size(row['used'])} of {_size(row['total'])})."
                                   f"{thin} Remove old snapshots, or free or add space."})
     return items
+
+
+def snapshot_findings(view):
+    """Items for the move snapshots older than the Snapshots tab's old_days,
+    from Template.snapshots(): the same list the tab shows. Raises when
+    Proxmox couldn't be read."""
+    if not view["proxmox"]["available"]:
+        raise RuntimeError(view["proxmox"]["error"] or "Couldn't read Proxmox.")
+    items = []
+    for snap in view["snapshots"]:
+        if not snap.get("old"):
+            continue
+        host_id = f"{snap['network']}.{snap['host']}" if snap.get("network") else None
+        items.append({"id": f"snapshot:{snap['vmid']}:{snap['name']}", "severity": "warn",
+                      "subject": host_id or "proxmox", "link": "#/templates/snapshots",
+                      "text": f"{host_id or snap['host']} (VM {snap['vmid']}) has kept its move snapshot {snap['name']} "
+                              f"for {int(snap['age_days'])} days. On LVM-thin it takes more of the pool as the VM "
+                              "writes: remove it, or roll back to it, on the Snapshots tab."})
+    for error in view.get("errors") or []:
+        items.append({"id": f"snapshot-read:{error}", "severity": "info", "subject": "proxmox", "text": error})
+    return items

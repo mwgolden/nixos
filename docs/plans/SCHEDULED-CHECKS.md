@@ -42,6 +42,7 @@ Done:
 - C1.2 (2027-01-02): `check_proxmox.check`, registered by `create_app` when no `checks` are given. It reads `proxmox.vms(refresh=True)` and the selected release's files (`selected_dir`, else the network folder); files with problems are its error.
 - C1.3 (2027-01-02): the overview's network cards say "Checks: 1 problem, 2 warnings" (the texts in its title), and the host panel lists the host's items under its head (`CheckNotes`), with Dismiss for operators.
 - C5.1 (2027-01-02): `Proxmox.storage()` and `ui/server/check_storage.py` (`used_names`, `storage_findings`), with `tests/test_ui_check_storage.py`. A storage the project names that the node lacks, or that isn't active, is `bad`.
+- C5.2 (2027-01-02): `check_storage.snapshot_findings` over `Template.snapshots()`, the Snapshots tab's own list, so no new helper was needed. A snapshot the tab marks old is `warn`, on its host when the files name it, else on `proxmox`.
 
 **Adding stories while building.** When an issue or error turns up during development, it becomes a new story rather than a detour inside the one being built:
 

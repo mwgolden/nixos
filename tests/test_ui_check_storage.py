@@ -14,7 +14,7 @@ import unittest.mock
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ui.server.check_storage import storage_findings, used_names  # noqa: E402
+from ui.server.check_storage import snapshot_findings, storage_findings, used_names  # noqa: E402
 from ui.server.proxmox import Proxmox  # noqa: E402
 
 GB = 1024 ** 3
@@ -51,6 +51,29 @@ class Findings(unittest.TestCase):
 
     def test_no_size_no_finding(self):
         self.assertEqual(storage_findings([row("nfs", 0, 0, kind="nfs")], ["nfs"]), [])
+
+
+class Snapshots(unittest.TestCase):
+    def view(self, snapshots, available=True, errors=()):
+        return {"proxmox": {"available": available, "error": None if available else "Couldn't read Proxmox: down"},
+                "snapshots": snapshots, "errors": list(errors), "old_days": 14}
+
+    def snap(self, vmid, host, network, age, old):
+        return {"vmid": vmid, "host": host, "network": network, "name": f"nixlab-pre-nixos-2611-20261201{vmid}00",
+                "age_days": age, "old": old}
+
+    def test_old_ones_only(self):
+        items = snapshot_findings(self.view([self.snap(112, "db", "lab", 20.4, True), self.snap(111, "web", "lab", 2, False),
+                                             self.snap(150, "stray", None, 30, True)]))
+        self.assertEqual([(i["subject"], i["severity"]) for i in items], [("lab.db", "warn"), ("proxmox", "warn")])
+        self.assertIn("for 20 days", items[0]["text"])
+        self.assertEqual(items[0]["link"], "#/templates/snapshots")
+
+    def test_read_errors_and_proxmox_down(self):
+        items = snapshot_findings(self.view([], errors=["Couldn't read db (112)'s snapshots: timed out"]))
+        self.assertEqual([i["severity"] for i in items], ["info"])
+        with self.assertRaises(RuntimeError):
+            snapshot_findings(self.view([], available=False))
 
 
 class Reader(unittest.TestCase):
