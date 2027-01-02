@@ -41,6 +41,7 @@ Done:
 - C1.1 (2027-01-02): `ui/server/check_proxmox.py`, `findings(inventory, vms, previous, ui_vm_id, default_template)`, with `tests/test_ui_check_proxmox.py`. A host whose VM is gone stays in the state's `seen` until it's deployed again or its entry goes.
 - C1.2 (2027-01-02): `check_proxmox.check`, registered by `create_app` when no `checks` are given. It reads `proxmox.vms(refresh=True)` and the selected release's files (`selected_dir`, else the network folder); files with problems are its error.
 - C1.3 (2027-01-02): the overview's network cards say "Checks: 1 problem, 2 warnings" (the texts in its title), and the host panel lists the host's items under its head (`CheckNotes`), with Dismiss for operators.
+- C5.1 (2027-01-02): `Proxmox.storage()` and `ui/server/check_storage.py` (`used_names`, `storage_findings`), with `tests/test_ui_check_storage.py`. A storage the project names that the node lacks, or that isn't active, is `bad`.
 
 **Adding stories while building.** When an issue or error turns up during development, it becomes a new story rather than a detour inside the one being built:
 

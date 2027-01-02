@@ -1,0 +1,102 @@
+"""Tests for the Proxmox storage check (ui/server/check_storage.py, and
+Proxmox.storage in ui/server/proxmox.py; docs/plans/SCHEDULED-CHECKS.md, E5).
+
+    .venv/bin/python -m unittest tests.test_ui_check_storage
+"""
+
+import pathlib
+import shutil
+import sys
+import tempfile
+import unittest
+import unittest.mock
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from ui.server.check_storage import storage_findings, used_names  # noqa: E402
+from ui.server.proxmox import Proxmox  # noqa: E402
+
+GB = 1024 ** 3
+
+
+def row(name, used, total, kind="lvmthin", active=True, enabled=True):
+    return {"storage": name, "type": kind, "used": int(used * GB), "total": int(total * GB), "active": active,
+            "enabled": enabled}
+
+
+class Findings(unittest.TestCase):
+    def test_used_names(self):
+        settings = {"disk_storage": "local-lvm", "cloudinit_storage": "local-lvm", "iso_storage": "local"}
+        inventory = {"hosts": {"lab.db": {"data_disks": [{"storage": "tank"}]}, "lab.web": {}}}
+        self.assertEqual(used_names(settings, inventory), ["local", "local-lvm", "tank"])
+        self.assertEqual(used_names({}, None), [])
+
+    def test_fullness(self):
+        rows = [row("local-lvm", 85, 100), row("tank", 95, 100, kind="zfspool"), row("local", 10, 100, kind="dir")]
+        items = storage_findings(rows, ["local", "local-lvm", "tank"])
+        self.assertEqual([(i["id"], i["severity"]) for i in items],
+                         [("storage-full:local-lvm", "warn"), ("storage-full:tank", "bad")])
+        self.assertIn("85% full (85 GB of 100 GB)", items[0]["text"])
+        self.assertIn("LVM-thin pool that fills stops every VM", items[0]["text"])
+        self.assertNotIn("LVM-thin", items[1]["text"])
+
+    def test_missing_and_inactive(self):
+        items = storage_findings([row("local-lvm", 1, 100, active=False), row("other", 99, 100)],
+                                 ["local-lvm", "tank"])
+        self.assertEqual([(i["id"], i["severity"]) for i in items],
+                         [("storage-inactive:local-lvm", "bad"), ("storage-missing:tank", "bad")])
+        # Storages the project doesn't use aren't its business.
+        self.assertNotIn("other", " ".join(i["text"] for i in items))
+
+    def test_no_size_no_finding(self):
+        self.assertEqual(storage_findings([row("nfs", 0, 0, kind="nfs")], ["nfs"]), [])
+
+
+class Reader(unittest.TestCase):
+    SETTINGS = {"proxmox_api_host": "pve.example", "proxmox_api_user": "ansible@pve",
+                "proxmox_api_token_id": "automation", "proxmox_node": "com"}
+
+    def setUp(self):
+        self.repo = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.repo)
+        (self.repo / "proxmox").mkdir()
+        (self.repo / "proxmox" / ".env").write_text("export PROXMOX_TOKEN_SECRET='s3cret'\n")
+        self.refuse = False
+
+    def client(self, settings, secret):
+        test = self
+
+        class Storage:
+            def get(self):
+                if test.refuse:
+                    raise ConnectionError(f"refused for token {secret}")
+                return [{"storage": "local-lvm", "type": "lvmthin", "used": 5, "total": 10, "active": 1, "enabled": 1},
+                        {"storage": "local", "type": "dir", "used": 1, "total": 4, "active": 0},
+                        {"type": "broken"}]
+
+        class Node:
+            storage = Storage()
+
+        class Api:
+            def nodes(self, node):
+                return Node()
+
+        return Api()
+
+    def test_reads_the_rows(self):
+        with unittest.mock.patch.dict("os.environ", {}, clear=True):
+            rows = Proxmox(self.repo, self.SETTINGS, client=self.client).storage()
+        self.assertEqual(rows, [
+            {"storage": "local-lvm", "type": "lvmthin", "used": 5, "total": 10, "active": True, "enabled": True},
+            {"storage": "local", "type": "dir", "used": 1, "total": 4, "active": False, "enabled": True}])
+
+    def test_a_failure_hides_the_secret(self):
+        self.refuse = True
+        with unittest.mock.patch.dict("os.environ", {}, clear=True), self.assertRaises(RuntimeError) as caught:
+            Proxmox(self.repo, self.SETTINGS, client=self.client).storage()
+        self.assertNotIn("s3cret", str(caught.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

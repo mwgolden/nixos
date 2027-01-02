@@ -136,6 +136,22 @@ class Proxmox:
             raise RuntimeError(str(err).replace(secret, "…") if secret else str(err)) from None
         return [r for r in rows if r.get("name") != "current"]
 
+    def storage(self):
+        """The node's storages (GET /nodes/<node>/storage), read fresh:
+        [{storage, type, used, total, active, enabled}], bytes. Needs
+        Datastore.Audit, which the token's NixlabStorage role has."""
+        secret = token_secret(self.root)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                api = self.client(self.settings, secret)
+                rows = api.nodes(self.settings["proxmox_node"]).storage.get() or []
+        except Exception as err:  # noqa: BLE001
+            raise RuntimeError(str(err).replace(secret, "…") if secret else str(err)) from None
+        return [{"storage": r.get("storage"), "type": r.get("type"), "used": int(r.get("used") or 0),
+                 "total": int(r.get("total") or 0), "active": bool(r.get("active", 1)),
+                 "enabled": bool(r.get("enabled", 1))} for r in rows if r.get("storage")]
+
     def isos(self):
         """The file names in the ISO storage (iso_storage, default local),
         read fresh (GET /nodes/<node>/storage/<storage>/content?content=iso).
