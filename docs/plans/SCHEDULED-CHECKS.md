@@ -38,6 +38,7 @@ Done:
 - C0.2 (2027-01-02): `Scheduler` in `checks.py`, started from the app's lifespan with `run_checks` (default `NIXLAB_CHECKS=on`); `create_app(checks=[...])` takes the list. A check that never ran is due within 20 seconds of the server starting, later ones an interval after their last run in the record. Setting `NIXLAB_CHECKS=on` in the UI machine's service is left to wave 8.
 - C0.3 (2027-01-02): `GET /api/checks`, `POST /api/checks/{name}/run`, `POST /api/checks/dismiss` and `/restore`, `GET`/`PUT /api/checks/settings`, with role tests. Check now works while the scheduler is off too.
 - C0.4 (2027-01-02): `ChecksProvider` and `useChecks` in `Checks.tsx` (one read a minute, shared), `checks.ts` (sorting, grouping, `networkItems`, `hostItems`), and `HeaderChecks` beside the OpenBao status. The header shows nothing while there's nothing to say.
+- C1.1 (2027-01-02): `ui/server/check_proxmox.py`, `findings(inventory, vms, previous, ui_vm_id, default_template)`, with `tests/test_ui_check_proxmox.py`. A host whose VM is gone stays in the state's `seen` until it's deployed again or its entry goes.
 
 **Adding stories while building.** When an issue or error turns up during development, it becomes a new story rather than a detour inside the one being built:
 
