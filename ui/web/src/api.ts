@@ -961,6 +961,36 @@ export interface Session {
   asks_code?: boolean; // false: the login's code counts for the session
 }
 
+// The checks the server runs by itself (ui/server/checks.py; docs/plans/SCHEDULED-CHECKS.md).
+export type CheckSeverity = "bad" | "warn" | "info";
+export interface CheckItem {
+  id: string;
+  check: string;
+  severity: CheckSeverity;
+  subject: string; // a host ID (lab.db), a network (lab), proxmox, openbao:<host ID>, ui...
+  text: string;
+  link?: string; // a route in the UI, #/...
+  since: number; // seconds since the epoch: when it was first seen
+  stale_from?: number; // the check's last run failed: this is from its last good run, then
+}
+export interface CheckState {
+  name: string;
+  title: string;
+  description: string;
+  enabled_here: boolean;
+  enabled: boolean;
+  interval: number; // seconds
+  ran_at: number | null;
+  ok_at: number | null;
+  took: number | null;
+  error: string | null;
+  running: boolean;
+  items: CheckItem[];
+  dismissed: (CheckItem & { dismissed_by?: string; dismissed_at?: number })[];
+}
+export interface ChecksView { checks: CheckState[]; scheduler: boolean; now: number }
+export interface CheckSetting { name: string; title: string; default_interval: number; enabled: boolean; interval: number }
+
 // Sent when a request finds the session gone, so the app shows the login page.
 export const SIGNED_OUT = "nixlab-signed-out";
 
@@ -1002,8 +1032,18 @@ async function download(path: string, init: RequestInit): Promise<{ name: string
   return { name, blob: await response.blob() };
 }
 
+const sendJson = (method: string, body: unknown): RequestInit =>
+  ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
 export const api = {
   session: () => call<Session>("/api/session"),
+  checks: () => call<ChecksView>("/api/checks"),
+  checkNow: (name: string) => call<ChecksView>(`/api/checks/${encodeURIComponent(name)}/run`, { method: "POST" }),
+  dismissCheckItem: (check: string, id: string) => call<ChecksView>("/api/checks/dismiss", sendJson("POST", { check, id })),
+  restoreCheckItem: (check: string, id: string) => call<ChecksView>("/api/checks/restore", sendJson("POST", { check, id })),
+  checkSettings: () => call<{ checks: CheckSetting[] }>("/api/checks/settings"),
+  setCheck: (check: string, change: { enabled?: boolean; interval?: number }) =>
+    call<{ checks: CheckSetting[] }>("/api/checks/settings", sendJson("PUT", { check, ...change })),
   unseal: (id: string, code: string) =>
     call<{ id: string; state: string }>(`/api/openbao/${encodeURIComponent(id)}/unseal`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }),

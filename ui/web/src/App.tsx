@@ -8,6 +8,7 @@ import { DESTROY_OFF_TITLE, DestroyArmed, DestroySwitch } from "./Destroy";
 import { EditorPage } from "./Editor";
 import { LoginPage } from "./Login";
 import { OpenBaoStatus } from "./OpenBao";
+import { ChecksProvider, HeaderChecks } from "./Checks";
 import { AsksCode, RoleContext, useCan } from "./Role";
 import { ReleasesPage } from "./Releases";
 import { RepoStatus } from "./Repo";
@@ -72,6 +73,7 @@ export function App() {
     <AsksCode.Provider value={session.asks_code !== false}>
     <DestroyArmed.Provider value={{ armed, setArmed }}>
     <RunConsoleProvider>
+    <ChecksProvider>
     <div className="shell">
       <header className="top">
         <a className="brand" href="#/">nixlab</a>
@@ -90,6 +92,7 @@ export function App() {
           <button className="small-button" onClick={logout}>Log out</button>
         </span>
         <div className="top-tools">
+          <HeaderChecks />
           <OpenBaoStatus />
           {session.role === "admin" && <DestroySwitch />}
         </div>
@@ -125,6 +128,7 @@ export function App() {
         )}
       </main>
     </div>
+    </ChecksProvider>
     </RunConsoleProvider>
     </DestroyArmed.Provider>
     </AsksCode.Provider>
