@@ -49,6 +49,8 @@ Done:
 - C2.2 (2027-01-02): `check_sites.probe`: it connects without verifying, reads the chain the proxy sends (`get_unverified_chain`) and checks it with `tls.py`, so each failure says why (untrusted, wrong name, expired), besides refused, timed out and the HTTP status. Tested against a local TLS server.
 - C2.3 (2027-01-02): `check_sites.check`, every 10 minutes, registered by `create_app`; up to 8 sites asked at once. A site that fails is `bad` on its proxy; days left `warn` under 25 and `bad` under 7; a 5xx is `warn` (the proxy is up, its backend isn't). A root file not on this machine is `info`, and its sites are asked without the trust check. The state keeps each site's last result for C2.4.
 - C2.4 (2027-01-02): `GET /api/checks/sites` (viewers), `useSiteResults` (read again when the sites check has run), and each URL in the Sites list followed by its last result (`siteStatus` in `diagram/sites.ts`): "answers 200, 80 days left", what's wrong, or "not checked from the UI machine", with the detail and when it was checked in its title.
+- C7.1 (2027-01-02): `ui/server/check_cas.py`, `ca_files` (each openbao host's `<host>-pki-*.crt` in `secrets/<network>/`) and `ca_findings`, with `tests/test_ui_check_cas.py`. An unreadable file is `warn`.
+- C2.5 is live, and waits for wave 8.
 
 **Adding stories while building.** When an issue or error turns up during development, it becomes a new story rather than a detour inside the one being built:
 
