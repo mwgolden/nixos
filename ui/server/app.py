@@ -366,6 +366,12 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
         """Each check's last run and what needs attention, dismissals applied."""
         return checks_view()
 
+    @api.get("/api/checks/sites")
+    def checks_sites():
+        """Each proxy site's last result from the sites check (check_sites.py), by name."""
+        return {"sites": check_store.state("sites").get("sites") or {},
+                "ran_at": check_store.record().get("sites", {}).get("ran_at")}
+
     @api.post("/api/checks/{name}/run")
     def checks_run(name: str):
         """Check now: starts the check in the background; GET /api/checks shows it running, then its result."""

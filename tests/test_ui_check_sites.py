@@ -219,5 +219,29 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(state["sites"]["git.lab.home.arpa"]["days_left"], 10)
 
 
+class ApiTest(unittest.TestCase):
+    def test_sites_results_for_viewers(self):
+        import shutil
+        from fastapi.testclient import TestClient
+        from tests.test_ui_server import BASE, PORT, FakeProxmox, log_in, make_accounts, make_repo
+        from ui.server.access import local_hosts
+        from ui.server.app import create_app
+        from ui.server.checks import Store
+
+        repo = make_repo()
+        self.addCleanup(shutil.rmtree, repo)
+        (repo / "web").mkdir()
+        (repo / "web" / "index.html").write_text("<!doctype html>")
+        accounts = make_accounts(repo)
+        client = TestClient(create_app(accounts, local_hosts(PORT), root=repo, web_dist=repo / "web", proxmox=FakeProxmox(),
+                                       run_checks=False), base_url=BASE)
+        self.assertEqual(log_in(client, accounts).status_code, 200)
+        self.assertEqual(client.get("/api/checks/sites").json(), {"sites": {}, "ran_at": None})
+        Store(repo).save("sites", [], state={"sites": {"git.lab.home.arpa": {"state": "answers", "days_left": 80}}})
+        got = client.get("/api/checks/sites").json()
+        self.assertEqual(got["sites"]["git.lab.home.arpa"]["state"], "answers")
+        self.assertIsNotNone(got["ran_at"])
+
+
 if __name__ == "__main__":
     unittest.main()

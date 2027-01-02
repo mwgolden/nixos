@@ -989,6 +989,15 @@ export interface CheckState {
   dismissed: (CheckItem & { dismissed_by?: string; dismissed_at?: number })[];
 }
 export interface ChecksView { checks: CheckState[]; scheduler: boolean; now: number }
+// A proxy site's last result from the sites check (ui/server/check_sites.py), by its name.
+export interface SiteResult {
+  state: "answers" | "refused" | "timeout" | "error" | "untrusted" | "wrong-name" | "expired" | "not-checked";
+  status?: number | null;
+  days_left?: number | null;
+  detail?: string | null;
+  why?: string | null; // not-checked: why
+  checked: number; // seconds since the epoch
+}
 export interface CheckSetting { name: string; title: string; default_interval: number; enabled: boolean; interval: number }
 
 // Sent when a request finds the session gone, so the app shows the login page.
@@ -1038,6 +1047,7 @@ const sendJson = (method: string, body: unknown): RequestInit =>
 export const api = {
   session: () => call<Session>("/api/session"),
   checks: () => call<ChecksView>("/api/checks"),
+  checkSites: () => call<{ sites: Record<string, SiteResult>; ran_at: number | null }>("/api/checks/sites"),
   checkNow: (name: string) => call<ChecksView>(`/api/checks/${encodeURIComponent(name)}/run`, { method: "POST" }),
   dismissCheckItem: (check: string, id: string) => call<ChecksView>("/api/checks/dismiss", sendJson("POST", { check, id })),
   restoreCheckItem: (check: string, id: string) => call<ChecksView>("/api/checks/restore", sendJson("POST", { check, id })),

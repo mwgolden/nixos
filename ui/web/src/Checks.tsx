@@ -4,7 +4,7 @@
 // header's "Needs attention" list. Reading the record runs no check.
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { api, type CheckItem, type ChecksView } from "./api";
+import { api, type CheckItem, type ChecksView, type SiteResult } from "./api";
 import { attention, bySubject, countText, seenAgo } from "./checks";
 import { useCan } from "./Role";
 
@@ -108,4 +108,17 @@ export function CheckNotes({ items, className = "" }: { items: CheckItem[]; clas
       {failed && <p className="flush" role="alert">{failed}</p>}
     </div>
   );
+}
+
+/** Each proxy site's last result, read again whenever the sites check has run. */
+export function useSiteResults(): Record<string, SiteResult> {
+  const { view } = useChecks();
+  const ranAt = view?.checks.find((c) => c.name === "sites")?.ran_at ?? null;
+  const [sites, setSites] = useState<Record<string, SiteResult>>({});
+  useEffect(() => {
+    let alive = true;
+    api.checkSites().then((r) => { if (alive) setSites(r.sites); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [ranAt]);
+  return sites;
 }

@@ -453,6 +453,10 @@ fieldset.subform > legend { padding: 0 4px; }
 .panel-blocked { margin: 10px 14px 0; font-size: 0.9em; }
 .panel-blocked ul { margin: 6px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 .panel-move { margin: 8px 14px 0; }
+.site-status.ok { color: var(--ok); }
+.site-status.warn { color: var(--warn); }
+.site-status.bad { color: var(--bad); }
+.site-status.muted { color: var(--muted); }
 .panel-sites ul { margin: 2px 0 4px; padding-left: 18px; overflow-wrap: anywhere; }
 
 /* Move to network… (NetworkMove.tsx) */

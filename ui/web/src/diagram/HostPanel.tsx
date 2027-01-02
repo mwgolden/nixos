@@ -7,7 +7,7 @@
 // changed it: GET /api/networks/{name}/history).
 
 import { useContext, useEffect, useRef, useState } from "react";
-import { api, type DiagramModel, type DiagramNode, type FileCommit, type HostState, type Relation, type Run, type Suggestion } from "../api";
+import { api, type SiteResult, type DiagramModel, type DiagramNode, type FileCommit, type HostState, type Relation, type Run, type Suggestion } from "../api";
 import { DESTROY_OFF_TITLE, DestroyArmed } from "../Destroy";
 import type { Draft } from "../draft";
 import { entryText, hostEntries, inverseOf, type Revert } from "../structure";
@@ -21,9 +21,9 @@ import { edgeLabel } from "./layout";
 import { STATE_LABEL, stateOf } from "./state";
 import { UsesSection } from "./Uses";
 import { partId } from "./parts";
-import { CheckNotes, useChecks } from "../Checks";
-import { allItems, hostItems } from "../checks";
-import { proxySites, routerWan } from "./sites";
+import { CheckNotes, useChecks, useSiteResults } from "../Checks";
+import { allItems, hostItems, seenAgo } from "../checks";
+import { proxySites, routerWan, siteStatus } from "./sites";
 
 const WIDTH_KEY = "nixlab.panelWidth";
 
@@ -310,11 +310,22 @@ function RouterParts({ network, node, onSelect }: { network: string; node: Diagr
   );
 }
 
+/** A site's last check beside its URL: answers, days left, or what's wrong (detail in its title). */
+function SiteStatusText({ result, now }: { result: SiteResult | undefined; now: number | undefined }) {
+  const st = siteStatus(result);
+  if (!st.text) return null;
+  const title = [result?.detail, result?.why, result && now ? `Checked ${seenAgo(result.checked, now)}.` : ""]
+    .filter(Boolean).join(" ");
+  return <span className={`site-status ${st.tone}`} title={title}> · {st.text}</span>;
+}
+
 /** The URLs the proxy serves: on the proxy's panel every route, on another
  * host's the routes to it. Taken from the saved file, so a route shows once
  * it's saved and works once the proxy is deployed. */
 function Sites({ model, host, proxy }: { model: DiagramModel; host?: string; proxy?: boolean }) {
   const sites = proxySites(model, proxy ? undefined : host);
+  const results = useSiteResults();
+  const now = useChecks().view?.now;
   if (!sites.length) {
     return proxy ? <div className="muted small">No sites yet: give a host a <code>proxy:</code> route, or drop the palette's web route on it.</div> : null;
   }
@@ -329,6 +340,7 @@ function Sites({ model, host, proxy }: { model: DiagramModel; host?: string; pro
             <a href={s.url} target="_blank" rel="noreferrer"><code>{s.url}</code></a>
             {proxy && <span className="muted"> → {s.host}:{s.port}</span>}
             {!s.external && <span className="muted"> (internal)</span>}
+            <SiteStatusText result={results[s.fqdn]} now={now} />
           </li>
         ))}
       </ul>

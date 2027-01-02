@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { DiagramModel, DiagramNode } from "../api";
-import { proxySites, routerWan } from "./sites";
+import { proxySites, routerWan, siteStatus } from "./sites";
 
 const node = (n: Partial<DiagramNode> & Pick<DiagramNode, "kind">): DiagramNode =>
   ({ id: n.name ?? n.kind, group: null, shape: "box", pending: false, lines: [], ...n });
@@ -26,8 +26,8 @@ const m = model([
 describe("proxySites", () => {
   it("lists every route on the network's hosts, by name, as URLs", () => {
     expect(proxySites(m)).toEqual([
-      { name: "notebooks", url: "https://notebooks.spark-home.home.arpa/", host: "jupyter", port: 8000, external: false },
-      { name: "spark-ui", url: "https://spark-ui.spark-home.home.arpa/", host: "spark-master", port: 8080, external: true },
+      { name: "notebooks", fqdn: "notebooks.spark-home.home.arpa", url: "https://notebooks.spark-home.home.arpa/", host: "jupyter", port: 8000, external: false },
+      { name: "spark-ui", fqdn: "spark-ui.spark-home.home.arpa", url: "https://spark-ui.spark-home.home.arpa/", host: "spark-master", port: 8080, external: true },
     ]);
   });
 
@@ -44,4 +44,17 @@ describe("proxySites", () => {
 describe("routerWan", () => {
   it("reads the router's WAN interface", () => expect(routerWan(m)).toBe("192.168.1.32"));
   it("is empty without one", () => expect(routerWan(model([]))).toBe(""));
+});
+
+describe("siteStatus", () => {
+  const r = (extra: object) => ({ state: "answers" as const, status: 200, days_left: 80, checked: 1, ...extra });
+  it("words each result", () => {
+    expect(siteStatus(undefined)).toEqual({ tone: "muted", text: "" });
+    expect(siteStatus(r({}))).toEqual({ tone: "ok", text: "answers 200, 80 days left" });
+    expect(siteStatus(r({ days_left: 20.9 }))).toEqual({ tone: "warn", text: "answers 200, 20 days left" });
+    expect(siteStatus(r({ days_left: 1.5 }))).toEqual({ tone: "bad", text: "answers 200, 1 day left" });
+    expect(siteStatus(r({ status: 502 })).tone).toBe("warn");
+    expect(siteStatus(r({ state: "untrusted" }))).toEqual({ tone: "bad", text: "certificate not trusted" });
+    expect(siteStatus({ state: "not-checked", checked: 1 }).text).toBe("not checked from the UI machine");
+  });
 });
