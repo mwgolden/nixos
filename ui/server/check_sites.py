@@ -18,12 +18,16 @@ its pki.instance's root with pki.provider openbao, else the proxy's own CA
 """
 
 import _ssl
+import concurrent.futures
+import pathlib
 import socket
 import ssl
+import time
 
 from cryptography import x509
 
 from . import tls
+from .checks import Check
 
 
 def pki_root_file(instance):
@@ -117,3 +121,67 @@ def probe(fqdn, address, root_pem, port=443, timeout=TIMEOUT, now=None):
     if out["days_left"] < 0:
         return {**out, "state": "expired", "detail": f"its certificate ended {int(-out['days_left'])} days ago"}
     return {**out, "state": "answers"}
+
+
+# ---- The check (C2.3) ----
+
+INTERVAL = 600
+PROBLEM = {"refused": "refuses the connection", "timeout": "doesn't answer", "error": "can't be reached",
+           "untrusted": "serves a certificate that isn't trusted", "wrong-name": "serves a certificate for another name",
+           "expired": "serves an expired certificate"}
+
+
+def site_items(site, result):
+    """The items for one site's result."""
+    base = {"subject": site["proxy"], "link": f"#/networks/{site['network']}/host/{site['proxy'].partition('.')[2]}"}
+    url, state = site["url"], result["state"]
+    if state in PROBLEM:
+        detail = f": {result['detail']}" if result.get("detail") else ""
+        return [{**base, "id": f"site:{site['fqdn']}", "severity": "bad",
+                 "text": f"{url} {PROBLEM[state]}{detail}. Its proxy is {site['proxy']}, its host {site['host']}."}]
+    items = []
+    days = result.get("days_left")
+    if days is not None and days < WARN_DAYS:
+        items.append({**base, "id": f"site-cert:{site['fqdn']}", "severity": "bad" if days < BAD_DAYS else "warn",
+                      "text": f"{url}'s certificate ends in {int(days)} day{'' if int(days) == 1 else 's'}. Hosts renew "
+                              f"theirs when deployed: deploy {site['proxy']}."})
+    if result.get("status") is not None and result["status"] >= 500:
+        items.append({**base, "id": f"site-status:{site['fqdn']}", "severity": "warn",
+                      "text": f"{url} answers {result['status']}: the proxy is up, and {site['host']} (port "
+                              f"{site['port']}) isn't answering it."})
+    return items
+
+
+def check(root, files, probe_fn=probe, workers=8):
+    """The Check, every ten minutes: every checkable site of the selected
+    release's files. Its state keeps each site's last result, for the Sites
+    list: {"sites": {fqdn: {...site, ...result, "checked": epoch}}}."""
+    root = pathlib.Path(root)
+
+    def run(state):
+        sites = proxy_sites(files().inventory())
+        roots, items, results = {}, [], {}
+        for site in sites:
+            if site["root"] not in roots:
+                path = root / site["root"]
+                roots[site["root"]] = path.read_text() if path.is_file() else None
+        asked = [s for s in sites if s["address"]]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            answers = list(pool.map(lambda s: probe_fn(s["fqdn"], s["address"], roots[s["root"]]), asked))
+        now = time.time()
+        for site, result in zip(asked, answers):
+            items += site_items(site, result)
+            results[site["fqdn"]] = {**site, **result, "checked": now}
+        for site in sites:
+            if not site["address"]:
+                results[site["fqdn"]] = {**site, "state": "not-checked", "checked": now}
+        missing = sorted({s["root"] for s in asked if roots[s["root"]] is None})
+        for file in missing:
+            items.append({"id": f"site-root:{file}", "severity": "info", "subject": "ui",
+                          "text": f"{file} isn't on this machine, so the sites that should chain to it are asked "
+                                  "without checking whose certificate they serve."})
+        return items, {"sites": results}
+
+    return Check("sites", "The proxy's sites", INTERVAL, run,
+                 description="Each proxy route's https address, from this machine: whether it answers, and its "
+                             "certificate's trust, name and days left.")

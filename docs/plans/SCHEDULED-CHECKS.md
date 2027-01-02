@@ -47,6 +47,7 @@ Done:
 - C0.6 (2027-01-02): `ui/server/tls.py` (`load_chain`, `names`, `covers`, `days_left`, `chains_to`, `subject`), used by `tlscert.py` now, with `tests/test_ui_tls_read.py`. `tests/tls_fixtures.py` makes throwaway roots, intermediates and server certificates for the later checks' tests.
 - C2.1 (2027-01-02): `ui/server/check_sites.py`, `proxy_sites(inventory)`, with `tests/test_ui_check_sites.py`. A home network's routes are asked at the proxy's address, internal or not; an isolated network's external routes at its router's WAN address.
 - C2.2 (2027-01-02): `check_sites.probe`: it connects without verifying, reads the chain the proxy sends (`get_unverified_chain`) and checks it with `tls.py`, so each failure says why (untrusted, wrong name, expired), besides refused, timed out and the HTTP status. Tested against a local TLS server.
+- C2.3 (2027-01-02): `check_sites.check`, every 10 minutes, registered by `create_app`; up to 8 sites asked at once. A site that fails is `bad` on its proxy; days left `warn` under 25 and `bad` under 7; a 5xx is `warn` (the proxy is up, its backend isn't). A root file not on this machine is `info`, and its sites are asked without the trust check. The state keeps each site's last result for C2.4.
 
 **Adding stories while building.** When an issue or error turns up during development, it becomes a new story rather than a detour inside the one being built:
 

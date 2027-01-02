@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import check_proxmox, check_storage, editor, move, rebase
+from . import check_proxmox, check_sites, check_storage, editor, move, rebase
 from .access import ADMIN_ACTIONS, Access, Logins, Sessions, has_role, step_up_needed
 from .checks import Scheduler, Store as CheckStore, enabled as checks_enabled
 from .locks import Locks
@@ -255,7 +255,8 @@ def create_app(accounts, hosts, root=ROOT, web_dist=WEB_DIST, proxmox=None, runs
     if checks is None:
         release_files = lambda: Networks(root, directory=selected_dir(root))  # noqa: E731
         checks = [check_proxmox.check(root, proxmox, release_files),
-                  check_storage.check(proxmox, settings, release_files, template)]
+                  check_storage.check(proxmox, settings, release_files, template),
+                  check_sites.check(root, release_files)]
     scheduler = Scheduler(check_store, list(checks))
     if run_checks is None:
         run_checks = checks_enabled()

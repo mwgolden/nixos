@@ -19,7 +19,7 @@ import tempfile  # noqa: E402
 import threading  # noqa: E402
 
 from tls_fixtures import NOW, key_pem, make_ca, make_leaf, pem  # noqa: E402
-from ui.server.check_sites import pki_root_file, probe, proxy_sites  # noqa: E402
+from ui.server.check_sites import check, pki_root_file, probe, proxy_sites, site_items  # noqa: E402
 from ui.server.networks import load_filter  # noqa: E402
 
 
@@ -163,6 +163,60 @@ class Probe(unittest.TestCase):
         silent = self.serve(handshake=False)
         result = self.ask(silent, timeout=0.3)
         self.assertEqual(result["state"], "timeout", result)
+
+
+class Items(unittest.TestCase):
+    SITE = {"network": "lab", "fqdn": "git.lab.home.arpa", "url": "https://git.lab.home.arpa/", "proxy": "lab.proxy",
+            "host": "lab.gitea", "port": 3000}
+
+    def items(self, **result):
+        return site_items(self.SITE, {"state": "answers", "status": 200, "days_left": 90, "detail": None, **result})
+
+    def test_well(self):
+        self.assertEqual(self.items(), [])
+
+    def test_down(self):
+        items = self.items(state="refused", detail="Connection refused", status=None, days_left=None)
+        self.assertEqual([(i["id"], i["severity"], i["subject"]) for i in items], [("site:git.lab.home.arpa", "bad", "lab.proxy")])
+        self.assertIn("refuses the connection: Connection refused", items[0]["text"])
+        self.assertEqual(items[0]["link"], "#/networks/lab/host/proxy")
+
+    def test_days_left(self):
+        self.assertEqual([i["severity"] for i in self.items(days_left=20)], ["warn"])
+        self.assertEqual([i["severity"] for i in self.items(days_left=3.5)], ["bad"])
+        self.assertIn("ends in 1 day.", self.items(days_left=1.2)[0]["text"])
+
+    def test_backend_down(self):
+        items = self.items(status=502)
+        self.assertEqual([i["id"] for i in items], ["site-status:git.lab.home.arpa"])
+        self.assertIn("lab.gitea (port 3000) isn't answering", items[0]["text"])
+
+
+class CheckTest(unittest.TestCase):
+    def test_a_run(self):
+        root = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, root)
+        (root / "secrets" / "home").mkdir(parents=True)
+        (root / "secrets" / "home" / "openbao-pki-root.crt").write_text("ROOT PEM")
+        asked = []
+
+        def fake_probe(fqdn, address, root_pem):
+            asked.append((fqdn, address, root_pem))
+            return {"state": "answers", "status": 200, "days_left": 10 if fqdn.startswith("git") else 200, "detail": None}
+
+        class Files:
+            def inventory(self):
+                return inventory()
+
+        items, state = check(root, Files, probe_fn=fake_probe).run({})
+        self.assertEqual(sorted(a[0] for a in asked), ["git.lab.home.arpa", "grafana.home.arpa"])
+        self.assertIn(("git.lab.home.arpa", "192.168.1.13", "ROOT PEM"), asked)
+        ids = [i["id"] for i in items]
+        self.assertIn("site-cert:git.lab.home.arpa", ids)
+        # shared's CA file isn't here; docs isn't asked (no WAN address), so nothing is said about its root.
+        self.assertNotIn("site-root:secrets/shared/web-proxy-ca.crt", ids)
+        self.assertEqual(state["sites"]["api.lab.home.arpa"]["state"], "not-checked")
+        self.assertEqual(state["sites"]["git.lab.home.arpa"]["days_left"], 10)
 
 
 if __name__ == "__main__":
