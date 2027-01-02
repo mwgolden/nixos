@@ -8,7 +8,8 @@ import { DESTROY_OFF_TITLE, DestroyArmed, DestroySwitch } from "./Destroy";
 import { EditorPage } from "./Editor";
 import { LoginPage } from "./Login";
 import { OpenBaoStatus } from "./OpenBao";
-import { ChecksProvider, HeaderChecks } from "./Checks";
+import { ChecksProvider, HeaderChecks, useChecks } from "./Checks";
+import { attention, countText, networkItems } from "./checks";
 import { AsksCode, RoleContext, useCan } from "./Role";
 import { ReleasesPage } from "./Releases";
 import { RepoStatus } from "./Repo";
@@ -212,6 +213,8 @@ function NetworksPage() {
 }
 
 function NetworkCard({ network: n, onDelete, armed }: { network: NetworkSummary; onDelete?: () => void; armed: boolean }) {
+  // What the checks found about the network and its hosts (checks.ts).
+  const found = networkItems(attention(useChecks().view), n.name);
   return (
     <div className="card-wrap">
     <a className="card" href={`#/networks/${n.name}`}>
@@ -229,6 +232,12 @@ function NetworkCard({ network: n, onDelete, armed }: { network: NetworkSummary;
         {n.type !== "transit" && <><dt>Hosts</dt><dd>{n.hosts.length}</dd></>}
       </dl>
       {!n.valid && <p className="card-note">{n.errors.length} problem{n.errors.length === 1 ? "" : "s"}</p>}
+      {found.length > 0 && (
+        <p className={`card-note check-card-note ${found.some((i) => i.severity === "bad") ? "bad" : "warn"}`}
+           title={found.map((i) => i.text).join("\n")}>
+          Checks: {countText(found)}
+        </p>
+      )}
     </a>
     {onDelete && (
       <button className="small-button danger card-action" onClick={onDelete} disabled={!armed}

@@ -4,7 +4,7 @@
 // header's "Needs attention" list. Reading the record runs no check.
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { api, type ChecksView } from "./api";
+import { api, type CheckItem, type ChecksView } from "./api";
 import { attention, bySubject, countText, seenAgo } from "./checks";
 import { useCan } from "./Role";
 
@@ -79,5 +79,33 @@ export function HeaderChecks() {
         <p className="muted small flush"><a href="#/admin/checks">Every check, and what's dismissed</a></p>
       </div>
     </details>
+  );
+}
+
+/** The checks' items about one thing (a host, in its panel), each with its
+ * severity, when it was first seen, and Dismiss for operators. Nothing when
+ * there are none. */
+export function CheckNotes({ items, className = "" }: { items: CheckItem[]; className?: string }) {
+  const { view, set } = useChecks();
+  const canDismiss = useCan("operator");
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!items.length || !view) return null;
+  const worst = items.some((i) => i.severity === "bad") ? "error" : items.some((i) => i.severity === "warn") ? "warn" : "";
+  return (
+    <div className={`notice ${worst} check-notes ${className}`}>
+      <ul>
+        {items.map((i) => (
+          <li key={`${i.check}:${i.id}`}>
+            {i.text} <span className="muted small">Seen {seenAgo(i.since, view.now)}.</span>
+            {canDismiss && !i.id.endsWith(":overdue") && (
+              <> <button className="small-button" onClick={() => api.dismissCheckItem(i.check, i.id)
+                .then((v) => { set(v); setFailed(null); }).catch((e) => setFailed(e.message))}
+                          title="Hide it while it says the same; it shows again if it changes">Dismiss</button></>
+            )}
+          </li>
+        ))}
+      </ul>
+      {failed && <p className="flush" role="alert">{failed}</p>}
+    </div>
   );
 }

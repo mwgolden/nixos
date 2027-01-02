@@ -21,6 +21,8 @@ import { edgeLabel } from "./layout";
 import { STATE_LABEL, stateOf } from "./state";
 import { UsesSection } from "./Uses";
 import { partId } from "./parts";
+import { CheckNotes, useChecks } from "../Checks";
+import { allItems, hostItems } from "../checks";
 import { proxySites, routerWan } from "./sites";
 
 const WIDTH_KEY = "nixlab.panelWidth";
@@ -85,6 +87,8 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
   const netMoveFrom = host?.move_from ?? null;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [hostId]);
+  // What the server's checks found about it (docs/plans/SCHEDULED-CHECKS.md).
+  const found = hostItems(allItems(useChecks().view), hostId);
 
   // Drag the left edge to resize; the width is kept in this browser.
   const startResize = (e: React.PointerEvent) => {
@@ -165,6 +169,7 @@ export function HostPanel({ network, hostId, host, known, model, draft, runs, ca
         </div>
         <button className="small-button" onClick={onClose} aria-label="Close the panel" title="Close (Esc)">×</button>
       </div>
+      <CheckNotes items={found} className="panel-blocked" />
       {movePending && host && (
         <div className="notice warn panel-blocked">
           <p className="flush">
