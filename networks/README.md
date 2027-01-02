@@ -489,7 +489,7 @@ A Spark cluster's first node is its master; workers and driver hosts attach to i
     settings: {cluster: spark, max_apps: 8}
 ```
 
-With more than one driver (a `driver:` block on the master counts), give each a share of the cores, or the first application takes them all: `spark.deploy.defaultCores` in the master's [application settings](#application-settings), or `spark.cores.max` in each driver's. See [roles/spark_master](../roles/spark_master/README.md).
+With more than one driver (a `driver:` block on the master counts), give each a share of the cores, or the first application takes them all: `spark.deploy.defaultCores` in the master's [application settings](#application-settings), or `spark.cores.max` in each driver's. A driver with `connect:` must have one of the two, or validation refuses it: its Connect server never ends, and would hold every core. See [roles/spark_master](../roles/spark_master/README.md).
 
 A driver can run its executors on a k3s cluster instead, with no master or workers. It isn't one of the k3s cluster's nodes: it names the first server, and uses its `kubernetes-api`. The cluster builds the image and makes the driver's account ([roles/spark_driver](../roles/spark_driver/README.md#executors-on-kubernetes)):
 
@@ -624,7 +624,7 @@ Checked in the files, by [plugins/filter/network_config.py](../plugins/filter/ne
 - VM IDs, addresses (including routers' `wan_ip`) and bridges are unique across all networks. No host has a template's VM ID or VM name, or a scratch ID.
 - `template:` on a network or a host names a template in `site/templates.yaml`. Templates don't share a VM ID or name, or sit on a scratch ID (checked with the settings).
 - Subnets don't overlap.
-- [Clusters](#clusters): `join:` and `cluster:` name a first node of the right type on the same network; every node shares its zone and release; cluster-wide settings are only on the first node; k3s's pod and service ranges overlap no network's subnets, nor each other, and something in the cluster runs pods.
+- [Clusters](#clusters): `join:` and `cluster:` name a first node of the right type on the same network; every node shares its zone and release; cluster-wide settings are only on the first node; k3s's pod and service ranges overlap no network's subnets, nor each other, and something in the cluster runs pods; a Spark Connect driver has a core cap, below the workers' cores where known.
 - [Application settings](#application-settings): each file's network and host exist and its type takes them; the file's shape; no key the role sets, no secret-looking key, no value that reads a secret.
 - No `settings:` that moved to application settings (gitea's `migrations_*`).
 - [Data disks](#data-disks): `data_disk` or `data_disks`, not both; 1 to 8 disks, each with `size_gb` and `storage`; a `mount` on every disk after the first; mounts that are absolute paths outside the system's folders, unique, and not inside one another or the service's path; `remove: true` never on a service's disk.

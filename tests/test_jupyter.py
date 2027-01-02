@@ -23,6 +23,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.files = load_networks()
         self.configs = {f["file"]: f["config"] for f in self.files}
+        self.app_settings = {"files": {}}
 
     def hub(self, network="home", **extra):
         ip = {"home": "192.168.1.40", "lab": "10.1.0.40"}[network]
@@ -35,10 +36,10 @@ class Base(unittest.TestCase):
         return entry
 
     def errors(self):
-        return nc.network_config_errors(self.files, TEMPLATE_VM_ID, TEMPLATE_IP)
+        return nc.network_config_errors(self.files, TEMPLATE_VM_ID, TEMPLATE_IP, app_settings=self.app_settings)
 
     def warnings(self):
-        return nc.network_config_warnings(self.files, TEMPLATE_VM_ID, TEMPLATE_IP)
+        return nc.network_config_warnings(self.files, TEMPLATE_VM_ID, TEMPLATE_IP, app_settings=self.app_settings)
 
     def assertError(self, text):
         found = self.errors()
@@ -433,6 +434,8 @@ class SparkKernel(Base):
                       "data_disk": dict(DISK), "settings": {"cluster": "spark"}})
         hosts.append({"name": "batch", "type": "spark_driver", "vm_id": 972, "ip": prefix + "72",
                       "settings": {"cluster": "spark", "connect": connect if connect is not None else {}}})
+        # A Connect server needs a core cap.
+        self.app_settings["files"].setdefault(network, {})["batch"] = {"spark.cores.max": 1}
         if pki:
             self.configs["home"]["hosts"].append({"name": "openbao", "type": "openbao", "vm_id": 120,
                                                   "ip": "192.168.1.20", "data_disk": dict(DISK),

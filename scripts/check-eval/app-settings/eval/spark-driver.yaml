@@ -1,0 +1,4 @@
+# The stub Connect driver's share of the cluster's cores: validation
+# refuses a Spark Connect server without a cap, since it would hold every
+# core and starve the host's other applications.
+spark.cores.max: 1

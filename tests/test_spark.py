@@ -223,9 +223,11 @@ class Warnings(Base):
 
     def test_a_connect_server_counts(self):
         self.cluster(driver={"connect": {}})
-        self.assertWarning("its Spark cluster has 2 drivers (a Spark Connect server counts as one")
         self.values("batch", {"spark.cores.max": 1})
         self.assertNoWarning("drivers (a Spark Connect server")
+        self.add("etl", "spark_driver", 943, "10.1.0.43", settings={"cluster": "spark"})
+        self.assertWarning("its Spark cluster has 3 drivers (a Spark Connect server counts as one")
+        self.assertWarning("spark.cores.max in each driver's (etl)")
 
     def test_default_cores_on_the_master(self):
         self.cluster(master={"driver": {}})
@@ -238,6 +240,57 @@ class Warnings(Base):
         self.assertWarning("each driver's (batch)")
         self.values("batch", {"spark.cores.max": 4})
         self.assertNoWarning("drivers, and the first application")
+
+
+class ConnectCores(Base):
+    """A Connect server never ends: uncapped, it starves the host's own
+    applications, and the deploy's check job fails (rc 124)."""
+
+    def connect_errors(self):
+        return [e for e in self.errors() if "Spark Connect server" in e and "cores" in e]
+
+    def test_a_connect_server_needs_a_cap(self):
+        self.cluster(driver={"connect": {}})
+        self.assertError("host batch (network lab): its Spark Connect server is an application that never ends, "
+                         "and without a core cap it takes every core")
+        self.assertError("Set spark.cores.max in batch's application settings")
+        # The error says it all: no warning as well.
+        self.assertNoWarning("drivers (a Spark Connect server")
+
+    def test_a_cap_on_the_driver(self):
+        self.cluster(driver={"connect": {}})
+        self.values("batch", {"spark.cores.max": 2})
+        self.assertEqual(self.connect_errors(), [])
+
+    def test_default_cores_on_the_master(self):
+        self.cluster(driver={"connect": {}})
+        self.values("spark", {"spark.deploy.defaultCores": 2})
+        self.assertEqual(self.connect_errors(), [])
+
+    def test_a_cap_that_leaves_no_core(self):
+        self.cluster(worker={"cores": 8}, driver={"connect": {}})
+        self.values("batch", {"spark.cores.max": 8})
+        self.assertError("its Spark Connect server may take 8 cores (spark.cores.max), but the cluster's workers "
+                         "offer 8")
+        self.values("batch", {"spark.cores.max": 6})
+        self.assertEqual(self.connect_errors(), [])
+
+    def test_the_vms_cores_when_the_worker_sets_none(self):
+        self.cluster(driver={"connect": {}})
+        self.host("spark-w1")["cores"] = 4
+        self.values("spark", {"spark.deploy.defaultCores": 4})
+        self.assertError("(spark.deploy.defaultCores), but the cluster's workers offer 4")
+
+    def test_unknown_cores_take_the_cap(self):
+        # A worker with neither settings.cores nor the VM's: the total isn't known.
+        self.cluster(driver={"connect": {}})
+        self.values("batch", {"spark.cores.max": 64})
+        self.assertEqual(self.connect_errors(), [])
+
+    def test_a_classic_driver_is_only_warned(self):
+        self.cluster(master={"driver": {}})
+        self.assertEqual(self.connect_errors(), [])
+
 
 
 
@@ -439,6 +492,7 @@ class Connect(Base):
 
     def test_valid(self):
         self.cluster(driver={"connect": {}})
+        self.values("batch", {"spark.cores.max": 1})   # a Connect server needs a cap
         self.assertEqual(self.errors(), [])
 
     def test_only_spark_4(self):
@@ -451,6 +505,7 @@ class Connect(Base):
         self.setUp()
         self.pki()
         self.cluster(driver={"connect": {"auth": "token"}})
+        self.values("batch", {"spark.cores.max": 1})   # a Connect server needs a cap
         self.assertEqual(self.errors(), [])
 
     def test_its_port_is_one_of_the_hosts(self):
@@ -555,6 +610,7 @@ class Reaching(Base):
     def test_connect_exposed_with_from(self):
         self.cluster(driver={"connect": {}})
         self.host("batch")["expose"] = [{"port": 15002, "from": ["192.168.1.50"]}]
+        self.values("batch", {"spark.cores.max": 1})   # a Connect server needs a cap
         self.assertEqual(self.errors(), [])
         self.assertNoWarning("Spark Connect server, is forwarded without from:")
 
@@ -573,6 +629,7 @@ class Reaching(Base):
 
     def test_a_dmz_connect_driver(self):
         self.dmz()
+        self.values("batch", {"spark.cores.max": 1})   # a Connect server needs a cap
         self.assertEqual(self.errors(), [])
         self.assertWarning("Add to its reach: {host: spark, port: 7077}, {host: spark, port: 8080}, "
                            "{host: spark-w1, port: 7079}, {host: spark-w1, port: 7080}.")
@@ -595,6 +652,7 @@ class Reaching(Base):
                  settings={"cluster": "spark", "connect": {"auth": "none"}})
         lab_host = next(h for h in self.configs["lab"]["hosts"] if h["type"] != "router")
         lab_host["reach"] = [{"host": "home.batch", "port": 15002}]
+        self.values("batch", {"spark.cores.max": 1}, network="home")   # a Connect server needs a cap
         self.assertEqual(self.errors(), [])
         found = self.warnings()
         self.assertFalse([w for w in found if "home.batch" in w and "isn't one" in w], found)

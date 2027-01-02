@@ -2407,8 +2407,36 @@ class _Checker:
             # A Spark Connect server is an application that never ends, beside
             # the host's own: two drivers on one host.
             count = len(driving) + sum(1 for h in drivers if isinstance(_cluster_settings(h).get("connect"), dict))
-            if count > 1 and "spark.deploy.defaultCores" not in own and len(capped) < len(driving):
-                names = ", ".join(sorted(h.get("name") for h in driving if h not in capped))
+            # Its own spark-submit jobs, the deploy's check among them, wait
+            # behind it for ever unless it's capped below the cluster's cores.
+            # Those are known only when every worker's are.
+            offered = [_int(_cluster_settings(w).get("cores", w.get("cores"))) for w in workers]
+            total = sum(offered) if offered and all(offered) else None
+            starved = set()
+            for driver in drivers:
+                if not isinstance(_cluster_settings(driver).get("connect"), dict):
+                    continue
+                d_where = f"host {driver.get('name')} (network {net['name']})"
+                d_own = values.get(driver.get("name")) or {}
+                key, cap = next(((k, v[k]) for k, v in (("spark.cores.max", d_own),
+                                                        ("spark.deploy.defaultCores", own)) if k in v),
+                                (None, None))
+                if key is None:
+                    starved.add(driver.get("name"))
+                    self.error(d_where, "its Spark Connect server is an application that never ends, and without a "
+                                        "core cap it takes every core of the cluster, so the host's other "
+                                        "applications, the deploy's check job among them, wait for ever. Set "
+                                        f"spark.cores.max in {driver.get('name')}'s application settings, below the "
+                                        f"cluster's cores (or spark.deploy.defaultCores in {name}'s).")
+                elif total is not None and _int(cap) is not None and _int(cap) >= total:
+                    starved.add(driver.get("name"))
+                    self.error(d_where, f"its Spark Connect server may take {_int(cap)} cores ({key}), but the "
+                                        f"cluster's workers offer {total}, so none is left for the host's other "
+                                        "applications, the deploy's check job among them. Lower it below "
+                                        f"{total}, or add workers.")
+            uncapped = [h for h in driving if h not in capped and h.get("name") not in starved]
+            if count > 1 and "spark.deploy.defaultCores" not in own and uncapped:
+                names = ", ".join(sorted(h.get("name") for h in uncapped))
                 self.warn(where, f"its Spark cluster has {count} drivers (a Spark Connect server counts as one, "
                                  "and never ends), and the first application to "
                                  "start takes every core while the others wait. Set spark.deploy.defaultCores in "

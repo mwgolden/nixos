@@ -51,7 +51,12 @@ class StubNetwork(unittest.TestCase):
             self.assertTrue((ROOT / "roles" / host_type / "files" / "configuration.nix").is_file(), host_type)
 
     def test_valid(self):
-        self.assertEqual(nc.network_config_errors(stub_files(), TEMPLATES, BUILD_ADDRESS), [])
+        # With the stub's application settings, which check-eval.sh copies
+        # beside the network files (a Connect driver needs a core cap).
+        self.assertEqual(nc.network_config_errors(stub_files(), TEMPLATES, BUILD_ADDRESS,
+                                                  app_settings=nc.app_settings_load(EVAL)), [])
+        self.assertIn('cp -r scripts/check-eval/app-settings "$work/net/app-settings"',
+                      (ROOT / "scripts" / "check-eval.sh").read_text())
 
     def test_never_deployed_ids(self):
         # Nowhere near the IDs real networks, templates or scratch VMs use.
