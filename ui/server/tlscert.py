@@ -32,8 +32,9 @@ import pathlib
 import sys
 
 import requests
-from cryptography import x509
 from cryptography.hazmat.primitives import serialization
+
+from . import tls
 
 RENEW_DAYS = 30
 TIMEOUT = 15
@@ -56,24 +57,17 @@ def state(cert_pem, key_pem, ca_pem, names, now=None, renew_days=RENEW_DAYS):
     if not cert_pem or not key_pem:
         return "there is none"
     try:
-        chain = x509.load_pem_x509_certificates(cert_pem.encode())
+        chain = tls.load_chain(cert_pem)
         key = serialization.load_pem_private_key(key_pem.encode(), password=None)
-        root = x509.load_pem_x509_certificate(ca_pem.encode())
+        root = tls.load_one(ca_pem)
     except ValueError:
         return "the files can't be read"
     leaf = chain[0]
     if leaf.public_key().public_numbers() != key.public_key().public_numbers():
         return "the key isn't the certificate's"
-    try:
-        for child, parent in zip(chain, chain[1:] + [root]):
-            child.verify_directly_issued_by(parent)
-    except Exception:  # InvalidSignature, or a ValueError/TypeError for a mismatched key type
+    if not tls.chains_to(chain, root):
         return "it isn't signed by the trusted root"
-    try:
-        san = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-    except x509.ExtensionNotFound:
-        san = x509.SubjectAlternativeName([])
-    have = set(san.get_values_for_type(x509.DNSName)) | {str(a) for a in san.get_values_for_type(x509.IPAddress)}
+    have = tls.names(leaf)
     missing = [n for n in names if n not in have]
     if missing:
         return f"it isn't for {', '.join(missing)}"
@@ -121,8 +115,8 @@ class OpenBao:
 
 def without_root(fullchain, ca_pem):
     """The chain with the root itself left out, if OpenBao included it."""
-    root = x509.load_pem_x509_certificate(ca_pem.encode())
-    certs = x509.load_pem_x509_certificates(fullchain.encode())
+    root = tls.load_one(ca_pem)
+    certs = tls.load_chain(fullchain)
     kept = [c for c in certs if c != root]
     return "".join(c.public_bytes(serialization.Encoding.PEM).decode() for c in kept)
 
