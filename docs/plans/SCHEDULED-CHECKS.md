@@ -46,6 +46,7 @@ Done:
 - C5.3 (2027-01-02): `check_storage.check`, hourly, registered by `create_app`. Storage names come from the live settings' values and the selected release's hosts; files with problems still get the site's storages checked.
 - C0.6 (2027-01-02): `ui/server/tls.py` (`load_chain`, `names`, `covers`, `days_left`, `chains_to`, `subject`), used by `tlscert.py` now, with `tests/test_ui_tls_read.py`. `tests/tls_fixtures.py` makes throwaway roots, intermediates and server certificates for the later checks' tests.
 - C2.1 (2027-01-02): `ui/server/check_sites.py`, `proxy_sites(inventory)`, with `tests/test_ui_check_sites.py`. A home network's routes are asked at the proxy's address, internal or not; an isolated network's external routes at its router's WAN address.
+- C2.2 (2027-01-02): `check_sites.probe`: it connects without verifying, reads the chain the proxy sends (`get_unverified_chain`) and checks it with `tls.py`, so each failure says why (untrusted, wrong name, expired), besides refused, timed out and the HTTP status. Tested against a local TLS server.
 
 **Adding stories while building.** When an issue or error turns up during development, it becomes a new story rather than a detour inside the one being built:
 

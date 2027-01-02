@@ -17,6 +17,14 @@ its pki.instance's root with pki.provider openbao, else the proxy's own CA
 (secrets/<network>/<proxy>-ca.crt).
 """
 
+import _ssl
+import socket
+import ssl
+
+from cryptography import x509
+
+from . import tls
+
 
 def pki_root_file(instance):
     """As plugins/filter/pki.py's pki_root_file: secrets/<network>/<host>-pki-root.crt."""
@@ -52,3 +60,60 @@ def proxy_sites(inventory):
                                if not site["external"] else f"{name}'s router has no WAN address in the file.")
             out.append(site)
     return out
+
+
+# ---- Asking one site (C2.2) ----
+
+TIMEOUT = 5
+WARN_DAYS = 25  # hosts renew at 30 (nixos_base_tls_renew_days)
+BAD_DAYS = 7
+
+
+def probe(fqdn, address, root_pem, port=443, timeout=TIMEOUT, now=None):
+    """Asks https://<fqdn>/ at address, with fqdn as SNI and Host, and reads
+    the certificate the proxy sends against root_pem (None: not known, so
+    trust isn't checked). Follows no redirect. Returns {state, status,
+    days_left, detail}: state is one of answers, refused, timeout, error,
+    untrusted, wrong-name, expired."""
+    out = {"state": "error", "status": None, "days_left": None, "detail": None}
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE  # checked below, so each failure says why
+    try:
+        with socket.create_connection((address, port), timeout=timeout) as raw:
+            with ctx.wrap_socket(raw, server_hostname=fqdn) as conn:
+                # DER bytes, or _ssl.Certificate objects, as Python 3.13 builds differ.
+                der = [c if isinstance(c, bytes) else c.public_bytes(_ssl.ENCODING_DER)
+                       for c in (conn.get_unverified_chain() or [])]
+                conn.sendall(f"GET / HTTP/1.1\r\nHost: {fqdn}\r\nUser-Agent: nixlab-checks\r\nConnection: close\r\n\r\n"
+                             .encode())
+                head = conn.recv(256).decode("latin-1", "replace")
+    except (ConnectionRefusedError, ConnectionResetError) as err:
+        return {**out, "state": "refused", "detail": str(err)}
+    except (socket.timeout, TimeoutError):
+        return {**out, "state": "timeout", "detail": f"no answer in {timeout} seconds"}
+    except (OSError, ssl.SSLError) as err:
+        return {**out, "detail": str(err) or type(err).__name__}
+    parts = head.split(" ", 2)
+    out["status"] = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+    try:
+        chain = [x509.load_der_x509_certificate(d) for d in der]
+    except ValueError:
+        chain = []
+    if not chain:
+        return {**out, "state": "untrusted", "detail": "it sent no certificate that can be read"}
+    leaf = chain[0]
+    out["days_left"] = round(tls.days_left(leaf, now), 1)
+    if root_pem:
+        root = tls.load_one(root_pem)
+        sent = [c for c in chain if c != root]
+        if not tls.chains_to(sent, root):
+            return {**out, "state": "untrusted",
+                    "detail": f"its certificate ({tls.subject(leaf)}, from {leaf.issuer.rfc4514_string()}) "
+                              "doesn't chain to the root the network's hosts trust"}
+    if not tls.covers(leaf, fqdn):
+        return {**out, "state": "wrong-name",
+                "detail": f"its certificate is for {', '.join(sorted(tls.names(leaf))) or tls.subject(leaf)}"}
+    if out["days_left"] < 0:
+        return {**out, "state": "expired", "detail": f"its certificate ended {int(-out['days_left'])} days ago"}
+    return {**out, "state": "answers"}

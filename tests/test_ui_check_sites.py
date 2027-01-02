@@ -12,7 +12,14 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from ui.server.check_sites import pki_root_file, proxy_sites  # noqa: E402
+import datetime  # noqa: E402
+import socket  # noqa: E402
+import ssl  # noqa: E402
+import tempfile  # noqa: E402
+import threading  # noqa: E402
+
+from tls_fixtures import NOW, key_pem, make_ca, make_leaf, pem  # noqa: E402
+from ui.server.check_sites import pki_root_file, probe, proxy_sites  # noqa: E402
 from ui.server.networks import load_filter  # noqa: E402
 
 
@@ -63,6 +70,99 @@ class Sites(unittest.TestCase):
 
     def test_the_root_file_is_the_plugins(self):
         self.assertEqual(pki_root_file("home.openbao"), load_filter(ROOT, "pki").pki_root_file("home.openbao"))
+
+
+class Server:
+    """A TLS server on 127.0.0.1 that answers each request with status, serving chain."""
+
+    def __init__(self, chain, key, status=200, handshake=True):
+        self.tmp = tempfile.TemporaryDirectory()
+        cert_file, key_file = pathlib.Path(self.tmp.name) / "c.pem", pathlib.Path(self.tmp.name) / "k.pem"
+        cert_file.write_text("".join(pem(c) for c in chain))
+        key_file.write_text(key_pem(key))
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.ctx.load_cert_chain(cert_file, key_file)
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(5)
+        self.port = self.sock.getsockname()[1]
+        self.status, self.handshake = status, handshake
+        self.requests = []
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            if not self.handshake:
+                continue  # never answers: the client times out
+            try:
+                with self.ctx.wrap_socket(conn, server_side=True) as tls_conn:
+                    self.requests.append(tls_conn.recv(1024).decode())
+                    tls_conn.sendall(f"HTTP/1.1 {self.status} OK\r\nContent-Length: 0\r\n\r\n".encode())
+            except (OSError, ssl.SSLError):
+                pass
+
+    def close(self):
+        self.sock.close()
+        self.tmp.cleanup()
+
+
+class Probe(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root, root_key = make_ca("nixlab root")
+        cls.inter, cls.inter_key = make_ca("nixlab lab", issuer=cls.root, issuer_key=root_key)
+        cls.other_root, _ = make_ca("someone else")
+
+    def serve(self, days=90, names=("git.lab.home.arpa",), **kw):
+        leaf, key = make_leaf(self.inter, self.inter_key, list(names), days=days)
+        server = Server([leaf, self.inter], key, **kw)
+        self.addCleanup(server.close)
+        return server
+
+    def ask(self, server, fqdn="git.lab.home.arpa", root=None, **kw):
+        return probe(fqdn, "127.0.0.1", pem(self.root) if root is None else root, port=server.port, **kw)
+
+    def test_answers(self):
+        server = self.serve()
+        result = self.ask(server)
+        self.assertEqual((result["state"], result["status"]), ("answers", 200), result)
+        self.assertAlmostEqual(result["days_left"], 90, delta=0.2)
+        self.assertIn("Host: git.lab.home.arpa", server.requests[0])
+
+    def test_status_is_reported(self):
+        self.assertEqual(self.ask(self.serve(status=502))["status"], 502)
+
+    def test_untrusted(self):
+        result = self.ask(self.serve(), root=pem(self.other_root))
+        self.assertEqual(result["state"], "untrusted")
+        self.assertIn("doesn't chain to the root", result["detail"])
+
+    def test_wrong_name(self):
+        result = self.ask(self.serve(names=("other.lab.home.arpa",)))
+        self.assertEqual(result["state"], "wrong-name")
+        self.assertIn("other.lab.home.arpa", result["detail"])
+
+    def test_expired(self):
+        result = self.ask(self.serve(days=10), now=NOW + datetime.timedelta(days=12))
+        self.assertEqual(result["state"], "expired")
+        self.assertIn("ended 2 days ago", result["detail"])
+
+    def test_no_root_known_checks_the_rest(self):
+        self.assertEqual(self.ask(self.serve(), root="")["state"], "answers")
+
+    def test_refused_and_timeout(self):
+        closed = socket.socket()
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+        closed.close()
+        self.assertEqual(probe("git.lab.home.arpa", "127.0.0.1", None, port=port)["state"], "refused")
+        silent = self.serve(handshake=False)
+        result = self.ask(silent, timeout=0.3)
+        self.assertEqual(result["state"], "timeout", result)
 
 
 if __name__ == "__main__":
