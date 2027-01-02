@@ -33,6 +33,9 @@ This plan adds nine checks, built on one shared runner:
 
 Started 2027-01-02. Every decision in section 6 was accepted as recommended (2027-01-02). The live stories (C2.5, C3.5, C6.4 and the UI machine) still wait for a go-ahead each.
 
+Done:
+- C0.1 (2027-01-02): `ui/server/checks.py`, `Check` and `Store`, with `tests/test_ui_checks.py`. A check's `run(state)` returns `(items, state)`; the state is what its next run is given.
+
 **Adding stories while building.** When an issue or error turns up during development, it becomes a new story rather than a detour inside the one being built:
 
 - It goes under the epic it belongs to, numbered after that epic's last story (C2.6, C2.7…), with **Added** and the date, and one line on what was found.
